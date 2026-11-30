@@ -44,18 +44,20 @@ Pawland/
 │   ├── Pawland.Native/        # Win32 / WinRT 封装
 │   ├── Pawland.App/           # WPF 主程序（灵动岛、托盘、设置）
 │   └── Pawland.Pet/           # 小猫视图（接口抽象 + 2D 矢量实现）
-├── tests/Pawland.Tests/       # xUnit 单元测试（仅依赖 Core）
+├── tests/
+│   ├── Pawland.Tests/         # xUnit 单元测试（仅依赖 Core）
+│   └── Pawland.Native.Tests/  # xUnit 单元测试（平台封装的纯逻辑部分）
 └── docs/                      # 设计文档与架构决策记录（ADR）
 ```
 
-当前处于 Phase 0：解决方案可编译，单元测试基于 xunit.v3（Microsoft.Testing.Platform），测试工程自身即可执行（`dotnet run --project tests/Pawland.Tests -c Release`），主程序仅含占位窗口，详见 [ROADMAP.md](./ROADMAP.md)。
+当前处于 Phase 0：解决方案可编译，单元测试基于 xunit.v3（Microsoft.Testing.Platform），统一用 `dotnet test` 跑（进程内执行，不启动 vstest / testhost）；主程序为占位窗口，已接入常驻托盘图标（显示/隐藏小猫、设置、退出），关闭主窗口时隐藏到托盘。托盘实现见 [ADR-0004](./docs/adr/0004-tray-icon.md)，整体进度见 [ROADMAP.md](./ROADMAP.md)。
 
 ## 技术栈
 
 - **框架**：.NET 10 / WPF（`net10.0-windows10.0.19041.0`）
 - **架构**：`Pawland.Core`（纯逻辑）+ `Pawland.Native`（Win32/WinRT）+ `Pawland.App`（WPF 岛体）+ `Pawland.Pet`（小猫视图，本期 2D 矢量）
 - **系统能力**：WinRT API、Win32 `SetWindowsHookEx` / `WM_NCHITTEST` / `SetWinEventHook`、`System.Text.Json` 配置持久化与 DPAPI 凭据加密
-- **测试**：xunit.v3（Microsoft.Testing.Platform，测试工程即控制台程序，进程内执行，不启动 vstest / testhost）
+- **测试**：xunit.v3（Microsoft.Testing.Platform，测试工程即控制台程序，进程内执行，不启动 vstest / testhost），用 `dotnet test` 驱动
 
 ## 开发环境要求
 

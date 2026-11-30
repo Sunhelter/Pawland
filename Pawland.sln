@@ -17,6 +17,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pawland.Tests", "tests\Pawland.Tests\Pawland.Tests.csproj", "{1D7AB3F3-F860-4580-A2B7-C1510E8CDF6A}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Pawland.Native.Tests", "tests\Pawland.Native.Tests\Pawland.Native.Tests.csproj", "{E2416BFF-33E0-4082-BD19-9587F4ACB976}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -43,6 +45,10 @@ Global
 		{1D7AB3F3-F860-4580-A2B7-C1510E8CDF6A}.Debug|x64.Build.0 = Debug|Any CPU
 		{1D7AB3F3-F860-4580-A2B7-C1510E8CDF6A}.Release|x64.ActiveCfg = Release|Any CPU
 		{1D7AB3F3-F860-4580-A2B7-C1510E8CDF6A}.Release|x64.Build.0 = Release|Any CPU
+		{E2416BFF-33E0-4082-BD19-9587F4ACB976}.Debug|x64.ActiveCfg = Debug|x64
+		{E2416BFF-33E0-4082-BD19-9587F4ACB976}.Debug|x64.Build.0 = Debug|x64
+		{E2416BFF-33E0-4082-BD19-9587F4ACB976}.Release|x64.ActiveCfg = Release|x64
+		{E2416BFF-33E0-4082-BD19-9587F4ACB976}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -53,5 +59,6 @@ Global
 		{48E1195A-3ECB-4222-8DC3-FF3CB6B06DA2} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{E32C8CD2-679E-4EC6-ABD1-B31DDF43C2B7} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{1D7AB3F3-F860-4580-A2B7-C1510E8CDF6A} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{E2416BFF-33E0-4082-BD19-9587F4ACB976} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

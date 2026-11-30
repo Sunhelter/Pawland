@@ -17,6 +17,11 @@
                        HorizontalAlignment="Center"
                        Opacity="0.7"
                        Text="Phase 0 工程骨架，后续替换为灵动岛窗口。" />
+            <TextBlock Margin="0,4,0,0"
+                       HorizontalAlignment="Center"
+                       Opacity="0.5"
+                       FontSize="12"
+                       Text="关闭本窗口只会隐藏到托盘，退出请用托盘菜单。" />
         </StackPanel>
     </Grid>
 </Window>
