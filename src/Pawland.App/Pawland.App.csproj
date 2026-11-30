@@ -16,8 +16,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 运行时（托盘图标等）通过 pack URI 读取：/Assets/pawland.ico -->
-    <Resource Include="..\..\assets\logo\pawland.ico" Link="Assets\pawland.ico" />
+    <!-- 托盘图标在运行时由 Shell_NotifyIcon 按文件路径加载，因此复制到输出目录 Assets\pawland.ico（见 ADR-0004）。 -->
+    <Content Include="..\..\assets\logo\pawland.ico" Link="Assets\pawland.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

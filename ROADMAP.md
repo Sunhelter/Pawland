@@ -11,7 +11,7 @@
 - [x] 初始化 Git 仓库，配置 `.gitignore`、`.editorconfig`、`LICENSE`（MIT）与 `THIRD_PARTY_NOTICES.md`
 - [x] 创建 `Pawland.sln` 及 4 个核心工程：`Pawland.Core`、`Pawland.Native`、`Pawland.App`、`Pawland.Pet` + `Pawland.Tests`
 - [x] 记录架构决策：分层与依赖（ADR-0001）、形态模型（ADR-0002）、小猫视图层（ADR-0003）
-- [ ] 实现基础系统托盘图标（显示/隐藏小猫、打开设置、退出）
+- [x] 实现基础系统托盘图标（显示/隐藏小猫、打开设置、退出）
 - [ ] 实现本地配置持久化（`%APPDATA%\Pawland\settings.json`，基于 `System.Text.Json`）
 
 ## Phase 1：灵动岛最小可用骨架（v0.1.0）

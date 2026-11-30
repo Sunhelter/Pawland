@@ -9,11 +9,11 @@
 ## 2. 技术栈与目标环境
 
 - **Runtime / SDK**：`.NET 10`（Target Framework：`net10.0-windows10.0.19041.0`）
-- **平台**：仅 x64。`Pawland.App` / `Pawland.Native` / `Pawland.Pet` 声明 `<Platforms>x64</Platforms>` 与 `<PlatformTarget>x64</PlatformTarget>`；`Pawland.Core` 与测试工程保持 `AnyCPU`，解决方案只保留 x64 配置。
+- **平台**：仅 x64。`Pawland.App` / `Pawland.Native` / `Pawland.Pet` 声明 `<Platforms>x64</Platforms>` 与 `<PlatformTarget>x64</PlatformTarget>`；`Pawland.Core` 与 `Pawland.Tests` 保持 `AnyCPU`，`Pawland.Native.Tests` 随 `Pawland.Native` 为 x64，解决方案只保留 x64 配置。
 - **UI 框架**：WPF（原生无边框透明窗口 + MVVM，推荐使用 `CommunityToolkit.Mvvm`）
 - **桌宠渲染**：XAML 矢量 2D（`Path` / `Ellipse` + `TransformGroup` 关节动画），渲染按脏帧启停；视图实现只经接口暴露，不直接暴露给 `App` 与 `Native`（ADR-0003）
-- **系统集成**：WinRT API（网络状态、蓝牙等）+ Win32 P/Invoke（优先 `LibraryImport` 源生成，避免老旧 `DllImport` 反射开销）
-- **测试框架**：xunit.v3（Microsoft.Testing.Platform）。测试工程本身即可执行程序，测试在当前进程内直接跑完，不依赖 vstest 与 testhost
+- **系统集成**：WinRT API（网络状态、蓝牙等）+ Win32 P/Invoke（优先 `LibraryImport` 源生成，避免老旧 `DllImport` 反射开销）；托盘常驻用 `Shell_NotifyIcon`（v4 通知），图标壳封装在 `Pawland.Native`，菜单文案与动作留在 `Pawland.App`（ADR-0004）
+- **测试框架**：xunit.v3（Microsoft.Testing.Platform）。测试工程本身即可执行程序，测试在当前进程内直接跑完，不依赖 vstest 与 testhost；统一用 `dotnet test` 驱动（SDK 依据 `global.json` 的 `test.runner` 直接调用 Microsoft.Testing.Platform，无需 `Microsoft.NET.Test.Sdk`）。
 
 ## 3. 规划目录结构
 
@@ -26,11 +26,12 @@ Pawland/
 ├── assets/logo/               # 项目 logo（透明底 PNG 母版 + 多尺寸 ico）
 ├── src/
 │   ├── Pawland.Core/          # 纯逻辑层（弹簧物理、状态机、配置模型、接口定义，不依赖 WPF）
-│   ├── Pawland.Native/        # Win32 / WinRT 封装（窗口样式、命中穿透、全局键鼠钩子、DPAPI 凭据保护）
+│   ├── Pawland.Native/        # Win32 / WinRT 封装（窗口样式、命中穿透、全局键鼠钩子、托盘图标、DPAPI 凭据保护）
 │   ├── Pawland.App/           # WPF 主程序（灵动岛窗口、托盘图标、设置窗口、页面视图与 ViewModel）
 │   └── Pawland.Pet/           # 小猫视图（接口抽象 + 2D 矢量实现）
 ├── tests/
-│   └── Pawland.Tests/         # xunit.v3 单元测试（重点覆盖 Pawland.Core 弹簧积分、配置序列化、状态切换）
+│   ├── Pawland.Tests/         # xunit.v3 单元测试（Pawland.Core：弹簧积分、配置序列化、状态切换），AnyCPU
+│   └── Pawland.Native.Tests/  # xunit.v3 单元测试（Pawland.Native：托盘回调编码、菜单命令分配），x64
 ├── website/                   # 官网（Vue 3 + Vite + TypeScript，独立前端工程）
 └── docs/                      # 设计文档与架构决策记录（ADR）
 ```
@@ -64,7 +65,7 @@ Pawland/
 - **分支与提交**：
   - `main` 保持随时可编译、可运行；新功能使用 `feat/<topic>`，修复使用 `fix/<topic>`，文档使用 `docs/<topic>`。
   - 提交信息遵循 Conventional Commits（如 `feat(island): add spring expand animation`、`fix(native): prevent focus steal on hover`）。
-  - 每次提交前至少通过 `dotnet build`。单元测试直接运行测试工程（`dotnet run --project tests/Pawland.Tests -c Release`）；工作流只做构建检查，不执行单元测试。
+  - 每次提交前至少通过 `dotnet build` 与 `dotnet test`。工作流只做构建检查，不执行单元测试。
 
 ## 6. 常用命令（仓库初始化后）
 
@@ -72,8 +73,11 @@ Pawland/
 # 构建解决方案（Release）
 dotnet build Pawland.sln -c Release
 
-# 运行单元测试（xunit.v3 / Microsoft.Testing.Platform，测试工程自身即可执行，进程内跑完，无 testhost）
-dotnet run --project tests/Pawland.Tests -c Release
+# 运行全部单元测试（xunit.v3 + Microsoft.Testing.Platform，进程内跑完，无 vstest / testhost）
+dotnet test Pawland.sln -c Release
+
+# 只跑单个测试工程
+dotnet test tests/Pawland.Native.Tests -c Release
 
 # 运行主程序
 dotnet run --project src/Pawland.App

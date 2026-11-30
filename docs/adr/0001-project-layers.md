@@ -29,3 +29,7 @@ Pawland.App ──> Pawland.Native ──> Pawland.Core
 
 - 优点：物理、状态与吸附判定可无 GUI 测试；平台调用集中，便于审查 P/Invoke 与隐私边界；小猫视图与灵动岛共用同一套位置与穿透实现（见 ADR-0002）。
 - 代价：跨层新增类型需要同时改动接口与实现；`Pawland.Pet` 是 WPF 类库，若后续要独立进程运行需调整宿主方式。
+
+## 变更记录
+
+- 2026-12-01：新增 `tests/Pawland.Native.Tests`（`net10.0-windows10.0.19041.0`，x64，引用 `Pawland.Native`），覆盖托盘回调编码、菜单命令分配这类不依赖窗口与外壳的封装逻辑。`tests/Pawland.Tests` 仍只引用 `Pawland.Core` 并保持 `AnyCPU`，「不启动 GUI 即可测试」的约束不变；两个测试工程统一用 `dotnet test` 驱动。

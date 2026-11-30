@@ -1,0 +1,22 @@
+<Window x:Class="Pawland.App.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pawland 设置"
+        Width="380"
+        Height="200"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        Background="#FF1F1F23"
+        Foreground="White">
+    <Grid Margin="24">
+        <StackPanel VerticalAlignment="Center">
+            <TextBlock FontSize="16"
+                       FontWeight="SemiBold"
+                       Text="设置" />
+            <TextBlock Margin="0,10,0,0"
+                       Opacity="0.7"
+                       TextWrapping="Wrap"
+                       Text="毛色、键盘布局、天气城市等设置项将在后续阶段提供。" />
+        </StackPanel>
+    </Grid>
+</Window>
