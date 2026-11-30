@@ -1,0 +1,19 @@
+# 文档索引
+
+本目录存放 Pawland 的设计文档与架构决策记录（ADR）。修改代码前先更新对应文档。
+
+## 文档列表
+
+| 文档 | 内容 |
+| --- | --- |
+| [adr/0001-project-layers.md](./adr/0001-project-layers.md) | 四层工程拆分与依赖方向 |
+| [adr/0002-pet-forms.md](./adr/0002-pet-forms.md) | 小猫与灵动岛的形态模型（自由 / 拖拽 / 吸附 / 岛态） |
+| [adr/0003-pet-visual-layer.md](./adr/0003-pet-visual-layer.md) | 小猫视图层：2D 矢量实现与视图接口隔离 |
+| [../README.md](../README.md) | 项目定位、技术栈与开发环境 |
+| [../ROADMAP.md](../ROADMAP.md) | 分阶段路线图与里程碑 |
+| [../AGENTS.md](../AGENTS.md) | 架构约束、工程红线与协作规范 |
+
+## 约定
+
+- ADR 使用 `adr/NNNN-<topic>.md` 命名，编号递增，一经接受不删除，只追加“状态变更”。
+- 文档中的路径相对仓库根目录；命令统一以仓库根目录为工作目录。

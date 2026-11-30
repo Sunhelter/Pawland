@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- WPF 主程序：灵动岛窗口、托盘图标与设置窗口的组合根。 -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>Pawland.App</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Pawland</AssemblyName>
+    <!-- 仅 x64；清单声明逐显示器 DPI 感知，见 app.manifest。 -->
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 可执行文件图标（资源管理器 / 快捷方式）；资产母版在仓库根 assets/logo。 -->
+    <ApplicationIcon>..\..\assets\logo\pawland.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 运行时（托盘图标等）通过 pack URI 读取：/Assets/pawland.ico -->
+    <Resource Include="..\..\assets\logo\pawland.ico" Link="Assets\pawland.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Pawland.Core\Pawland.Core.csproj" />
+    <ProjectReference Include="..\Pawland.Native\Pawland.Native.csproj" />
+    <ProjectReference Include="..\Pawland.Pet\Pawland.Pet.csproj" />
+  </ItemGroup>
+
+</Project>

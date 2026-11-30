@@ -1,0 +1,20 @@
+<Project>
+
+  <!-- 全仓库共享的编译与代码质量设置，工程文件只声明各自差异部分。 -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <!-- 让 .editorconfig 中的 IDE 代码风格规则参与构建，而不只是在 IDE 里提示。 -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <Deterministic>true</Deterministic>
+    <Version>0.0.1</Version>
+    <Authors>Pawland Contributors</Authors>
+    <Company>Pawland</Company>
+    <Product>Pawland</Product>
+    <NeutralLanguage>zh-Hans</NeutralLanguage>
+  </PropertyGroup>
+
+</Project>

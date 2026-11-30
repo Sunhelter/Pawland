@@ -1,0 +1,62 @@
+:root {
+  /* 配色取自 logo：深藏青主体 + 薄荷爪印 / 粉色耳朵 / 黄色太阳 */
+  --bg: #0b1422;
+  --bg-soft: #101c30;
+  --surface: rgba(255, 255, 255, 0.04);
+  --border: rgba(150, 175, 215, 0.16);
+  --text: #e6ecf7;
+  --text-muted: #8fa3c0;
+  --mint: #6fe3b0;
+  --pink: #ff9fb2;
+  --sun: #ffc93c;
+
+  --radius: 16px;
+  --max-width: 1080px;
+
+  font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--text);
+  background-color: var(--bg);
+  color-scheme: dark;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100svh;
+  background:
+    radial-gradient(680px 420px at 18% -8%, rgba(111, 227, 176, 0.14), transparent 70%),
+    radial-gradient(620px 400px at 88% 4%, rgba(255, 159, 178, 0.12), transparent 70%),
+    var(--bg);
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+p {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 2D 矢量小猫视图库：基于 WPF 矢量图形绘制（Path / Ellipse + TransformGroup 关节动画），不引入 WebView2；关闭时由 App 层释放视图与缓存。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>Pawland.Pet</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <!-- 仅 x64：与 Pawland.App 进程位数保持一致。 -->
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Pawland.Core\Pawland.Core.csproj" />
+  </ItemGroup>
+
+</Project>

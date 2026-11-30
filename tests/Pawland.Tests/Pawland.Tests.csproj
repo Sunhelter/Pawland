@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 仅依赖 Pawland.Core，保证不启动 GUI 也能运行单元测试。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- xunit.v3 测试工程自身即可执行程序，测试在当前进程内跑完，不启动 testhost。 -->
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>Pawland.Tests</RootNamespace>
+    <!-- xUnit 惯例允许测试方法使用下划线分隔，关闭 CA1707。 -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- xunit.v3 内置 Microsoft.Testing.Platform 运行器，无需 Microsoft.NET.Test.Sdk 与 vstest 适配器。 -->
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Pawland.Core\Pawland.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

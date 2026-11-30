@@ -1,0 +1,84 @@
+# AGENTS.md — Pawland 开发与协作规范
+
+本文件面向人类开发者与 AI 编程助手，定义 **Pawland（爪爪岛）** 的架构约束、代码风格、Win32/WPF 工程红线与协作流程。
+
+## 1. 项目定位
+
+产品介绍与特性清单见 [README.md](./README.md)。此处只保留对开发有约束意义的口径：小猫是唯一主体，桌面本体态与贴边岛态是同一个小猫状态机下的两种形态，进入岛态后停止本体渲染（ADR-0002、ADR-0003）；岛态承载天气与 AI 额度两个信息胶囊。
+
+## 2. 技术栈与目标环境
+
+- **Runtime / SDK**：`.NET 10`（Target Framework：`net10.0-windows10.0.19041.0`）
+- **平台**：仅 x64。`Pawland.App` / `Pawland.Native` / `Pawland.Pet` 声明 `<Platforms>x64</Platforms>` 与 `<PlatformTarget>x64</PlatformTarget>`；`Pawland.Core` 与测试工程保持 `AnyCPU`，解决方案只保留 x64 配置。
+- **UI 框架**：WPF（原生无边框透明窗口 + MVVM，推荐使用 `CommunityToolkit.Mvvm`）
+- **桌宠渲染**：XAML 矢量 2D（`Path` / `Ellipse` + `TransformGroup` 关节动画），渲染按脏帧启停；视图实现只经接口暴露，不直接暴露给 `App` 与 `Native`（ADR-0003）
+- **系统集成**：WinRT API（网络状态、蓝牙等）+ Win32 P/Invoke（优先 `LibraryImport` 源生成，避免老旧 `DllImport` 反射开销）
+- **测试框架**：xunit.v3（Microsoft.Testing.Platform）。测试工程本身即可执行程序，测试在当前进程内直接跑完，不依赖 vstest 与 testhost
+
+## 3. 规划目录结构
+
+```
+Pawland/
+├── AGENTS.md
+├── README.md
+├── ROADMAP.md
+├── Pawland.sln
+├── assets/logo/               # 项目 logo（透明底 PNG 母版 + 多尺寸 ico）
+├── src/
+│   ├── Pawland.Core/          # 纯逻辑层（弹簧物理、状态机、配置模型、接口定义，不依赖 WPF）
+│   ├── Pawland.Native/        # Win32 / WinRT 封装（窗口样式、命中穿透、全局键鼠钩子、DPAPI 凭据保护）
+│   ├── Pawland.App/           # WPF 主程序（灵动岛窗口、托盘图标、设置窗口、页面视图与 ViewModel）
+│   └── Pawland.Pet/           # 小猫视图（接口抽象 + 2D 矢量实现）
+├── tests/
+│   └── Pawland.Tests/         # xunit.v3 单元测试（重点覆盖 Pawland.Core 弹簧积分、配置序列化、状态切换）
+├── website/                   # 官网（Vue 3 + Vite + TypeScript，独立前端工程）
+└── docs/                      # 设计文档与架构决策记录（ADR）
+```
+
+`website/` 是独立的前端工程，与 .NET 解决方案无耦合：不加入 `Pawland.sln`，不受 `Directory.Build.props` 影响，CI 的 `dotnet build` 也不会碰到它。改动官网时用 `pnpm`（不混用 npm/yarn），提交前至少跑通 `pnpm build`；部署由 Cloudflare Workers 的 Git 集成完成，配置见 `website/wrangler.jsonc`。
+
+## 4. 工程红线与性能规范
+
+### 4.1 窗口与渲染
+
+- **禁止每帧修改系统窗口尺寸**：灵动岛窗口应固定为足够容纳“展开态”的透明画布，形变动画只修改内部岛体控件的逻辑尺寸与圆角，避免 `SetWindowPos` 引发闪烁与 DWM 卡顿。
+- **不抢焦点与精准穿透**：主岛窗口必须启用 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`；在 `HwndSource` 钩子中处理 `WM_NCHITTEST`，鼠标落在岛体可视轮廓之外时返回 `HTTRANSPARENT`。
+- **静止零功耗**：弹簧动画挂载在 `CompositionTarget.Rendering` 上，但位置与速度误差收敛到阈值后**必须立即取消订阅**，保证桌面空闲时 CPU 占用接近 0%。
+- **小猫渲染回收**：用户关闭小猫时，必须停止渲染循环并释放视图与几何缓存，不能仅做 `Visibility.Collapsed` 隐藏；吸附成岛只是切换形态，不算关闭。
+
+### 4.2 全局钩子与隐私安全
+
+- **钩子回调极简原则**：`WH_KEYBOARD_LL` 和 `WH_MOUSE_LL` 回调内部禁止执行耗时逻辑、文件 I/O 或同步跨线程调用，只做轻量数据封装并写入 `Channel<T>` 异步消费，防止拖慢系统输入响应。
+- **不读取聊天正文**：任务栏未读提醒仅通过任务栏闪动（`HSHELL_FLASH`）与进程/窗口匹配实现，严禁读取聊天内容或注入目标进程。
+- **剪贴板隐私保护**：启用剪贴板历史时，必须检查 Windows 剪贴板敏感格式（`ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory`），自动跳过密码管理器复制的内容。
+- **凭据存储**：任何敏感令牌或密码不得明文写入 `%APPDATA%\Pawland\settings.json`，必须使用 Windows 凭据管理器或 DPAPI 加密。
+
+### 4.3 开源合规
+
+- 参考 `7paws`（MIT）或 `xiaotang-daozai`（MIT）的造型、参数与交互方案时，必须在 `THIRD_PARTY_NOTICES.md` 中注明出处；直接移植其代码片段时，同时保留原作者版权声明。
+
+## 5. 编码与 Git 规范
+
+- **C# 风格**：启用 `<Nullable>enable</Nullable>` 与 `<ImplicitUsings>enable</ImplicitUsings>`，统一使用 file-scoped namespace；公开 API 与非显而易见的 Win32 常量须附简要注释。
+- **核心与平台解耦**：动画物理（如 `Spring`）、状态流转和设置模型尽量放在 `Pawland.Core`，确保不启动 GUI 也能直接跑单元测试。
+- **分支与提交**：
+  - `main` 保持随时可编译、可运行；新功能使用 `feat/<topic>`，修复使用 `fix/<topic>`，文档使用 `docs/<topic>`。
+  - 提交信息遵循 Conventional Commits（如 `feat(island): add spring expand animation`、`fix(native): prevent focus steal on hover`）。
+  - 每次提交前至少通过 `dotnet build`。单元测试直接运行测试工程（`dotnet run --project tests/Pawland.Tests -c Release`）；工作流只做构建检查，不执行单元测试。
+
+## 6. 常用命令（仓库初始化后）
+
+```
+# 构建解决方案（Release）
+dotnet build Pawland.sln -c Release
+
+# 运行单元测试（xunit.v3 / Microsoft.Testing.Platform，测试工程自身即可执行，进程内跑完，无 testhost）
+dotnet run --project tests/Pawland.Tests -c Release
+
+# 运行主程序
+dotnet run --project src/Pawland.App
+
+# 发布单文件（win-x64）
+dotnet publish src/Pawland.App -c Release -r win-x64 --self-contained false
+```
+

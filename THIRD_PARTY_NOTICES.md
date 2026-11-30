@@ -1,0 +1,29 @@
+# 第三方声明（THIRD_PARTY_NOTICES）
+
+Pawland 在设计阶段参考了以下采用 MIT 许可的开源项目。**当前仓库尚未包含或改编任何第三方源代码**；一旦引入或改编其代码与算法，必须保留原始版权声明，并在本文件中补充实际使用范围。
+
+## 参考项目
+
+### xiaotang-daozai
+
+- 仓库：<https://github.com/Renly1994/xiaotang-daozai>
+- 许可：MIT License
+- 版权：Copyright (c) xiaotang-daozai 原作者
+- 参考范围：灵动岛核心交互、弹簧形变手感、非激活窗口与点击穿透方案
+
+### 7paws
+
+- 仓库：<https://github.com/7wdn/7paws>
+- 许可：MIT License
+- 版权：Copyright (c) 7paws 原作者
+- 参考范围：小猫的造型比例、配色与关节动作参数；仓库不包含其源代码与静态资源
+
+## MIT License 正文
+
+引入第三方代码时，被复用部分的 MIT 许可正文必须在对应目录保留，其条款与本仓库 [LICENSE](./LICENSE) 相同：
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

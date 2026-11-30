@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Win32 / WinRT 封装层：允许 unsafe 以支持指针与结构体内存操作。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>Pawland.Native</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- 仅 x64：P/Invoke 结构体布局与指针宽度按 64 位假设编写。 -->
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Pawland.Core\Pawland.Core.csproj" />
+  </ItemGroup>
+
+</Project>
