@@ -8,9 +8,10 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <RootNamespace>Pawland.Native.Tests</RootNamespace>
-    <!-- 与 Pawland.Native 保持一致：仅 x64。 -->
+    <!-- 与 Pawland.Native 保持一致：仅 x64；结构体尺寸断言需要 unsafe。 -->
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- xUnit 惯例允许测试方法使用下划线分隔，关闭 CA1707。 -->
     <NoWarn>$(NoWarn);CA1707</NoWarn>
   </PropertyGroup>

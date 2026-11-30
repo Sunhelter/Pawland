@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Pawland.Native.Interop;
 
 namespace Pawland.Native.Tray;
@@ -19,7 +18,13 @@ public sealed class TrayIcon : IDisposable
     private IntPtr _iconHandle;
     private bool _ownsIconHandle;
     private string _toolTip;
+
+    /// <summary>调用方是否要求图标常驻。与 <see cref="_visible"/> 分开，登记失败后仍能重试。</summary>
+    private bool _shouldBeVisible;
+
+    /// <summary>图标当前是否已在外壳登记成功。</summary>
     private bool _visible;
+
     private bool _disposed;
 
     /// <summary>
@@ -61,36 +66,30 @@ public sealed class TrayIcon : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_visible)
-        {
-            return true;
-        }
-
-        var data = CreateData(NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP);
-        if (!NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_ADD, ref data))
-        {
-            return false;
-        }
-
-        // 切到 v4 通知，回调才会携带屏幕锚点并用 WM_CONTEXTMENU 表示右键；
-        // 失败时图标仍在，只是退化为旧版消息，无需回滚。
-        var version = CreateVersionData();
-        NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_SETVERSION, ref version);
-
-        _visible = true;
-        return true;
+        _shouldBeVisible = true;
+        return TryRegister();
     }
 
-    /// <summary>资源管理器重启后重新登记图标；未显示时不做任何事。</summary>
+    /// <summary>
+    /// 资源管理器重启后重新登记图标。只要调用方仍在要求常驻就重试，
+    /// 因此首次登记失败（登录瞬间、外壳未就绪）之后的下一次广播仍能补上。
+    /// </summary>
     public void Refresh()
     {
-        if (_disposed || !_visible)
+        if (_disposed || !_shouldBeVisible)
         {
             return;
         }
 
-        _visible = false;
-        Show();
+        if (_visible)
+        {
+            // 外壳已经丢了图标，先清掉本地登记状态再重加，避免 NIM_ADD 因重复登记而失败。
+            var stale = CreateData(0);
+            NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_DELETE, ref stale);
+            _visible = false;
+        }
+
+        TryRegister();
     }
 
     /// <summary>更新悬停提示文本。</summary>
@@ -182,11 +181,34 @@ public sealed class TrayIcon : IDisposable
         return data;
     }
 
-    private NOTIFYICONDATAW CreateVersionData()
+    /// <summary>向外壳登记图标；已登记时直接返回成功。</summary>
+    private bool TryRegister()
+    {
+        if (_visible)
+        {
+            return true;
+        }
+
+        var data = CreateData(NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP);
+        if (!NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_ADD, ref data))
+        {
+            return false;
+        }
+
+        // 切到 v4 通知，回调才会携带屏幕锚点并用 WM_CONTEXTMENU 表示右键；
+        // 失败时图标仍在，只是退化为旧版消息，无需回滚。
+        var version = CreateVersionData();
+        NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_SETVERSION, ref version);
+
+        _visible = true;
+        return true;
+    }
+
+    private unsafe NOTIFYICONDATAW CreateVersionData()
     {
         return new NOTIFYICONDATAW
         {
-            cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATAW>(),
+            cbSize = (uint)sizeof(NOTIFYICONDATAW),
             hWnd = _ownerHwnd,
             uID = IconId,
             uVersion = NativeMethods.NOTIFYICON_VERSION_4,

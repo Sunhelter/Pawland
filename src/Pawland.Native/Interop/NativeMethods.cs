@@ -101,7 +101,7 @@ internal static partial class NativeMethods
 /// <summary>
 /// NOTIFYICONDATAW（x64，976 字节）。字段顺序必须与 shellapi.h 一致，否则外壳读到错误偏移。
 /// </summary>
-[StructLayout(LayoutKind.Sequential)]
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal unsafe struct NOTIFYICONDATAW
 {
     internal uint cbSize;

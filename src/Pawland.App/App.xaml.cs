@@ -55,6 +55,12 @@ public partial class App : Application
         }
         else
         {
+            // 从托盘唤回时窗口可能仍处于最小化，先还原再显示。
+            if (_mainWindow.WindowState == WindowState.Minimized)
+            {
+                _mainWindow.WindowState = WindowState.Normal;
+            }
+
             _mainWindow.Show();
             _mainWindow.Activate();
         }

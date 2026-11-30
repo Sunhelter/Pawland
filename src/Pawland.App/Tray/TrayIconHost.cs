@@ -19,6 +19,7 @@ internal sealed class TrayIconHost : IDisposable
     private readonly TrayIcon _icon;
 
     private bool _petVisible = true;
+    private bool _isMenuOpen;
     private bool _disposed;
 
     /// <param name="iconPath">图标文件路径；不存在时托底为系统默认图标。</param>
@@ -82,9 +83,9 @@ internal sealed class TrayIconHost : IDisposable
             _icon.ProcessCallback(wParam, lParam);
             handled = true;
         }
-        else if ((uint)msg == _icon.TaskbarCreatedMessage)
+        else if (_icon.TaskbarCreatedMessage != 0 && (uint)msg == _icon.TaskbarCreatedMessage)
         {
-            // 资源管理器重启后图标会丢失，重新登记。
+            // RegisterWindowMessage 失败会返回 0（即 WM_NULL），此时不能把菜单收尾的 WM_NULL 当成重启广播。
             _icon.Refresh();
             handled = true;
         }
@@ -94,33 +95,68 @@ internal sealed class TrayIconHost : IDisposable
 
     private void OnIconClicked(object? sender, TrayIconClickEventArgs e)
     {
-        if (e.Kind == TrayIconClickKind.Left)
+        if (_disposed)
         {
-            TogglePetRequested?.Invoke(this, EventArgs.Empty);
             return;
         }
 
+        if (e.Kind == TrayIconClickKind.Left)
+        {
+            Dispatch(() => TogglePetRequested?.Invoke(this, EventArgs.Empty));
+            return;
+        }
+
+        // TrackPopupMenuEx 会开嵌套模态消息循环，期间可能再次进到这里。
+        if (_isMenuOpen)
+        {
+            return;
+        }
+
+        _isMenuOpen = true;
+        try
+        {
+            ShowMenu(e.ScreenX, e.ScreenY);
+        }
+        finally
+        {
+            _isMenuOpen = false;
+        }
+    }
+
+    private void ShowMenu(int screenX, int screenY)
+    {
         uint selected;
+        uint toggleCommand;
+        uint settingsCommand;
+        uint exitCommand;
+
         using (var menu = new TrayContextMenu())
         {
-            var toggleCommand = menu.AddItem(_petVisible ? "隐藏小猫" : "显示小猫");
-            var settingsCommand = menu.AddItem("设置…");
+            toggleCommand = menu.AddItem(_petVisible ? "隐藏小猫" : "显示小猫");
+            settingsCommand = menu.AddItem("设置…");
             menu.AddSeparator();
-            var exitCommand = menu.AddItem("退出 Pawland");
+            exitCommand = menu.AddItem("退出 Pawland");
 
-            selected = menu.Show(_messageSource.Handle, e.ScreenX, e.ScreenY);
-            if (selected == toggleCommand)
-            {
-                Dispatch(() => TogglePetRequested?.Invoke(this, EventArgs.Empty));
-            }
-            else if (selected == settingsCommand)
-            {
-                Dispatch(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
-            }
-            else if (selected == exitCommand)
-            {
-                Dispatch(() => ExitRequested?.Invoke(this, EventArgs.Empty));
-            }
+            selected = menu.Show(_messageSource.Handle, screenX, screenY);
+        }
+
+        // 菜单是模态的，返回时应用可能已被其他路径关掉。
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (selected == toggleCommand)
+        {
+            Dispatch(() => TogglePetRequested?.Invoke(this, EventArgs.Empty));
+        }
+        else if (selected == settingsCommand)
+        {
+            Dispatch(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
+        }
+        else if (selected == exitCommand)
+        {
+            Dispatch(() => ExitRequested?.Invoke(this, EventArgs.Empty));
         }
     }
 

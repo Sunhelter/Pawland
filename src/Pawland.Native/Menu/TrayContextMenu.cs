@@ -30,13 +30,23 @@ public sealed class TrayContextMenu : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         var commandId = _nextCommandId++;
-        var escaped = (text ?? string.Empty).Replace("&", "&&", StringComparison.Ordinal);
+        var escaped = EscapeMnemonic(text);
         if (!NativeMethods.AppendMenu(_handle, NativeMethods.MF_STRING, commandId, escaped))
         {
             throw new InvalidOperationException($"追加菜单项失败：{text}");
         }
 
         return commandId;
+    }
+
+    /// <summary>
+    /// 把文案里的 <c>&amp;</c> 双写，避免被 Win32 菜单当成助记符前缀吃掉。
+    /// </summary>
+    /// <param name="text">原始文案。</param>
+    /// <returns>可直接传给 <c>AppendMenu</c> 的文案。</returns>
+    internal static string EscapeMnemonic(string? text)
+    {
+        return (text ?? string.Empty).Replace("&", "&&", StringComparison.Ordinal);
     }
 
     /// <summary>追加一条分隔线。</summary>
@@ -46,7 +56,7 @@ public sealed class TrayContextMenu : IDisposable
 
         if (!NativeMethods.AppendMenu(_handle, NativeMethods.MF_SEPARATOR, 0, null))
         {
-            throw new InvalidOperationException("追分隔线失败。");
+            throw new InvalidOperationException("追加分隔线失败。");
         }
     }
 

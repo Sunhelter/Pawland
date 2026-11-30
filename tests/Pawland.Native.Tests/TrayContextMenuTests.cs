@@ -44,6 +44,16 @@ public sealed class TrayContextMenuTests
         Assert.Equal(1u, commandId);
     }
 
+    [Theory]
+    [InlineData("退出 Pawland", "退出 Pawland")]
+    [InlineData("保存 & 退出", "保存 && 退出")]
+    [InlineData("保存 && 退出", "保存 &&&& 退出")]
+    [InlineData("", "")]
+    public void EscapeMnemonic_DoublesAmpersands(string text, string expected)
+    {
+        Assert.Equal(expected, TrayContextMenu.EscapeMnemonic(text));
+    }
+
     [Fact]
     public void Show_RejectsZeroWindowHandle()
     {
