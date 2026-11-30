@@ -30,6 +30,9 @@ jobs:
       - name: Restore
         run: dotnet restore Pawland.sln
 
-      # 按 AGENTS.md 约定，CI 只做构建检查，不执行 dotnet test。
+      # 构建与测试分两步；测试用 dotnet test 驱动 xunit.v3（Microsoft.Testing.Platform）。
       - name: Build
         run: dotnet build Pawland.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test Pawland.sln -c Release

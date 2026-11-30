@@ -65,7 +65,7 @@ Pawland/
 - **分支与提交**：
   - `main` 保持随时可编译、可运行；新功能使用 `feat/<topic>`，修复使用 `fix/<topic>`，文档使用 `docs/<topic>`。
   - 提交信息遵循 Conventional Commits（如 `feat(island): add spring expand animation`、`fix(native): prevent focus steal on hover`）。
-  - 每次提交前至少通过 `dotnet build` 与 `dotnet test`。工作流只做构建检查，不执行单元测试。
+  - 每次提交前至少通过 `dotnet build` 与 `dotnet test`；CI 同样会跑这两步（`.github/workflows/build.yml`）。
 
 ## 6. 常用命令（仓库初始化后）
 
