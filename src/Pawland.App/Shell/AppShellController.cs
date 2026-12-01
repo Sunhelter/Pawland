@@ -193,10 +193,10 @@ internal sealed class AppShellController : IDisposable
         _settings.Pet.X = position.X;
         _settings.Pet.Y = position.Y;
 
-        // 常驻岛与小猫解耦，位置单独记忆，重启后仍按原落点显示。
+        // 常驻岛与小猫解耦，位置单独记忆，重启后仍按原落点显示；非常驻时清空残留坐标。
         _settings.Island.Pinned = _islandPinned;
-        _settings.Island.X = _islandPosition.X;
-        _settings.Island.Y = _islandPosition.Y;
+        _settings.Island.X = _islandPinned ? _islandPosition.X : null;
+        _settings.Island.Y = _islandPinned ? _islandPosition.Y : null;
 
         try
         {
@@ -881,27 +881,28 @@ internal sealed class AppShellController : IDisposable
     }
 
     /// <summary>
-    /// 恢复常驻岛落点：配置里的位置仍在某块显示器工作区内就沿用，否则贴回主屏顶边居中。
+    /// 恢复常驻岛落点：配置里的位置仍在某块显示器工作区内时按该屏 DPI 校验并贴回顶边居中，否则贴回主屏顶边居中。
     /// </summary>
     private PixelPoint ResolvePinnedIslandPosition()
     {
-        PixelSize size = _capsule.PhysicalSize;
+        PixelSize primarySize = _capsule.PhysicalSize;
 
         if (_settings.Island.X is double x && _settings.Island.Y is double y
             && double.IsFinite(x) && double.IsFinite(y))
         {
             var remembered = new PixelPoint(x, y);
-            MonitorInfo monitor = MonitorQuery.FromPoint(CenterOf(remembered, size));
+            MonitorInfo monitor = MonitorQuery.FromPoint(CenterOf(remembered, primarySize));
+            var capsuleSize = new PixelSize(_capsule.Width * monitor.Scale, _capsule.Height * monitor.Scale);
 
-            if (WorkAreaGeometry.FitsWithin(remembered, size, monitor.WorkArea))
+            if (WorkAreaGeometry.FitsWithin(remembered, capsuleSize, monitor.WorkArea))
             {
-                return remembered;
+                return IslandPlacement.CapsuleTopCenter(capsuleSize, monitor.WorkArea);
             }
         }
 
         PixelRect primaryWorkArea = MonitorQuery.PrimaryWorkArea;
 
-        return IslandPlacement.CapsuleTopCenter(size, primaryWorkArea);
+        return IslandPlacement.CapsuleTopCenter(primarySize, primaryWorkArea);
     }
 
     /// <summary>
