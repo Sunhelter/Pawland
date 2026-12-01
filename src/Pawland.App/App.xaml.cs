@@ -56,7 +56,13 @@ public partial class App : Application
 
     private void OnTogglePetRequested(object? sender, EventArgs e) => _shell?.SetPetVisible(!(_shell?.IsPetVisible ?? false));
 
-    private void OnPetVisibilityChanged(object? sender, EventArgs e) => _tray?.UpdatePetVisibility(_shell?.IsPetVisible ?? false);
+    private void OnPetVisibilityChanged(object? sender, EventArgs e)
+    {
+        bool visible = _shell?.IsPetVisible ?? false;
+
+        _tray?.UpdatePetVisibility(visible);
+        _settingsWindow?.UpdatePetState(visible);
+    }
 
     private void OnOpenSettingsRequested(object? sender, EventArgs e)
     {

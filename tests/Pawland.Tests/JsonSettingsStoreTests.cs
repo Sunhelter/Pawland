@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Pawland.Core.Forms;
 using Pawland.Core.Settings;
 
 namespace Pawland.Tests;
@@ -64,8 +65,15 @@ public sealed class JsonSettingsStoreTests : IDisposable
         var expected = new PawlandSettings
         {
             Startup = new StartupSettings { RunAtStartup = true, CloseToTray = false },
-            Pet = new PetSettings { Visible = false },
-            Island = new IslandSettings { WeatherCapsuleEnabled = false, AiQuotaCapsuleEnabled = false },
+            Pet = new PetSettings { Visible = false, Form = PetForm.Islanded, X = 120.0, Y = 40.0 },
+            Island = new IslandSettings
+            {
+                WeatherCapsuleEnabled = false,
+                AiQuotaCapsuleEnabled = false,
+                Pinned = true,
+                X = 1784.0,
+                Y = 0.0,
+            },
         };
 
         store.Save(expected);
@@ -75,8 +83,29 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Equal(expected.Startup.RunAtStartup, actual.Startup.RunAtStartup);
         Assert.Equal(expected.Startup.CloseToTray, actual.Startup.CloseToTray);
         Assert.Equal(expected.Pet.Visible, actual.Pet.Visible);
+        Assert.Equal(expected.Pet.Form, actual.Pet.Form);
+        Assert.Equal(expected.Pet.X, actual.Pet.X);
+        Assert.Equal(expected.Pet.Y, actual.Pet.Y);
         Assert.Equal(expected.Island.WeatherCapsuleEnabled, actual.Island.WeatherCapsuleEnabled);
         Assert.Equal(expected.Island.AiQuotaCapsuleEnabled, actual.Island.AiQuotaCapsuleEnabled);
+        Assert.Equal(expected.Island.Pinned, actual.Island.Pinned);
+        Assert.Equal(expected.Island.X, actual.Island.X);
+        Assert.Equal(expected.Island.Y, actual.Island.Y);
+    }
+
+    [Fact]
+    public void Save_WritesPetFormAsString()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        store.Save(new PawlandSettings
+        {
+            Pet = new PetSettings { Form = PetForm.Islanded },
+        });
+
+        string json = File.ReadAllText(_settingsPath);
+
+        // 手改配置时不必记枚举序号，因此形态以字符串落盘。
+        Assert.Contains("\"islanded\"", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

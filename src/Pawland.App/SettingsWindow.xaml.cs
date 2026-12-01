@@ -22,13 +22,17 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
 
-        PetStateText.Text = (settings?.Pet.Visible ?? true) ? "显示中" : "已隐藏";
+        UpdatePetState(settings?.Pet.Visible ?? true);
         VersionText.Text = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1";
 
         ConfigPathText.Text = string.IsNullOrEmpty(settingsFilePath)
             ? "本次会话未启用配置存储。"
             : settingsFilePath;
     }
+
+    /// <summary>同步「小猫」一行的状态文案，托盘切换可见性后由组合根调用。</summary>
+    /// <param name="visible">小猫当前是否显示。</param>
+    public void UpdatePetState(bool visible) => PetStateText.Text = visible ? "显示中" : "已隐藏";
 
     /// <inheritdoc />
     protected override void OnSourceInitialized(EventArgs e)

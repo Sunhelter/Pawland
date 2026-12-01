@@ -72,12 +72,8 @@ internal sealed partial class PetWindow : Window
             return;
         }
 
-        // 离屏显示一次，让 SourceInitialized 装好非激活样式与命中测试钩子，随后立即隐藏。
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        Left = -32000;
-        Top = -32000;
-        Show();
-        Hide();
+        // 只建句柄、不显示：SourceInitialized 会装好非激活样式、命中测试钩子并读出真实 DPI。
+        _ = new WindowInteropHelper(this).EnsureHandle();
     }
 
     /// <summary>把小猫移到屏幕物理像素位置并显示；已在显示时只移动。</summary>

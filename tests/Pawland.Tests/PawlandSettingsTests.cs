@@ -23,6 +23,17 @@ public sealed class PawlandSettingsTests
     }
 
     [Fact]
+    public void CreateDefault_WithoutPinnedIsland()
+    {
+        PawlandSettings settings = PawlandSettings.CreateDefault();
+
+        // 默认没有与小猫解耦的常驻岛，也没有岛的位置记忆。
+        Assert.False(settings.Island.Pinned);
+        Assert.Null(settings.Island.X);
+        Assert.Null(settings.Island.Y);
+    }
+
+    [Fact]
     public void CreateDefault_WithoutRememberedPosition()
     {
         PawlandSettings settings = PawlandSettings.CreateDefault();

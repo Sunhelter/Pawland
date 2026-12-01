@@ -19,7 +19,23 @@
         让 DWM 的亚克力材质与系统圆角透出来；不设 CornerRadius，避免和系统圆角叠成两层。
     -->
     <Grid Background="Transparent">
-        <StackPanel HorizontalAlignment="Center"
+        <!--
+            磁吸预览的外观层：叠在原生亚克力背景之上、文字之下。
+            非分层窗口的 Window.Opacity 只会淡化 WPF 内容，不会淡化 DWM 材质，
+            所以预览态用一层轻强调色填充 + 强调色描边来表达「这里是落点」。
+        -->
+        <Border x:Name="GhostFrame"
+                Margin="1"
+                Background="{DynamicResource AccentFillColorDefaultBrush}"
+                BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
+                BorderThickness="1.5"
+                CornerRadius="8"
+                IsHitTestVisible="False"
+                Opacity="0.18"
+                Visibility="Collapsed" />
+
+        <StackPanel x:Name="ContentPanel"
+                    HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Orientation="Horizontal">
             <Ellipse Width="8"

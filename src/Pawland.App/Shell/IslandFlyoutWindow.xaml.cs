@@ -20,6 +20,15 @@ internal sealed partial class IslandFlyoutWindow : Window
     private static readonly Duration EnterDuration = new(TimeSpan.FromMilliseconds(140));
     private static readonly Duration ExitDuration = new(TimeSpan.FromMilliseconds(90));
 
+    /// <summary>入场位移的起始偏移（DIP），淡入同时从上方轻移下来。</summary>
+    private const double EnterSlideOffset = -8.0;
+
+    /// <summary>
+    /// 过渡代次：淡出的回调只在代次未变时才隐藏窗口。
+    /// 没有它，淡出途中重新展开会被上一次迟到的 <c>Completed</c> 直接关掉。
+    /// </summary>
+    private int _transitionId;
+
     /// <summary>创建展开卡片窗口。</summary>
     public IslandFlyoutWindow()
     {
@@ -50,17 +59,8 @@ internal sealed partial class IslandFlyoutWindow : Window
     /// </summary>
     public void EnsureHandleCreated()
     {
-        if (Handle != IntPtr.Zero)
-        {
-            return;
-        }
-
-        // 先放到屏幕之外显示一次，确保 SourceInitialized 已经把材质与样式装好。
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        Left = -32000;
-        Top = -32000;
-        Show();
-        Hide();
+        // 只建句柄、不显示：避免离屏显示一帧，也避免窗口按离屏位置初始化 DPI。
+        _ = new WindowInteropHelper(this).EnsureHandle();
     }
 
     /// <summary>
@@ -70,12 +70,13 @@ internal sealed partial class IslandFlyoutWindow : Window
     public void ShowAt(PixelPoint position)
     {
         MoveTo(position);
+
         if (!IsVisible)
         {
             Show();
         }
 
-        // 首次 Show 才建句柄，建好后再定位一次，保证落点精确。
+        // 句柄可能在 Show 时才建好，建好后再定位一次，保证落点精确。
         MoveTo(position);
         PlayEnterAnimation();
     }
@@ -88,20 +89,35 @@ internal sealed partial class IslandFlyoutWindow : Window
             return;
         }
 
+        int transition = ++_transitionId;
+
         var fade = new DoubleAnimation(0.0, ExitDuration)
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
         };
 
-        fade.Completed += (_, _) => Hide();
+        fade.Completed += (_, _) =>
+        {
+            // 淡出期间又被展开了：这次回调已经过期，不能把新打开的卡片收掉。
+            if (transition != _transitionId)
+            {
+                return;
+            }
+
+            Hide();
+        };
+
         RootPanel.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 
     /// <summary>立即隐藏，不做过渡（全屏避让等场景用）。</summary>
     public void HideImmediately()
     {
+        _transitionId++;
+
         RootPanel.BeginAnimation(UIElement.OpacityProperty, null);
         RootPanel.Opacity = 0.0;
+        ResetSlide();
         Hide();
     }
 
@@ -134,15 +150,27 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     private void PlayEnterAnimation()
     {
+        _transitionId++;
+
+        // 每次展开都从固定的上方偏移滑下来：只给目标值的话第二次会从 0 到 0，走动效看不出来。
+        ResetSlide();
+
         RootPanel.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, EnterDuration)
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
         });
 
-        SlideTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, EnterDuration)
+        SlideTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(EnterSlideOffset, 0.0, EnterDuration)
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
         });
+    }
+
+    /// <summary>把位移恢复到入场起始位置，并清掉上一次动画的挂起值。</summary>
+    private void ResetSlide()
+    {
+        SlideTransform.BeginAnimation(TranslateTransform.YProperty, null);
+        SlideTransform.Y = EnterSlideOffset;
     }
 
     private void OnMouseEnter(object sender, MouseEventArgs e) => PointerEntered?.Invoke(this, EventArgs.Empty);

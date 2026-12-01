@@ -133,13 +133,18 @@ internal sealed class AppShellController : IDisposable
         PixelSize referenceSize = _pet?.PhysicalSize ?? _capsule.PhysicalSize;
         PixelPoint position = ResolveRestoredPosition(referenceSize, out PetForm form);
 
-        _machine.DetachThresholdPixels = DpiConversion.ToPixels(
-            PetFormMachine.DefaultDetachThresholdDip,
-            MonitorQuery.DpiForWindow(IntPtr.Zero));
+        RefreshDetachThreshold(_capsule.Handle);
 
         _machine.Restore(form, position);
         _rememberedFreePosition = form == PetForm.Free ? position : DefaultFreePosition(referenceSize);
         _islandPosition = position;
+
+        // 上次隐藏小猫时留在屏幕上的常驻岛要跟着恢复，否则重启后岛与小猫一起消失（ADR-0002）。
+        _islandPinned = _settings.Island.Pinned && form == PetForm.Free;
+        if (_islandPinned)
+        {
+            _islandPosition = ResolvePinnedIslandPosition();
+        }
 
         ApplyFormToWindows();
         _clockTimer.Start();
@@ -187,6 +192,11 @@ internal sealed class AppShellController : IDisposable
         _settings.Pet.Form = _machine.Form is PetForm.Islanded ? PetForm.Islanded : PetForm.Free;
         _settings.Pet.X = position.X;
         _settings.Pet.Y = position.Y;
+
+        // 常驻岛与小猫解耦，位置单独记忆，重启后仍按原落点显示。
+        _settings.Island.Pinned = _islandPinned;
+        _settings.Island.X = _islandPosition.X;
+        _settings.Island.Y = _islandPosition.Y;
 
         try
         {
@@ -385,6 +395,7 @@ internal sealed class AppShellController : IDisposable
 
         _dragMode = DragMode.Pet;
         _grabOffset = new PixelPoint(e.Pointer.X - _machine.Position.X, e.Pointer.Y - _machine.Position.Y);
+        RefreshDetachThreshold(_pet?.Handle ?? IntPtr.Zero);
         CloseFlyout();
         BeginCancelHotkey();
     }
@@ -430,6 +441,7 @@ internal sealed class AppShellController : IDisposable
 
         _dragMode = DragMode.Island;
         _grabOffset = new PixelPoint(e.Pointer.X - _machine.Position.X, e.Pointer.Y - _machine.Position.Y);
+        RefreshDetachThreshold(_capsule.Handle);
         CloseFlyout();
         BeginCancelHotkey();
     }
@@ -451,22 +463,31 @@ internal sealed class AppShellController : IDisposable
                 return;
             }
 
-            // 刚脱岛：先把指针捕获转交给小猫窗口，再隐藏胶囊。
-            // 顺序反了会因为胶囊隐藏而丢捕获，拖拽会在原地被当成一次释放。
-            _dragMode = DragMode.Pet;
-            _islandPinned = false;
+            // 刚脱岛：先把小猫显示出来并接管指针捕获，最后才隐藏胶囊。
+            // 顺序反了会因为胶囊隐藏而丢捕获，或因为窗口还隐藏着而捕获失败。
             EnsurePetWindow();
             _capsule.EndDragStateSilently();
             _pet?.ShowAt(windowPosition);
-            _pet?.BeginPointerDrag();
+
+            if (_pet is null || !_pet.BeginPointerDrag())
+            {
+                // 捕获没交接成功：继续拖下去既收不到移动也收不到释放，
+                // 会卡在 Dragging 与系统级 Esc 热键上，直接回退到拖拽起点。
+                _dragMode = DragMode.Pet;
+                CancelDrag();
+                return;
+            }
+
+            _dragMode = DragMode.Pet;
+            _islandPinned = false;
             HideIsland();
         }
         else
         {
             _machine.UpdateDrag(e.Pointer, windowPosition);
+            _pet?.ShowAt(windowPosition);
         }
 
-        _pet?.ShowAt(windowPosition);
         UpdateMagnetPreview(e.Pointer, windowPosition);
     }
 
@@ -512,6 +533,7 @@ internal sealed class AppShellController : IDisposable
         EndCancelHotkey();
         ApplyFormToWindows();
         MarkPositionDirty();
+        Save();
     }
 
     /// <summary>按当前指针所在显示器的工作区与 DPI 做一次吸附评估。</summary>
@@ -630,6 +652,7 @@ internal sealed class AppShellController : IDisposable
 
         ApplyFormToWindows();
         MarkPositionDirty();
+        Save();
     }
 
     // ---------- 悬停展开 ----------
@@ -681,9 +704,11 @@ internal sealed class AppShellController : IDisposable
             _capsule.PhysicalSize.Width,
             _capsule.PhysicalSize.Height);
 
+        // 卡片的物理尺寸按岛所在显示器换算：隐藏态窗口的 Scale 还停留在上一次显示的屏幕上。
+        var flyoutSize = new PixelSize(_flyout.Width * monitor.Scale, _flyout.Height * monitor.Scale);
         double gap = DpiConversion.ToPixels(FlyoutGapDip, MonitorQuery.DpiForWindow(_capsule.Handle));
 
-        _flyout.ShowAt(IslandPlacement.FlyoutBelow(capsuleBounds, _flyout.PhysicalSize, workArea, gap));
+        _flyout.ShowAt(IslandPlacement.FlyoutBelow(capsuleBounds, flyoutSize, workArea, gap));
         _hoverTimer.Start();
     }
 
@@ -828,10 +853,13 @@ internal sealed class AppShellController : IDisposable
     {
         form = _settings.Pet.Form is PetForm.Islanded ? PetForm.Islanded : PetForm.Free;
 
-        if (_settings.Pet.X is double x && _settings.Pet.Y is double y)
+        // 手改配置可能写出 null / NaN / Infinity，位置校验内部要求有限数，先在这里挡掉。
+        if (_settings.Pet.X is double x && _settings.Pet.Y is double y
+            && double.IsFinite(x) && double.IsFinite(y))
         {
             var remembered = new PixelPoint(x, y);
-            MonitorInfo monitor = MonitorQuery.FromPoint(CenterOf(remembered, size));
+            PixelSize centerSize = form == PetForm.Islanded ? _capsule.PhysicalSize : size;
+            MonitorInfo monitor = MonitorQuery.FromPoint(CenterOf(remembered, centerSize));
 
             if (form == PetForm.Islanded)
             {
@@ -850,6 +878,41 @@ internal sealed class AppShellController : IDisposable
 
         form = PetForm.Free;
         return DefaultFreePosition(size);
+    }
+
+    /// <summary>
+    /// 恢复常驻岛落点：配置里的位置仍在某块显示器工作区内就沿用，否则贴回主屏顶边居中。
+    /// </summary>
+    private PixelPoint ResolvePinnedIslandPosition()
+    {
+        PixelSize size = _capsule.PhysicalSize;
+
+        if (_settings.Island.X is double x && _settings.Island.Y is double y
+            && double.IsFinite(x) && double.IsFinite(y))
+        {
+            var remembered = new PixelPoint(x, y);
+            MonitorInfo monitor = MonitorQuery.FromPoint(CenterOf(remembered, size));
+
+            if (WorkAreaGeometry.FitsWithin(remembered, size, monitor.WorkArea))
+            {
+                return remembered;
+            }
+        }
+
+        PixelRect primaryWorkArea = MonitorQuery.PrimaryWorkArea;
+
+        return IslandPlacement.CapsuleTopCenter(size, primaryWorkArea);
+    }
+
+    /// <summary>
+    /// 按窗口所在显示器刷新脱岛阈值：24 逻辑像素要随 DPI 换算，跨屏后旧值会偏离手感。
+    /// </summary>
+    /// <param name="handle">用于查询 DPI 的窗口句柄，无效时按主屏 DPI 处理。</param>
+    private void RefreshDetachThreshold(IntPtr handle)
+    {
+        _machine.DetachThresholdPixels = DpiConversion.ToPixels(
+            PetFormMachine.DefaultDetachThresholdDip,
+            MonitorQuery.DpiForWindow(handle));
     }
 
     /// <summary>主屏工作区右下角的默认落点，留一点边距避免贴死任务栏。</summary>

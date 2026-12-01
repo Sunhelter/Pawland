@@ -68,12 +68,9 @@ internal sealed partial class IslandCapsuleWindow : Window
             return;
         }
 
-        // 离屏显示一次，让 SourceInitialized 把材质、圆角与非激活样式装好后再藏起来。
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        Left = -32000;
-        Top = -32000;
-        Show();
-        Hide();
+        // 只建句柄、不显示：SourceInitialized 会把材质、圆角与非激活样式装好，
+        // 同时拿到真实 DPI；离屏 Show 会让副屏 DPI 参与初始化，算出错的尺寸。
+        _ = new WindowInteropHelper(this).EnsureHandle();
     }
 
     /// <summary>刷新显示的时间文本。</summary>
@@ -85,11 +82,14 @@ internal sealed partial class IslandCapsuleWindow : Window
     /// <param name="position">窗口左上角（物理像素）。</param>
     public void ShowAt(PixelPoint position)
     {
+        MoveTo(position);
+
         if (!IsVisible)
         {
             Show();
         }
 
+        // 首次 Show 才真正映射窗口，建好后再定位一次避免在旧位置闪一帧。
         MoveTo(position);
     }
 
@@ -104,13 +104,18 @@ internal sealed partial class IslandCapsuleWindow : Window
     }
 
     /// <summary>
-    /// 切换磁吸预览外观：拖拽到顶边附近时把胶囊显示为半透明的预期落点。
-    /// 预览期间不吃鼠标，避免和拖拽中的捕获抢指针。
+    /// 切换磁吸预览外观：拖拽到顶边附近时把胶囊显示为预期落点的半透明预览。
     /// </summary>
-    /// <param name="isGhost">为 <see langword="true"/> 时进入半透明预览。</param>
+    /// <remarks>
+    /// 这里改的是内容层与预览描边，不动 <see cref="UIElement.Opacity"/>：
+    /// 胶囊是非分层窗口，窗口级透明度只会淡化文字与指示点，原生亚克力背景依然实心，
+    /// 看起来反而像「实心胶囊 + 灰字」。预览期间同时关掉命中测试，避免和拖拽中的捕获抢指针。
+    /// </remarks>
+    /// <param name="isGhost">为 <see langword="true"/> 时进入预览态。</param>
     public void SetGhost(bool isGhost)
     {
-        Opacity = isGhost ? 0.45 : 1.0;
+        GhostFrame.Visibility = isGhost ? Visibility.Visible : Visibility.Collapsed;
+        ContentPanel.Opacity = isGhost ? 0.72 : 1.0;
         IsHitTestVisible = !isGhost;
     }
 
