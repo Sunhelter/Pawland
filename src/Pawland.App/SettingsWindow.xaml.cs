@@ -1,19 +1,40 @@
+using System.Reflection;
 using System.Windows;
+using Pawland.App.Shell;
+using Pawland.Core.Settings;
+using Pawland.Native.Windowing;
 
 namespace Pawland.App;
 
 /// <summary>
-/// 设置窗口。Phase 0 仅有占位说明与配置文件位置，选项随各信息胶囊逐步接入。
+/// 设置窗口：Windows 11 原生 Mica 材质 + Fluent 2 排版（ADR-0006）。
 /// </summary>
+/// <remarks>
+/// 本期只读展示当前生效的配置与版本信息，毛色、天气城市等可编辑项随对应胶囊落地后接入。
+/// Mica 与沉浸深色在 <see cref="OnSourceInitialized"/> 里通过 DWM 应用，
+/// 系统不支持时由系统回退为实色背景，这里不写兼容层。
+/// </remarks>
 public partial class SettingsWindow : Window
 {
-    /// <param name="settingsFilePath">当前使用的配置文件路径，用于告诉用户配置存在哪里。</param>
-    public SettingsWindow(string? settingsFilePath = null)
+    /// <param name="settings">当前生效的配置，用于展示小猫与托盘行为。</param>
+    /// <param name="settingsFilePath">配置文件路径，用于告诉用户配置存在哪里。</param>
+    public SettingsWindow(PawlandSettings? settings = null, string? settingsFilePath = null)
     {
         InitializeComponent();
 
+        PetStateText.Text = (settings?.Pet.Visible ?? true) ? "显示中" : "已隐藏";
+        VersionText.Text = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1";
+
         ConfigPathText.Text = string.IsNullOrEmpty(settingsFilePath)
-            ? string.Empty
-            : $"配置文件：{settingsFilePath}";
+            ? "本次会话未启用配置存储。"
+            : settingsFilePath;
+    }
+
+    /// <inheritdoc />
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+
+        WindowMaterial.ApplyBackdrop(this, SystemBackdropType.MainWindow);
     }
 }
