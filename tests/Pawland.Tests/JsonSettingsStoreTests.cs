@@ -1,0 +1,314 @@
+using System.Text.Json;
+using Pawland.Core.Settings;
+
+namespace Pawland.Tests;
+
+/// <summary>
+/// 配置存储的契约测试：默认值、往返序列化、缺失与损坏回退、未知字段兼容、原子与并发送写（ADR-0005）。
+/// 每个测试用独立临时目录，不触碰用户的 `%APPDATA%`。
+/// </summary>
+public sealed class JsonSettingsStoreTests : IDisposable
+{
+    private static readonly JsonSerializerOptions ReadOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+    };
+
+    private readonly string _directory;
+    private readonly string _settingsPath;
+
+    public JsonSettingsStoreTests()
+    {
+        _directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
+        _settingsPath = Path.Combine(_directory, "settings.json");
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_directory))
+            {
+                Directory.Delete(_directory, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 临时目录清理失败不影响测试结论。
+        }
+    }
+
+    [Fact]
+    public void Load_WhenFileMissing_ReturnsDefaultsWithoutCreatingFiles()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(PawlandSettings.CurrentVersion, settings.Version);
+        Assert.True(settings.Pet.Visible);
+        Assert.True(settings.Startup.CloseToTray);
+        Assert.False(settings.Startup.RunAtStartup);
+        Assert.True(settings.Island.WeatherCapsuleEnabled);
+        Assert.True(settings.Island.AiQuotaCapsuleEnabled);
+        Assert.False(Directory.Exists(_directory));
+    }
+
+    [Fact]
+    public void Save_ThenLoad_RoundTripsEveryField()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        var expected = new PawlandSettings
+        {
+            Startup = new StartupSettings { RunAtStartup = true, CloseToTray = false },
+            Pet = new PetSettings { Visible = false },
+            Island = new IslandSettings { WeatherCapsuleEnabled = false, AiQuotaCapsuleEnabled = false },
+        };
+
+        store.Save(expected);
+        PawlandSettings actual = store.Load();
+
+        Assert.Equal(expected.Version, actual.Version);
+        Assert.Equal(expected.Startup.RunAtStartup, actual.Startup.RunAtStartup);
+        Assert.Equal(expected.Startup.CloseToTray, actual.Startup.CloseToTray);
+        Assert.Equal(expected.Pet.Visible, actual.Pet.Visible);
+        Assert.Equal(expected.Island.WeatherCapsuleEnabled, actual.Island.WeatherCapsuleEnabled);
+        Assert.Equal(expected.Island.AiQuotaCapsuleEnabled, actual.Island.AiQuotaCapsuleEnabled);
+    }
+
+    [Fact]
+    public void Save_CreatesMissingDirectory()
+    {
+        string nestedPath = Path.Combine(_directory, "nested", "deeper", "settings.json");
+        var store = new JsonSettingsStore(nestedPath);
+
+        store.Save(PawlandSettings.CreateDefault());
+
+        Assert.True(File.Exists(nestedPath));
+    }
+
+    [Fact]
+    public void Save_WritesCamelCaseIndentedJson()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+
+        store.Save(PawlandSettings.CreateDefault());
+
+        string json = File.ReadAllText(_settingsPath);
+        Assert.Contains("\"version\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"pet\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"visible\"", json, StringComparison.Ordinal);
+        Assert.Contains(Environment.NewLine, json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Save_DoesNotLeaveTemporaryFilesBehind()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+
+        store.Save(PawlandSettings.CreateDefault());
+        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
+
+        string[] files = Directory.GetFiles(_directory);
+        Assert.Equal(2, files.Length);
+        Assert.Contains(_settingsPath, files);
+        Assert.Contains(store.BackupFilePath, files);
+        Assert.DoesNotContain(files, path => path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Save_WhenFileExists_KeepsPreviousContentAsBackup()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
+
+        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = true } });
+
+        Assert.True(File.Exists(store.BackupFilePath));
+        PawlandSettings? backup = JsonSerializer.Deserialize<PawlandSettings>(
+            File.ReadAllText(store.BackupFilePath),
+            ReadOptions);
+        Assert.NotNull(backup);
+        Assert.False(backup.Pet.Visible);
+    }
+
+    [Fact]
+    public void Load_WhenJsonCorrupt_ReturnsDefaultsAndQuarantinesFile()
+    {
+        Directory.CreateDirectory(_directory);
+        const string broken = "{ \"pet\": { \"visible\": tru }";
+        File.WriteAllText(_settingsPath, broken);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.True(settings.Pet.Visible);
+        Assert.False(File.Exists(_settingsPath));
+        Assert.True(File.Exists(store.CorruptFilePath));
+        Assert.Equal(broken, File.ReadAllText(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void Load_WhenJsonCorrupt_UsesBackupInsteadOfDefaults()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
+        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = true } });
+        File.WriteAllText(_settingsPath, "not json at all");
+
+        PawlandSettings settings = store.Load();
+
+        Assert.False(settings.Pet.Visible);
+        Assert.True(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void Load_WhenFileEmpty_ReturnsDefaults()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(_settingsPath, string.Empty);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(PawlandSettings.CurrentVersion, settings.Version);
+        Assert.NotNull(settings.Pet);
+    }
+
+    [Fact]
+    public void Load_WhenFieldsMissing_FillsThemWithDefaults()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(_settingsPath, "{ \"pet\": { \"visible\": false } }");
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.False(settings.Pet.Visible);
+        Assert.Equal(PawlandSettings.CurrentVersion, settings.Version);
+        Assert.True(settings.Startup.CloseToTray);
+        Assert.True(settings.Island.WeatherCapsuleEnabled);
+    }
+
+    [Fact]
+    public void Load_WhenFileHasUnknownFields_IgnoresThem()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "pet": { "visible": false, "futureColor": "mocha" },
+              "futureSection": { "enabled": true }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.False(settings.Pet.Visible);
+        Assert.False(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void Load_WhenSectionsAreNull_ProducesDefaultSections()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "startup": null,
+              "pet": null,
+              "island": null
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.NotNull(settings.Startup);
+        Assert.NotNull(settings.Pet);
+        Assert.NotNull(settings.Island);
+        Assert.True(settings.Pet.Visible);
+    }
+
+    [Fact]
+    public void Load_WhenValueHasWrongType_ReturnsDefaults()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(_settingsPath, "{ \"pet\": { \"visible\": \"yes\" } }");
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.True(settings.Pet.Visible);
+        Assert.True(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void Load_KeepsNewerVersionAndNormalizesInvalidOne()
+    {
+        Directory.CreateDirectory(_directory);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        File.WriteAllText(_settingsPath, "{ \"version\": 7 }");
+        Assert.Equal(7, store.Load().Version);
+
+        File.WriteAllText(_settingsPath, "{ \"version\": 0 }");
+        Assert.Equal(PawlandSettings.CurrentVersion, store.Load().Version);
+    }
+
+    [Fact]
+    public void Load_WhenFileLocked_ReturnsDefaultsWithoutQuarantining()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        store.Save(PawlandSettings.CreateDefault());
+
+        using (new FileStream(_settingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            PawlandSettings settings = store.Load();
+
+            Assert.NotNull(settings);
+            Assert.False(File.Exists(store.CorruptFilePath));
+            Assert.True(File.Exists(_settingsPath));
+        }
+    }
+
+    [Fact]
+    public void SaveAndLoad_UnderConcurrency_StayConsistent()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        store.Save(PawlandSettings.CreateDefault());
+
+        Parallel.For(0, 40, index =>
+        {
+            store.Save(new PawlandSettings { Pet = new PetSettings { Visible = index % 2 == 0 } });
+            PawlandSettings loaded = store.Load();
+            Assert.NotNull(loaded.Pet);
+        });
+
+        PawlandSettings final = store.Load();
+        Assert.Equal(PawlandSettings.CurrentVersion, final.Version);
+        Assert.DoesNotContain(
+            Directory.GetFiles(_directory),
+            path => path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void Constructor_RejectsEmptyPath()
+    {
+        Assert.Throws<ArgumentException>(() => new JsonSettingsStore(" "));
+        Assert.Throws<ArgumentNullException>(() => new JsonSettingsStore(null!));
+    }
+
+    [Fact]
+    public void Save_RejectsNullSettings()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+
+        Assert.Throws<ArgumentNullException>(() => store.Save(null!));
+    }
+}

@@ -17,6 +17,11 @@
                        Opacity="0.7"
                        TextWrapping="Wrap"
                        Text="毛色、键盘布局、天气城市等设置项将在后续阶段提供。" />
+            <TextBlock x:Name="ConfigPathText"
+                       Margin="0,12,0,0"
+                       Opacity="0.45"
+                       FontSize="12"
+                       TextWrapping="Wrap" />
         </StackPanel>
     </Grid>
 </Window>

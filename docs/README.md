@@ -10,6 +10,7 @@
 | [adr/0002-pet-forms.md](./adr/0002-pet-forms.md) | 小猫与灵动岛的形态模型（自由 / 拖拽 / 吸附 / 岛态） |
 | [adr/0003-pet-visual-layer.md](./adr/0003-pet-visual-layer.md) | 小猫视图层：2D 矢量实现与视图接口隔离 |
 | [adr/0004-tray-icon.md](./adr/0004-tray-icon.md) | 托盘图标：Shell_NotifyIcon 自封装与菜单分层 |
+| [adr/0005-settings-persistence.md](./adr/0005-settings-persistence.md) | 本地配置：Core 层模型与 JSON 存储、原子写入与损坏回退 |
 | [../README.md](../README.md) | 项目定位、技术栈与开发环境 |
 | [../ROADMAP.md](../ROADMAP.md) | 分阶段路线图与里程碑 |
 | [../AGENTS.md](../AGENTS.md) | 架构约束、工程红线与协作规范 |

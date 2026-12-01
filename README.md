@@ -50,7 +50,9 @@ Pawland/
 └── docs/                      # 设计文档与架构决策记录（ADR）
 ```
 
-当前处于 Phase 0：解决方案可编译，单元测试基于 xunit.v3（Microsoft.Testing.Platform），统一用 `dotnet test` 跑（进程内执行，不启动 vstest / testhost）；主程序为占位窗口，已接入常驻托盘图标（显示/隐藏小猫、设置、退出），关闭主窗口时隐藏到托盘。托盘实现见 [ADR-0004](./docs/adr/0004-tray-icon.md)，整体进度见 [ROADMAP.md](./ROADMAP.md)。
+当前处于 Phase 0：解决方案可编译，单元测试基于 xunit.v3（Microsoft.Testing.Platform），统一用 `dotnet test` 跑（进程内执行，不启动 vstest / testhost）；主程序为占位窗口，已接入常驻托盘图标（显示/隐藏小猫、设置、退出），关闭主窗口时隐藏到托盘，小猫显示状态、托盘行为与胶囊开关持久化到 `%APPDATA%\Pawland\settings.json`。托盘实现见 [ADR-0004](./docs/adr/0004-tray-icon.md)，配置持久化见 [ADR-0005](./docs/adr/0005-settings-persistence.md)，整体进度见 [ROADMAP.md](./ROADMAP.md)。
+
+配置文件由 `Pawland.Core` 的 `JsonSettingsStore` 读写：文件缺失或损坏时回退默认值、不阻塞启动，写入走临时文件 + 原子替换，旧版本留作 `settings.json.bak`、损坏文件隔离为 `settings.json.corrupt`；模型里不放任何令牌与凭据字段。
 
 ## 技术栈
 
