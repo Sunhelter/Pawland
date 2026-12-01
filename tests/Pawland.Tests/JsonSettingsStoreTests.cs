@@ -262,19 +262,40 @@ public sealed class JsonSettingsStoreTests : IDisposable
     }
 
     [Fact]
-    public void Load_WhenFileLocked_ReturnsDefaultsWithoutQuarantining()
+    public void Load_WhenPrimaryCorrupt_RestoresBackupToPrimaryFile()
     {
         var store = new JsonSettingsStore(_settingsPath);
-        store.Save(PawlandSettings.CreateDefault());
+        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
+        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = true } });
+        File.WriteAllText(_settingsPath, "{ \"pet\": oops }");
+
+        PawlandSettings recovered = store.Load();
+
+        // 备份里是上一份内容（隐藏小猫），恢复后要能活到下次启动，而不是只活在本次会话。
+        Assert.False(recovered.Pet.Visible);
+        Assert.True(File.Exists(_settingsPath));
+        Assert.False(store.Load().Pet.Visible);
+        Assert.True(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void Load_WhenFileLocked_FallsBackToDefaultsWithoutQuarantiningOrOverwriting()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
 
         using (new FileStream(_settingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
         {
-            PawlandSettings settings = store.Load();
+            PawlandSettings fallback = store.Load();
 
-            Assert.NotNull(settings);
+            // 读不到主文件又没有备份时回默认值，不能沿用文件里的 false，也不能把文件判成损坏。
+            Assert.True(fallback.Pet.Visible);
             Assert.False(File.Exists(store.CorruptFilePath));
             Assert.True(File.Exists(_settingsPath));
         }
+
+        // 占用释放后仍读到原来的内容，说明锁期间没有动过文件。
+        Assert.False(store.Load().Pet.Visible);
     }
 
     [Fact]

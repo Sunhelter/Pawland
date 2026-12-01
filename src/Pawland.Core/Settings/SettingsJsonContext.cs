@@ -9,6 +9,8 @@ namespace Pawland.Core.Settings;
 /// </summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    // 手改时大小写写错也算同一字段，不静默当成未知字段丢掉。
+    PropertyNameCaseInsensitive = true,
     WriteIndented = true,
     ReadCommentHandling = JsonCommentHandling.Skip,
     AllowTrailingCommas = true)]

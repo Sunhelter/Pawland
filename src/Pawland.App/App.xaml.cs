@@ -18,9 +18,11 @@ public partial class App : Application
     private MainWindow? _mainWindow;
     private SettingsWindow? _settingsWindow;
     private TrayIconHost? _tray;
-    // 组合根直接持有默认实现；其余代码只依赖 ISettingsStore 契约。
-    private JsonSettingsStore? _settingsStore;
+    private ISettingsStore? _settingsStore;
     private PawlandSettings _settings = PawlandSettings.CreateDefault();
+
+    // 只有应用内真正改过配置才允许落盘：避免退出时把用户在运行期手改的文件用旧副本覆盖。
+    private bool _settingsDirty;
     private bool _isExiting;
 
     /// <inheritdoc />
@@ -29,7 +31,7 @@ public partial class App : Application
         base.OnStartup(e);
 
         // 配置读取失败时存储会回退默认值，启动流程不因配置文件异常中断。
-        _settingsStore = new JsonSettingsStore(PawlandPaths.SettingsFile);
+        _settingsStore = CreateSettingsStore();
         _settings = _settingsStore.Load();
 
         _tray = new TrayIconHost(Path.Combine(AppContext.BaseDirectory, "Assets", "pawland.ico"));
@@ -107,7 +109,7 @@ public partial class App : Application
         SetPetVisible(false);
     }
 
-    /// <summary>切换小猫显示状态，同步托盘菜单文案并落盘，保证下次启动与本次退出前一致。</summary>
+    /// <summary>切换小猫显示状态，同步托盘菜单文案；状态确实变化时才落盘。</summary>
     private void SetPetVisible(bool visible)
     {
         if (_mainWindow is null)
@@ -132,14 +134,24 @@ public partial class App : Application
         }
 
         _tray?.UpdatePetVisibility(_mainWindow.IsVisible);
+
+        if (_settings.Pet.Visible == _mainWindow.IsVisible)
+        {
+            return;
+        }
+
         _settings.Pet.Visible = _mainWindow.IsVisible;
+        _settingsDirty = true;
         PersistSettings();
     }
 
-    /// <summary>保存配置。磁盘或权限异常只记录，不让退出与托盘操作崩在用户面前。</summary>
+    /// <summary>
+    /// 保存配置。没有应用内改动时不写盘，避免覆盖用户手改的文件或把备份刷成同一份内容；
+    /// 磁盘或权限异常只记录并保留待保存标记，不让退出与托盘操作崩在用户面前。
+    /// </summary>
     private void PersistSettings()
     {
-        if (_settingsStore is null)
+        if (_settingsStore is null || !_settingsDirty)
         {
             return;
         }
@@ -147,10 +159,15 @@ public partial class App : Application
         try
         {
             _settingsStore.Save(_settings);
+            _settingsDirty = false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Debug.WriteLine($"保存配置失败：{ex.Message}");
         }
     }
+
+    /// <summary>构造默认存储。经工厂返回契约类型，替换实现时不用改调用方。</summary>
+    [SuppressMessage("Performance", "CA1859:Use concrete types when possible for improved performance", Justification = "组合根有意按 ISettingsStore 取用，保留替换实现与测试替身的接缝。")]
+    private static ISettingsStore CreateSettingsStore() => new JsonSettingsStore(PawlandPaths.SettingsFile);
 }

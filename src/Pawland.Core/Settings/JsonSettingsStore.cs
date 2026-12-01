@@ -62,9 +62,19 @@ public sealed class JsonSettingsStore : ISettingsStore
                 QuarantineCorruptFile();
             }
 
-            return TryRead(BackupFilePath, out PawlandSettings? backup) == ReadOutcome.Loaded
-                ? backup!
-                : PawlandSettings.CreateDefault();
+            if (TryRead(BackupFilePath, out PawlandSettings? backup) != ReadOutcome.Loaded)
+            {
+                return PawlandSettings.CreateDefault();
+            }
+
+            // 主文件已被隔离时把备份回写成主文件，否则本次会话没触发保存的话，下次启动又会退回默认值。
+            // 仅「损坏」才回写：只是被占用时主文件可能完好，不能拿备份覆盖它。
+            if (outcome == ReadOutcome.Corrupt)
+            {
+                RestorePrimaryFromBackup();
+            }
+
+            return backup!;
         }
     }
 
@@ -92,13 +102,15 @@ public sealed class JsonSettingsStore : ISettingsStore
                     stream.Flush(flushToDisk: true);
                 }
 
-                if (File.Exists(_filePath))
+                try
                 {
+                    // 目标存在时原子替换并顺手写出备份；目标不存在会抛 FileNotFoundException。
                     File.Replace(tempPath, _filePath, BackupFilePath, ignoreMetadataErrors: true);
                 }
-                else
+                catch (FileNotFoundException)
                 {
-                    File.Move(tempPath, _filePath);
+                    // 首次写入，或目标被另一个实例抢先删掉：直接落位，overwrite 兜住后者。
+                    File.Move(tempPath, _filePath, overwrite: true);
                 }
             }
             finally
@@ -152,6 +164,19 @@ public sealed class JsonSettingsStore : ISettingsStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // 文件被其他进程占用时无法隔离，保持原样即可，下次启动会再试。
+        }
+    }
+
+    /// <summary>用备份内容补回主文件，让恢复结果活到下次启动；失败只影响兜底，不影响本次读取。</summary>
+    private void RestorePrimaryFromBackup()
+    {
+        try
+        {
+            File.Copy(BackupFilePath, _filePath, overwrite: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 隔离失败（主文件仍在）或目录不可写时跳过，本次已经拿到备份内容。
         }
     }
 

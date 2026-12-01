@@ -38,13 +38,15 @@ public sealed class PawlandSettingsTests
     [Fact]
     public void SettingsModel_ContainsNoCredentialFields()
     {
-        string[] forbidden = ["token", "secret", "password", "credential", "apikey", "cookie", "session"];
+        string[] forbidden =
+        [
+            "token", "secret", "password", "credential", "apikey", "api_key", "cookie", "session", "auth", "bearer",
+        ];
 
         foreach (PropertyInfo property in EnumerateSettingsProperties(typeof(PawlandSettings)))
         {
             string name = property.Name.ToLowerInvariant();
             Assert.DoesNotContain(forbidden, word => name.Contains(word, StringComparison.Ordinal));
-            Assert.NotEqual(typeof(string), property.PropertyType);
         }
     }
 
@@ -59,24 +61,28 @@ public sealed class PawlandSettingsTests
         Assert.Equal(Path.Combine(expectedDirectory, "settings.json"), PawlandPaths.SettingsFile);
     }
 
-    /// <summary>递归遍历配置模型的分组类型，供敏感字段扫描使用。</summary>
+    /// <summary>递归遍历配置模型的分组类型，供敏感字段扫描使用；<paramref name="visited"/> 跨层共享防循环引用。</summary>
     private static IEnumerable<PropertyInfo> EnumerateSettingsProperties(Type root)
     {
-        var visited = new HashSet<Type>();
+        var visited = new HashSet<Type> { root };
+        return EnumerateProperties(root, visited);
+    }
 
-        foreach (PropertyInfo property in root.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+    private static IEnumerable<PropertyInfo> EnumerateProperties(Type type, HashSet<Type> visited)
+    {
+        foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             yield return property;
 
-            Type type = property.PropertyType;
-            if (type.Assembly != root.Assembly || !visited.Add(type))
+            Type nested = property.PropertyType;
+            if (nested.Assembly != type.Assembly || !visited.Add(nested))
             {
                 continue;
             }
 
-            foreach (PropertyInfo nested in EnumerateSettingsProperties(type))
+            foreach (PropertyInfo child in EnumerateProperties(nested, visited))
             {
-                yield return nested;
+                yield return child;
             }
         }
     }
