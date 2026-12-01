@@ -73,6 +73,20 @@ public sealed class OpenMeteoTests
     }
 
     [Fact]
+    public async Task Fetch_UsesLocationTimeZone()
+    {
+        var handler = JsonHandler(BuildPayload(0));
+        using var client = new HttpClient(handler);
+        var provider = new OpenMeteoWeatherProvider(client);
+        var location = new WeatherLocation("上海", 31.2304, 121.4737, "Asia/Shanghai");
+
+        await provider.FetchAsync(location, TestRuntime.Token);
+
+        // 时区随位置透传，不再写死 auto。
+        Assert.Contains("timezone=Asia%2FShanghai", handler.Requests[0].Uri.Query, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Fetch_WhenServerReturnsServerError_ReturnsNetworkFailure()
     {
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("{}", HttpStatusCode.ServiceUnavailable));

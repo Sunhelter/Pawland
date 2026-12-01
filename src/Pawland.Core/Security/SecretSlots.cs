@@ -5,7 +5,9 @@ namespace Pawland.Core.Security;
 /// </summary>
 /// <remarks>
 /// 槽位名会被实现用作文件名或注册表项名的一部分，因此限定为字母、数字、连字符、下划线与点，
-/// 长度不超过 <see cref="MaxLength"/>。这里的常量只标识用途，不包含任何凭据内容。
+/// 长度不超过 <see cref="MaxLength"/>，并且禁止单独的 <c>.</c> / <c>..</c>、以点开头或结尾、
+/// 以及内部出现连续两点——这些写法在 Windows 上会被归一化成别的路径或触发目录穿越。
+/// 这里的常量只标识用途，不包含任何凭据内容。
 /// </remarks>
 public static class SecretSlots
 {
@@ -37,6 +39,15 @@ public static class SecretSlots
             return false;
         }
 
+        // 拒绝会改变路径语义的写法："." / ".." 是目录引用，首尾的点在 Windows 上会被静默裁掉。
+        if (slot is "." or ".."
+            || slot[0] == '.'
+            || slot[^1] == '.'
+            || slot.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         foreach (char character in slot)
         {
             if (character is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-' or '_' or '.')
@@ -53,7 +64,7 @@ public static class SecretSlots
     /// <summary>校验槽位名，非法时抛出 <see cref="ArgumentException"/>。</summary>
     /// <param name="slot">待校验的槽位名。</param>
     /// <param name="paramName">出现在异常信息里的参数名。</param>
-    /// <exception cref="ArgumentException"><paramref name="slot"/> 为空或含有不合法字符。</exception>
+    /// <exception cref="ArgumentException"><paramref name="slot"/> 为空、过长或含有不合法字符。</exception>
     public static void EnsureValid(string slot, string paramName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(slot, paramName);

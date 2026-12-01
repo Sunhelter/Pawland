@@ -17,10 +17,13 @@ internal static class QWeatherIcon
         100 or 150 => WeatherCondition.Clear,
         101 or 102 or 103 or 151 or 152 or 153 => WeatherCondition.PartlyCloudy,
         104 or 154 => WeatherCondition.Cloudy,
+        >= 200 and <= 213 => WeatherCondition.Windy,
+        302 or 303 or 304 => WeatherCondition.Thunderstorm,
+        309 => WeatherCondition.Drizzle,
         >= 300 and <= 399 => WeatherCondition.Rain,
         >= 400 and <= 499 => WeatherCondition.Snow,
+        503 or 504 or 507 or 508 => WeatherCondition.Windy,
         >= 500 and <= 599 => WeatherCondition.Fog,
-        >= 200 and <= 299 => WeatherCondition.Windy,
         _ => WeatherCondition.Unknown,
     };
 }

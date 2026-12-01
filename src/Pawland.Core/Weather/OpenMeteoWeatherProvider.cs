@@ -14,11 +14,13 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
     /// <summary>预报接口地址。固定为官方域名，不接受用户配置，避免把请求引到任意主机。</summary>
     public const string ForecastEndpoint = "https://api.open-meteo.com/v1/forecast";
 
-    /// <summary>请求的字段与返回单位参数：实况 + 当日预报，时区按坐标自动判定。</summary>
-    private const string RequestFields =
-        "&current=temperature_2m,weather_code,precipitation,wind_speed_10m,wind_direction_10m" +
-        "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum" +
-        "&timezone=auto&forecast_days=1";
+    /// <summary>实况字段：温度、天气码、降水量、风速与风向。</summary>
+    private const string CurrentFields =
+        "&current=temperature_2m,weather_code,precipitation,wind_speed_10m,wind_direction_10m";
+
+    /// <summary>当日预报字段：高低温、降水概率与降水量。</summary>
+    private const string DailyFields =
+        "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&forecast_days=1";
 
     private readonly HttpClient _httpClient;
     private readonly Func<DateTimeOffset> _clock;
@@ -75,12 +77,12 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
     }
 
     /// <summary>构造实况与当日预报的请求地址。</summary>
-    /// <param name="location">目标位置。</param>
+    /// <param name="location">目标位置，时区随位置一起传入。</param>
     private static Uri BuildUri(WeatherLocation location)
     {
         string url = string.Create(
             CultureInfo.InvariantCulture,
-            $"{ForecastEndpoint}?latitude={location.Latitude:F4}&longitude={location.Longitude:F4}{RequestFields}");
+            $"{ForecastEndpoint}?latitude={location.Latitude:F4}&longitude={location.Longitude:F4}{CurrentFields}{DailyFields}&timezone={Uri.EscapeDataString(location.TimeZone)}");
 
         return new Uri(url);
     }

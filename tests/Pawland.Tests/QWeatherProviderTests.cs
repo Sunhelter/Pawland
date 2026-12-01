@@ -115,16 +115,22 @@ public sealed class QWeatherProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task Fetch_CountsBothRequestsAgainstMonthlyQuota()
+    public async Task Fetch_CountsRequestsAgainstQuotaAndReusesDailyForecast()
     {
         var handler = new RecordingHttpMessageHandler(RespondByPath);
         using var client = new HttpClient(handler);
         var tracker = new MonthlyQuotaTracker(_quotaPath, 10, _clock.Read);
         QWeatherProvider provider = CreateProvider(client, tracker);
+        var location = new WeatherLocation("深圳", 22.5455, 114.0683);
 
-        await provider.FetchAsync(new WeatherLocation("深圳", 22.5455, 114.0683), TestRuntime.Token);
-
+        await provider.FetchAsync(location, TestRuntime.Token);
         Assert.Equal(2, tracker.ReadState().Count);
+
+        // 同一天同一地点再刷新时，逐日预报直接复用，只发实况一次请求。
+        await provider.FetchAsync(location, TestRuntime.Token);
+
+        Assert.Equal(3, handler.CallCount);
+        Assert.Equal(3, tracker.ReadState().Count);
     }
 
     [Fact]
@@ -234,7 +240,7 @@ public sealed class QWeatherProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task Fetch_WhenForecastRequestFails_ReturnsFailure()
+    public async Task Fetch_WhenForecastRequestFails_KeepsLiveData()
     {
         var handler = new RecordingHttpMessageHandler(request =>
             request.Uri.AbsolutePath.EndsWith("/now", StringComparison.Ordinal)
@@ -245,9 +251,28 @@ public sealed class QWeatherProviderTests : IDisposable
 
         WeatherFetchResult result = await provider.FetchAsync(new WeatherLocation("深圳", 22.5, 114.0), TestRuntime.Token);
 
-        Assert.False(result.Succeeded);
-        Assert.Equal(WeatherFailureKind.Network, result.FailureKind);
-        Assert.Null(result.Snapshot);
+        // 预报偶发失败不该把已拿到的实况一起丢掉，缺的高低温留空即可。
+        Assert.True(result.Succeeded);
+        Assert.Equal(19.0, result.Snapshot!.TemperatureCelsius!.Value, 6);
+        Assert.Null(result.Snapshot.TodayHighCelsius);
+        Assert.Null(result.Snapshot.TodayLowCelsius);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenForecastRequestIsRejected_ReturnsFailureAndPauses()
+    {
+        var handler = new RecordingHttpMessageHandler(request =>
+            request.Uri.AbsolutePath.EndsWith("/now", StringComparison.Ordinal)
+                ? HttpResponses.Json(NowPayload)
+                : HttpResponses.Json("{}", HttpStatusCode.Unauthorized));
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+
+        WeatherFetchResult result = await provider.FetchAsync(new WeatherLocation("深圳", 22.5, 114.0), TestRuntime.Token);
+
+        // 鉴权失败不是「少个高低温」的问题，必须按失败上报并熔断。
+        Assert.Equal(WeatherFailureKind.Unauthorized, result.FailureKind);
+        Assert.True(provider.IsPaused);
     }
 
     [Fact]
@@ -272,6 +297,60 @@ public sealed class QWeatherProviderTests : IDisposable
         WeatherFetchResult result = await provider.FetchAsync(new WeatherLocation("深圳", 22.5, 114.0), TestRuntime.Token);
 
         Assert.Equal(WeatherFailureKind.InvalidResponse, result.FailureKind);
+    }
+
+    [Theory]
+    [InlineData(100, WeatherCondition.Clear)]
+    [InlineData(104, WeatherCondition.Cloudy)]
+    [InlineData(306, WeatherCondition.Rain)]
+    [InlineData(302, WeatherCondition.Thunderstorm)]
+    [InlineData(309, WeatherCondition.Drizzle)]
+    [InlineData(400, WeatherCondition.Snow)]
+    [InlineData(501, WeatherCondition.Fog)]
+    [InlineData(507, WeatherCondition.Windy)]
+    [InlineData(999, WeatherCondition.Unknown)]
+    public async Task Fetch_MapsQWeatherIconToCondition(int icon, WeatherCondition expected)
+    {
+        var handler = new RecordingHttpMessageHandler(request =>
+            request.Uri.AbsolutePath.EndsWith("/now", StringComparison.Ordinal)
+                ? HttpResponses.Json(NowPayloadWithIcon(icon))
+                : HttpResponses.Json(DailyPayload));
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+
+        WeatherFetchResult result = await provider.FetchAsync(new WeatherLocation("深圳", 22.5, 114.0), TestRuntime.Token);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(expected, result.Snapshot!.Condition);
+        Assert.Equal(WeatherConditionText.ToDisplayText(expected), result.Snapshot.ConditionText);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenRetryAfterIsZero_UsesDefaultPause()
+    {
+        // Retry-After: 0 会让熔断立刻失效，必须退回默认冷却时长。
+        var handler = new RecordingHttpMessageHandler(
+            _ => HttpResponses.Json("{}", HttpStatusCode.TooManyRequests, retryAfter: 0));
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+
+        await provider.FetchAsync(new WeatherLocation("深圳", 22.5, 114.0), TestRuntime.Token);
+
+        Assert.Equal(_clock.Now + QWeatherProvider.DefaultRateLimitPause, provider.PausedUntil);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenRetryAfterIsHttpDate_UsesThatMoment()
+    {
+        DateTimeOffset resume = _clock.Now.AddMinutes(5);
+        var handler = new RecordingHttpMessageHandler(
+            _ => HttpResponses.Json("{}", HttpStatusCode.TooManyRequests, retryAfterDate: resume));
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+
+        await provider.FetchAsync(new WeatherLocation("深圳", 22.5, 114.0), TestRuntime.Token);
+
+        Assert.Equal(resume, provider.PausedUntil);
     }
 
     [Fact]
@@ -306,6 +385,11 @@ public sealed class QWeatherProviderTests : IDisposable
         => request.Uri.AbsolutePath.EndsWith("/v7/weather/now", StringComparison.Ordinal)
             ? HttpResponses.Json(NowPayload)
             : HttpResponses.Json(DailyPayload);
+
+    /// <summary>构造只关心图标码的实况响应。</summary>
+    private static string NowPayloadWithIcon(int icon) => $$"""
+        { "code": "200", "now": { "temp": "19", "icon": "{{icon}}", "text": "" } }
+        """;
 
     private MonthlyQuotaTracker CreateTracker(int limit = MonthlyQuotaTracker.DefaultMonthlyLimit)
         => new(_quotaPath, limit, _clock.Read);

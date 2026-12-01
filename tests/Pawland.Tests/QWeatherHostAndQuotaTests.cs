@@ -157,6 +157,22 @@ public sealed class QWeatherHostAndQuotaTests : IDisposable
     }
 
     [Fact]
+    public void TryConsume_WhenStateFileIsLocked_RefusesWithoutResettingCount()
+    {
+        var tracker = new MonthlyQuotaTracker(_quotaPath, 10, _clock.Read);
+        Assert.True(tracker.TryConsume());
+
+        using (new FileStream(_quotaPath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            // 计数文件被临时占用时不能当作「当月 0 次」继续放行，否则会把累计数冲成 1。
+            Assert.False(tracker.TryConsume());
+        }
+
+        Assert.True(tracker.TryConsume());
+        Assert.Equal(2, tracker.ReadState().Count);
+    }
+
+    [Fact]
     public void TryConsume_UnderConcurrency_NeverExceedsLimit()
     {
         const int limit = 10;

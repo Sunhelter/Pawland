@@ -84,7 +84,12 @@ internal static class HttpResponses
     /// <param name="body">响应正文。</param>
     /// <param name="status">HTTP 状态码，默认 200。</param>
     /// <param name="retryAfter">写入 Retry-After 头的秒数。</param>
-    public static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK, int? retryAfter = null)
+    /// <param name="retryAfterDate">以 HTTP-date 形式写入 Retry-After 头。</param>
+    public static HttpResponseMessage Json(
+        string body,
+        HttpStatusCode status = HttpStatusCode.OK,
+        int? retryAfter = null,
+        DateTimeOffset? retryAfterDate = null)
     {
         var response = new HttpResponseMessage(status)
         {
@@ -94,6 +99,10 @@ internal static class HttpResponses
         if (retryAfter is int seconds)
         {
             response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds));
+        }
+        else if (retryAfterDate is DateTimeOffset date)
+        {
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(date);
         }
 
         return response;
@@ -153,14 +162,23 @@ internal sealed class StubWeatherProvider : IWeatherProvider
     public WeatherFetchResult Result { get; set; } =
         WeatherFetchResult.Failure(WeatherFailureKind.Network, "未预设响应。");
 
+    /// <summary>设置后 <see cref="FetchAsync"/> 会等它完成才返回，用于构造并发场景。</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
     /// <inheritdoc />
-    public Task<WeatherFetchResult> FetchAsync(
+    public async Task<WeatherFetchResult> FetchAsync(
         WeatherLocation location,
         CancellationToken cancellationToken = default)
     {
         CallCount++;
         LastLocation = location;
-        return Task.FromResult(Result);
+
+        if (Gate is TaskCompletionSource gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return Result;
     }
 }
 

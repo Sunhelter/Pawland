@@ -209,6 +209,79 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RefreshAsync_ConcurrentCalls_ShareOneRequest()
+    {
+        WeatherCapsuleService service = CreateService();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _provider.Gate = gate;
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        Task<WeatherSnapshot> timer = service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        Task<WeatherSnapshot> manual = service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token);
+
+        gate.SetResult();
+        WeatherSnapshot[] results = await Task.WhenAll(timer, manual);
+
+        // 定时刷新与手动刷新重叠时只发一次请求，两个调用拿到同一个结果。
+        Assert.Equal(1, _provider.CallCount);
+        Assert.Same(results[0], results[1]);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenFailuresRepeatWithoutCache_DoesNotMarkPlaceholderAsStale()
+    {
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Failure(WeatherFailureKind.Network, "网络不可用。");
+
+        WeatherSnapshot first = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        Assert.False(first.IsStale);
+
+        _clock.Advance(TimeSpan.FromHours(2));
+        WeatherSnapshot second = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        // 从没成功拉取过就不存在「过期缓存」，第二轮失败不能把错误占位标成 IsStale。
+        Assert.False(second.IsStale);
+        Assert.Null(second.TemperatureCelsius);
+        Assert.Equal("网络不可用。", second.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Refresh_WithAutoLocation_ReusesLocationWithinLifetime()
+    {
+        var geocoding = new StubGeocodingService { Location = new WeatherLocation("深圳", 22.5455, 114.0683) };
+        WeatherCapsuleService service = CreateService(geocoding);
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        _clock.Advance(TimeSpan.FromMinutes(31));
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        // 有效期内复用定位结果，不必每次刷新都打 IP 定位接口。
+        Assert.Equal(1, geocoding.CallCount);
+
+        _clock.Advance(WeatherCapsuleService.LocationLifetime);
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        Assert.Equal(2, geocoding.CallCount);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenAutoLocationFails_FallsBackToManualCoordinates()
+    {
+        _settings.CityName = "上海";
+        _settings.Latitude = 31.2304;
+        _settings.Longitude = 121.4737;
+        WeatherCapsuleService service = CreateService(new StubGeocodingService { Location = null });
+        _provider.Result = WeatherFetchResult.Success(Snapshot("上海"));
+
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        WeatherLocation location = Assert.IsType<WeatherLocation>(service.Location);
+        Assert.Equal("上海", location.Name);
+        Assert.Equal(31.2304, location.Latitude, 6);
+    }
+
+    [Fact]
     public void RestoreFromCache_MarksSnapshotStaleAndKeepsRefreshDue()
     {
         CreateCache().Save(new WeatherSnapshot

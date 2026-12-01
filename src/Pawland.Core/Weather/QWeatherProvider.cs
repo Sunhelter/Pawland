@@ -11,8 +11,10 @@ namespace Pawland.Core.Weather;
 /// 通过请求头传递而不拼进 URL；每次出站请求先过 <see cref="MonthlyQuotaTracker"/>。
 /// </summary>
 /// <remarks>
-/// 遇到 401/403 或 429 时置位熔断，冷却期内不再发请求，只返回带明确原因的结果；
-/// 本地配额用尽则熔断到下月 1 日。熔断状态不落盘，重启后重新判断即可。
+/// <para>遇到 401/403 或 429 时置位熔断，冷却期内不再发请求，只返回带明确原因的结果；
+/// 本地配额用尽则熔断到下月 1 日。熔断状态不落盘，重启后重新判断即可。</para>
+/// <para>逐日预报按「地点 + 日期」在内存里复用，稳态下每次刷新只发一次实况请求，
+/// 与 ADR-0007「实况与逐日预报分层缓存」的要求一致；预报请求偶发失败时保留已拿到的实况。</para>
 /// </remarks>
 public sealed class QWeatherProvider : IWeatherProvider
 {
@@ -28,9 +30,10 @@ public sealed class QWeatherProvider : IWeatherProvider
     /// <summary>凭据被拒后的熔断时长。</summary>
     public static readonly TimeSpan UnauthorizedPause = TimeSpan.FromHours(1);
 
-    /// <summary>被限流且服务端未给出 Retry-After 时的默认熔断时长。</summary>
+    /// <summary>被限流且服务端未给出有效 Retry-After 时的默认熔断时长。</summary>
     public static readonly TimeSpan DefaultRateLimitPause = TimeSpan.FromHours(1);
 
+    private readonly Lock _stateGate = new();
     private readonly HttpClient _httpClient;
     private readonly ISecretStore _secretStore;
     private readonly MonthlyQuotaTracker _quotaTracker;
@@ -38,6 +41,8 @@ public sealed class QWeatherProvider : IWeatherProvider
     private readonly string _host;
 
     private DateTimeOffset? _pausedUntil;
+    private string? _dailyCacheKey;
+    private string? _dailyCacheBody;
 
     /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
     /// <param name="secretStore">凭据存储，API Key 取自 <see cref="SecretSlots.QWeatherKey"/>。</param>
@@ -81,12 +86,15 @@ public sealed class QWeatherProvider : IWeatherProvider
     {
         get
         {
-            if (_pausedUntil is not DateTimeOffset until || _clock() >= until)
+            lock (_stateGate)
             {
-                return null;
-            }
+                if (_pausedUntil is not DateTimeOffset until || _clock() >= until)
+                {
+                    return null;
+                }
 
-            return until;
+                return until;
+            }
         }
     }
 
@@ -121,29 +129,50 @@ public sealed class QWeatherProvider : IWeatherProvider
             return nowFailure;
         }
 
-        (string? dailyBody, WeatherFetchResult? dailyFailure) = await SendRequestAsync(
-            ForecastSegment,
-            location,
-            apiKey,
-            cancellationToken).ConfigureAwait(false);
+        string dailyCacheKey = BuildDailyCacheKey(location);
+        string? dailyBody = ReadCachedDaily(dailyCacheKey);
 
-        if (dailyFailure is not null)
+        if (dailyBody is null)
         {
-            return dailyFailure;
+            (string? fetchedBody, WeatherFetchResult? dailyFailure) = await SendRequestAsync(
+                ForecastSegment,
+                location,
+                apiKey,
+                cancellationToken).ConfigureAwait(false);
+
+            if (fetchedBody is not null)
+            {
+                dailyBody = fetchedBody;
+                StoreDaily(dailyCacheKey, fetchedBody);
+            }
+            else if (dailyFailure is not null && !CanDegrade(dailyFailure.FailureKind))
+            {
+                // 鉴权、限流、配额这类失败会同时影响实况，直接返回；网络类失败则保留实况数据。
+                return dailyFailure;
+            }
         }
 
         try
         {
             using JsonDocument nowDocument = JsonDocument.Parse(nowBody ?? string.Empty);
-            using JsonDocument dailyDocument = JsonDocument.Parse(dailyBody ?? string.Empty);
 
-            WeatherSnapshot? snapshot = Parse(nowDocument.RootElement, dailyDocument.RootElement, location, _clock());
+            WeatherSnapshot? snapshot;
+            if (dailyBody is null)
+            {
+                snapshot = Parse(nowDocument.RootElement, null, location, _clock());
+            }
+            else
+            {
+                using JsonDocument dailyDocument = JsonDocument.Parse(dailyBody);
+                snapshot = Parse(nowDocument.RootElement, dailyDocument.RootElement, location, _clock());
+            }
+
             if (snapshot is null)
             {
                 return WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "和风天气返回的数据不完整。");
             }
 
-            _pausedUntil = null;
+            ClearPause();
             return WeatherFetchResult.Success(snapshot);
         }
         catch (JsonException)
@@ -203,7 +232,7 @@ public sealed class QWeatherProvider : IWeatherProvider
                     "和风天气拒绝了访问，请确认 API Key 与专属 Host 匹配。已暂停自动刷新。");
 
             case WeatherFailureKind.RateLimited:
-                Pause(_clock() + (outcome.RetryAfter ?? DefaultRateLimitPause));
+                Pause(ResolveRateLimitResume(outcome));
                 return WeatherFetchResult.Failure(
                     WeatherFailureKind.RateLimited,
                     "和风天气请求过于频繁，已暂停自动刷新，请稍后手动重试。");
@@ -250,6 +279,28 @@ public sealed class QWeatherProvider : IWeatherProvider
         }
     }
 
+    /// <summary>
+    /// 计算限流后的恢复时刻：优先用 Retry-After 秒数，其次用 HTTP-date，
+    /// 两种都缺失或已过期时退回默认冷却，避免 <c>Retry-After: 0</c> 让熔断形同虚设。
+    /// </summary>
+    /// <param name="outcome">本次 HTTP 往返结果。</param>
+    private DateTimeOffset ResolveRateLimitResume(HttpOutcome outcome)
+    {
+        DateTimeOffset now = _clock();
+
+        if (outcome.RetryAfter is TimeSpan delta && delta > TimeSpan.Zero)
+        {
+            return now + delta;
+        }
+
+        if (outcome.RetryAfterDate is DateTimeOffset date && date > now)
+        {
+            return date;
+        }
+
+        return now + DefaultRateLimitPause;
+    }
+
     /// <summary>读取响应里的业务状态码。</summary>
     /// <param name="body">响应正文。</param>
     /// <returns>状态码字符串；正文不是合法 JSON 或没有该字段时为 <see langword="null"/>。</returns>
@@ -277,13 +328,13 @@ public sealed class QWeatherProvider : IWeatherProvider
 
     /// <summary>解析实况与逐日预报。</summary>
     /// <param name="nowRoot">实况响应根对象。</param>
-    /// <param name="dailyRoot">逐日预报响应根对象。</param>
+    /// <param name="dailyRoot">逐日预报响应根对象；没有可用预报时为 <see langword="null"/>。</param>
     /// <param name="location">本次请求的位置，用于补齐城市名。</param>
     /// <param name="fetchedAt">拉取时间。</param>
     /// <returns>快照；缺少实况温度这类必要字段时返回 <see langword="null"/>。</returns>
     private static WeatherSnapshot? Parse(
         JsonElement nowRoot,
-        JsonElement dailyRoot,
+        JsonElement? dailyRoot,
         WeatherLocation location,
         DateTimeOffset fetchedAt)
     {
@@ -320,8 +371,9 @@ public sealed class QWeatherProvider : IWeatherProvider
             : WeatherJson.ReadString(now, "windDir");
         snapshot.WindSpeedKilometersPerHour = WeatherJson.ReadNumberOrNull(now, "windSpeed");
 
-        if (dailyRoot.ValueKind == JsonValueKind.Object
-            && dailyRoot.TryGetProperty("daily", out JsonElement daily)
+        if (dailyRoot is JsonElement dailyRootValue
+            && dailyRootValue.ValueKind == JsonValueKind.Object
+            && dailyRootValue.TryGetProperty("daily", out JsonElement daily)
             && daily.ValueKind == JsonValueKind.Array
             && daily.GetArrayLength() > 0)
         {
@@ -348,9 +400,61 @@ public sealed class QWeatherProvider : IWeatherProvider
         return new Uri(url);
     }
 
+    /// <summary>逐日预报的缓存键：同一地点同一天复用，跨天自动失效。</summary>
+    /// <param name="location">目标位置。</param>
+    private string BuildDailyCacheKey(WeatherLocation location)
+        => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{location.Latitude:F4},{location.Longitude:F4},{_clock():yyyy-MM-dd}");
+
+    /// <summary>取当天缓存的逐日预报正文。</summary>
+    /// <param name="key">缓存键。</param>
+    /// <returns>缓存的正文；没有命中时为 <see langword="null"/>。</returns>
+    private string? ReadCachedDaily(string key)
+    {
+        lock (_stateGate)
+        {
+            return string.Equals(_dailyCacheKey, key, StringComparison.Ordinal) ? _dailyCacheBody : null;
+        }
+    }
+
+    /// <summary>缓存当天拿到的逐日预报正文。</summary>
+    /// <param name="key">缓存键。</param>
+    /// <param name="body">响应正文。</param>
+    private void StoreDaily(string key, string body)
+    {
+        lock (_stateGate)
+        {
+            _dailyCacheKey = key;
+            _dailyCacheBody = body;
+        }
+    }
+
+    /// <summary>判断预报请求的失败是否能在缺少高低温的情况下继续展示实况。</summary>
+    /// <param name="failureKind">失败归类。</param>
+    private static bool CanDegrade(WeatherFailureKind failureKind)
+        => failureKind is WeatherFailureKind.Network
+            or WeatherFailureKind.Timeout
+            or WeatherFailureKind.InvalidResponse;
+
     /// <summary>置位熔断。</summary>
     /// <param name="until">熔断结束时刻。</param>
-    private void Pause(DateTimeOffset until) => _pausedUntil = until;
+    private void Pause(DateTimeOffset until)
+    {
+        lock (_stateGate)
+        {
+            _pausedUntil = until;
+        }
+    }
+
+    /// <summary>解除熔断。</summary>
+    private void ClearPause()
+    {
+        lock (_stateGate)
+        {
+            _pausedUntil = null;
+        }
+    }
 
     /// <summary>计算下月 1 日零点，用于配额耗尽后的冷却。</summary>
     private DateTimeOffset StartOfNextMonth()

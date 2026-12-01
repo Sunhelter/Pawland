@@ -343,6 +343,19 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.False(SecretSlots.IsValid(new string('a', SecretSlots.MaxLength + 1)));
     }
 
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData(".hidden")]
+    [InlineData("trailing.")]
+    [InlineData("a..b")]
+    public void SecretSlots_RejectPathLikeNames(string slot)
+    {
+        // 槽位名会被用作文件名片段，能改变路径语义的写法必须在契约层就挡掉。
+        Assert.False(SecretSlots.IsValid(slot));
+        Assert.Throws<ArgumentException>(() => new InMemorySecretStore().Read(slot));
+    }
+
     [Fact]
     public void Save_WritesCapsuleSections()
     {

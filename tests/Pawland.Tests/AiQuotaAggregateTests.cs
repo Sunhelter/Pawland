@@ -135,6 +135,27 @@ public sealed class AiQuotaAggregateTests
     }
 
     [Fact]
+    public void Create_CountsFailedProvidersOncePerKind()
+    {
+        AiQuotaSnapshot[] snapshots =
+        [
+            new() { Provider = AiQuotaProviderKind.WorkBuddy, Succeeded = false, ErrorMessage = "未登录" },
+            new() { Provider = AiQuotaProviderKind.WorkBuddy, Succeeded = false, ErrorMessage = "超时" },
+            new()
+            {
+                Provider = AiQuotaProviderKind.GeminiWeb,
+                Windows = [new QuotaWindow { Label = "每周", RemainingPercent = 40.0 }],
+            },
+        ];
+
+        AiQuotaAggregate aggregate = AiQuotaAggregate.Create(snapshots);
+
+        // 同一来源的多条失败快照只算一次，FailedProviderCount 不会超过 ProviderCount。
+        Assert.Equal(2, aggregate.ProviderCount);
+        Assert.Equal(1, aggregate.FailedProviderCount);
+    }
+
+    [Fact]
     public void Create_RejectsNullSequence()
     {
         Assert.Throws<ArgumentNullException>(() => AiQuotaAggregate.Create(null!));

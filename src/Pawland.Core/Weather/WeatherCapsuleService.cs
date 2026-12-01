@@ -10,6 +10,8 @@ namespace Pawland.Core.Weather;
 /// <remarks>
 /// <para>刷新由「是否到期」判定驱动，定时器留在宿主层（ADR-0007 要求用 <c>PeriodicTimer</c> 在后台跑），
 /// 这里只暴露 <see cref="IsRefreshDue"/> 与 <see cref="NextRefreshAt"/>，便于单元测试直接推进时间。</para>
+/// <para>同一时刻只允许一次刷新在途：定时刷新与手动刷新重叠时，后到的调用复用同一个任务，
+/// 既不会重复出站请求、浪费数据源配额，也不会出现早发起晚返回的旧快照盖掉新快照。</para>
 /// <para>失败不会覆盖缓存：连续失败按指数退避拉长下次尝试间隔，最长 60 分钟；
 /// 数据源自身熔断时直接采用它的恢复时刻，避免在冷却期内做无意义的往返。</para>
 /// </remarks>
@@ -18,6 +20,9 @@ public sealed class WeatherCapsuleService
     /// <summary>失败退避的上限。</summary>
     public static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(60);
 
+    /// <summary>自动定位结果的有效期，超过后下次刷新会重新定位。</summary>
+    public static readonly TimeSpan LocationLifetime = TimeSpan.FromHours(6);
+
     private readonly Lock _gate = new();
     private readonly WeatherSettings _settings;
     private readonly IWeatherProvider _provider;
@@ -25,8 +30,12 @@ public sealed class WeatherCapsuleService
     private readonly IGeocodingService? _geocoding;
     private readonly Func<DateTimeOffset> _clock;
 
+    private Task<WeatherSnapshot>? _pending;
     private WeatherSnapshot? _current;
+    private WeatherSnapshot? _lastValid;
     private WeatherLocation? _location;
+    private WeatherLocation? _autoLocation;
+    private DateTimeOffset? _autoLocationAt;
     private DateTimeOffset? _lastAttemptAt;
     private int _consecutiveFailures;
 
@@ -65,7 +74,7 @@ public sealed class WeatherCapsuleService
         }
     }
 
-    /// <summary>最近一次成功解析出的位置。</summary>
+    /// <summary>最近一次使用的目标位置。</summary>
     public WeatherLocation? Location
     {
         get
@@ -124,6 +133,7 @@ public sealed class WeatherCapsuleService
         lock (_gate)
         {
             _current = cached;
+            _lastValid = cached;
         }
     }
 
@@ -142,17 +152,81 @@ public sealed class WeatherCapsuleService
     /// <param name="force">为 <see langword="true"/> 时忽略刷新间隔，供手动刷新使用。</param>
     /// <param name="cancellationToken">取消令牌；调用方主动取消时会向外抛出。</param>
     /// <returns>成功时是新快照；失败时是带 <see cref="WeatherSnapshot.IsStale"/> 与错误原因的旧快照，永不返回 <see langword="null"/>。</returns>
-    public async Task<WeatherSnapshot> RefreshAsync(bool force = false, CancellationToken cancellationToken = default)
+    public Task<WeatherSnapshot> RefreshAsync(bool force = false, CancellationToken cancellationToken = default)
     {
-        DateTimeOffset now = _clock();
+        TaskCompletionSource<WeatherSnapshot> starter;
 
         lock (_gate)
         {
-            if (!force && _current is not null && !IsRefreshDueCore(now))
+            if (!force && _current is not null && !IsRefreshDueCore(_clock()))
             {
-                return _current;
+                return Task.FromResult(_current);
             }
+
+            // 已有刷新在途时复用它：定时刷新与手动刷新重叠不会打出两次请求。
+            if (_pending is not null)
+            {
+                return _pending;
+            }
+
+            starter = new TaskCompletionSource<WeatherSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pending = starter.Task;
         }
+
+        // 结果统一经 _pending 交给所有等待方，这里不必等待它完成。
+        _ = CompleteRefreshAsync(starter, cancellationToken);
+        return starter.Task;
+    }
+
+    /// <summary>执行一次刷新，并把结果（或异常、取消）交给在途任务的所有等待方。</summary>
+    /// <param name="starter">在途任务的完成源。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    private async Task CompleteRefreshAsync(
+        TaskCompletionSource<WeatherSnapshot> starter,
+        CancellationToken cancellationToken)
+    {
+        WeatherSnapshot? snapshot = null;
+        Exception? failure = null;
+
+        try
+        {
+            snapshot = await RefreshCoreAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            lock (_gate)
+            {
+                _pending = null;
+            }
+
+            starter.TrySetCanceled(cancellationToken);
+            return;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            failure = ex;
+        }
+
+        // 先摘掉在途标记再完成，等待方被唤醒时看到的就是「本轮已结束」。
+        lock (_gate)
+        {
+            _pending = null;
+        }
+
+        if (failure is not null)
+        {
+            starter.SetException(failure);
+            return;
+        }
+
+        starter.SetResult(snapshot!);
+    }
+
+    /// <summary>刷新主体：解析位置、拉取数据、更新状态、写缓存。</summary>
+    /// <param name="cancellationToken">取消令牌。</param>
+    private async Task<WeatherSnapshot> RefreshCoreAsync(CancellationToken cancellationToken)
+    {
+        DateTimeOffset now = _clock();
 
         WeatherLocation? location = await ResolveLocationAsync(cancellationToken).ConfigureAwait(false);
         if (location is null)
@@ -187,6 +261,7 @@ public sealed class WeatherCapsuleService
         lock (_gate)
         {
             _current = snapshot;
+            _lastValid = snapshot;
             _location = location;
             _lastAttemptAt = now;
             _consecutiveFailures = 0;
@@ -196,16 +271,31 @@ public sealed class WeatherCapsuleService
         return snapshot;
     }
 
-    /// <summary>按配置解析目标位置：手动坐标优先，其次 IP 自动定位。</summary>
+    /// <summary>
+    /// 按配置解析目标位置：手动模式下坐标有效就直接用；自动模式先复用有效期内的定位结果，
+    /// 需要重新定位而定位失败时，依次回退到上次定位与已配置的手动坐标。
+    /// </summary>
     /// <param name="cancellationToken">取消令牌。</param>
     private async Task<WeatherLocation?> ResolveLocationAsync(CancellationToken cancellationToken)
     {
-        if (_settings.LocationMode == WeatherLocationMode.Manual
-            && _settings.Latitude is double latitude
-            && _settings.Longitude is double longitude
-            && WeatherLocation.IsValidCoordinate(latitude, longitude))
+        WeatherLocation? manual = TryCreateManualLocation();
+        if (_settings.LocationMode == WeatherLocationMode.Manual && manual is not null)
         {
-            return new WeatherLocation(_settings.CityName, latitude, longitude, _settings.TimeZone);
+            return manual;
+        }
+
+        DateTimeOffset now = _clock();
+        WeatherLocation? cached;
+        DateTimeOffset? cachedAt;
+        lock (_gate)
+        {
+            cached = _autoLocation;
+            cachedAt = _autoLocationAt;
+        }
+
+        if (cached is not null && cachedAt is DateTimeOffset resolvedAt && now - resolvedAt < LocationLifetime)
+        {
+            return cached;
         }
 
         if (_geocoding is not null)
@@ -213,14 +303,28 @@ public sealed class WeatherCapsuleService
             WeatherLocation? located = await _geocoding.LocateAsync(cancellationToken).ConfigureAwait(false);
             if (located is not null)
             {
+                lock (_gate)
+                {
+                    _autoLocation = located;
+                    _autoLocationAt = _clock();
+                }
+
                 return located;
             }
         }
 
-        return null;
+        return cached ?? manual;
     }
 
-    /// <summary>记录一次失败并返回可展示的快照：有旧数据就标注过期，没有就给出只含错误原因的空快照。</summary>
+    /// <summary>把配置里的手动城市转成位置对象，坐标不可用时返回 <see langword="null"/>。</summary>
+    private WeatherLocation? TryCreateManualLocation()
+        => _settings.Latitude is double latitude
+            && _settings.Longitude is double longitude
+            && WeatherLocation.IsValidCoordinate(latitude, longitude)
+            ? new WeatherLocation(_settings.CityName, latitude, longitude, _settings.TimeZone)
+            : null;
+
+    /// <summary>记录一次失败并返回可展示的快照：有有效数据就标注过期，没有就给出只含错误原因的空快照。</summary>
     /// <param name="now">本次尝试时刻。</param>
     /// <param name="message">中文失败原因。</param>
     private WeatherSnapshot HandleFailure(DateTimeOffset now, string message)
@@ -230,15 +334,17 @@ public sealed class WeatherCapsuleService
             _lastAttemptAt = now;
             _consecutiveFailures++;
 
-            WeatherSnapshot? fallback = _current ?? _cache.Load();
-            if (fallback is not null)
+            // 只回退真正的有效数据：上一轮失败留下的错误占位不能被当成「过期缓存」。
+            WeatherSnapshot? valid = _lastValid ?? _cache.Load();
+            if (valid is not null)
             {
-                // 复制一份再标注，保证磁盘上的缓存原件（含原始时间戳）不被改动。
-                fallback = fallback.Clone();
-                fallback.IsStale = true;
-                fallback.ErrorMessage = message;
-                _current = fallback;
-                return fallback;
+                _lastValid = valid;
+
+                WeatherSnapshot stale = valid.Clone();
+                stale.IsStale = true;
+                stale.ErrorMessage = message;
+                _current = stale;
+                return stale;
             }
 
             var empty = new WeatherSnapshot

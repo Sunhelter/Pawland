@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 
 namespace Pawland.Core.Weather;
 
@@ -28,7 +29,7 @@ internal static class WeatherHttp
             }
 
             string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return new HttpOutcome(true, (int)response.StatusCode, body, WeatherFailureKind.None, null, null);
+            return new HttpOutcome(true, (int)response.StatusCode, body, WeatherFailureKind.None, null, null, null);
         }
         catch (HttpRequestException)
         {
@@ -38,6 +39,7 @@ internal static class WeatherHttp
                 null,
                 WeatherFailureKind.Network,
                 "无法连接天气服务，请检查网络后重试。",
+                null,
                 null);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -49,6 +51,7 @@ internal static class WeatherHttp
                 null,
                 WeatherFailureKind.Timeout,
                 "请求天气数据超时，请检查网络后重试。",
+                null,
                 null);
         }
     }
@@ -67,18 +70,23 @@ internal static class WeatherHttp
                 null,
                 WeatherFailureKind.Unauthorized,
                 "天气服务拒绝了访问，请检查凭据后重试。",
+                null,
                 null);
         }
 
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {
+            // Retry-After 可能是秒数，也可能是 HTTP-date，两种都原样带出去交给调用方按时钟换算。
+            RetryConditionHeaderValue? retryAfter = response.Headers.RetryAfter;
+
             return new HttpOutcome(
                 false,
                 status,
                 null,
                 WeatherFailureKind.RateLimited,
                 "天气服务请求过于频繁，已暂停自动刷新。",
-                response.Headers.RetryAfter?.Delta);
+                retryAfter?.Delta,
+                retryAfter?.Date);
         }
 
         return new HttpOutcome(
@@ -87,6 +95,7 @@ internal static class WeatherHttp
             null,
             WeatherFailureKind.Network,
             string.Create(CultureInfo.InvariantCulture, $"天气服务返回了 HTTP {status}，请稍后重试。"),
+            null,
             null);
     }
 }
@@ -97,11 +106,13 @@ internal static class WeatherHttp
 /// <param name="Body">响应正文，失败时为 <see langword="null"/>。</param>
 /// <param name="FailureKind">失败归类，成功时为 <see cref="WeatherFailureKind.None"/>。</param>
 /// <param name="ErrorMessage">中文失败原因，成功时为 <see langword="null"/>。</param>
-/// <param name="RetryAfter">服务端给出的重试间隔。</param>
+/// <param name="RetryAfter">服务端以秒数形式给出的重试间隔。</param>
+/// <param name="RetryAfterDate">服务端以 HTTP-date 形式给出的重试时刻。</param>
 internal readonly record struct HttpOutcome(
     bool IsSuccess,
     int StatusCode,
     string? Body,
     WeatherFailureKind FailureKind,
     string? ErrorMessage,
-    TimeSpan? RetryAfter);
+    TimeSpan? RetryAfter,
+    DateTimeOffset? RetryAfterDate);

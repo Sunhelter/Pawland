@@ -39,7 +39,7 @@ public sealed class AiQuotaAggregate
         ArgumentNullException.ThrowIfNull(snapshots);
 
         var providers = new HashSet<AiQuotaProviderKind>();
-        int failedProviders = 0;
+        var failedProviders = new HashSet<AiQuotaProviderKind>();
         double? tightestPercent = null;
         AiQuotaProviderKind? tightestProvider = null;
         string? tightestLabel = null;
@@ -55,7 +55,7 @@ public sealed class AiQuotaAggregate
 
             if (!snapshot.Succeeded)
             {
-                failedProviders++;
+                failedProviders.Add(snapshot.Provider);
                 continue;
             }
 
@@ -83,7 +83,7 @@ public sealed class AiQuotaAggregate
             TightestRemainingPercent = tightestPercent,
             TightestRemainingRatio = tightestPercent is null ? null : tightestPercent.Value / 100.0,
             ProviderCount = providers.Count,
-            FailedProviderCount = failedProviders,
+            FailedProviderCount = failedProviders.Count,
         };
     }
 }

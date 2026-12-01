@@ -45,22 +45,31 @@ public sealed class MonthlyQuotaTracker
     public int MonthlyLimit => _monthlyLimit;
 
     /// <summary>读取当前计数状态，跨月时按已归零处理。</summary>
-    /// <returns>当月计数快照；文件缺失或损坏时返回计数为 0 的新实例。</returns>
+    /// <returns>当月计数快照；文件缺失或内容损坏时返回计数为 0 的新实例，文件被临时占用时同样返回 0。</returns>
     public MonthlyQuotaState ReadState()
     {
         lock (_gate)
         {
-            return ReadStateCore(_clock());
+            DateTimeOffset now = _clock();
+            return ReadStateCore(now) ?? NewMonthState(now);
         }
     }
 
     /// <summary>尝试为一次出站请求计数。</summary>
-    /// <returns>计数已成功落盘、可以发起请求时为 <see langword="true"/>；已达上限或落盘失败时为 <see langword="false"/>。</returns>
+    /// <returns>计数已成功落盘、可以发起请求时为 <see langword="true"/>；已达上限、计数文件被占用或落盘失败时为 <see langword="false"/>。</returns>
     public bool TryConsume()
     {
         lock (_gate)
         {
-            MonthlyQuotaState state = ReadStateCore(_clock());
+            DateTimeOffset now = _clock();
+            MonthlyQuotaState? state = ReadStateCore(now);
+
+            // 读不到已落盘的计数就不发请求：把计数当 0 再写回会把当月累计冲成 1，等于放开超额。
+            if (state is null)
+            {
+                return false;
+            }
+
             if (state.Count >= _monthlyLimit)
             {
                 return false;
@@ -68,43 +77,54 @@ public sealed class MonthlyQuotaTracker
 
             state.Count++;
 
-            // 落盘失败就不发请求：否则计数清零后可能一路超额调用。
             return TryWrite(state);
         }
     }
 
-    /// <summary>读取计数文件；不存在、损坏或读不到时都按当月零计数处理。</summary>
+    /// <summary>读取计数文件。</summary>
     /// <param name="now">当前时间，用于判定是否跨月。</param>
-    private MonthlyQuotaState ReadStateCore(DateTimeOffset now)
+    /// <returns>当月计数状态；文件被临时占用等暂时读不到的情况返回 <see langword="null"/>。</returns>
+    private MonthlyQuotaState? ReadStateCore(DateTimeOffset now)
     {
-        MonthlyQuotaState? state = null;
+        if (!File.Exists(_filePath))
+        {
+            return NewMonthState(now);
+        }
 
+        MonthlyQuotaState? state;
         try
         {
-            if (File.Exists(_filePath))
-            {
-                using var stream = new FileStream(
-                    _filePath,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.Read | FileShare.Delete);
+            using var stream = new FileStream(
+                _filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read | FileShare.Delete);
 
-                state = JsonSerializer.Deserialize(stream, _typeInfo);
-            }
+            state = JsonSerializer.Deserialize(stream, _typeInfo);
         }
-        catch (Exception ex) when (ex is JsonException or NotSupportedException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
-            // 计数只是保护措施，读不到就当作当月尚未计数，避免把功能彻底卡死。
-            state = null;
+            // 内容损坏与文件缺失等价：从当月 0 重新计数。
+            return NewMonthState(now);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 被占用或权限不足属于暂时读不到，交给调用方拒绝本次请求。
+            return null;
         }
 
         if (state is null || state.Year != now.Year || state.Month != now.Month || state.Count < 0)
         {
-            return new MonthlyQuotaState { Year = now.Year, Month = now.Month, Count = 0 };
+            return NewMonthState(now);
         }
 
         return state;
     }
+
+    /// <summary>构造当月零计数状态。</summary>
+    /// <param name="now">当前时间。</param>
+    private static MonthlyQuotaState NewMonthState(DateTimeOffset now)
+        => new() { Year = now.Year, Month = now.Month, Count = 0 };
 
     /// <summary>原子写入计数状态。</summary>
     /// <param name="state">要写入的状态。</param>
