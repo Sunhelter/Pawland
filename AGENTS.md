@@ -10,7 +10,7 @@
 
 - **Runtime / SDK**：`.NET 10`（Target Framework：`net10.0-windows10.0.19041.0`）
 - **平台**：仅 x64。`Pawland.App` / `Pawland.Native` / `Pawland.Pet` 声明 `<Platforms>x64</Platforms>` 与 `<PlatformTarget>x64</PlatformTarget>`；`Pawland.Core` 与 `Pawland.Tests` 保持 `AnyCPU`，`Pawland.Native.Tests` 随 `Pawland.Native` 为 x64，解决方案只保留 x64 配置。
-- **UI 框架**：WPF（原生无边框透明窗口 + MVVM，推荐使用 `CommunityToolkit.Mvvm`）
+- **UI 框架**：WPF（MVVM，推荐使用 `CommunityToolkit.Mvvm`）；UI 统一遵循 Windows 11 Fluent 2 设计规范（标准窗口启用 .NET 10 WPF 原生 Fluent 主题 + Mica，灵动岛使用原生 Acrylic + Flyout，小猫本体使用透明分层窗口，不引入重型第三方 UI 库，见 ADR-0006）
 - **桌宠渲染**：XAML 矢量 2D（`Path` / `Ellipse` + `TransformGroup` 关节动画），渲染按脏帧启停；视图实现只经接口暴露，不直接暴露给 `App` 与 `Native`（ADR-0003）
 - **系统集成**：WinRT API（网络状态、蓝牙等）+ Win32 P/Invoke（优先 `LibraryImport` 源生成，避免老旧 `DllImport` 反射开销）；托盘常驻用 `Shell_NotifyIcon`（v4 通知），图标壳封装在 `Pawland.Native`，菜单文案与动作留在 `Pawland.App`（ADR-0004）
 - **测试框架**：xunit.v3（Microsoft.Testing.Platform）。测试工程本身即可执行程序，测试在当前进程内直接跑完，不依赖 vstest 与 testhost；统一用 `dotnet test` 驱动（SDK 依据 `global.json` 的 `test.runner` 直接调用 Microsoft.Testing.Platform，无需 `Microsoft.NET.Test.Sdk`）。
@@ -42,9 +42,9 @@ Pawland/
 
 ### 4.1 窗口与渲染
 
-- **禁止每帧修改系统窗口尺寸**：灵动岛窗口应固定为足够容纳“展开态”的透明画布，形变动画只修改内部岛体控件的逻辑尺寸与圆角，避免 `SetWindowPos` 引发闪烁与 DWM 卡顿。
-- **不抢焦点与精准穿透**：主岛窗口必须启用 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`；在 `HwndSource` 钩子中处理 `WM_NCHITTEST`，鼠标落在岛体可视轮廓之外时返回 `HTTRANSPARENT`。
-- **静止零功耗**：弹簧动画挂载在 `CompositionTarget.Rendering` 上，但位置与速度误差收敛到阈值后**必须立即取消订阅**，保证桌面空闲时 CPU 占用接近 0%。
+- **禁止每帧修改系统窗口尺寸**：灵动岛收起态与展开态各自采用固定规整尺寸的原生 Acrylic 窗口（淡入/位移过渡，见 ADR-0006），严禁每帧调用 `SetWindowPos` 修改窗口尺寸，避免引发闪烁与 DWM 卡顿。
+- **不抢焦点与精准穿透**：灵动岛窗口与小猫本体窗口均必须启用 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`；小猫本体等异形透明窗口在 `HwndSource` 钩子中处理 `WM_NCHITTEST`，鼠标落在可视轮廓包围盒之外时返回 `HTTRANSPARENT`。
+- **静止零功耗**：动画挂载在 `CompositionTarget.Rendering` 上时，位置与速度误差收敛到阈值后**必须立即取消订阅**，保证桌面空闲时 CPU 占用接近 0%。
 - **小猫渲染回收**：用户关闭小猫时，必须停止渲染循环并释放视图与几何缓存，不能仅做 `Visibility.Collapsed` 隐藏；吸附成岛只是切换形态，不算关闭。
 
 ### 4.2 全局钩子与隐私安全
@@ -64,7 +64,8 @@ Pawland/
 - **核心与平台解耦**：动画物理（如 `Spring`）、状态流转和设置模型尽量放在 `Pawland.Core`，确保不启动 GUI 也能直接跑单元测试。
 - **分支与提交**：
   - `main` 保持随时可编译、可运行；新功能使用 `feat/<topic>`，修复使用 `fix/<topic>`，文档使用 `docs/<topic>`。
-  - 提交信息遵循 Conventional Commits（如 `feat(island): add spring expand animation`、`fix(native): prevent focus steal on hover`）。
+  - 提交信息遵循 Conventional Commits（如 `feat(island): add acrylic flyout card`、`fix(native): prevent focus steal on hover`）。
+  - 合并 PR 时统一使用 **Squash Merge**，并在合并后删除远程与本地对应的功能/修复分支。
   - 每次提交前至少通过 `dotnet build` 与 `dotnet test`；CI 同样会跑这两步（`.github/workflows/build.yml`）。
 
 ## 6. 常用命令（仓库初始化后）
