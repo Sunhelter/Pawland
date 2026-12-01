@@ -35,4 +35,19 @@ public sealed class WindowHostTests
         Assert.False(WindowHost.TryGetWindowStyle(IntPtr.Zero, out var style));
         Assert.Equal(0, style);
     }
+
+    [Fact]
+    public void TryMoveTo_WithZeroHandle_ReturnsFalse()
+    {
+        Assert.False(WindowHost.TryMoveTo(IntPtr.Zero, new Core.Forms.PixelPoint(10, 20)));
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 0.0)]
+    [InlineData(0.0, double.PositiveInfinity)]
+    public void TryMoveTo_WithNonFinitePosition_ReturnsFalse(double x, double y)
+    {
+        // 非有限坐标会经 SetWindowPos 变成未定义的整数值，封装必须提前拦掉。
+        Assert.False(WindowHost.TryMoveTo(new IntPtr(0x1234), new Core.Forms.PixelPoint(x, y)));
+    }
 }

@@ -166,10 +166,27 @@ public static class FullScreenDetector
     /// <param name="currentProcessId">Pawland 自身进程 ID。</param>
     /// <returns>前台窗口全屏时返回 <see langword="true"/>；无前台窗口或查询失败时返回 <see langword="false"/>。</returns>
     public static bool IsForegroundFullScreen(uint currentProcessId)
-    {
-        var foreground = WindowingInterop.GetForegroundWindow();
+        => TryProbeForeground(currentProcessId, out _);
 
-        return TryProbe(foreground, out var probe) && IsFullScreen(probe, currentProcessId);
+    /// <summary>
+    /// 探测当前前台窗口是否全屏，并带回窗口快照，供调用方判断它盖住的是哪块显示器。
+    /// </summary>
+    /// <param name="currentProcessId">Pawland 自身进程 ID。</param>
+    /// <param name="probe">全屏判定为真时是被测窗口的快照，否则为 <see langword="default"/>。</param>
+    /// <param name="tolerance">允许的像素误差。</param>
+    /// <returns>前台窗口处于全屏状态时返回 <see langword="true"/>。</returns>
+    public static bool TryProbeForeground(uint currentProcessId, out FullScreenProbe probe, double tolerance = DefaultTolerance)
+    {
+        probe = default;
+
+        var foreground = WindowingInterop.GetForegroundWindow();
+        if (!TryProbe(foreground, out var candidate) || !IsFullScreen(candidate, currentProcessId, tolerance))
+        {
+            return false;
+        }
+
+        probe = candidate;
+        return true;
     }
 
     /// <summary>
