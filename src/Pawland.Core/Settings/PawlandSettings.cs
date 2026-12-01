@@ -50,5 +50,7 @@ public sealed class PawlandSettings
         {
             Island = new IslandSettings();
         }
+
+        Island.Normalize();
     }
 }

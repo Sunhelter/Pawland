@@ -17,6 +17,8 @@ namespace Pawland.Core.Settings;
     ReadCommentHandling = JsonCommentHandling.Skip,
     AllowTrailingCommas = true)]
 [JsonSerializable(typeof(PawlandSettings))]
+[JsonSerializable(typeof(WeatherSettings))]
+[JsonSerializable(typeof(AiQuotaSettings))]
 internal sealed partial class SettingsJsonContext : JsonSerializerContext
 {
 }

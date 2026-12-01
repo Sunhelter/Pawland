@@ -1,0 +1,274 @@
+using Pawland.Core.Capsules;
+using Pawland.Core.Settings;
+using Pawland.Core.Weather;
+
+namespace Pawland.Tests;
+
+/// <summary>
+/// 天气调度服务的测试：刷新节奏、成功写缓存、失败降级与退避（ADR-0007）。
+/// </summary>
+public sealed class WeatherCapsuleServiceTests : IDisposable
+{
+    private readonly string _directory;
+    private readonly string _cachePath;
+    private readonly FakeClock _clock = new();
+    private readonly StubWeatherProvider _provider = new();
+    private readonly WeatherSettings _settings = new() { RefreshIntervalMinutes = 30 };
+
+    public WeatherCapsuleServiceTests()
+    {
+        _directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
+        _cachePath = Path.Combine(_directory, "weather.json");
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_directory))
+            {
+                Directory.Delete(_directory, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 临时目录清理失败不影响测试结论。
+        }
+    }
+
+    [Fact]
+    public async Task Refresh_Success_StampsTimeAndWritesCache()
+    {
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        Assert.False(snapshot.IsStale);
+        Assert.Null(snapshot.ErrorMessage);
+        Assert.Equal(_clock.Now, snapshot.FetchedAt);
+        Assert.Equal(1, _provider.CallCount);
+        Assert.Equal(_clock.Now.AddMinutes(30), service.NextRefreshAt);
+
+        WeatherSnapshot? cached = CreateCache().Load();
+        Assert.NotNull(cached);
+        Assert.Equal("深圳", cached.CityName);
+        Assert.False(cached.IsStale);
+        Assert.Equal(_clock.Now, cached.FetchedAt);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenNotDue_ReturnsCurrentWithoutCallingProvider()
+    {
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        WeatherSnapshot second = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        Assert.Equal(1, _provider.CallCount);
+        Assert.Equal("深圳", second.CityName);
+
+        await service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token);
+        Assert.Equal(2, _provider.CallCount);
+    }
+
+    [Fact]
+    public async Task IsRefreshDue_BecomesTrueOnlyAfterInterval()
+    {
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        _clock.Advance(TimeSpan.FromMinutes(29));
+        Assert.False(service.IsRefreshDue(_clock.Now));
+
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.True(service.IsRefreshDue(_clock.Now));
+    }
+
+    [Fact]
+    public async Task Refresh_AfterFailure_ReturnsStaleCacheKeepingOriginalTimestamp()
+    {
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+        DateTimeOffset firstFetch = _clock.Now;
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        _clock.Advance(TimeSpan.FromMinutes(31));
+        _provider.Result = WeatherFetchResult.Failure(WeatherFailureKind.Network, "无法连接天气服务，请检查网络后重试。");
+
+        WeatherSnapshot stale = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        Assert.True(stale.IsStale);
+        Assert.Equal(firstFetch, stale.FetchedAt);
+        Assert.Equal(19.4, stale.TemperatureCelsius!.Value, 6);
+        Assert.Contains("无法连接", stale.ErrorMessage!, StringComparison.Ordinal);
+
+        // 缓存原件（含原始时间戳）不能被失败结果覆盖。
+        WeatherSnapshot? cached = CreateCache().Load();
+        Assert.NotNull(cached);
+        Assert.False(cached.IsStale);
+        Assert.Equal(firstFetch, cached.FetchedAt);
+        Assert.Null(cached.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenFailureWithoutCache_ReturnsErrorSnapshot()
+    {
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Failure(WeatherFailureKind.Timeout, "请求天气数据超时。");
+
+        WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        Assert.Null(snapshot.TemperatureCelsius);
+        Assert.Equal(WeatherCondition.Unknown, snapshot.Condition);
+        Assert.Equal("请求天气数据超时。", snapshot.ErrorMessage);
+        Assert.False(File.Exists(_cachePath));
+    }
+
+    [Fact]
+    public async Task Refresh_WhenFailuresRepeat_BacksOffToCap()
+    {
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Failure(WeatherFailureKind.Network, "网络不可用。");
+
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        // 首次失败：30 分钟间隔翻倍到 60 分钟。
+        DateTimeOffset firstRetry = _clock.Now.AddMinutes(60);
+        Assert.Equal(firstRetry, service.NextRefreshAt);
+        Assert.Equal(1, service.ConsecutiveFailures);
+
+        _clock.Now = firstRetry;
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        // 再失败仍被 60 分钟上限截断，不会无限拉长。
+        Assert.Equal(firstRetry.AddMinutes(60), service.NextRefreshAt);
+        Assert.Equal(2, service.ConsecutiveFailures);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenProviderIsPaused_WaitsUntilResume()
+    {
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Failure(WeatherFailureKind.Unauthorized, "凭据被拒。");
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        DateTimeOffset resumeAt = _clock.Now.AddHours(3);
+        _provider.IsPaused = true;
+        _provider.PausedUntil = resumeAt;
+
+        Assert.True(service.IsPaused);
+        Assert.Equal(resumeAt, service.NextRefreshAt);
+    }
+
+    [Fact]
+    public async Task Refresh_WithManualLocation_UsesConfiguredCoordinates()
+    {
+        _settings.LocationMode = WeatherLocationMode.Manual;
+        _settings.CityName = "上海";
+        _settings.Latitude = 31.2304;
+        _settings.Longitude = 121.4737;
+        _settings.TimeZone = "Asia/Shanghai";
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Success(Snapshot("上海"));
+
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        WeatherLocation location = Assert.IsType<WeatherLocation>(service.Location);
+        Assert.Equal("上海", location.Name);
+        Assert.Equal(31.2304, location.Latitude, 6);
+        Assert.Equal(121.4737, location.Longitude, 6);
+        Assert.Equal("Asia/Shanghai", location.TimeZone);
+    }
+
+    [Fact]
+    public async Task Refresh_WithAutoLocation_UsesGeocoding()
+    {
+        var geocoding = new StubGeocodingService { Location = new WeatherLocation("深圳", 22.5455, 114.0683) };
+        WeatherCapsuleService service = CreateService(geocoding);
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        Assert.Equal(1, geocoding.CallCount);
+        Assert.Equal("深圳", _provider.LastLocation!.Name);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenLocationUnknown_ReturnsErrorWithoutCallingProvider()
+    {
+        WeatherCapsuleService service = CreateService(new StubGeocodingService { Location = null });
+
+        WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        Assert.Contains("城市", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Equal(0, _provider.CallCount);
+        Assert.Equal(1, service.ConsecutiveFailures);
+    }
+
+    [Fact]
+    public void RestoreFromCache_MarksSnapshotStaleAndKeepsRefreshDue()
+    {
+        CreateCache().Save(new WeatherSnapshot
+        {
+            CityName = "深圳",
+            TemperatureCelsius = 18.0,
+            FetchedAt = _clock.Now.AddHours(-2),
+        });
+        WeatherCapsuleService service = CreateService();
+
+        service.RestoreFromCache();
+
+        WeatherSnapshot current = Assert.IsType<WeatherSnapshot>(service.Current);
+        Assert.True(current.IsStale);
+        Assert.Equal(_clock.Now.AddHours(-2), current.FetchedAt);
+        Assert.True(service.IsRefreshDue(_clock.Now));
+        Assert.Null(service.NextRefreshAt);
+    }
+
+    [Fact]
+    public void RestoreFromCache_WhenCacheCorrupt_LeavesCurrentEmpty()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(_cachePath, "{ broken");
+        WeatherCapsuleService service = CreateService();
+
+        service.RestoreFromCache();
+
+        Assert.Null(service.Current);
+    }
+
+    [Fact]
+    public void Constructor_RejectsMissingDependencies()
+    {
+        Assert.Throws<ArgumentNullException>(() => new WeatherCapsuleService(null!, _provider, CreateCache()));
+        Assert.Throws<ArgumentNullException>(() => new WeatherCapsuleService(_settings, null!, CreateCache()));
+        Assert.Throws<ArgumentNullException>(() => new WeatherCapsuleService(_settings, _provider, null!));
+    }
+
+    /// <summary>构造一个带默认值的成功快照，时间戳由服务负责改写。</summary>
+    private static WeatherSnapshot Snapshot(string city = "深圳") => new()
+    {
+        Provider = WeatherProviderKind.OpenMeteo,
+        CityName = city,
+        TemperatureCelsius = 19.4,
+        Condition = WeatherCondition.Cloudy,
+        ConditionText = "阴",
+        TodayHighCelsius = 23.1,
+        TodayLowCelsius = 16.2,
+    };
+
+    private JsonFileCache<WeatherSnapshot> CreateCache()
+        => new(_cachePath, CapsulesJsonContext.Default.WeatherSnapshot);
+
+    /// <summary>构造服务；未指定定位服务时给一个能定位到深圳的桩，让默认的自动定位分支可用。</summary>
+    private WeatherCapsuleService CreateService(IGeocodingService? geocoding = null)
+        => new(
+            _settings,
+            _provider,
+            CreateCache(),
+            geocoding ?? new StubGeocodingService { Location = new WeatherLocation("深圳", 22.5455, 114.0683) },
+            _clock.Read);
+}

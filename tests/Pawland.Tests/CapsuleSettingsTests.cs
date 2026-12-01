@@ -1,0 +1,359 @@
+using Pawland.Core.Security;
+using Pawland.Core.Settings;
+
+namespace Pawland.Tests;
+
+/// <summary>
+/// 胶囊相关配置的默认值、往返序列化、旧版兼容与边界裁剪（ADR-0005 / ADR-0007）。
+/// 每个测试使用独立临时目录，不触碰用户的 `%APPDATA%`。
+/// </summary>
+public sealed class CapsuleSettingsTests : IDisposable
+{
+    private readonly string _directory;
+    private readonly string _settingsPath;
+
+    public CapsuleSettingsTests()
+    {
+        _directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
+        _settingsPath = Path.Combine(_directory, "settings.json");
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_directory))
+            {
+                Directory.Delete(_directory, recursive: true);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 临时目录清理失败不影响测试结论。
+        }
+    }
+
+    [Fact]
+    public void CreateDefault_WeatherUsesOpenMeteoAndAutoLocation()
+    {
+        PawlandSettings settings = PawlandSettings.CreateDefault();
+
+        WeatherSettings weather = settings.Island.Weather;
+        Assert.Equal(WeatherProviderKind.OpenMeteo, weather.Provider);
+        Assert.Equal(WeatherLocationMode.Auto, weather.LocationMode);
+        Assert.Equal(WeatherSettings.DefaultRefreshIntervalMinutes, weather.RefreshIntervalMinutes);
+        Assert.Equal(WeatherSettings.AutomaticTimeZone, weather.TimeZone);
+        Assert.Equal(string.Empty, weather.CityName);
+        Assert.Equal(string.Empty, weather.QWeatherHost);
+        Assert.Null(weather.Latitude);
+        Assert.Null(weather.Longitude);
+    }
+
+    [Fact]
+    public void CreateDefault_AiQuotaPrefersEdgeAndTwoSources()
+    {
+        PawlandSettings settings = PawlandSettings.CreateDefault();
+
+        AiQuotaSettings quota = settings.Island.AiQuota;
+        Assert.Equal(ChromiumBrowserKind.Edge, quota.Browser);
+        Assert.True(quota.GeminiWebEnabled);
+        Assert.True(quota.WorkBuddyEnabled);
+        Assert.False(quota.OpenCodeGoEnabled);
+        Assert.False(quota.AntigravityWebEnabled);
+        Assert.Equal(AiQuotaSettings.DefaultRefreshIntervalMinutes, quota.RefreshIntervalMinutes);
+        Assert.Equal(string.Empty, quota.UserDataDirectory);
+        Assert.Equal(string.Empty, quota.OpenCodeConsoleUrl);
+    }
+
+    [Fact]
+    public void Save_ThenLoad_RoundTripsCapsuleSettings()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        var expected = new PawlandSettings
+        {
+            Island = new IslandSettings
+            {
+                Weather = new WeatherSettings
+                {
+                    Provider = WeatherProviderKind.QWeather,
+                    LocationMode = WeatherLocationMode.Manual,
+                    CityName = "深圳",
+                    Latitude = 22.5455,
+                    Longitude = 114.0683,
+                    TimeZone = "Asia/Shanghai",
+                    QWeatherHost = "abc123.qweatherapi.com",
+                    RefreshIntervalMinutes = 45,
+                },
+                AiQuota = new AiQuotaSettings
+                {
+                    Browser = ChromiumBrowserKind.Chrome,
+                    UserDataDirectory = @"D:\ChromeProfile",
+                    GeminiWebEnabled = false,
+                    WorkBuddyEnabled = false,
+                    OpenCodeGoEnabled = true,
+                    AntigravityWebEnabled = true,
+                    OpenCodeConsoleUrl = "https://opencode.ai/console/org/go",
+                    RefreshIntervalMinutes = 15,
+                },
+            },
+        };
+
+        store.Save(expected);
+        PawlandSettings actual = store.Load();
+
+        Assert.Equal(WeatherProviderKind.QWeather, actual.Island.Weather.Provider);
+        Assert.Equal(WeatherLocationMode.Manual, actual.Island.Weather.LocationMode);
+        Assert.Equal("深圳", actual.Island.Weather.CityName);
+        Assert.Equal(22.5455, actual.Island.Weather.Latitude!.Value, 6);
+        Assert.Equal(114.0683, actual.Island.Weather.Longitude!.Value, 6);
+        Assert.Equal("Asia/Shanghai", actual.Island.Weather.TimeZone);
+        Assert.Equal("abc123.qweatherapi.com", actual.Island.Weather.QWeatherHost);
+        Assert.Equal(45, actual.Island.Weather.RefreshIntervalMinutes);
+
+        Assert.Equal(ChromiumBrowserKind.Chrome, actual.Island.AiQuota.Browser);
+        Assert.Equal(@"D:\ChromeProfile", actual.Island.AiQuota.UserDataDirectory);
+        Assert.False(actual.Island.AiQuota.GeminiWebEnabled);
+        Assert.False(actual.Island.AiQuota.WorkBuddyEnabled);
+        Assert.True(actual.Island.AiQuota.OpenCodeGoEnabled);
+        Assert.True(actual.Island.AiQuota.AntigravityWebEnabled);
+        Assert.Equal("https://opencode.ai/console/org/go", actual.Island.AiQuota.OpenCodeConsoleUrl);
+        Assert.Equal(15, actual.Island.AiQuota.RefreshIntervalMinutes);
+    }
+
+    [Fact]
+    public void Save_WritesCapsuleEnumsAsStrings()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        store.Save(new PawlandSettings
+        {
+            Island = new IslandSettings
+            {
+                Weather = new WeatherSettings { Provider = WeatherProviderKind.QWeather },
+                AiQuota = new AiQuotaSettings { Browser = ChromiumBrowserKind.Custom },
+            },
+        });
+
+        string json = File.ReadAllText(_settingsPath);
+
+        // 手改配置时不必记枚举序号。
+        Assert.Contains("\"qWeather\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"custom\"", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Load_LegacyJsonWithoutCapsuleSettings_FillsDefaults()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": { "weatherCapsuleEnabled": false, "aiQuotaCapsuleEnabled": true }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.False(settings.Island.WeatherCapsuleEnabled);
+        Assert.Equal(WeatherProviderKind.OpenMeteo, settings.Island.Weather.Provider);
+        Assert.Equal(ChromiumBrowserKind.Edge, settings.Island.AiQuota.Browser);
+        Assert.False(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void Load_WhenCapsuleSectionsAreNull_UsesDefaults()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": { "weather": null, "aiQuota": null }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.NotNull(settings.Island.Weather);
+        Assert.NotNull(settings.Island.AiQuota);
+        Assert.Equal(WeatherSettings.DefaultRefreshIntervalMinutes, settings.Island.Weather.RefreshIntervalMinutes);
+        Assert.Equal(AiQuotaSettings.DefaultRefreshIntervalMinutes, settings.Island.AiQuota.RefreshIntervalMinutes);
+    }
+
+    [Fact]
+    public void Load_ClampsRefreshIntervals()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "island": {
+                "weather": { "refreshIntervalMinutes": 0 },
+                "aiQuota": { "refreshIntervalMinutes": 9999 }
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(WeatherSettings.MinRefreshIntervalMinutes, settings.Island.Weather.RefreshIntervalMinutes);
+        Assert.Equal(AiQuotaSettings.MaxRefreshIntervalMinutes, settings.Island.AiQuota.RefreshIntervalMinutes);
+    }
+
+    [Fact]
+    public void Load_DropsInvalidCoordinatesAndFallsBackToAuto()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "island": {
+                "weather": {
+                  "locationMode": "manual",
+                  "cityName": "不存在的地方",
+                  "latitude": 100.0,
+                  "longitude": 200.0
+                }
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Null(settings.Island.Weather.Latitude);
+        Assert.Null(settings.Island.Weather.Longitude);
+        Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
+    }
+
+    [Fact]
+    public void Load_KeepsValidManualLocation()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "island": {
+                "weather": {
+                  "locationMode": "manual",
+                  "cityName": "  上海  ",
+                  "latitude": 31.2304,
+                  "longitude": 121.4737
+                }
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(WeatherLocationMode.Manual, settings.Island.Weather.LocationMode);
+        Assert.Equal("上海", settings.Island.Weather.CityName);
+        Assert.Equal(31.2304, settings.Island.Weather.Latitude!.Value, 6);
+    }
+
+    [Fact]
+    public void Load_UndefinedEnumNumbers_FallBackToDefaults()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "island": {
+                "weather": { "provider": 99, "locationMode": 42 },
+                "aiQuota": { "browser": 7 }
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(WeatherProviderKind.OpenMeteo, settings.Island.Weather.Provider);
+        Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
+        Assert.Equal(ChromiumBrowserKind.Edge, settings.Island.AiQuota.Browser);
+    }
+
+    [Fact]
+    public void Load_ClearsNonHttpConsoleUrl()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "island": {
+                "aiQuota": { "openCodeConsoleUrl": "javascript:alert(1)" }
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(string.Empty, settings.Island.AiQuota.OpenCodeConsoleUrl);
+    }
+
+    [Fact]
+    public void PawlandPaths_ExposeCredentialsAndCacheDirectories()
+    {
+        string expectedCredentials = Path.Combine(PawlandPaths.SettingsDirectory, "credentials");
+        string expectedCache = Path.Combine(PawlandPaths.SettingsDirectory, "cache");
+
+        Assert.Equal(expectedCredentials, PawlandPaths.CredentialsDirectory);
+        Assert.Equal(expectedCache, PawlandPaths.CacheDirectory);
+    }
+
+    [Fact]
+    public void SecretStore_RoundTripsUtf8AndBytesBySlot()
+    {
+        var store = new InMemorySecretStore();
+
+        Assert.Null(store.ReadString(SecretSlots.QWeatherKey));
+
+        store.WriteString(SecretSlots.QWeatherKey, "密钥-key");
+        Assert.Equal("密钥-key", store.ReadString(SecretSlots.QWeatherKey));
+
+        store.Write(SecretSlots.GeminiSession, [1, 2, 3]);
+        Assert.Equal(new byte[] { 1, 2, 3 }, store.Read(SecretSlots.GeminiSession));
+
+        Assert.True(store.Delete(SecretSlots.GeminiSession));
+        Assert.False(store.Delete(SecretSlots.GeminiSession));
+        Assert.Null(store.Read(SecretSlots.GeminiSession));
+    }
+
+    [Fact]
+    public void SecretStore_RejectsInvalidSlots()
+    {
+        var store = new InMemorySecretStore();
+
+        Assert.Throws<ArgumentException>(() => store.Read("../settings"));
+        Assert.Throws<ArgumentException>(() => store.Write("has space", [1]));
+        Assert.Throws<ArgumentException>(() => store.Read(string.Empty));
+        Assert.Throws<ArgumentNullException>(() => store.Read(null!));
+        Assert.False(SecretSlots.IsValid(new string('a', SecretSlots.MaxLength + 1)));
+    }
+
+    [Fact]
+    public void Save_WritesCapsuleSections()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+
+        store.Save(PawlandSettings.CreateDefault());
+
+        string json = File.ReadAllText(_settingsPath);
+        Assert.Contains("\"weather\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"aiQuota\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"qWeatherHost\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"geminiWebEnabled\"", json, StringComparison.Ordinal);
+    }
+}
