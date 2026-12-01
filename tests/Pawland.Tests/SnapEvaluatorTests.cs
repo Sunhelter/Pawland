@@ -128,6 +128,26 @@ public sealed class SnapEvaluatorTests
         Assert.Equal(new PixelPoint(900.0, 0.0), result.Position);
     }
 
+    [Theory]
+    [InlineData(0.0, 36.0)]
+    [InlineData(120.0, 0.0)]
+    [InlineData(-10.0, 36.0)]
+    public void TopHit_WithEmptySettledSize_FallsBackToWindowBoundsSize(double width, double height)
+    {
+        var window = new PixelRect(300.0, 10.0, WindowSize.Width, WindowSize.Height);
+
+        SnapEvaluation result = SnapEvaluator.Evaluate(
+            new PixelPoint(400.0, 10.0),
+            window,
+            WorkArea,
+            SnapOptions.Default,
+            new PixelSize(width, height));
+
+        // settledSize 为空时回退到 windowBounds.Size（200x200）：1920 / 2 - 200 / 2 = 860。
+        Assert.Equal(SnapEdges.Top, result.Edge);
+        Assert.Equal(new PixelPoint(860.0, 0.0), result.Position);
+    }
+
     [Fact]
     public void LeftEdgeWithinThreshold_AlignsWithoutFormChange()
     {

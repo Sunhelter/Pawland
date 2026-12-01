@@ -25,7 +25,7 @@ public static class SnapEvaluator
     /// <param name="options">允许的边缘集合与阈值。</param>
     /// <param name="settledSize">
     /// 吸附完成后窗口的尺寸。顶边成岛后承载的是灵动岛窗口，与小猫本体窗口尺寸不同（ADR-0006），
-    /// 传入它可以让落点按岛窗宽度居中；省略时按 <paramref name="windowBounds"/> 的尺寸居中。
+    /// 传入它可以让落点按岛窗宽度居中；省略或为空尺寸时按 <paramref name="windowBounds"/> 的尺寸居中。
     /// </param>
     /// <returns>
     /// 命中时给出边缘与吸附后的窗口左上角；未命中时返回 <see cref="SnapEvaluation.Miss"/>。
@@ -53,7 +53,7 @@ public static class SnapEvaluator
             && IsWithin(pointerPosition.X, workArea.Left, workArea.Right)
             && Math.Abs(pointerPosition.Y - workArea.Top) <= threshold)
         {
-            PixelSize islandSize = settledSize ?? windowBounds.Size;
+            PixelSize islandSize = settledSize is { IsEmpty: false } s ? s : windowBounds.Size;
             double centeredLeft = workArea.CenterX - (islandSize.Width / 2.0);
             double x = WorkAreaGeometry.ClampToWorkArea(
                 new PixelPoint(centeredLeft, workArea.Top),
