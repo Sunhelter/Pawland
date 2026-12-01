@@ -59,4 +59,44 @@ public static class WorkAreaGeometry
         // 窗口比工作区还长时 maxStart 会小于 areaStart，直接贴起点，避免 Math.Clamp 抛异常。
         return maxStart < areaStart ? areaStart : Math.Clamp(value, areaStart, maxStart);
     }
+
+    /// <summary>
+    /// 判断窗口右下角是否整体落在工作区内，用于校验配置里记住的位置是否仍然有效
+    /// （显示器断开、分辨率或缩放变化后可能落在工作区之外）。
+    /// </summary>
+    /// <param name="position">窗口左上角。</param>
+    /// <param name="windowSize">窗口尺寸。</param>
+    /// <param name="workArea">显示器工作区 <c>rcWork</c>。</param>
+    /// <param name="tolerancePixels">容忍的越界像素，物理像素，默认 1 像素，吸收取整误差。</param>
+    /// <returns>完整落在工作区内时返回 <see langword="true"/>；工作区或尺寸无效时返回 <see langword="false"/>。</returns>
+    public static bool FitsWithin(
+        PixelPoint position,
+        PixelSize windowSize,
+        PixelRect workArea,
+        double tolerancePixels = 1.0)
+    {
+        NumericGuard.Finite(position.X, nameof(position));
+        NumericGuard.Finite(position.Y, nameof(position));
+        NumericGuard.NonNegative(tolerancePixels, nameof(tolerancePixels));
+
+        if (workArea.IsEmpty || windowSize.IsEmpty)
+        {
+            return false;
+        }
+
+        return position.X >= workArea.Left - tolerancePixels
+            && position.Y >= workArea.Top - tolerancePixels
+            && position.X + windowSize.Width <= workArea.Right + tolerancePixels
+            && position.Y + windowSize.Height <= workArea.Bottom + tolerancePixels;
+    }
+
+    /// <summary>
+    /// 计算贴合工作区顶边的水平居中落点，用于灵动岛收起态胶囊（ADR-0006）。
+    /// 胶囊比工作区还宽时退化为贴左边界，由钳制兜住而不抛异常。
+    /// </summary>
+    /// <param name="windowSize">胶囊尺寸（物理像素）。</param>
+    /// <param name="workArea">显示器工作区 <c>rcWork</c>。</param>
+    /// <returns>窗口左上角，已按工作区钳制。</returns>
+    public static PixelPoint TopCenter(PixelSize windowSize, PixelRect workArea)
+        => ClampToWorkArea(new PixelPoint(workArea.CenterX - (windowSize.Width / 2.0), workArea.Top), windowSize, workArea);
 }

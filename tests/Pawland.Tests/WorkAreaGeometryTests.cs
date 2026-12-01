@@ -111,4 +111,61 @@ public sealed class WorkAreaGeometryTests
                 WindowSize,
                 WorkArea));
     }
+
+    [Fact]
+    public void FitsWithin_ReturnsTrueForFullyVisibleWindow()
+    {
+        Assert.True(WorkAreaGeometry.FitsWithin(new PixelPoint(100.0, 100.0), WindowSize, WorkArea));
+    }
+
+    [Fact]
+    public void FitsWithin_ReturnsFalseWhenPartiallyOutside()
+    {
+        // 可容忍的越界是 1 像素，超出这个范围才算落到工作区之外。
+        Assert.False(WorkAreaGeometry.FitsWithin(new PixelPoint(1730.0, 100.0), WindowSize, WorkArea));
+    }
+
+    [Fact]
+    public void FitsWithin_ToleratesRoundingError()
+    {
+        Assert.True(WorkAreaGeometry.FitsWithin(new PixelPoint(-0.5, -0.5), WindowSize, WorkArea));
+    }
+
+    [Fact]
+    public void FitsWithin_WithEmptyWorkArea_ReturnsFalse()
+    {
+        Assert.False(WorkAreaGeometry.FitsWithin(new PixelPoint(0.0, 0.0), WindowSize, PixelRect.Empty));
+    }
+
+    [Fact]
+    public void TopCenter_CentersHorizontallyOnTopEdge()
+    {
+        PixelPoint position = WorkAreaGeometry.TopCenter(WindowSize, WorkArea);
+
+        Assert.Equal(new PixelPoint(860.0, 0.0), position);
+    }
+
+    [Fact]
+    public void IntersectsWith_DetectsOverlap()
+    {
+        var monitor = new PixelRect(0.0, 0.0, 1920.0, 1080.0);
+        var fullScreen = new PixelRect(0.0, 0.0, 1920.0, 1080.0);
+
+        Assert.True(monitor.IntersectsWith(fullScreen));
+    }
+
+    [Fact]
+    public void IntersectsWith_AdjacentRectanglesDoNotOverlap()
+    {
+        var left = new PixelRect(0.0, 0.0, 1920.0, 1080.0);
+        var right = new PixelRect(1920.0, 0.0, 1920.0, 1080.0);
+
+        Assert.False(left.IntersectsWith(right));
+    }
+
+    [Fact]
+    public void IntersectsWith_WithEmptyRect_ReturnsFalse()
+    {
+        Assert.False(PixelRect.Empty.IntersectsWith(new PixelRect(0.0, 0.0, 10.0, 10.0)));
+    }
 }

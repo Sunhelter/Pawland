@@ -11,6 +11,8 @@ namespace Pawland.Core.Settings;
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     // 手改时大小写写错也算同一字段，不静默当成未知字段丢掉。
     PropertyNameCaseInsensitive = true,
+    // 枚举写成字符串（例如小猫形态），手改配置时不必记枚举序号。
+    UseStringEnumConverter = true,
     WriteIndented = true,
     ReadCommentHandling = JsonCommentHandling.Skip,
     AllowTrailingCommas = true)]

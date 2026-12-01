@@ -1,4 +1,5 @@
 using System.Reflection;
+using Pawland.Core.Forms;
 using Pawland.Core.Settings;
 
 namespace Pawland.Tests;
@@ -19,6 +20,28 @@ public sealed class PawlandSettingsTests
         Assert.True(settings.Pet.Visible);
         Assert.True(settings.Island.WeatherCapsuleEnabled);
         Assert.True(settings.Island.AiQuotaCapsuleEnabled);
+    }
+
+    [Fact]
+    public void CreateDefault_WithoutPinnedIsland()
+    {
+        PawlandSettings settings = PawlandSettings.CreateDefault();
+
+        // 默认没有与小猫解耦的常驻岛，也没有岛的位置记忆。
+        Assert.False(settings.Island.Pinned);
+        Assert.Null(settings.Island.X);
+        Assert.Null(settings.Island.Y);
+    }
+
+    [Fact]
+    public void CreateDefault_WithoutRememberedPosition()
+    {
+        PawlandSettings settings = PawlandSettings.CreateDefault();
+
+        // 没有位置记忆时由宿主回落到主屏右下角（ADR-0002）。
+        Assert.Equal(PetForm.Free, settings.Pet.Form);
+        Assert.Null(settings.Pet.X);
+        Assert.Null(settings.Pet.Y);
     }
 
     [Fact]

@@ -64,6 +64,18 @@ internal static unsafe partial class WindowingInterop
     /// <summary><c>WM_NCHITTEST</c>：命中测试，lParam 为屏幕坐标。</summary>
     internal const uint WM_NCHITTEST = 0x0084;
 
+    /// <summary><c>WM_HOTKEY</c>：<c>RegisterHotKey</c> 注册的热键被按下。</summary>
+    internal const uint WM_HOTKEY = 0x0312;
+
+    /// <summary><c>WM_SETTINGCHANGE</c>：系统设置变化（深浅色模式、主题色等），用于同步 DWM 材质。</summary>
+    internal const uint WM_SETTINGCHANGE = 0x001A;
+
+    /// <summary><c>MOD_NOREPEAT</c>：按住热键不重复投递 <c>WM_HOTKEY</c>。</summary>
+    internal const uint MOD_NOREPEAT = 0x4000;
+
+    /// <summary><c>VK_ESCAPE</c>：取消拖拽用的按键。</summary>
+    internal const uint VK_ESCAPE = 0x1B;
+
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     internal static partial IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
 
@@ -129,6 +141,22 @@ internal static unsafe partial class WindowingInterop
     [LibraryImport("user32.dll", EntryPoint = "UnhookWinEvent", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    /// <summary>取指针当前位置（屏幕物理像素）。窗口未被激活时同样可用，供自绘拖拽使用。</summary>
+    [LibraryImport("user32.dll", EntryPoint = "GetCursorPos", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetCursorPos(out POINT lpPoint);
+
+    /// <summary>
+    /// 注册系统级热键：按下时向 <paramref name="hWnd"/> 投递 <c>WM_HOTKEY</c>，不要求窗口在前台或获得焦点。
+    /// </summary>
+    [LibraryImport("user32.dll", EntryPoint = "RegisterHotKey", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [LibraryImport("user32.dll", EntryPoint = "UnregisterHotKey", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool UnregisterHotKey(IntPtr hWnd, int id);
 }
 
 /// <summary>Win32 <c>RECT</c>：左闭右开，右下边界为不含。</summary>

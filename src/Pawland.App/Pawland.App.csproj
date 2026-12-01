@@ -13,6 +13,11 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- 可执行文件图标（资源管理器 / 快捷方式）；资产母版在仓库根 assets/logo。 -->
     <ApplicationIcon>..\..\assets\logo\pawland.ico</ApplicationIcon>
+    <!--
+        ThemeMode（.NET 10 WPF 原生 Fluent 主题）仍是 WPF 标记为「评估中」的 API，
+        由 WPF0001 诊断拦截。ADR-0006 明确规定使用它，这里显式抑制该诊断。
+    -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
