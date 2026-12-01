@@ -61,13 +61,14 @@ public sealed class PawlandSettingsTests
         Assert.Equal(Path.Combine(expectedDirectory, "settings.json"), PawlandPaths.SettingsFile);
     }
 
-    /// <summary>递归遍历配置模型的分组类型，供敏感字段扫描使用；<paramref name="visited"/> 跨层共享防循环引用。</summary>
+    /// <summary>递归遍历配置模型的分组类型，供敏感字段扫描使用。</summary>
     private static IEnumerable<PropertyInfo> EnumerateSettingsProperties(Type root)
     {
         var visited = new HashSet<Type> { root };
         return EnumerateProperties(root, visited);
     }
 
+    /// <summary>递归收集公开实例属性；<paramref name="visited"/> 跨层共享以防循环引用。</summary>
     private static IEnumerable<PropertyInfo> EnumerateProperties(Type type, HashSet<Type> visited)
     {
         foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
