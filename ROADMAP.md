@@ -20,7 +20,7 @@
 
 - [ ] **非激活原生亚克力岛窗**：`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` + Windows 11 原生 Acrylic（`DWMSBT_TRANSIENTWINDOW`）与原生圆角，收起胶囊与展开 Flyout 固定规整尺寸、平滑淡入/位移切换（ADR-0006）
 - [ ] **透明穿透宿主（小猫本体）**：异形透明窗口 + `WM_NCHITTEST` 轮廓包围盒穿透，供小猫本体态使用，轮廓外返回 `HTTRANSPARENT`
-- [ ] **二阶阻尼弹簧引擎**：在 `Pawland.Core` 实现固定子步长 `Spring` 物理模型，驱动小猫拖拽吸附/归位位移与交互动效，并在收敛后停止渲染循环
+- [x] **二阶阻尼弹簧引擎**：在 `Pawland.Core` 实现固定子步长 `Spring` 物理模型，驱动小猫拖拽吸附/归位位移与交互动效，并在收敛后停止渲染循环
 - [ ] **智能避让与收起**：通过 `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` 实现切窗自动收起，及全屏/指定应用遮挡时自动贴边隐藏
 - [ ] **基础常驻态与 Fluent 2 视觉基线**：收起态胶囊显示时间（等宽数字），悬停平滑弹出原生 Acrylic 展开卡片框架；设置窗口启用 `.NET 10` WPF 原生 Fluent 主题 + Mica（ADR-0006）
 - [ ] **形态骨架（占位小猫）**：用 2D 占位小猫跑通“自由拖拽 ↔ 顶边吸附成岛 ↔ 向下拖离还原”，吸附手感与 `WM_NCHITTEST` 穿透打磨到位后再换 Phase 3 的正式视图（ADR-0002）
