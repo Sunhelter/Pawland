@@ -44,4 +44,23 @@ public readonly record struct PixelRect(double Left, double Top, double Width, d
 
     /// <summary>左上角坐标。</summary>
     public PixelPoint TopLeft => new(Left, Top);
+
+    /// <summary>右下角坐标。</summary>
+    public PixelPoint BottomRight => new(Right, Bottom);
+
+    /// <summary>
+    /// 判断两个矩形是否有可绘制区域重叠。空矩形一律视为不重叠，
+    /// 用于判断全屏应用是否覆盖了灵动岛所在的显示器。
+    /// </summary>
+    /// <param name="other">另一个矩形。</param>
+    /// <returns>存在面积大于零的交集时返回 <see langword="true"/>。</returns>
+    public bool IntersectsWith(PixelRect other)
+    {
+        if (IsEmpty || other.IsEmpty)
+        {
+            return false;
+        }
+
+        return Left < other.Right && other.Left < Right && Top < other.Bottom && other.Top < Bottom;
+    }
 }

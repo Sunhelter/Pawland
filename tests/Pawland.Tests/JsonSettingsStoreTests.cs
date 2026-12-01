@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Pawland.Core.Settings;
 
 namespace Pawland.Tests;
@@ -12,6 +13,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
     private static readonly JsonSerializerOptions ReadOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        // 枚举落盘为字符串（例如小猫形态），读取端要与 store 的源生成选项保持一致。
+        Converters = { new JsonStringEnumConverter() },
     };
 
     private readonly string _directory;

@@ -1,4 +1,5 @@
 using System.Reflection;
+using Pawland.Core.Forms;
 using Pawland.Core.Settings;
 
 namespace Pawland.Tests;
@@ -19,6 +20,17 @@ public sealed class PawlandSettingsTests
         Assert.True(settings.Pet.Visible);
         Assert.True(settings.Island.WeatherCapsuleEnabled);
         Assert.True(settings.Island.AiQuotaCapsuleEnabled);
+    }
+
+    [Fact]
+    public void CreateDefault_WithoutRememberedPosition()
+    {
+        PawlandSettings settings = PawlandSettings.CreateDefault();
+
+        // 没有位置记忆时由宿主回落到主屏右下角（ADR-0002）。
+        Assert.Equal(PetForm.Free, settings.Pet.Form);
+        Assert.Null(settings.Pet.X);
+        Assert.Null(settings.Pet.Y);
     }
 
     [Fact]
