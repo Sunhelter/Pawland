@@ -165,6 +165,9 @@ internal sealed class StubWeatherProvider : IWeatherProvider
     /// <summary>设置后 <see cref="FetchAsync"/> 会等它完成才返回，用于构造并发场景。</summary>
     public TaskCompletionSource? Gate { get; set; }
 
+    /// <summary>设置后，当 <see cref="FetchAsync"/> 因传入取消令牌中止时会完成该信号。</summary>
+    public TaskCompletionSource? CanceledSignal { get; set; }
+
     /// <inheritdoc />
     public async Task<WeatherFetchResult> FetchAsync(
         WeatherLocation location,
@@ -175,7 +178,15 @@ internal sealed class StubWeatherProvider : IWeatherProvider
 
         if (Gate is TaskCompletionSource gate)
         {
-            await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                CanceledSignal?.TrySetResult();
+                throw;
+            }
         }
 
         return Result;

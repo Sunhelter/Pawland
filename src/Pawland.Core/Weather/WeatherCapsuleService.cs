@@ -30,7 +30,7 @@ public sealed class WeatherCapsuleService
     private readonly IGeocodingService? _geocoding;
     private readonly Func<DateTimeOffset> _clock;
 
-    private Task<WeatherSnapshot>? _pending;
+    private PendingRefresh? _pending;
     private WeatherSnapshot? _current;
     private WeatherSnapshot? _lastValid;
     private WeatherLocation? _location;
@@ -150,11 +150,17 @@ public sealed class WeatherCapsuleService
 
     /// <summary>拉取一次天气。</summary>
     /// <param name="force">为 <see langword="true"/> 时忽略刷新间隔，供手动刷新使用。</param>
-    /// <param name="cancellationToken">取消令牌；调用方主动取消时会向外抛出。</param>
+    /// <param name="cancellationToken">取消令牌；调用方主动取消时会向外抛出，不误伤仍在等待同一在途请求的其他调用方。</param>
     /// <returns>成功时是新快照；失败时是带 <see cref="WeatherSnapshot.IsStale"/> 与错误原因的旧快照，永不返回 <see langword="null"/>。</returns>
     public Task<WeatherSnapshot> RefreshAsync(bool force = false, CancellationToken cancellationToken = default)
     {
-        TaskCompletionSource<WeatherSnapshot> starter;
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled<WeatherSnapshot>(cancellationToken);
+        }
+
+        PendingRefresh pending;
+        bool isStarter;
 
         lock (_gate)
         {
@@ -166,40 +172,89 @@ public sealed class WeatherCapsuleService
             // 已有刷新在途时复用它：定时刷新与手动刷新重叠不会打出两次请求。
             if (_pending is not null)
             {
-                return _pending;
+                pending = _pending;
+                pending.WaiterCount++;
+                isStarter = false;
             }
-
-            starter = new TaskCompletionSource<WeatherSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _pending = starter.Task;
+            else
+            {
+                pending = new PendingRefresh();
+                _pending = pending;
+                isStarter = true;
+            }
         }
 
-        // 结果统一经 _pending 交给所有等待方，这里不必等待它完成。
-        _ = CompleteRefreshAsync(starter, cancellationToken);
-        return starter.Task;
+        if (isStarter)
+        {
+            // 结果统一经 pending 交给所有等待方，这里不必等待它完成。
+            _ = CompleteRefreshAsync(pending);
+        }
+
+        return AwaitPendingAsync(pending, cancellationToken);
+    }
+
+    /// <summary>按调用方自身的取消令牌等待在途刷新；仅当全部等待方均退出时才取消底层共享请求。</summary>
+    /// <param name="pending">共享的在途刷新状态。</param>
+    /// <param name="cancellationToken">当前调用方的取消令牌。</param>
+    private async Task<WeatherSnapshot> AwaitPendingAsync(
+        PendingRefresh pending,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return cancellationToken.CanBeCanceled
+                ? await pending.Completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false)
+                : await pending.Completion.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            bool shouldCancel = false;
+            lock (_gate)
+            {
+                pending.WaiterCount--;
+                if (pending.WaiterCount == 0 && ReferenceEquals(_pending, pending))
+                {
+                    shouldCancel = true;
+                }
+            }
+
+            if (shouldCancel)
+            {
+                try
+                {
+                    pending.Cancellation.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 底层请求恰好已完成并释放了取消源，忽略即可。
+                }
+            }
+        }
     }
 
     /// <summary>执行一次刷新，并把结果（或异常、取消）交给在途任务的所有等待方。</summary>
-    /// <param name="starter">在途任务的完成源。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    private async Task CompleteRefreshAsync(
-        TaskCompletionSource<WeatherSnapshot> starter,
-        CancellationToken cancellationToken)
+    /// <param name="pending">在途刷新的共享状态。</param>
+    private async Task CompleteRefreshAsync(PendingRefresh pending)
     {
         WeatherSnapshot? snapshot = null;
         Exception? failure = null;
 
         try
         {
-            snapshot = await RefreshCoreAsync(cancellationToken).ConfigureAwait(false);
+            snapshot = await RefreshCoreAsync(pending.Cancellation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             lock (_gate)
             {
-                _pending = null;
+                if (ReferenceEquals(_pending, pending))
+                {
+                    _pending = null;
+                }
             }
 
-            starter.TrySetCanceled(cancellationToken);
+            pending.Completion.TrySetCanceled(pending.Cancellation.Token);
+            pending.Cancellation.Dispose();
             return;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -210,16 +265,33 @@ public sealed class WeatherCapsuleService
         // 先摘掉在途标记再完成，等待方被唤醒时看到的就是「本轮已结束」。
         lock (_gate)
         {
-            _pending = null;
+            if (ReferenceEquals(_pending, pending))
+            {
+                _pending = null;
+            }
         }
 
         if (failure is not null)
         {
-            starter.SetException(failure);
-            return;
+            pending.Completion.TrySetException(failure);
+        }
+        else
+        {
+            pending.Completion.TrySetResult(snapshot!);
         }
 
-        starter.SetResult(snapshot!);
+        pending.Cancellation.Dispose();
+    }
+
+    /// <summary>一次在途刷新的共享状态：解耦单个调用方的取消令牌与底层共享请求。</summary>
+    private sealed class PendingRefresh
+    {
+        public TaskCompletionSource<WeatherSnapshot> Completion { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public CancellationTokenSource Cancellation { get; } = new();
+
+        public int WaiterCount { get; set; } = 1;
     }
 
     /// <summary>刷新主体：解析位置、拉取数据、更新状态、写缓存。</summary>

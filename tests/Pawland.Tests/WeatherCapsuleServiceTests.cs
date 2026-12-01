@@ -228,6 +228,91 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RefreshAsync_WhenLatecomerCancels_OnlyLatecomerThrowsAndStarterSucceeds()
+    {
+        WeatherCapsuleService service = CreateService();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _provider.Gate = gate;
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        using var latecomerCts = new CancellationTokenSource();
+        Task<WeatherSnapshot> starter = service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        Task<WeatherSnapshot> latecomer = service.RefreshAsync(force: true, cancellationToken: latecomerCts.Token);
+
+        latecomerCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => latecomer);
+
+        gate.SetResult();
+        WeatherSnapshot result = await starter;
+
+        Assert.Equal(1, _provider.CallCount);
+        Assert.Equal("深圳", result.CityName);
+    }
+
+    [Fact]
+    public async Task RefreshAsync_WhenStarterCancels_SharedRequestContinuesForLatecomer()
+    {
+        WeatherCapsuleService service = CreateService();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _provider.Gate = gate;
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        using var starterCts = new CancellationTokenSource();
+        Task<WeatherSnapshot> starter = service.RefreshAsync(cancellationToken: starterCts.Token);
+        Task<WeatherSnapshot> latecomer = service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token);
+
+        starterCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => starter);
+
+        gate.SetResult();
+        WeatherSnapshot result = await latecomer;
+
+        Assert.Equal(1, _provider.CallCount);
+        Assert.Equal("深圳", result.CityName);
+    }
+
+    [Fact]
+    public async Task RefreshAsync_WhenAllWaitersCancel_CancelsUnderlyingRequestAndAllowsRetry()
+    {
+        WeatherCapsuleService service = CreateService();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var canceledSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _provider.Gate = gate;
+        _provider.CanceledSignal = canceledSignal;
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        using var firstCts = new CancellationTokenSource();
+        using var secondCts = new CancellationTokenSource();
+        Task<WeatherSnapshot> first = service.RefreshAsync(cancellationToken: firstCts.Token);
+        Task<WeatherSnapshot> second = service.RefreshAsync(force: true, cancellationToken: secondCts.Token);
+
+        firstCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        Assert.False(canceledSignal.Task.IsCompleted);
+
+        secondCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
+        await canceledSignal.Task.WaitAsync(TimeSpan.FromSeconds(5), TestRuntime.Token);
+
+        // 全部等待方取消后在途标记应已清理，后续刷新可重新发起请求。
+        _provider.Gate = null;
+        WeatherSnapshot retried = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        Assert.Equal(2, _provider.CallCount);
+        Assert.Equal("深圳", retried.CityName);
+    }
+
+    [Fact]
+    public async Task RefreshAsync_WithPreCanceledToken_ThrowsWithoutCallingProvider()
+    {
+        WeatherCapsuleService service = CreateService();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.RefreshAsync(cancellationToken: cts.Token));
+        Assert.Equal(0, _provider.CallCount);
+    }
+
+    [Fact]
     public async Task Refresh_WhenFailuresRepeatWithoutCache_DoesNotMarkPlaceholderAsStale()
     {
         WeatherCapsuleService service = CreateService();
