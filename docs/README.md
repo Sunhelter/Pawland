@@ -12,6 +12,7 @@
 | [adr/0004-tray-icon.md](./adr/0004-tray-icon.md) | 托盘图标：Shell_NotifyIcon 自封装与菜单分层 |
 | [adr/0005-settings-persistence.md](./adr/0005-settings-persistence.md) | 本地配置：Core 层模型与 JSON 存储、原子写入与损坏回退 |
 | [adr/0006-fluent2-ui-design.md](./adr/0006-fluent2-ui-design.md) | UI 设计规范：Windows 11 Fluent 2（原生 Fluent 主题 + Mica / Acrylic） |
+| [adr/0007-info-capsules.md](./adr/0007-info-capsules.md) | 信息胶囊：天气（Open-Meteo / 和风）与全 Web CDP AI 额度监控、DPAPI 凭据加密 |
 | [../README.md](../README.md) | 项目定位、技术栈与开发环境 |
 | [../ROADMAP.md](../ROADMAP.md) | 分阶段路线图与里程碑 |
 | [../AGENTS.md](../AGENTS.md) | 架构约束、工程红线与协作规范 |

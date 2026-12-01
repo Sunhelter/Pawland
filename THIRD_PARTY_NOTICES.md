@@ -9,7 +9,7 @@ Pawland 在设计阶段参考了以下采用 MIT 许可的开源项目。**当�
 - 仓库：<https://github.com/Renly1994/xiaotang-daozai>
 - 许可：MIT License
 - 版权：Copyright (c) xiaotang-daozai 原作者
-- 参考范围：灵动岛核心交互、弹簧形变手感、非激活窗口与点击穿透方案
+- 参考范围：灵动岛核心交互、弹簧形变手感、非激活窗口与点击穿透方案；Phase 2 信息胶囊中 `DevToolsActivePort` 远程调试连接思路、和风天气专属 Host 校验与月度请求计数保护、WorkBuddy 积分汇总接口路径参考
 
 ### 7paws
 
