@@ -92,10 +92,23 @@ public sealed class WorkAreaGeometryTests
         Assert.Equal(new PixelPoint(3000.0, 520.0), position);
     }
 
-    [Fact]
-    public void DefaultFreePosition_NegativeMargin_Throws()
+    [Theory]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void DefaultFreePosition_WithInvalidMargin_Throws(double margin)
     {
         Assert.Throws<ArgumentOutOfRangeException>(
-            () => WorkAreaGeometry.DefaultFreePosition(WindowSize, WorkArea, marginPixels: -1.0));
+            () => WorkAreaGeometry.DefaultFreePosition(WindowSize, WorkArea, marginPixels: margin));
+    }
+
+    [Fact]
+    public void ClampToWorkArea_WithNonFinitePosition_Throws()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => WorkAreaGeometry.ClampToWorkArea(
+                new PixelPoint(double.NaN, 0.0),
+                WindowSize,
+                WorkArea));
     }
 }

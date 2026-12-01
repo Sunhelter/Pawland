@@ -12,6 +12,8 @@ namespace Pawland.Core.Physics;
 /// <para>位置与速度同时落入容差后立即贴合目标并清零速度，<see cref="IsSettled"/> 转为 <see langword="true"/>。
 /// 上层渲染循环据此在收敛当帧取消 <c>CompositionTarget.Rendering</c> 订阅，
 /// 满足 AGENTS.md 的「静止零功耗」红线。</para>
+/// <para>刚度与阻尼必须是严格正数：刚度为零时位置不再变化、阻尼为零时振荡永不衰减，
+/// 两种情形都收敛不了，渲染循环也就停不下来。</para>
 /// </remarks>
 public sealed class Spring
 {
@@ -35,18 +37,22 @@ public sealed class Spring
 
     private readonly double _substepSeconds;
 
+    private double _stiffness;
+    private double _damping;
+    private double _positionTolerance;
+    private double _velocityTolerance;
     private double _position;
     private double _velocity;
     private double _target;
     private double _accumulator;
     private bool _settled = true;
 
-    /// <param name="stiffness">刚度 k，必须为非负数。</param>
-    /// <param name="damping">阻尼 c，必须为非负数。</param>
-    /// <param name="positionTolerance">位置容差（物理像素），必须为正数。</param>
-    /// <param name="velocityTolerance">速度容差（物理像素每秒），必须为正数。</param>
-    /// <param name="initialPosition">初始位置，默认 0。</param>
-    /// <param name="substepSeconds">固定积分步长，默认 <see cref="DefaultSubstepSeconds"/>。</param>
+    /// <param name="stiffness">刚度 k，必须为大于 0 的有限数。</param>
+    /// <param name="damping">阻尼 c，必须为大于 0 的有限数。</param>
+    /// <param name="positionTolerance">位置容差（物理像素），必须为大于 0 的有限数。</param>
+    /// <param name="velocityTolerance">速度容差（物理像素每秒），必须为大于 0 的有限数。</param>
+    /// <param name="initialPosition">初始位置，必须是有限数，默认 0。</param>
+    /// <param name="substepSeconds">固定积分步长，必须为大于 0 的有限数，默认 <see cref="DefaultSubstepSeconds"/>。</param>
     public Spring(
         double stiffness = DefaultStiffness,
         double damping = DefaultDamping,
@@ -55,33 +61,68 @@ public sealed class Spring
         double initialPosition = 0.0,
         double substepSeconds = DefaultSubstepSeconds)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(stiffness);
-        ArgumentOutOfRangeException.ThrowIfNegative(damping);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(positionTolerance);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(velocityTolerance);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(substepSeconds);
-        ThrowIfNotFinite(initialPosition, nameof(initialPosition));
+        NumericGuard.Positive(stiffness, nameof(stiffness));
+        NumericGuard.Positive(damping, nameof(damping));
+        NumericGuard.Positive(positionTolerance, nameof(positionTolerance));
+        NumericGuard.Positive(velocityTolerance, nameof(velocityTolerance));
+        NumericGuard.Finite(initialPosition, nameof(initialPosition));
+        NumericGuard.Positive(substepSeconds, nameof(substepSeconds));
 
-        Stiffness = stiffness;
-        Damping = damping;
-        PositionTolerance = positionTolerance;
-        VelocityTolerance = velocityTolerance;
+        _stiffness = stiffness;
+        _damping = damping;
+        _positionTolerance = positionTolerance;
+        _velocityTolerance = velocityTolerance;
         _substepSeconds = substepSeconds;
         _position = initialPosition;
         _target = initialPosition;
     }
 
     /// <summary>刚度 k。调高会让动画更利落，过高的 k 需要同步提高阻尼。</summary>
-    public double Stiffness { get; set; }
+    public double Stiffness
+    {
+        get => _stiffness;
+        set
+        {
+            NumericGuard.Positive(value, nameof(Stiffness));
+            _stiffness = value;
+        }
+    }
 
-    /// <summary>阻尼 c。临界阻尼为 <c>2 * sqrt(k)</c>：低于它是欠阻尼（有过冲），高于它是过阻尼（无过冲但偏慢）。</summary>
-    public double Damping { get; set; }
+    /// <summary>
+    /// 阻尼 c。临界阻尼为 <c>2 * sqrt(k)</c>：低于它是欠阻尼（有过冲），高于它是过阻尼（无过冲但偏慢）。
+    /// 取 0 会让振荡永不衰减。
+    /// </summary>
+    public double Damping
+    {
+        get => _damping;
+        set
+        {
+            NumericGuard.Positive(value, nameof(Damping));
+            _damping = value;
+        }
+    }
 
     /// <summary>位置容差（物理像素），到达该范围内才可能判定收敛。</summary>
-    public double PositionTolerance { get; set; }
+    public double PositionTolerance
+    {
+        get => _positionTolerance;
+        set
+        {
+            NumericGuard.Positive(value, nameof(PositionTolerance));
+            _positionTolerance = value;
+        }
+    }
 
     /// <summary>速度容差（物理像素每秒），低于该值才可能判定收敛。</summary>
-    public double VelocityTolerance { get; set; }
+    public double VelocityTolerance
+    {
+        get => _velocityTolerance;
+        set
+        {
+            NumericGuard.Positive(value, nameof(VelocityTolerance));
+            _velocityTolerance = value;
+        }
+    }
 
     /// <summary>当前位移（物理像素）。</summary>
     public double Position => _position;
@@ -105,11 +146,11 @@ public sealed class Spring
     /// <param name="target">目标位置（物理像素）。</param>
     public void SetTarget(double target)
     {
-        ThrowIfNotFinite(target, nameof(target));
+        NumericGuard.Finite(target, nameof(target));
 
         _target = target;
 
-        if (Math.Abs(_velocity) <= VelocityTolerance && Math.Abs(_position - target) <= PositionTolerance)
+        if (Math.Abs(_velocity) <= _velocityTolerance && Math.Abs(_position - target) <= _positionTolerance)
         {
             Settle();
             return;
@@ -125,7 +166,7 @@ public sealed class Spring
     /// <param name="position">目标位置（物理像素）。</param>
     public void SnapTo(double position)
     {
-        ThrowIfNotFinite(position, nameof(position));
+        NumericGuard.Finite(position, nameof(position));
 
         _position = position;
         _target = position;
@@ -152,8 +193,7 @@ public sealed class Spring
             _accumulator -= _substepSeconds;
             Integrate(_substepSeconds);
 
-            // 非有限值只可能来自极端参数（例如刚度与阻尼都为 0 却带初速），
-            // 同样退回目标态，绝不把脏值交给渲染层。
+            // 非有限值只可能来自极端调参，同样退回目标态，绝不把脏值交给渲染层。
             if (!double.IsFinite(_position) || !double.IsFinite(_velocity) || HasConverged())
             {
                 Settle();
@@ -168,24 +208,13 @@ public sealed class Spring
     /// <param name="h">固定子步长（秒）。</param>
     private void Integrate(double h)
     {
-        double acceleration = (-Stiffness * (_position - _target)) - (Damping * _velocity);
+        double acceleration = (-_stiffness * (_position - _target)) - (_damping * _velocity);
         _velocity += acceleration * h;
         _position += _velocity * h;
     }
 
     private bool HasConverged()
-        => Math.Abs(_position - _target) <= PositionTolerance && Math.Abs(_velocity) <= VelocityTolerance;
-
-    /// <summary>拒绝 NaN 与无穷：它们会让弹簧永远无法收敛，提前暴露成为显式的异常更易排查。</summary>
-    /// <param name="value">待校验的数值。</param>
-    /// <param name="paramName">参数名，用于异常信息。</param>
-    private static void ThrowIfNotFinite(double value, string paramName)
-    {
-        if (!double.IsFinite(value))
-        {
-            throw new ArgumentOutOfRangeException(paramName, value, "必须为有限数。");
-        }
-    }
+        => Math.Abs(_position - _target) <= _positionTolerance && Math.Abs(_velocity) <= _velocityTolerance;
 
     /// <summary>贴合目标、清零速度与时间余量，并标记收敛。</summary>
     private void Settle()

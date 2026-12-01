@@ -177,6 +177,62 @@ public sealed class SpringTests
     }
 
     [Theory]
+    [InlineData(0.0, 30.0)]
+    [InlineData(300.0, 0.0)]
+    public void Constructor_WithZeroTuning_Throws(double stiffness, double damping)
+    {
+        // 刚度为零位置不再变化、阻尼为零振荡永不衰减，两种情况都收敛不了，
+        // 渲染循环就永远取消不掉订阅。
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Spring(stiffness, damping));
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 30.0)]
+    [InlineData(300.0, double.NaN)]
+    [InlineData(double.PositiveInfinity, 30.0)]
+    [InlineData(300.0, double.NegativeInfinity)]
+    public void Constructor_WithNonFiniteTuning_Throws(double stiffness, double damping)
+    {
+        // ThrowIfNegative 系列不会拦 NaN / Infinity，必须显式校验。
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Spring(stiffness, damping));
+    }
+
+    [Fact]
+    public void Constructor_WithNonFiniteSubstep_Throws()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Spring(substepSeconds: double.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Spring(substepSeconds: 0.0));
+    }
+
+    [Fact]
+    public void Properties_RejectInvalidValues()
+    {
+        var spring = new Spring();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => { spring.Stiffness = 0.0; });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { spring.Stiffness = double.NaN; });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { spring.Damping = -1.0; });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { spring.Damping = double.PositiveInfinity; });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { spring.PositionTolerance = 0.0; });
+        Assert.Throws<ArgumentOutOfRangeException>(() => { spring.VelocityTolerance = double.NaN; });
+    }
+
+    [Fact]
+    public void Properties_RetuneTakesEffect()
+    {
+        var spring = new Spring(initialPosition: 0.0);
+
+        spring.Stiffness = 600.0;
+        spring.Damping = 60.0;
+
+        spring.SetTarget(500.0);
+        RunUntilSettled(spring, maxFrames: 600);
+
+        Assert.True(spring.IsSettled);
+        Assert.Equal(500.0, spring.Position);
+    }
+
+    [Theory]
     [InlineData(0.0, 5.0)]
     [InlineData(0.5, 0.0)]
     public void Constructor_WithNonPositiveTolerance_Throws(double positionTolerance, double velocityTolerance)

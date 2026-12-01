@@ -47,6 +47,7 @@ public sealed class PetFormMachineTests
         machine.UpdateDrag(new PixelPoint(900.0, 180.0), new PixelPoint(860.0, 8.0));
 
         SnapEvaluation evaluation = SnapEvaluator.Evaluate(
+            new PixelPoint(900.0, 20.0),
             new PixelRect(860.0, 8.0, WindowSize.Width, WindowSize.Height),
             WorkArea,
             SnapOptions.Default);
@@ -76,6 +77,7 @@ public sealed class PetFormMachineTests
 
         var releasePosition = new PixelPoint(960.0, 480.0);
         var evaluation = SnapEvaluator.Evaluate(
+            releasePosition,
             new PixelRect(releasePosition.X, releasePosition.Y, WindowSize.Width, WindowSize.Height),
             WorkArea,
             SnapOptions.Default);
@@ -98,6 +100,7 @@ public sealed class PetFormMachineTests
 
         var releasePosition = new PixelPoint(6.0, 600.0);
         var evaluation = SnapEvaluator.Evaluate(
+            releasePosition,
             new PixelRect(releasePosition.X, releasePosition.Y, WindowSize.Width, WindowSize.Height),
             WorkArea,
             SnapOptions.Default);
@@ -141,6 +144,57 @@ public sealed class PetFormMachineTests
     }
 
     [Fact]
+    public void Islanded_DragExactlyAtThreshold_StaysIslanded()
+    {
+        PetFormMachine machine = CreateIslanded();
+        machine.BeginDrag(new PixelPoint(900.0, 20.0));
+
+        // 阈值 24：位移正好等于阈值仍算在岛内，规则是「超过」才脱岛。
+        bool changed = machine.UpdateDrag(new PixelPoint(900.0, 44.0), new PixelPoint(860.0, 24.0));
+
+        Assert.False(changed);
+        Assert.Equal(PetForm.Islanded, machine.Form);
+        Assert.Equal(IslandHome, machine.Position);
+    }
+
+    [Fact]
+    public void Islanded_DragJustOverThreshold_Detaches()
+    {
+        PetFormMachine machine = CreateIslanded();
+        machine.BeginDrag(new PixelPoint(900.0, 20.0));
+
+        bool changed = machine.UpdateDrag(new PixelPoint(900.0, 44.1), new PixelPoint(860.0, 24.1));
+
+        Assert.True(changed);
+        Assert.Equal(PetForm.Dragging, machine.Form);
+    }
+
+    [Fact]
+    public void DetachThresholdPixels_CanBeUpdatedAtRuntime()
+    {
+        // 换到不同 DPI 的显示器时按新换算值改写，不重建状态机。
+        PetFormMachine machine = CreateIslanded();
+        machine.DetachThresholdPixels = 8.0;
+
+        machine.BeginDrag(new PixelPoint(900.0, 20.0));
+        bool changed = machine.UpdateDrag(new PixelPoint(900.0, 40.0), new PixelPoint(860.0, 20.0));
+
+        Assert.True(changed);
+        Assert.Equal(PetForm.Dragging, machine.Form);
+    }
+
+    [Theory]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void DetachThresholdPixels_RejectsInvalidValue(double value)
+    {
+        var machine = new PetFormMachine(FreeHome);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => { machine.DetachThresholdPixels = value; });
+    }
+
+    [Fact]
     public void Islanded_DetachThenReleaseOnTopEdge_ReturnsToIsland()
     {
         PetFormMachine machine = CreateIslanded();
@@ -150,6 +204,7 @@ public sealed class PetFormMachineTests
         Assert.Equal(PetForm.Dragging, machine.Form);
 
         SnapEvaluation evaluation = SnapEvaluator.Evaluate(
+            new PixelPoint(900.0, 4.0),
             new PixelRect(860.0, 4.0, WindowSize.Width, WindowSize.Height),
             WorkArea,
             SnapOptions.Default);
@@ -171,6 +226,7 @@ public sealed class PetFormMachineTests
 
         var releasePosition = new PixelPoint(960.0, 480.0);
         var evaluation = SnapEvaluator.Evaluate(
+            releasePosition,
             new PixelRect(releasePosition.X, releasePosition.Y, WindowSize.Width, WindowSize.Height),
             WorkArea,
             SnapOptions.Default);
@@ -187,6 +243,7 @@ public sealed class PetFormMachineTests
         machine.BeginDrag(new PixelPoint(900.0, 20.0));
 
         SnapEvaluation evaluation = SnapEvaluator.Evaluate(
+            new PixelPoint(900.0, 20.0),
             new PixelRect(IslandHome.X, IslandHome.Y, WindowSize.Width, WindowSize.Height),
             WorkArea,
             SnapOptions.Default);
@@ -233,6 +290,7 @@ public sealed class PetFormMachineTests
         machine.BeginDrag(new PixelPoint(1750.0, 870.0));
 
         SnapEvaluation evaluation = SnapEvaluator.Evaluate(
+            new PixelPoint(900.0, 20.0),
             new PixelRect(860.0, 8.0, WindowSize.Width, WindowSize.Height),
             WorkArea,
             SnapOptions.Default);
@@ -263,6 +321,7 @@ public sealed class PetFormMachineTests
         machine.BeginDrag(new PixelPoint(1750.0, 870.0));
 
         SnapEvaluation evaluation = SnapEvaluator.Evaluate(
+            new PixelPoint(900.0, 20.0),
             new PixelRect(860.0, 8.0, WindowSize.Width, WindowSize.Height),
             WorkArea,
             SnapOptions.Default);
@@ -314,9 +373,21 @@ public sealed class PetFormMachineTests
     }
 
     [Fact]
-    public void Constructor_WithNegativeDetachThreshold_Throws()
+    public void Restore_WithUndefinedForm_Throws()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => new PetFormMachine(FreeHome, -1.0));
+        var machine = new PetFormMachine(FreeHome);
+
+        // 强制转换出来的非法枚举值也必须拦下，不能写进 Form。
+        Assert.Throws<ArgumentOutOfRangeException>(() => machine.Restore((PetForm)999, FreeHome));
+    }
+
+    [Theory]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void Constructor_WithInvalidDetachThreshold_Throws(double value)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PetFormMachine(FreeHome, value));
     }
 
     /// <summary>构造一个已吸附在主屏顶边中央的岛态实例。</summary>

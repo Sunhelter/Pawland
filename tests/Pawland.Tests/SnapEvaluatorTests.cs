@@ -3,8 +3,8 @@ using Pawland.Core.Forms;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 吸附评估纯函数（ADR-0002）：顶边成岛、左右仅贴边对齐、四角顶边优先、
-/// 允许边缘集合与阈值边界。
+/// 吸附评估纯函数（ADR-0002）：以指针位置判定命中、以窗口矩形计算落点，
+/// 覆盖顶边成岛、左右仅贴边对齐、四角顶边优先、阈值边界与跨轴交集约束。
 /// </summary>
 public sealed class SnapEvaluatorTests
 {
@@ -16,7 +16,7 @@ public sealed class SnapEvaluatorTests
     {
         var window = new PixelRect(300.0, 10.0, WindowSize.Width, WindowSize.Height);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(400.0, 10.0), window, WorkArea, SnapOptions.Default);
 
         Assert.True(result.IsHit);
         Assert.True(result.FormsIsland);
@@ -27,28 +27,34 @@ public sealed class SnapEvaluatorTests
         Assert.Equal(new PixelPoint(860.0, 0.0), result.Position);
     }
 
+    [Fact]
+    public void TopEdgeHit_WhenWindowAlreadyPushedAboveWorkArea()
+    {
+        // 回归用例：用户抓住窗口偏下位置（抓点距上沿 100 px）把指针推到屏幕顶边，
+        // 窗口上沿已经是 -100。命中判定必须看指针，否则越界越远反而判为未命中。
+        var window = new PixelRect(300.0, -100.0, WindowSize.Width, WindowSize.Height);
+
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(400.0, 0.0), window, WorkArea, SnapOptions.Default);
+
+        Assert.Equal(SnapEdges.Top, result.Edge);
+        Assert.Equal(new PixelPoint(860.0, 0.0), result.Position);
+    }
+
     [Theory]
     [InlineData(-20.0)]
     [InlineData(0.0)]
     [InlineData(24.0)]
-    public void TopEdgeAtOrInsideThreshold_Hits(double top)
+    public void TopEdgeAtOrInsideThreshold_Hits(double pointerY)
     {
-        // 越界不多（-20）与正好压线（24）都算命中：阈值是绝对距离，越界同样计入贴合程度。
-        var window = new PixelRect(300.0, top, WindowSize.Width, WindowSize.Height);
+        var window = new PixelRect(300.0, pointerY, WindowSize.Width, WindowSize.Height);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(
+            new PixelPoint(400.0, pointerY),
+            window,
+            WorkArea,
+            SnapOptions.Default);
 
         Assert.Equal(SnapEdges.Top, result.Edge);
-    }
-
-    [Fact]
-    public void TopEdgeFarOutsideWorkArea_Misses()
-    {
-        var window = new PixelRect(300.0, -160.0, WindowSize.Width, WindowSize.Height);
-
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
-
-        Assert.False(result.IsHit);
     }
 
     [Fact]
@@ -56,11 +62,36 @@ public sealed class SnapEvaluatorTests
     {
         var window = new PixelRect(300.0, 25.0, WindowSize.Width, WindowSize.Height);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(400.0, 25.0), window, WorkArea, SnapOptions.Default);
 
         Assert.False(result.IsHit);
         Assert.Equal(SnapEdges.None, result.Edge);
         Assert.Equal(SnapEvaluation.Miss, result);
+    }
+
+    [Fact]
+    public void TopEdgeFarOutsideWorkArea_Misses()
+    {
+        var window = new PixelRect(300.0, -160.0, WindowSize.Width, WindowSize.Height);
+
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(400.0, -160.0), window, WorkArea, SnapOptions.Default);
+
+        Assert.False(result.IsHit);
+    }
+
+    [Fact]
+    public void TopHit_RequiresPointerWithinHorizontalSpan()
+    {
+        // 指针在横向已经离开工作区：即使纵向贴近顶边也不能判成顶边命中，
+        // 没有跨轴交集约束时这里会被误判为成岛。
+        var window = new PixelRect(-40.0, 10.0, WindowSize.Width, WindowSize.Height);
+
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(-10.0, 5.0), window, WorkArea, SnapOptions.Default);
+
+        Assert.NotEqual(SnapEdges.Top, result.Edge);
+
+        // 该位置横向确实贴着左边框，退化为贴边对齐是预期行为。
+        Assert.Equal(SnapEdges.Left, result.Edge);
     }
 
     [Fact]
@@ -69,10 +100,32 @@ public sealed class SnapEvaluatorTests
         var narrowArea = new PixelRect(0.0, 0.0, 100.0, 100.0);
         var window = new PixelRect(0.0, 5.0, 200.0, 200.0);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, narrowArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(
+            new PixelPoint(50.0, 5.0),
+            window,
+            narrowArea,
+            SnapOptions.Default);
 
         Assert.Equal(SnapEdges.Top, result.Edge);
         Assert.Equal(new PixelPoint(0.0, 0.0), result.Position);
+    }
+
+    [Fact]
+    public void TopHit_UsesSettledSizeForCentering()
+    {
+        // 岛窗比小猫本体窗窄：落点要按岛窗宽度居中，而不是按拖拽窗口宽度。
+        var window = new PixelRect(300.0, 10.0, WindowSize.Width, WindowSize.Height);
+        var islandSize = new PixelSize(120.0, 36.0);
+
+        SnapEvaluation result = SnapEvaluator.Evaluate(
+            new PixelPoint(400.0, 10.0),
+            window,
+            WorkArea,
+            SnapOptions.Default,
+            islandSize);
+
+        // 1920 / 2 - 120 / 2 = 900。
+        Assert.Equal(new PixelPoint(900.0, 0.0), result.Position);
     }
 
     [Fact]
@@ -80,7 +133,7 @@ public sealed class SnapEvaluatorTests
     {
         var window = new PixelRect(10.0, 500.0, WindowSize.Width, WindowSize.Height);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(10.0, 600.0), window, WorkArea, SnapOptions.Default);
 
         Assert.True(result.IsHit);
         Assert.False(result.FormsIsland);
@@ -94,7 +147,7 @@ public sealed class SnapEvaluatorTests
     {
         var window = new PixelRect(1710.0, 500.0, WindowSize.Width, WindowSize.Height);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(1910.0, 600.0), window, WorkArea, SnapOptions.Default);
 
         Assert.True(result.IsHit);
         Assert.False(result.FormsIsland);
@@ -109,7 +162,18 @@ public sealed class SnapEvaluatorTests
     {
         var window = new PixelRect(30.0, 500.0, WindowSize.Width, WindowSize.Height);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(30.0, 600.0), window, WorkArea, SnapOptions.Default);
+
+        Assert.False(result.IsHit);
+    }
+
+    [Fact]
+    public void SideAlignment_RequiresPointerWithinVerticalSpan()
+    {
+        // 指针在工作区下方之外：横向再贴近左边也不做贴边对齐。
+        var window = new PixelRect(10.0, 1100.0, WindowSize.Width, WindowSize.Height);
+
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(10.0, 1200.0), window, WorkArea, SnapOptions.Default);
 
         Assert.False(result.IsHit);
     }
@@ -120,7 +184,7 @@ public sealed class SnapEvaluatorTests
         // 窗口下半部分超出工作区：贴左边对齐时纵向必须被拉回工作区内。
         var window = new PixelRect(10.0, 900.0, WindowSize.Width, WindowSize.Height);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(10.0, 1000.0), window, WorkArea, SnapOptions.Default);
 
         Assert.Equal(SnapEdges.Left, result.Edge);
         Assert.Equal(new PixelPoint(0.0, 840.0), result.Position);
@@ -132,7 +196,7 @@ public sealed class SnapEvaluatorTests
         // 左上角同时落在顶边与左边的阈值内，四角不做特殊处理，顶边优先。
         var window = new PixelRect(10.0, 10.0, WindowSize.Width, WindowSize.Height);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(10.0, 10.0), window, WorkArea, SnapOptions.Default);
 
         Assert.Equal(SnapEdges.Top, result.Edge);
         Assert.True(result.FormsIsland);
@@ -144,7 +208,7 @@ public sealed class SnapEvaluatorTests
         var window = new PixelRect(10.0, 10.0, WindowSize.Width, WindowSize.Height);
         var options = new SnapOptions(SnapEdges.Sides, SnapOptions.DefaultThresholdDip);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, options);
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(10.0, 10.0), window, WorkArea, options);
 
         Assert.Equal(SnapEdges.Left, result.Edge);
         Assert.False(result.FormsIsland);
@@ -156,7 +220,7 @@ public sealed class SnapEvaluatorTests
         var window = new PixelRect(10.0, 10.0, WindowSize.Width, WindowSize.Height);
         var options = new SnapOptions(SnapEdges.None, SnapOptions.DefaultThresholdDip);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, options);
+        SnapEvaluation result = SnapEvaluator.Evaluate(new PixelPoint(10.0, 10.0), window, WorkArea, options);
 
         Assert.False(result.IsHit);
     }
@@ -166,7 +230,11 @@ public sealed class SnapEvaluatorTests
     {
         var window = new PixelRect(0.0, 0.0, WindowSize.Width, WindowSize.Height);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, PixelRect.Empty, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(
+            new PixelPoint(0.0, 0.0),
+            window,
+            PixelRect.Empty,
+            SnapOptions.Default);
 
         Assert.Equal(SnapEvaluation.Miss, result);
     }
@@ -176,18 +244,37 @@ public sealed class SnapEvaluatorTests
     {
         var window = new PixelRect(0.0, 0.0, 0.0, 0.0);
 
-        SnapEvaluation result = SnapEvaluator.Evaluate(window, WorkArea, SnapOptions.Default);
+        SnapEvaluation result = SnapEvaluator.Evaluate(
+            new PixelPoint(0.0, 0.0),
+            window,
+            WorkArea,
+            SnapOptions.Default);
 
         Assert.Equal(SnapEvaluation.Miss, result);
     }
 
+    [Theory]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void SnapOptions_WithInvalidThreshold_Throws(double threshold)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SnapOptions(SnapEdges.All, threshold));
+    }
+
     [Fact]
-    public void NegativeThreshold_Throws()
+    public void Evaluate_WithNonFinitePointer_Throws()
     {
         var window = new PixelRect(0.0, 0.0, WindowSize.Width, WindowSize.Height);
-        var options = new SnapOptions(SnapEdges.All, -1.0);
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => SnapEvaluator.Evaluate(window, WorkArea, options));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => SnapEvaluator.Evaluate(new PixelPoint(double.NaN, 0.0), window, WorkArea, SnapOptions.Default));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => SnapEvaluator.Evaluate(
+                new PixelPoint(0.0, double.PositiveInfinity),
+                window,
+                WorkArea,
+                SnapOptions.Default));
     }
 
     [Theory]
@@ -202,11 +289,14 @@ public sealed class SnapEvaluatorTests
         Assert.Equal(SnapEdges.All, options.AllowedEdges);
     }
 
-    [Fact]
-    public void SnapOptions_FromDip_RejectsNonPositiveScale()
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void SnapOptions_FromDip_RejectsInvalidScale(double dpiScale)
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => SnapOptions.FromDip(SnapEdges.All, 0.0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => SnapOptions.FromDip(SnapEdges.All, -1.0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => SnapOptions.FromDip(SnapEdges.All, dpiScale));
     }
 
     [Fact]

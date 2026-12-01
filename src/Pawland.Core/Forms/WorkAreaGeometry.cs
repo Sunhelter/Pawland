@@ -15,6 +15,9 @@ public static class WorkAreaGeometry
     /// <returns>钳制后的窗口左上角；工作区或尺寸无效时原样返回。</returns>
     public static PixelPoint ClampToWorkArea(PixelPoint position, PixelSize windowSize, PixelRect workArea)
     {
+        NumericGuard.Finite(position.X, nameof(position));
+        NumericGuard.Finite(position.Y, nameof(position));
+
         if (workArea.IsEmpty || windowSize.IsEmpty)
         {
             return position;
@@ -35,7 +38,7 @@ public static class WorkAreaGeometry
     /// <returns>窗口左上角坐标，已按工作区钳制。</returns>
     public static PixelPoint DefaultFreePosition(PixelSize windowSize, PixelRect workArea, double marginPixels = 0.0)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(marginPixels);
+        NumericGuard.NonNegative(marginPixels, nameof(marginPixels));
 
         var bottomRight = new PixelPoint(
             workArea.Right - windowSize.Width - marginPixels,

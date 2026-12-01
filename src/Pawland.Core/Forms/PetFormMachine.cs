@@ -19,7 +19,7 @@ public sealed class PetFormMachine
     /// <summary>默认脱岛阈值，24 逻辑像素；真机应传入按 DPI 换算后的物理像素。</summary>
     public const double DefaultDetachThresholdDip = 24.0;
 
-    private readonly double _detachThresholdPixels;
+    private double _detachThresholdPixels;
 
     private DragSession? _drag;
 
@@ -29,10 +29,10 @@ public sealed class PetFormMachine
     /// </param>
     public PetFormMachine(PixelPoint initialPosition, double detachThresholdPixels = DefaultDetachThresholdDip)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(detachThresholdPixels);
+        NumericGuard.NonNegative(detachThresholdPixels, nameof(detachThresholdPixels));
 
         Position = initialPosition;
-        _detachThresholdPixels = detachThresholdPixels;
+        DetachThresholdPixels = detachThresholdPixels;
     }
 
     /// <summary>当前形态。</summary>
@@ -52,6 +52,21 @@ public sealed class PetFormMachine
     /// 上层用它初始化驱动位置的 <c>Spring</c> 目标。
     /// </summary>
     public PixelPoint? SnapTarget { get; private set; }
+
+    /// <summary>
+    /// 岛态向下拖离超过该距离（物理像素）才脱岛。
+    /// 可随时改写：小猫被拖到不同 DPI 缩放的显示器或系统缩放变化时，直接按新换算值更新即可，
+    /// 不必重建状态机。
+    /// </summary>
+    public double DetachThresholdPixels
+    {
+        get => _detachThresholdPixels;
+        set
+        {
+            NumericGuard.NonNegative(value, nameof(DetachThresholdPixels));
+            _detachThresholdPixels = value;
+        }
+    }
 
     /// <summary>
     /// 开始拖拽会话。仅在 <see cref="PetForm.Free"/> 与 <see cref="PetForm.Islanded"/> 下有效。
@@ -202,7 +217,8 @@ public sealed class PetFormMachine
     /// <param name="position">窗口左上角（物理像素）。</param>
     public void Restore(PetForm form, PixelPoint position)
     {
-        if (form is PetForm.Dragging or PetForm.Snapping)
+        // 白名单而非黑名单：强制转换出来的未定义枚举值也必须拒绝。
+        if (form is not (PetForm.Free or PetForm.Islanded))
         {
             throw new ArgumentOutOfRangeException(nameof(form), form, "只能恢复到终态 Free 或 Islanded。");
         }
