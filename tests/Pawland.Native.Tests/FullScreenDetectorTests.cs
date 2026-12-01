@@ -119,6 +119,7 @@ public sealed class FullScreenDetectorTests
 
         Assert.False(FullScreenDetector.IsFullScreen(probe, OwnProcessId));
     }
+
     [Fact]
     public void IsFullScreen_SelfWindowCoveringMonitor_IsNotFullScreen()
     {

@@ -90,6 +90,12 @@ public static class WindowHost
     /// <returns>读取成功时返回 <see langword="true"/>。</returns>
     public static bool TryGetWindowStyle(IntPtr handle, out int style)
     {
+        if (handle == IntPtr.Zero)
+        {
+            style = 0;
+            return false;
+        }
+
         var value = ReadStyle(handle, WindowingInterop.GWL_STYLE);
         style = value ?? 0;
 
