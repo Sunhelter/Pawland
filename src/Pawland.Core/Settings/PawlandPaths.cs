@@ -9,6 +9,12 @@ public static class PawlandPaths
     /// <summary>配置文件名。</summary>
     public const string SettingsFileName = "settings.json";
 
+    /// <summary>DPAPI 加密凭据的存放目录名。</summary>
+    public const string CredentialsFolderName = "credentials";
+
+    /// <summary>快照缓存的存放目录名。</summary>
+    public const string CacheFolderName = "cache";
+
     /// <summary>`%APPDATA%\Pawland`。</summary>
     public static string SettingsDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -16,4 +22,10 @@ public static class PawlandPaths
 
     /// <summary>`%APPDATA%\Pawland\settings.json`。</summary>
     public static string SettingsFile => Path.Combine(SettingsDirectory, SettingsFileName);
+
+    /// <summary>`%APPDATA%\Pawland\credentials`，存放 <see cref="Pawland.Core.Security.ISecretStore"/> 的密文（ADR-0007）。</summary>
+    public static string CredentialsDirectory => Path.Combine(SettingsDirectory, CredentialsFolderName);
+
+    /// <summary>`%APPDATA%\Pawland\cache`，存放天气与 AI 额度快照的离线缓存（ADR-0007）。</summary>
+    public static string CacheDirectory => Path.Combine(SettingsDirectory, CacheFolderName);
 }
