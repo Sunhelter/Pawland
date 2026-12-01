@@ -95,16 +95,32 @@ public sealed class ForegroundWindowWatcher : IDisposable
             return;
         }
 
-        if (_hook != IntPtr.Zero)
+        Unhook();
+        _disposed = true;
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>
+    /// 兜底释放：调用方漏掉 <see cref="Dispose"/> 时，实例被回收后托管 thunk 会随之释放，
+    /// 而系统仍持有 <c>HWINEVENTHOOK</c>，下一次切窗回调就会跳到已释放的地址。
+    /// 终结器线程上只做一次 <c>UnhookWinEvent</c>，不碰托管事件。
+    /// </summary>
+    ~ForegroundWindowWatcher() => Unhook();
+
+    /// <summary>注销钩子（若有）；可重复调用。</summary>
+    private void Unhook()
+    {
+        if (_hook == IntPtr.Zero)
         {
-            WindowingInterop.UnhookWinEvent(_hook);
-            _hook = IntPtr.Zero;
+            return;
         }
 
-        _disposed = true;
+        WindowingInterop.UnhookWinEvent(_hook);
+        _hook = IntPtr.Zero;
     }
 
     /// <summary>原生回调：只做句柄校验与事件转发，不在这里查询窗口或碰 UI。</summary>
+    /// <remarks>对外开放到程序集内部，便于单元测试直接验证异常隔离与句柄过滤。</remarks>
     /// <param name="hook">钩子句柄。</param>
     /// <param name="eventType">事件类型。</param>
     /// <param name="hwnd">新的前台窗口。</param>
@@ -112,7 +128,7 @@ public sealed class ForegroundWindowWatcher : IDisposable
     /// <param name="idChild">子元素标识。</param>
     /// <param name="eventThread">产生事件的线程。</param>
     /// <param name="eventTime">事件时间戳。</param>
-    private void OnWinEvent(
+    internal void OnWinEvent(
         IntPtr hook,
         uint eventType,
         IntPtr hwnd,
@@ -126,6 +142,14 @@ public sealed class ForegroundWindowWatcher : IDisposable
             return;
         }
 
-        ForegroundWindowChanged?.Invoke(this, new ForegroundWindowEventArgs(hwnd));
+        try
+        {
+            ForegroundWindowChanged?.Invoke(this, new ForegroundWindowEventArgs(hwnd));
+        }
+        catch (Exception)
+        {
+            // 这里处在原生回调帧上：托管异常穿过 delegate* unmanaged 边界会直接终止进程。
+            // 前台切换通知失败只影响一次自动收起，不能让整个桌面输入链路跟着崩，故隔离后丢弃。
+        }
     }
 }

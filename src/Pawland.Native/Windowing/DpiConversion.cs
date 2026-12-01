@@ -6,6 +6,11 @@ namespace Pawland.Native.Windowing;
 /// DIP ↔ 物理像素换算（ADR-0002：坐标一律用物理像素，换算集中在 <c>Pawland.Native</c>）。
 /// 纯函数，不查询系统，DPI 由调用方从 <see cref="MonitorQuery"/> 取得后传入。
 /// </summary>
+/// <remarks>
+/// 只适用于尺寸（宽、高）与<b>同一 DPI</b> 下的局部坐标。多屏混合 DPI 时，虚拟桌面全局坐标的零点
+/// 不能直接乘除缩放比：跨屏坐标要先减去所在显示器的 <see cref="MonitorInfo.WorkArea"/> 原点换成局部值，
+/// 换算后再加回去，否则主屏 100% + 副屏 150% 的组合会整体错位。
+/// </remarks>
 public static class DpiConversion
 {
     /// <summary>系统默认 DPI，对应 100% 缩放。</summary>

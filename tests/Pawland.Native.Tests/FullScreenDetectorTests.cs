@@ -83,6 +83,35 @@ public sealed class FullScreenDetectorTests
         Assert.Equal(expected, FullScreenDetector.IsFullScreen(probe, OwnProcessId));
     }
 
+    [Theory]
+    [InlineData(0x01C4_0000, true)]
+    [InlineData(0x0100_0000, false)]
+    [InlineData(0x00C4_0000, false)]
+    [InlineData(unchecked((int)0x9000_0000), false)]
+    [InlineData(0, false)]
+    public void IsMaximizedNormalWindow_RequiresCaptionThickFrameAndMaximize(int style, bool expected)
+    {
+        Assert.Equal(expected, FullScreenDetector.IsMaximizedNormalWindow(style));
+    }
+
+    [Fact]
+    public void IsFullScreen_ExcludesMaximizedNormalWindow()
+    {
+        // 任务栏自动隐藏时，常规最大化窗口同样铺满 rcMonitor，几何上无法与全屏应用区分，只能靠样式排除。
+        var probe = new FullScreenProbe(Monitor, Monitor, "ApplicationFrameWindow", 1234u, 0x01C4_0000);
+
+        Assert.False(FullScreenDetector.IsFullScreen(probe, OwnProcessId));
+    }
+
+    [Fact]
+    public void IsFullScreen_BorderlessPopupCoveringMonitor_IsFullScreen()
+    {
+        // 无边框全屏应用是 WS_POPUP，没有标题栏与可调边框。
+        var probe = new FullScreenProbe(Monitor, Monitor, "Chrome_WidgetWin_1", 1234u, unchecked((int)0x9000_0000));
+
+        Assert.True(FullScreenDetector.IsFullScreen(probe, OwnProcessId));
+    }
+
     [Fact]
     public void IsFullScreen_PartiallyCoveredWindow_IsNotFullScreen()
     {
@@ -90,7 +119,6 @@ public sealed class FullScreenDetectorTests
 
         Assert.False(FullScreenDetector.IsFullScreen(probe, OwnProcessId));
     }
-
     [Fact]
     public void IsFullScreen_SelfWindowCoveringMonitor_IsNotFullScreen()
     {

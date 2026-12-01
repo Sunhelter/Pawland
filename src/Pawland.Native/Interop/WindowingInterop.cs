@@ -12,6 +12,9 @@ internal static unsafe partial class WindowingInterop
     /// <summary>索引扩展样式 <c>GWL_EXSTYLE</c>。</summary>
     internal const int GWL_EXSTYLE = -0x14;
 
+    /// <summary>索引基本样式 <c>GWL_STYLE</c>，用于识别带标题栏与可调边框的最大化窗口。</summary>
+    internal const int GWL_STYLE = -0x10;
+
     // SetWindowPos 标志位。
     internal const uint SWP_NOSIZE = 0x0001;
     internal const uint SWP_NOMOVE = 0x0002;
@@ -44,6 +47,11 @@ internal static unsafe partial class WindowingInterop
     internal const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     internal const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
 
+    /// <summary>
+    /// <c>DWMWA_EXTENDED_FRAME_BOUNDS</c>：不含 DWM 不可见边框的窗口可视范围，用于还原真实几何。
+    /// </summary>
+    internal const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
     /// <summary><c>EVENT_SYSTEM_FOREGROUND</c>：前台窗口发生变化。</summary>
     internal const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
 
@@ -71,6 +79,11 @@ internal static unsafe partial class WindowingInterop
     [LibraryImport("dwmapi.dll")]
     internal static partial int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, int* pvAttribute, int cbAttribute);
 
+    /// <summary>读取 DWM 窗口属性，<paramref name="pvAttribute"/> 由运行库按结构体封送。</summary>
+    /// <returns>标准 <c>HRESULT</c>；旧版系统对未知属性返回失败码。</returns>
+    [LibraryImport("dwmapi.dll")]
+    internal static partial int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
     [LibraryImport("user32.dll", EntryPoint = "MonitorFromPoint")]
     internal static partial IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
 
@@ -96,7 +109,7 @@ internal static unsafe partial class WindowingInterop
     internal static partial bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
     /// <summary>读取窗口类名，缓冲区不足时返回截断后的长度，不保证零结尾。</summary>
-    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW", StringMarshalling = StringMarshalling.Utf16)]
+    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW")]
     internal static partial int GetClassName(IntPtr hWnd, char* lpClassName, int nMaxCount);
 
     [LibraryImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]

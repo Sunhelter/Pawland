@@ -7,23 +7,44 @@ namespace Pawland.Native.Windowing;
 /// <summary>
 /// 全屏判定所需的窗口快照。把查询结果与判定逻辑分开，纯函数部分可以在单元测试里完整覆盖。
 /// </summary>
-/// <param name="Window">前景窗口矩形（屏幕物理像素，含窗口边框）。</param>
+/// <param name="Window">
+/// 窗口可视矩形（屏幕物理像素）。优先取 <c>DWMWA_EXTENDED_FRAME_BOUNDS</c>，
+/// 已剔除 DWM 那圈约 7~8px 的不可见边框，与 <c>rcMonitor</c> 的比较才有意义。
+/// </param>
 /// <param name="Monitor">该窗口所在显示器的 <c>rcMonitor</c>。</param>
 /// <param name="ClassName">窗口类名，读取失败时为 <see langword="null"/>。</param>
 /// <param name="ProcessId">窗口所属进程 ID。</param>
-public readonly record struct FullScreenProbe(PixelRect Window, PixelRect Monitor, string? ClassName, uint ProcessId);
+/// <param name="WindowStyle">窗口基本样式 <c>GWL_STYLE</c>，读取失败时为 0。</param>
+public readonly record struct FullScreenProbe(
+    PixelRect Window,
+    PixelRect Monitor,
+    string? ClassName,
+    uint ProcessId,
+    int WindowStyle = 0);
 
 /// <summary>
 /// 前景窗口全屏检测，用于灵动岛在无边框全屏应用（游戏、播放器）前自动收起（ADR-0002 / ROADMAP Phase 1）。
-/// 判定只看窗口矩形是否覆盖显示器 <c>rcMonitor</c>，并排除桌面外壳与本进程窗口。
+/// 判定看窗口可视矩形是否覆盖显示器 <c>rcMonitor</c>，并排除桌面外壳、常规最大化窗口与本进程窗口。
 /// </summary>
 public static class FullScreenDetector
 {
-    /// <summary>允许的像素误差：DWM 会给窗口加不可见边框，最大化窗口常比 <c>rcMonitor</c> 略大或略小。</summary>
+    /// <summary>允许的像素误差：显示器缩放与坐标取整会让窗口矩形偏离 <c>rcMonitor</c> 一两个像素。</summary>
     public const double DefaultTolerance = 1.0;
 
-    /// <summary>窗口类名上限，Win32 保证类名不超过 256 个字符。</summary>
-    private const int MaxClassNameLength = 256;
+    /// <summary>窗口类名缓冲区：Win32 类名上限 256 个字符，再多留一个 <c>\0</c> 的位置。</summary>
+    private const int MaxClassNameLength = 257;
+
+    /// <summary><c>WS_CAPTION</c>：窗口带标题栏，无边框全屏应用不会具备。</summary>
+    private const int CaptionStyle = 0x00C0_0000;
+
+    /// <summary><c>WS_THICKFRAME</c>：边框可拖动缩放，同样是标准窗口才有。</summary>
+    private const int ThickFrameStyle = 0x0004_0000;
+
+    /// <summary><c>WS_MAXIMIZE</c>：窗口处于最大化状态。</summary>
+    private const int MaximizedStyle = 0x0100_0000;
+
+    /// <summary>“标题栏 + 可调边框 + 最大化”三位同时成立，才是常规最大化窗口。</summary>
+    private const int NormalMaximizedStyle = CaptionStyle | ThickFrameStyle | MaximizedStyle;
 
     /// <summary>
     /// 桌面、桌面工作层与任务栏的窗口类名。这些窗口常年铺满整块屏幕，但不算“全屏应用”，
@@ -42,6 +63,16 @@ public static class FullScreenDetector
     /// <returns>属于外壳窗口时返回 <see langword="true"/>。</returns>
     public static bool IsShellSurface(string? className)
         => !string.IsNullOrEmpty(className) && ShellSurfaceClasses.Contains(className);
+
+    /// <summary>
+    /// 判断窗口是否是“常规最大化窗口”。任务栏自动隐藏（或副屏不显示任务栏）时，
+    /// 这类窗口的可视矩形同样铺满 <c>rcMonitor</c>，纯几何判定会把它误当成全屏应用；
+    /// 真正的无边框全屏应用使用 <c>WS_POPUP</c>，不会同时带标题栏与可调边框。
+    /// </summary>
+    /// <param name="windowStyle">窗口基本样式 <c>GWL_STYLE</c>。</param>
+    /// <returns>三位样式同时成立时返回 <see langword="true"/>。</returns>
+    public static bool IsMaximizedNormalWindow(int windowStyle)
+        => (windowStyle & NormalMaximizedStyle) == NormalMaximizedStyle;
 
     /// <summary>判断窗口矩形是否覆盖整个显示器范围。</summary>
     /// <param name="window">窗口矩形。</param>
@@ -64,7 +95,7 @@ public static class FullScreenDetector
     }
 
     /// <summary>
-    /// 综合判定一次全屏命中：排除本进程窗口与桌面外壳后，再看是否覆盖所在显示器。
+    /// 综合判定一次全屏命中：排除本进程窗口、桌面外壳与常规最大化窗口后，再看是否覆盖所在显示器。
     /// </summary>
     /// <param name="probe">窗口快照。</param>
     /// <param name="currentProcessId">Pawland 自身进程 ID，其窗口一律不参与判定。</param>
@@ -81,6 +112,11 @@ public static class FullScreenDetector
         }
 
         if (IsShellSurface(probe.ClassName))
+        {
+            return false;
+        }
+
+        if (IsMaximizedNormalWindow(probe.WindowStyle))
         {
             return false;
         }
@@ -108,13 +144,20 @@ public static class FullScreenDetector
             return false;
         }
 
-        WindowingInterop.GetWindowThreadProcessId(window, out var processId);
+        // 返回 0 说明窗口在查询过程中已销毁，此时 processId 也为 0，直接放弃本次判定。
+        if (WindowingInterop.GetWindowThreadProcessId(window, out var processId) == 0)
+        {
+            return false;
+        }
+
+        WindowHost.TryGetWindowStyle(window, out var windowStyle);
 
         probe = new FullScreenProbe(
-            RectAdapter.ToPixelRect(windowRect),
+            ReadVisibleBounds(window, windowRect),
             RectAdapter.ToPixelRect(monitorInfo.rcMonitor),
             ReadClassName(window),
-            processId);
+            processId,
+            windowStyle);
 
         return true;
     }
@@ -127,6 +170,30 @@ public static class FullScreenDetector
         var foreground = WindowingInterop.GetForegroundWindow();
 
         return TryProbe(foreground, out var probe) && IsFullScreen(probe, currentProcessId);
+    }
+
+    /// <summary>
+    /// 取窗口的可视矩形：<c>DWMWA_EXTENDED_FRAME_BOUNDS</c> 去掉了 DWM 的不可见边框，
+    /// 不可用时退回 <c>GetWindowRect</c>。
+    /// </summary>
+    /// <param name="window">窗口句柄。</param>
+    /// <param name="windowRect">之前读到的 <c>GetWindowRect</c> 结果。</param>
+    private static PixelRect ReadVisibleBounds(IntPtr window, RECT windowRect)
+    {
+        if (WindowingInterop.DwmGetWindowAttribute(
+                window,
+                WindowingInterop.DWMWA_EXTENDED_FRAME_BOUNDS,
+                out var bounds,
+                Marshal.SizeOf<RECT>()) == 0)
+        {
+            var visible = RectAdapter.ToPixelRect(bounds);
+            if (!visible.IsEmpty)
+            {
+                return visible;
+            }
+        }
+
+        return RectAdapter.ToPixelRect(windowRect);
     }
 
     /// <summary>读取窗口类名；失败时返回 <see langword="null"/>。</summary>

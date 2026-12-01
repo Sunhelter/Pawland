@@ -16,6 +16,11 @@ public enum HitTestResult
 /// 轮廓命中判定（ADR-0002）：以视图输出的屏幕空间包围盒集合代替逐像素 alpha 判定。
 /// 全部是纯函数，可在不创建窗口的情况下验证。
 /// </summary>
+/// <remarks>
+/// <c>HTTRANSPARENT</c> 只会把命中测试转给<b>同一线程</b>内的下层窗口，无法跨进程穿透到桌面或其它应用。
+/// 因此小猫本体窗口在轮廓之外还必须保证像素 <c>alpha</c> 为 0（分层窗口由系统按 alpha 跨进程穿透），
+/// 否则轮廓外的阴影等非零 alpha 区域仍会挡住下层窗口。该约束在接入小猫窗口前需要按 ADR-0002 复核。
+/// </remarks>
 public static class OutlineHitTest
 {
     /// <summary>

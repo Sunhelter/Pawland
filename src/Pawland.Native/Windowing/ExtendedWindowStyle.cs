@@ -15,17 +15,30 @@ public static class ExtendedWindowStyle
     public const int TopMost = 0x0000_0008;
 
     /// <summary>
+    /// <c>WS_EX_APPWINDOW</c>：强制窗口出现在任务栏。它会压过 <c>WS_EX_TOOLWINDOW</c> 的效果，
+    /// 因此置工具窗样式时必须一并清除。
+    /// </summary>
+    public const int AppWindow = 0x0004_0000;
+
+    /// <summary>
     /// Pawland 所有桌面窗口（灵动岛、小猫本体）必须同时具备的扩展样式组合（ADR-0006）：
     /// 不抢焦点、不入任务栏。
     /// </summary>
     public const int NonActivatingToolWindowMask = NoActivate | ToolWindow;
 
-    /// <summary>追加不抢焦点工具窗样式，保留其它样式位。</summary>
+    /// <summary>
+    /// 追加不抢焦点工具窗样式，保留其它样式位。
+    /// 同时清除 <see cref="AppWindow"/>：该位会强制窗口留在任务栏，必须一起去掉。
+    /// </summary>
     /// <param name="exStyle">当前扩展样式。</param>
     /// <returns>追加后的扩展样式。</returns>
-    public static int AddNonActivatingToolWindow(int exStyle) => exStyle | NonActivatingToolWindowMask;
+    public static int AddNonActivatingToolWindow(int exStyle)
+        => (exStyle & ~AppWindow) | NonActivatingToolWindowMask;
 
-    /// <summary>移除不抢焦点工具窗样式，保留其它样式位。</summary>
+    /// <summary>
+    /// 移除不抢焦点工具窗样式，保留其它样式位。
+    /// 已清除的 <see cref="AppWindow"/> 不会自动还原，需要留在任务栏时由调用方自行补回。
+    /// </summary>
     /// <param name="exStyle">当前扩展样式。</param>
     /// <returns>移除后的扩展样式。</returns>
     public static int RemoveNonActivatingToolWindow(int exStyle) => exStyle & ~NonActivatingToolWindowMask;

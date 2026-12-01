@@ -16,7 +16,21 @@ public sealed class ExtendedWindowStyleTests
         Assert.Equal(0x0000_0080, ExtendedWindowStyle.ToolWindow);
         Assert.Equal(0x0800_0000, ExtendedWindowStyle.NoActivate);
         Assert.Equal(0x0000_0008, ExtendedWindowStyle.TopMost);
+        Assert.Equal(0x0004_0000, ExtendedWindowStyle.AppWindow);
         Assert.Equal(0x0800_0080, ExtendedWindowStyle.NonActivatingToolWindowMask);
+    }
+
+    [Fact]
+    public void AddNonActivatingToolWindow_ClearsAppWindowBit()
+    {
+        // WS_EX_APPWINDOW 会压过工具窗样式把窗口推回任务栏，置位时必须一并清掉。
+        var original = ExtendedWindowStyle.AppWindow | Layered;
+
+        var result = ExtendedWindowStyle.AddNonActivatingToolWindow(original);
+
+        Assert.Equal(0, result & ExtendedWindowStyle.AppWindow);
+        Assert.Equal(Layered, result & Layered);
+        Assert.True(ExtendedWindowStyle.HasNonActivatingToolWindow(result));
     }
 
     [Fact]

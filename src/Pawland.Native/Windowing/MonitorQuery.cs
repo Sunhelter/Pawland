@@ -40,7 +40,8 @@ public static class MonitorQuery
     public static MonitorInfo FromPoint(PixelPoint point)
     {
         var monitor = WindowingInterop.MonitorFromPoint(
-            new POINT((int)point.X, (int)point.Y),
+            // 用 Floor 而不是直接截断：(int)-0.4 会变成 0，把副屏左侧的负坐标错算到主屏上。
+            new POINT((int)Math.Floor(point.X), (int)Math.Floor(point.Y)),
             WindowingInterop.MONITOR_DEFAULTTONEAREST);
 
         return Describe(monitor, dpi: 0);
@@ -72,7 +73,12 @@ public static class MonitorQuery
             return dpi;
         }
 
-        return DpiForMonitor(WindowingInterop.MonitorFromWindow(handle, WindowingInterop.MONITOR_DEFAULTTONEAREST));
+        return DpiForMonitor(WindowingInterop.MonitorFromWindow(
+            handle,
+            // 与 FromHandle 保持一致：句柄为空时按主显示器取，避免两处默认显示器口径不同。
+            handle == IntPtr.Zero
+                ? WindowingInterop.MONITOR_DEFAULTTOPRIMARY
+                : WindowingInterop.MONITOR_DEFAULTTONEAREST));
     }
 
     /// <summary>

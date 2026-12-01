@@ -28,4 +28,11 @@ public sealed class WindowHostTests
         // 0x1234 不是有效窗口：系统调用失败，封装负责吞掉失败而不是崩掉宿主。
         Assert.False(WindowHost.TryApplyNonActivatingToolWindow(new IntPtr(0x1234)));
     }
+
+    [Fact]
+    public void TryGetWindowStyle_WithZeroHandle_ReturnsFalse()
+    {
+        Assert.False(WindowHost.TryGetWindowStyle(IntPtr.Zero, out var style));
+        Assert.Equal(0, style);
+    }
 }

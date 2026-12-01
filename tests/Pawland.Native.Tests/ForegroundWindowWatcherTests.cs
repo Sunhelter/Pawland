@@ -47,4 +47,51 @@ public sealed class ForegroundWindowWatcherTests
 
         Assert.Throws<ObjectDisposedException>(() => watcher.Start());
     }
+
+    [Fact]
+    public void OnWinEvent_ForwardsForegroundHandle()
+    {
+        using var watcher = new ForegroundWindowWatcher();
+        IntPtr? received = null;
+        watcher.ForegroundWindowChanged += (_, e) => received = e.Handle;
+
+        watcher.OnWinEvent(IntPtr.Zero, 0x0003, new IntPtr(0x1234), 0, 0, 0, 0);
+
+        Assert.Equal(new IntPtr(0x1234), received);
+    }
+
+    [Fact]
+    public void OnWinEvent_IgnoresNullWindow()
+    {
+        using var watcher = new ForegroundWindowWatcher();
+        var raised = false;
+        watcher.ForegroundWindowChanged += (_, _) => raised = true;
+
+        watcher.OnWinEvent(IntPtr.Zero, 0x0003, IntPtr.Zero, 0, 0, 0, 0);
+
+        Assert.False(raised);
+    }
+
+    [Fact]
+    public void OnWinEvent_SwallowsSubscriberException()
+    {
+        using var watcher = new ForegroundWindowWatcher();
+        watcher.ForegroundWindowChanged += (_, _) => throw new InvalidOperationException("订阅方炸了");
+
+        // 异常若逃出原生回调帧会终止进程，这里必须被吞掉。
+        watcher.OnWinEvent(IntPtr.Zero, 0x0003, new IntPtr(0x1234), 0, 0, 0, 0);
+    }
+
+    [Fact]
+    public void OnWinEvent_AfterDispose_DoesNotRaise()
+    {
+        var watcher = new ForegroundWindowWatcher();
+        var raised = false;
+        watcher.ForegroundWindowChanged += (_, _) => raised = true;
+        watcher.Dispose();
+
+        watcher.OnWinEvent(IntPtr.Zero, 0x0003, new IntPtr(0x1234), 0, 0, 0, 0);
+
+        Assert.False(raised);
+    }
 }
