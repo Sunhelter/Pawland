@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Pawland.App.Capsules;
+using Pawland.App.Shell;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
 using Pawland.Core.Security;
@@ -11,10 +12,10 @@ using Pawland.Core.Settings;
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 「AI 额度采集」页里的单个来源卡片（ADR-0006、ADR-0007）。
+/// 「模型用量」页里的单个来源卡片（ADR-0006、ADR-0007）。
 /// </summary>
 /// <remarks>
-/// <para>额度百分比类来源用原生横向进度条展示每个窗口的剩余比例与重置倒计时；
+/// <para>额度百分比类来源用原生横向进度条展示每个窗口的已用比例与重置倒计时；
 /// 余额 / 积分类来源直接展示账户余额与时段用量，不画进度条（灵动岛的双环才是额度主视图）。</para>
 /// <para>凭据区只显示状态：OpenCode Go 显示「已配置 / 未配置」，四个网页源显示会话保存时刻，
 /// 任何密钥与 Cookie 都不会回到界面。</para>
@@ -23,9 +24,11 @@ internal sealed partial class ProviderCard : UserControl
 {
     private readonly SettingsSession _session;
     private readonly AiQuotaProviderKind _kind;
+    private readonly string _modeText;
 
     private bool _loading = true;
     private bool _refreshing;
+    private bool _expanded = true;
 
     /// <param name="kind">来源标识。</param>
     /// <param name="title">界面展示的官方名称。</param>
@@ -42,7 +45,8 @@ internal sealed partial class ProviderCard : UserControl
 
         NameText.Text = title;
         IconPath.Data = Geometry.Parse(ProviderIcons.Of(kind));
-        ModeText.Text = CapsuleSummary.IsBalanceProvider(kind) ? "余额 / 积分模式" : "额度百分比模式";
+        _modeText = CapsuleSummary.IsBalanceProvider(kind) ? "余额 / 积分" : "额度百分比";
+        ModeText.Text = _modeText;
 
         bool usesApiKey = kind == AiQuotaProviderKind.OpenCodeGo;
         ApiKeyPanel.Visibility = usesApiKey ? Visibility.Visible : Visibility.Collapsed;
@@ -53,9 +57,15 @@ internal sealed partial class ProviderCard : UserControl
             ? "用已保存的 API Key 查询额度，不需要浏览器。"
             : "首次接入需要浏览器开着远程调试并登录额度页；之后后台只用已保存的会话。";
 
+        ApplyExpanded();
+
         Refresh();
         _loading = false;
     }
+
+    /// <summary>额度数值用的等宽字体：取应用资源，取不到时退回 Consolas。</summary>
+    private static FontFamily MonoFont =>
+        Application.Current?.TryFindResource("AppMonoFontFamily") as FontFamily ?? new FontFamily("Consolas");
 
     /// <summary>按当前配置与最新快照重绘卡片。</summary>
     public void Refresh()
@@ -70,15 +80,41 @@ internal sealed partial class ProviderCard : UserControl
         AiQuotaSnapshot? snapshot = FindSnapshot();
 
         UpdatedText.Text = AiQuotaSettingsText.FormatSnapshotTime(snapshot);
+        ModeText.Text = BuildSubtitle(snapshot);
         StatusText.Text = enabled
             ? AiQuotaSettingsText.FormatSnapshotStatus(snapshot)
             : "已停用：不参与后台轮询，也不会出现在收起态轮播里。";
+        StatusText.Visibility = StatusText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
         BuildQuotaRows(snapshot);
         UpdateCredentialState();
         UpdateActionState();
 
         _loading = wasLoading;
+    }
+
+    /// <summary>收起态标题下的摘要：模式 + 各窗口已用比例，最多三个窗口。</summary>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    private string BuildSubtitle(AiQuotaSnapshot? snapshot)
+    {
+        string summary = AiQuotaSettingsText.FormatWindowSummary(snapshot);
+        string mode = _kind == AiQuotaProviderKind.OpenCodeGo ? string.Concat(_modeText, " · DPAPI Key") : _modeText;
+
+        return summary.Length == 0 ? mode : string.Concat(mode, " · ", summary);
+    }
+
+    /// <summary>展开 / 收起明细：标题行始终可见，明细默认展开。</summary>
+    private void OnExpandClick(object sender, RoutedEventArgs e)
+    {
+        _expanded = !_expanded;
+        ApplyExpanded();
+    }
+
+    private void ApplyExpanded()
+    {
+        DetailPanel.Visibility = _expanded ? Visibility.Visible : Visibility.Collapsed;
+        ExpandGlyph.Data = Geometry.Parse(_expanded ? "M1,5 L5,1 L9,5" : "M1,1 L5,5 L9,1");
+        ExpandButton.ToolTip = _expanded ? "收起明细" : "展开明细";
     }
 
     /// <summary>解绑并清空密码框，窗口关闭时调用。</summary>
@@ -135,14 +171,14 @@ internal sealed partial class ProviderCard : UserControl
         }
     }
 
-    /// <summary>百分比窗口：标签（含分组）+ 横向进度条 + 数值与倒计时。</summary>
+    /// <summary>百分比窗口：标签（含分组）+ 横向进度条 + 已用比例与倒计时。</summary>
     /// <param name="window">额度窗口。</param>
     private static Grid BuildProgressRow(QuotaWindow window)
     {
-        var grid = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(108) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(108) });
 
         var label = new TextBlock
         {
@@ -151,8 +187,11 @@ internal sealed partial class ProviderCard : UserControl
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        label.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        label.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
         Grid.SetColumn(label, 0);
+
+        // 填充与数值共用同一档位：已用 < 80% 绿、80%–99% 黄、≥ 100% 红，不受系统强调色影响。
+        QuotaUsageTone tone = QuotaUsage.FromRemaining(window.RemainingPercent);
 
         var bar = new ProgressBar
         {
@@ -160,21 +199,23 @@ internal sealed partial class ProviderCard : UserControl
             Minimum = 0,
             Maximum = 100,
             Height = 6,
-            Margin = new Thickness(8, 0, 10, 0),
+            Margin = new Thickness(10, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        bar.SetResourceReference(ProgressBar.ForegroundProperty, "AccentFillColorDefaultBrush");
+        bar.SetResourceReference(FrameworkElement.StyleProperty, "SettingsProgressStyle");
+        bar.SetResourceReference(ProgressBar.ForegroundProperty, QuotaTonePalette.FillBrushKey(tone));
         bar.SetResourceReference(ProgressBar.BackgroundProperty, "ControlFillColorDefaultBrush");
         Grid.SetColumn(bar, 1);
 
         var detail = new TextBlock
         {
             Text = AiQuotaSettingsText.FormatWindowDetail(window, DateTimeOffset.Now),
-            FontSize = 11,
+            FontFamily = MonoFont,
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
         };
-        detail.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        detail.SetResourceReference(TextBlock.ForegroundProperty, QuotaTonePalette.TextBrushKey(tone));
         Grid.SetColumn(detail, 2);
 
         grid.Children.Add(label);

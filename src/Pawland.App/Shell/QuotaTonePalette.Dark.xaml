@@ -1,0 +1,11 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!--
+        深色模式的额度三档语义色（ADR-0006）。深底上统一抬高亮度，
+        保证在 Acrylic 与 Mica 表面上都能一眼分辨；同样不跟随系统强调色。
+    -->
+    <SolidColorBrush x:Key="QuotaToneSuccessBrush" Color="#4ADE80" />
+    <SolidColorBrush x:Key="QuotaToneCautionBrush" Color="#FACC15" />
+    <SolidColorBrush x:Key="QuotaToneCautionTextBrush" Color="#FACC15" />
+    <SolidColorBrush x:Key="QuotaToneCriticalBrush" Color="#F87171" />
+</ResourceDictionary>

@@ -7,7 +7,7 @@ using Pawland.Core.Settings;
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 设置窗口的第一个分组：常规与外观（ADR-0006）。
+/// 设置窗口的第一个分组：通用设置（ADR-0006）。
 /// </summary>
 /// <remarks>
 /// 只承载已落地的能力：小猫显隐、配置路径与数据/日志目录、版本信息。

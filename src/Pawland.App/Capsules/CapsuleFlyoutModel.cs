@@ -356,10 +356,11 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             Provider = snapshot.Provider,
             Title = title,
             Monogram = CapsuleSummary.MonogramOf(snapshot.Provider),
+            // 圆环弧长与语义色都按已用比例：外环滚动窗口、内环每周窗口。
             HasOuter = rings.Rolling?.RemainingPercent is double,
-            OuterPercent = rings.Rolling?.RemainingPercent ?? 0.0,
+            OuterPercent = QuotaUsage.FillPercent(rings.Rolling?.RemainingPercent),
             HasInner = rings.Weekly?.RemainingPercent is double,
-            InnerPercent = rings.Weekly?.RemainingPercent ?? 0.0,
+            InnerPercent = QuotaUsage.FillPercent(rings.Weekly?.RemainingPercent),
             ValueText = CapsuleSummary.FormatAiSlot(snapshot),
             Countdown = tightest is null ? string.Empty : QuotaResetFormatter.FormatCountdown(tightest, now),
             Status = BuildSourceStatus(snapshot),

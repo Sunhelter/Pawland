@@ -3,45 +3,54 @@
     <!--
         设置窗口的排版与控件样式（ADR-0006）。只使用 .NET 10 WPF Fluent 2 原生语义资源：
         颜色、描边与圆角全部跟随系统深浅色与强调色，不写死深浅色值，也不引入第三方 UI 库。
-        间距按 4px / 8px 网格取值。
+        间距按 4px / 8px 网格：页面外边距 24、分组间距 20、分组标题到卡片 8、分组内卡片 6。
     -->
 
-    <!-- 卡片：设置项的分组容器 -->
+    <!-- 卡片：设置项的分组容器。内边距交给每一行（16,14），行与行之间用 1px 分割线 -->
     <Style x:Key="SettingsCardStyle" TargetType="Border">
-        <Setter Property="Padding" Value="16" />
         <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="{DynamicResource OverlayCornerRadius}" />
     </Style>
 
-    <!-- 页面标题与副标题 -->
+    <!-- 卡片内的一行：上下 12、左右 16，标题与描述纵向 2px -->
+    <Style x:Key="SettingsRowStyle" TargetType="Border">
+        <Setter Property="Padding" Value="16,12" />
+    </Style>
+
+    <!-- 行内分割线：1px 细横线，只在同一张卡片内部使用 -->
+    <Style x:Key="SettingsDividerStyle" TargetType="Border">
+        <Setter Property="Height" Value="1" />
+        <Setter Property="Background" Value="{DynamicResource DividerStrokeColorDefaultBrush}" />
+    </Style>
+
+    <!-- 页面标题：对应设计稿的 28px 标题，不再配副标题 -->
     <Style x:Key="SettingsPageTitleStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{DynamicResource AppDisplayFontFamily}" />
-        <Setter Property="FontSize" Value="24" />
+        <Setter Property="FontSize" Value="28" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
     </Style>
 
-    <Style x:Key="SettingsPageSubtitleStyle" TargetType="TextBlock">
-        <Setter Property="Margin" Value="0,4,0,0" />
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-        <Setter Property="TextWrapping" Value="Wrap" />
-    </Style>
-
-    <!-- 分组小标题 -->
+    <!-- 分组小标题：与上方分组留 20，与卡片留 8 -->
     <Style x:Key="SettingsGroupTitleStyle" TargetType="TextBlock">
-        <Setter Property="Margin" Value="0,20,0,8" />
+        <Setter Property="Margin" Value="2,0,0,8" />
         <Setter Property="FontSize" Value="14" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+    </Style>
+
+    <!-- 分组容器：默认与上一组间隔 20 -->
+    <Style x:Key="SettingsSectionStyle" TargetType="StackPanel">
+        <Setter Property="Margin" Value="0,20,0,0" />
     </Style>
 
     <!-- 行标题 / 说明 / 提示 -->
     <Style x:Key="SettingsRowTitleStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="14" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
 
     <Style x:Key="SettingsRowDescriptionStyle" TargetType="TextBlock">
@@ -66,12 +75,28 @@
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
     </Style>
 
-    <!-- 状态胶囊：用于「随 Phase 3 提供」「已连接」这类短标签 -->
+    <!-- 路径与调试地址：等宽字体 + 可换行，避免长串把卡片撑宽 -->
+    <Style x:Key="SettingsPathStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{DynamicResource AppMonoFontFamily}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <!-- 数值：动态百分比与金额一律等宽数字 -->
+    <Style x:Key="SettingsNumeralStyle" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{DynamicResource AppMonoFontFamily}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+    </Style>
+
+    <!-- 状态徽章：用于「随 Phase 3 提供」这类短标签 -->
     <Style x:Key="SettingsPillStyle" TargetType="Border">
-        <Setter Property="Padding" Value="8,1" />
-        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="8,2" />
+        <Setter Property="CornerRadius" Value="4" />
         <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
     </Style>
 
     <Style x:Key="SettingsPillTextStyle" TargetType="TextBlock">
@@ -80,20 +105,48 @@
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
     </Style>
 
-    <!-- 额度明细的横向进度条：与灵动岛双环形成分工（ADR-0006） -->
+    <!-- 强调徽章：用于「当前」这类已生效状态 -->
+    <Style x:Key="SettingsAccentPillStyle" TargetType="Border" BasedOn="{StaticResource SettingsPillStyle}">
+        <Setter Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+    </Style>
+
+    <Style x:Key="SettingsAccentPillTextStyle" TargetType="TextBlock" BasedOn="{StaticResource SettingsPillTextStyle}">
+        <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <!--
+        额度明细的横向进度条：填充与语义色由档位判定统一设置（ADR-0006）。
+        轨道与填充都用 3px 圆角，对齐设计稿的 rounded-sm。
+    -->
     <Style x:Key="SettingsProgressStyle" TargetType="ProgressBar">
         <Setter Property="Minimum" Value="0" />
         <Setter Property="Maximum" Value="100" />
         <Setter Property="Height" Value="6" />
         <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="Foreground" Value="{DynamicResource AccentFillColorDefaultBrush}" />
         <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ProgressBar">
+                    <Grid>
+                        <Border x:Name="PART_Track"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="3" />
+                        <Border x:Name="PART_Indicator"
+                                HorizontalAlignment="Left"
+                                Background="{TemplateBinding Foreground}"
+                                CornerRadius="3" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- 左侧导航项：选中态用强调色指示条，悬停用轻量填充 -->
     <Style x:Key="SettingsNavItemStyle" TargetType="ListBoxItem">
-        <Setter Property="Padding" Value="10,7" />
+        <Setter Property="Padding" Value="12,8" />
         <Setter Property="Margin" Value="0,1" />
+        <Setter Property="FontSize" Value="14" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Template">
@@ -102,15 +155,18 @@
                     <Grid>
                         <Border x:Name="Fill"
                                 Background="Transparent"
-                                CornerRadius="{DynamicResource ControlCornerRadius}" />
+                                CornerRadius="6" />
                         <Border x:Name="Indicator"
                                 Width="3"
-                                Margin="0,5"
+                                Height="16"
                                 HorizontalAlignment="Left"
+                                VerticalAlignment="Center"
                                 Background="{DynamicResource AccentFillColorDefaultBrush}"
                                 CornerRadius="2"
                                 Visibility="Collapsed" />
-                        <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center" />
+                        <ContentPresenter Margin="{TemplateBinding Padding}"
+                                          HorizontalAlignment="Stretch"
+                                          VerticalAlignment="Center" />
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -130,7 +186,7 @@
 
     <!-- 分段选择器里的单个选项：选中项用卡片底色浮起 -->
     <Style x:Key="SettingsSegmentStyle" TargetType="RadioButton">
-        <Setter Property="Padding" Value="12,3" />
+        <Setter Property="Padding" Value="10,3" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
         <Setter Property="Cursor" Value="Hand" />
@@ -140,9 +196,7 @@
                     <Border x:Name="Fill"
                             Padding="{TemplateBinding Padding}"
                             Background="Transparent"
-                            BorderBrush="Transparent"
-                            BorderThickness="1"
-                            CornerRadius="{DynamicResource ControlCornerRadius}">
+                            CornerRadius="4">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
@@ -151,7 +205,6 @@
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Fill" Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
-                            <Setter TargetName="Fill" Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
                             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
                             <Setter Property="FontWeight" Value="SemiBold" />
                         </Trigger>
@@ -167,9 +220,57 @@
     <!-- 分段选择器的外框 -->
     <Style x:Key="SettingsSegmentHostStyle" TargetType="Border">
         <Setter Property="Padding" Value="2" />
-        <Setter Property="CornerRadius" Value="{DynamicResource OverlayCornerRadius}" />
+        <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
         <Setter Property="HorizontalAlignment" Value="Left" />
         <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!--
+        开关：40×20 轨道 + 14 圆球，开启态用系统强调色填充。
+        未落地的开关由页面显式禁用并配「随 Phase X 提供」徽章，不做点击无反应的假交互。
+    -->
+    <Style x:Key="SettingsSwitchStyle" TargetType="ToggleButton">
+        <Setter Property="Width" Value="40" />
+        <Setter Property="Height" Value="20" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid>
+                        <Border x:Name="Track"
+                                Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}"
+                                BorderThickness="1"
+                                CornerRadius="10" />
+                        <Ellipse x:Name="Thumb"
+                                 Width="14"
+                                 Height="14"
+                                 Margin="3,0,0,0"
+                                 HorizontalAlignment="Left"
+                                 Fill="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                            <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                            <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+                            <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0" />
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ControlStrongStrokeColorDefaultBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Track" Property="Background" Value="{DynamicResource ControlFillColorDisabledBrush}" />
+                            <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+                            <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource TextFillColorDisabledBrush}" />
+                            <Setter Property="Cursor" Value="Arrow" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 </ResourceDictionary>

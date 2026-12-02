@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -81,6 +82,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         SelectedCityText.Text = BuildSelectedCityText(weather);
         QWeatherKeyBox.Clear();
+        WeatherCapsuleSwitch.IsChecked = _session.Settings.Island.WeatherCapsuleEnabled;
 
         _loading = wasLoading;
         UpdateDependentState();
@@ -411,6 +413,10 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         WeatherSettings weather = _session.Settings.Island.Weather;
         bool qweather = weather.Provider == WeatherProviderKind.QWeather;
 
+        WeatherConfigGroup.Visibility = _session.Settings.Island.WeatherCapsuleEnabled
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
         ManualCityPanel.Visibility = weather.LocationMode == WeatherLocationMode.Manual
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -490,17 +496,50 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         UpdateDependentState();
     }
 
+    /// <summary>天气信息胶囊的总开关：关闭后收起态不再显示天气，也不再发起请求。</summary>
+    private void OnCapsuleEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        _session.Settings.Island.WeatherCapsuleEnabled = WeatherCapsuleSwitch.IsChecked == true;
+        Apply();
+    }
+
+    private void OnOpenMeteoAttributionClick(object sender, RoutedEventArgs e)
+        => OpenExternal("https://open-meteo.com/");
+
+    private void OnLicenseAttributionClick(object sender, RoutedEventArgs e)
+        => OpenExternal("https://creativecommons.org/licenses/by/4.0/");
+
+    /// <summary>用默认浏览器打开公开链接；失败不打断设置页，也不弹错误框。</summary>
+    /// <param name="url">目标地址。</param>
+    private static void OpenExternal(string url)
+    {
+        try
+        {
+            using Process? process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
+            or PlatformNotSupportedException or IOException)
+        {
+            // 打不开浏览器属于环境问题，界面上已有数据来源文字，不需要再提示。
+        }
+    }
+
     private static string BuildSelectedCityText(WeatherSettings weather)
     {
         if (weather.Latitude is not double latitude || weather.Longitude is not double longitude)
         {
-            return "当前按出口 IP 自动定位。";
+            return "按出口 IP 自动定位";
         }
 
         string name = string.IsNullOrWhiteSpace(weather.CityName) ? "当前位置" : weather.CityName;
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"当前城市：{name}（{latitude:0.00}, {longitude:0.00}）");
+            $"{name} · {latitude:0.00}, {longitude:0.00}");
     }
 
     private static bool TryReadTag(object sender, out string tag)

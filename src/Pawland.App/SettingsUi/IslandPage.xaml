@@ -4,310 +4,362 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        分组三：灵动岛与胶囊（ADR-0006、ADR-0007）。
-        形态、停靠边、留白与槽位开关改动即时写盘并通过 ApplySettings() 驱动岛体生效。
+        分组三：灵动岛（ADR-0006、ADR-0007）。对照 docs/design/03-3-settings-dynamic-island.html：
+        先给形态与留白，再给内容模块（天气 / 模型用量），最后是停靠方式与 AI 刷新节奏。
+        改动即时写盘并通过 ApplySettings() 驱动岛体生效。
     -->
     <StackPanel Margin="24,20,24,24">
-        <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="灵动岛与胶囊" />
-        <TextBlock Style="{StaticResource SettingsPageSubtitleStyle}"
-                   Text="收起态的外观、停靠位置与两个信息胶囊的开关和刷新节奏。" />
+        <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="灵动岛" />
 
-        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="收起态外观" />
-        <Border Style="{StaticResource SettingsCardStyle}">
+        <!-- 形态 + 距边留白 -->
+        <Border Margin="0,20,0,0" Style="{StaticResource SettingsCardStyle}">
             <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="外观形态" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="悬浮胶囊保留原生亚克力与可调留白；物理刘海附着态平齐贴边并带反向圆角。" />
-                    </StackPanel>
-                    <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="FloatingCapsuleOption"
-                                         Checked="OnAppearanceChecked"
-                                         Content="悬浮胶囊"
-                                         GroupName="IslandAppearance"
-                                         Style="{StaticResource SettingsSegmentStyle}"
-                                         Tag="FloatingCapsule" />
-                            <RadioButton x:Name="NotchOption"
-                                         Checked="OnAppearanceChecked"
-                                         Content="刘海附着"
-                                         GroupName="IslandAppearance"
-                                         Style="{StaticResource SettingsSegmentStyle}"
-                                         Tag="NotchAttached" />
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="形态" />
+                            <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                       Text="附着刘海态或悬浮胶囊态" />
                         </StackPanel>
+
+                        <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="NotchOption"
+                                             Checked="OnAppearanceChecked"
+                                             Content="刘海"
+                                             GroupName="IslandAppearance"
+                                             Style="{StaticResource SettingsSegmentStyle}"
+                                             Tag="NotchAttached" />
+                                <RadioButton x:Name="FloatingCapsuleOption"
+                                             Checked="OnAppearanceChecked"
+                                             Content="胶囊"
+                                             GroupName="IslandAppearance"
+                                             Style="{StaticResource SettingsSegmentStyle}"
+                                             Tag="FloatingCapsule" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="距边留白" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="悬浮胶囊距所贴工作区边缘的距离" />
+                            </StackPanel>
+
+                            <Slider x:Name="EdgeMarginSlider"
+                                    Grid.Column="1"
+                                    Margin="0,0,12,0"
+                                    VerticalAlignment="Center"
+                                    IsSnapToTickEnabled="True"
+                                    Maximum="64"
+                                    Minimum="0"
+                                    TickFrequency="1"
+                                    ValueChanged="OnEdgeMarginChanged" />
+                            <TextBlock x:Name="EdgeMarginText"
+                                       Grid.Column="2"
+                                       MinWidth="48"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsNumeralStyle}"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Text="8 DIP"
+                                       TextAlignment="Right" />
+                        </Grid>
+                        <TextBlock x:Name="EdgeMarginHint" Style="{StaticResource SettingsHintStyle}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- 内容模块 -->
+        <StackPanel Style="{StaticResource SettingsSectionStyle}">
+            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="内容模块" />
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel>
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="天气服务" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="在灵动岛中显示当前城市温度与天气状态" />
+                            </StackPanel>
+
+                            <ToggleButton x:Name="WeatherCapsuleCheck"
+                                          Grid.Column="1"
+                                          Checked="OnCapsuleToggleChanged"
+                                          Style="{StaticResource SettingsSwitchStyle}"
+                                          Unchecked="OnCapsuleToggleChanged" />
+                        </Grid>
                     </Border>
-                </Grid>
 
-                <Border Margin="0,12,0,0"
-                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                        BorderThickness="0,1,0,0" />
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
 
-                <Grid Margin="0,12,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="120" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="距边留白" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="悬浮胶囊距所贴工作区边缘的距离。刘海附着态固定平齐贴边。" />
-                    </StackPanel>
-                    <Slider x:Name="EdgeMarginSlider"
-                            Grid.Column="1"
-                            Margin="12,0,0,0"
-                            VerticalAlignment="Center"
-                            IsSnapToTickEnabled="True"
-                            Maximum="64"
-                            Minimum="0"
-                            TickFrequency="1"
-                            ValueChanged="OnEdgeMarginChanged" />
-                    <TextBlock x:Name="EdgeMarginText"
-                               Grid.Column="2"
-                               Margin="12,0,0,0"
-                               MinWidth="72"
-                               VerticalAlignment="Center"
-                               Style="{StaticResource SettingsValueStyle}"
-                               Text="8 DIP" />
-                </Grid>
-                <TextBlock x:Name="EdgeMarginHint" Style="{StaticResource SettingsHintStyle}" />
-            </StackPanel>
-        </Border>
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="定位与停靠" />
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="定位方式" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="停靠会自动避让任务栏；自由移动会记住上次拖到的位置。" />
-                    </StackPanel>
-                    <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="DockedOption"
-                                         Checked="OnPositionModeChecked"
-                                         Content="四边停靠"
-                                         GroupName="IslandPositionMode"
-                                         Style="{StaticResource SettingsSegmentStyle}"
-                                         Tag="Docked" />
-                            <RadioButton x:Name="FreeOption"
-                                         Checked="OnPositionModeChecked"
-                                         Content="自由移动"
-                                         GroupName="IslandPositionMode"
-                                         Style="{StaticResource SettingsSegmentStyle}"
-                                         Tag="Free" />
-                        </StackPanel>
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="模型用量" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="在灵动岛中显示 AI 订阅额度双环与余额概览" />
+                            </StackPanel>
+
+                            <ToggleButton x:Name="AiQuotaCapsuleCheck"
+                                          Grid.Column="1"
+                                          Checked="OnCapsuleToggleChanged"
+                                          Style="{StaticResource SettingsSwitchStyle}"
+                                          Unchecked="OnCapsuleToggleChanged" />
+                        </Grid>
                     </Border>
-                </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
 
-                <Border Margin="0,12,0,0"
-                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                        BorderThickness="0,1,0,0" />
+        <!-- 定位与停靠 -->
+        <StackPanel Style="{StaticResource SettingsSectionStyle}">
+            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="定位与停靠" />
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel>
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                <Grid Margin="0,12,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="停靠边" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="展开卡片会按停靠边与工作区剩余空间自动决定弹出方向。" />
-                    </StackPanel>
-                    <Border x:Name="DockEdgeHost"
-                            Grid.Column="1"
-                            Style="{StaticResource SettingsSegmentHostStyle}">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton Checked="OnDockEdgeChecked"
-                                         Content="上"
-                                         GroupName="IslandDockEdge"
-                                         Style="{StaticResource SettingsSegmentStyle}"
-                                         Tag="Top" />
-                            <RadioButton Checked="OnDockEdgeChecked"
-                                         Content="下"
-                                         GroupName="IslandDockEdge"
-                                         Style="{StaticResource SettingsSegmentStyle}"
-                                         Tag="Bottom" />
-                            <RadioButton Checked="OnDockEdgeChecked"
-                                         Content="左"
-                                         GroupName="IslandDockEdge"
-                                         Style="{StaticResource SettingsSegmentStyle}"
-                                         Tag="Left" />
-                            <RadioButton Checked="OnDockEdgeChecked"
-                                         Content="右"
-                                         GroupName="IslandDockEdge"
-                                         Style="{StaticResource SettingsSegmentStyle}"
-                                         Tag="Right" />
-                        </StackPanel>
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="定位方式" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="停靠会自动避让任务栏；自由移动会记住上次拖到的位置。" />
+                            </StackPanel>
+
+                            <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="DockedOption"
+                                                 Checked="OnPositionModeChecked"
+                                                 Content="四边停靠"
+                                                 GroupName="IslandPositionMode"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Docked" />
+                                    <RadioButton x:Name="FreeOption"
+                                                 Checked="OnPositionModeChecked"
+                                                 Content="自由移动"
+                                                 GroupName="IslandPositionMode"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Free" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
                     </Border>
-                </Grid>
-            </StackPanel>
-        </Border>
 
-        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="信息胶囊" />
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="天气胶囊" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="在收起态显示天气图标与温度；未开启时不发起任何天气请求。" />
-                    </StackPanel>
-                    <CheckBox x:Name="WeatherCapsuleCheck"
-                              Grid.Column="1"
-                              VerticalAlignment="Center"
-                              Checked="OnCapsuleToggleChanged"
-                              Unchecked="OnCapsuleToggleChanged" />
-                </Grid>
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
 
-                <Border Margin="0,12,0,0"
-                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                        BorderThickness="0,1,0,0" />
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                <Grid Margin="0,12,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="AI 额度胶囊" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="在收起态轮播一个额度来源；未开启时不会调度后台轮询。" />
-                    </StackPanel>
-                    <CheckBox x:Name="AiQuotaCapsuleCheck"
-                              Grid.Column="1"
-                              VerticalAlignment="Center"
-                              Checked="OnCapsuleToggleChanged"
-                              Unchecked="OnCapsuleToggleChanged" />
-                </Grid>
-            </StackPanel>
-        </Border>
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="停靠边" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="展开卡片会按停靠边与工作区剩余空间自动决定弹出方向。" />
+                            </StackPanel>
 
-        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="AI 刷新与轮播" />
-        <Border Style="{StaticResource SettingsCardStyle}">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="120" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="错峰轮询间隔" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="每隔这么久只刷新一个来源，五个来源轮流，避免同时打扰站点。" />
-                    </StackPanel>
-                    <Slider x:Name="StaggeredIntervalSlider"
-                            Grid.Column="1"
-                            Margin="12,0,0,0"
-                            VerticalAlignment="Center"
-                            IsSnapToTickEnabled="True"
-                            Maximum="60"
-                            Minimum="1"
-                            TickFrequency="1"
-                            ValueChanged="OnStaggeredIntervalChanged" />
-                    <TextBlock x:Name="StaggeredIntervalText"
-                               Grid.Column="2"
-                               Margin="12,0,0,0"
-                               MinWidth="72"
-                               VerticalAlignment="Center"
-                               Style="{StaticResource SettingsValueStyle}"
-                               Text="2 分钟" />
-                </Grid>
+                            <Border x:Name="DockEdgeHost"
+                                    Grid.Column="1"
+                                    Style="{StaticResource SettingsSegmentHostStyle}">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Checked="OnDockEdgeChecked"
+                                                 Content="上"
+                                                 GroupName="IslandDockEdge"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Top" />
+                                    <RadioButton Checked="OnDockEdgeChecked"
+                                                 Content="下"
+                                                 GroupName="IslandDockEdge"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Bottom" />
+                                    <RadioButton Checked="OnDockEdgeChecked"
+                                                 Content="左"
+                                                 GroupName="IslandDockEdge"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Left" />
+                                    <RadioButton Checked="OnDockEdgeChecked"
+                                                 Content="右"
+                                                 GroupName="IslandDockEdge"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Right" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </StackPanel>
 
-                <Border Margin="0,12,0,0"
-                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                        BorderThickness="0,1,0,0" />
+        <!-- AI 刷新与轮播 -->
+        <StackPanel Style="{StaticResource SettingsSectionStyle}">
+            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="AI 刷新与轮播" />
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel>
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                <Grid Margin="0,12,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="收起态轮播模式" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="按最新刷新切换最省电；自定义间隔会在多个来源间定时轮播。" />
-                    </StackPanel>
-                    <ComboBox x:Name="CarouselModeBox"
-                              Grid.Column="1"
-                              MinWidth="150"
-                              VerticalAlignment="Center"
-                              SelectionChanged="OnCarouselModeChanged">
-                        <ComboBoxItem Content="按最新更新切换" Tag="OnLatestRefresh" />
-                        <ComboBoxItem Content="自定义间隔轮播" Tag="Timed" />
-                        <ComboBoxItem Content="固定单源" Tag="Fixed" />
-                    </ComboBox>
-                </Grid>
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="错峰轮询间隔" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="每隔这么久只刷新一个来源，五个来源轮流，避免同时打扰站点。" />
+                            </StackPanel>
 
-                <Grid Margin="0,12,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="120" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="自定义轮播间隔" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="仅「自定义间隔轮播」模式生效。" />
-                    </StackPanel>
-                    <Slider x:Name="CarouselIntervalSlider"
-                            Grid.Column="1"
-                            Margin="12,0,0,0"
-                            VerticalAlignment="Center"
-                            IsSnapToTickEnabled="True"
-                            Maximum="600"
-                            Minimum="5"
-                            TickFrequency="5"
-                            ValueChanged="OnCarouselIntervalChanged" />
-                    <TextBlock x:Name="CarouselIntervalText"
-                               Grid.Column="2"
-                               Margin="12,0,0,0"
-                               MinWidth="72"
-                               VerticalAlignment="Center"
-                               Style="{StaticResource SettingsValueStyle}"
-                               Text="15 秒" />
-                </Grid>
+                            <Slider x:Name="StaggeredIntervalSlider"
+                                    Grid.Column="1"
+                                    Margin="0,0,12,0"
+                                    VerticalAlignment="Center"
+                                    IsSnapToTickEnabled="True"
+                                    Maximum="60"
+                                    Minimum="1"
+                                    TickFrequency="1"
+                                    ValueChanged="OnStaggeredIntervalChanged" />
+                            <TextBlock x:Name="StaggeredIntervalText"
+                                       Grid.Column="2"
+                                       MinWidth="48"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsNumeralStyle}"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Text="2 分钟"
+                                       TextAlignment="Right" />
+                        </Grid>
+                    </Border>
 
-                <Grid Margin="0,12,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel>
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="固定来源" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="仅「固定单源」模式生效；该来源不可用时会自动回退到其他来源。" />
-                    </StackPanel>
-                    <ComboBox x:Name="FixedProviderBox"
-                              Grid.Column="1"
-                              MinWidth="150"
-                              VerticalAlignment="Center"
-                              SelectionChanged="OnFixedProviderChanged">
-                        <ComboBoxItem Content="Gemini Web" Tag="GeminiWeb" />
-                        <ComboBoxItem Content="OpenCode Go" Tag="OpenCodeGo" />
-                        <ComboBoxItem Content="Antigravity Web" Tag="AntigravityWeb" />
-                        <ComboBoxItem Content="WorkBuddy" Tag="WorkBuddy" />
-                        <ComboBoxItem Content="DeepSeek Web" Tag="DeepSeekWeb" />
-                    </ComboBox>
-                </Grid>
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
 
-                <TextBlock x:Name="StatusText" Style="{StaticResource SettingsHintStyle}" />
-            </StackPanel>
-        </Border>
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="收起态轮播模式" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="按最新刷新切换最省电；自定义间隔会在多个来源间定时轮播。" />
+                            </StackPanel>
+
+                            <ComboBox x:Name="CarouselModeBox"
+                                      Grid.Column="1"
+                                      MinWidth="160"
+                                      VerticalAlignment="Center"
+                                      SelectionChanged="OnCarouselModeChanged">
+                                <ComboBoxItem Content="按最新更新切换" Tag="OnLatestRefresh" />
+                                <ComboBoxItem Content="自定义间隔轮播" Tag="Timed" />
+                                <ComboBoxItem Content="固定单源" Tag="Fixed" />
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="自定义轮播间隔" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="仅「自定义间隔轮播」模式生效。" />
+                            </StackPanel>
+
+                            <Slider x:Name="CarouselIntervalSlider"
+                                    Grid.Column="1"
+                                    Margin="0,0,12,0"
+                                    VerticalAlignment="Center"
+                                    IsSnapToTickEnabled="True"
+                                    Maximum="600"
+                                    Minimum="5"
+                                    TickFrequency="5"
+                                    ValueChanged="OnCarouselIntervalChanged" />
+                            <TextBlock x:Name="CarouselIntervalText"
+                                       Grid.Column="2"
+                                       MinWidth="48"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsNumeralStyle}"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Text="15 秒"
+                                       TextAlignment="Right" />
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="固定来源" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="仅「固定单源」模式生效；该来源不可用时会自动回退到其他来源。" />
+                            </StackPanel>
+
+                            <ComboBox x:Name="FixedProviderBox"
+                                      Grid.Column="1"
+                                      MinWidth="160"
+                                      VerticalAlignment="Center"
+                                      SelectionChanged="OnFixedProviderChanged">
+                                <ComboBoxItem Content="Gemini Web" Tag="GeminiWeb" />
+                                <ComboBoxItem Content="OpenCode Go" Tag="OpenCodeGo" />
+                                <ComboBoxItem Content="Antigravity Web" Tag="AntigravityWeb" />
+                                <ComboBoxItem Content="WorkBuddy" Tag="WorkBuddy" />
+                                <ComboBoxItem Content="DeepSeek Web" Tag="DeepSeekWeb" />
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+
+                    <TextBlock x:Name="StatusText"
+                               Margin="16,0,16,12"
+                               Style="{StaticResource SettingsHintStyle}"
+                               Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
     </StackPanel>
 </UserControl>

@@ -85,14 +85,14 @@
                           Width="13"
                           Height="13"
                           VerticalAlignment="Center"
-                          Fill="{DynamicResource AccentFillColorDefaultBrush}"
+                          Fill="{DynamicResource TextFillColorPrimaryBrush}"
                           Stretch="Uniform" />
                     <TextBlock x:Name="AiQuotaText"
                                Margin="5,0,0,0"
                                VerticalAlignment="Center"
                                FontSize="13"
                                FontWeight="SemiBold"
-                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                TextTrimming="CharacterEllipsis"
                                Typography.NumeralAlignment="Tabular" />
                 </StackPanel>

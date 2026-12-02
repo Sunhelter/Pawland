@@ -50,7 +50,7 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   4. **Antigravity Web**（`https://antigravity.google.com/remote`，设置弹窗内 **Models & Usage** 面板）：无独立额度 URL，通过 CDP 匹配 `antigravity.google.com/remote` 页面，读取套餐名（如 `Google AI Pro`）与各模型分组（如 `Gemini Models`、`Claude and GPT models`）下的周/5 小时剩余百分比与刷新倒计时。
 - **统一快照模型与多源聚合**：
   - `AiQuotaSnapshot` 表示单个来源的快照：`Provider`、`DisplayName`、`PlanName`、`AccountLabel`、`FetchedAt`、`Windows`（列表项含可选 `Group`、窗口标签、`RemainingPercent` 或 `RemainingAmount` + `Unit`、`ResetsAt` / `ResetInText`）。
-  - 聚合器并发刷新已启用源并**隔离单源故障**（某一个源未登录、浏览器未开或超时，不影响其余源展示）；收起态胶囊展示所有启用源中百分比窗口的**最紧剩余比例**（等宽数字），展开态 Flyout 按源卡片展示分组进度条、分项明细、重置时间与手动刷新按钮。
+  - 聚合器并发刷新已启用源并**隔离单源故障**（某一个源未登录、浏览器未开或超时，不影响其余源展示）；收起态胶囊展示所有启用源中百分比窗口的**最紧窗口的已用比例**（等宽数字，与双环弧长、三档语义色同一口径；快照内部仍以剩余比例存储），展开态 Flyout 按源卡片展示分组进度条、分项明细、重置时间与手动刷新按钮。
 
 ### 4. UI 与性能边界（遵循 ADR-0006）
 

@@ -9,7 +9,7 @@ using Pawland.Core.Settings;
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 设置窗口的第三个分组：灵动岛与胶囊（ADR-0006、ADR-0007）。
+/// 设置窗口的第三个分组：灵动岛（ADR-0006、ADR-0007）。
 /// </summary>
 /// <remarks>
 /// <para>形态、停靠边、留白与槽位开关改动后立即写盘并调用宿主的 <c>ApplySettings()</c>，
@@ -321,5 +321,8 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
     {
         _applyTimer.Stop();
         StatusText.Text = _session.SaveAndApply() ?? string.Empty;
+
+        // 没有错误时不占位，避免卡片底部留一条空行。
+        StatusText.Visibility = StatusText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 }

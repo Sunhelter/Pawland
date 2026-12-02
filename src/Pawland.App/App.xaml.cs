@@ -31,6 +31,9 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // 额度三档语义色独立于系统强调色，这里按当前系统深浅色先装载对应的那一份。
+        QuotaTonePalette.SyncWithSystem();
+
         // 配置读取失败时存储会回退默认值，启动流程不因配置文件异常中断。
         _settingsStore = CreateSettingsStore();
         _settings = _settingsStore.Load();

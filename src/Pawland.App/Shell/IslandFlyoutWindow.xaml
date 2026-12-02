@@ -169,7 +169,6 @@
                                                                      HasOuter="{Binding HasOuter}"
                                                                      InnerPercent="{Binding InnerPercent}"
                                                                      IsHitTestVisible="False"
-                                                                     OuterBrush="{DynamicResource AccentFillColorDefaultBrush}"
                                                                      OuterPercent="{Binding OuterPercent}" />
                                                 <TextBlock HorizontalAlignment="Center"
                                                            VerticalAlignment="Center"

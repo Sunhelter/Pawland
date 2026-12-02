@@ -3,7 +3,7 @@ using System.Windows.Controls;
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 设置窗口的第二个分组：小猫外观与模型（ADR-0006）。
+/// 设置窗口的第二个分组：陪伴外观（ADR-0006）。
 /// </summary>
 /// <remarks>
 /// 本页内容全部属于 Phase 3 的规划项，界面上只做静态说明与置灰的示意控件，

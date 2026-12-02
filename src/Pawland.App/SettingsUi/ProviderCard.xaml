@@ -4,114 +4,157 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        单个 AI 额度来源的配置卡片（ADR-0006、ADR-0007）。
-        额度百分比类用原生横向进度条展示各窗口，余额 / 积分类展示数值；凭据只显示状态，不回显明文。
+        单个 AI 额度来源的配置卡片（ADR-0006、ADR-0007）。对照 docs/design/03-5-settings-model-usage.html：
+        标题行是「图标 · 名称 · 摘要 · 开关 · 展开」，展开后给各窗口的横向进度条与单源操作。
+        进度条按已用比例填充，颜色取自三档语义色；凭据只显示状态，不回显明文。
     -->
-    <Border Margin="0,0,0,8" Style="{StaticResource SettingsCardStyle}">
+    <Border Margin="0,0,0,6" Style="{StaticResource SettingsCardStyle}">
         <StackPanel>
-            <!-- 标题行：图标 · 名称 · 模式 · 启用开关 -->
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <Path x:Name="IconPath"
-                      Width="18"
-                      Height="18"
-                      VerticalAlignment="Center"
-                      Fill="{DynamicResource AccentFillColorDefaultBrush}"
-                      Stretch="Uniform" />
-
-                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                    <TextBlock x:Name="NameText"
-                               FontSize="14"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock x:Name="ModeText"
-                               Margin="0,1,0,0"
-                               FontSize="11"
-                               Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
-                </StackPanel>
-
-                <TextBlock x:Name="UpdatedText"
-                           Grid.Column="2"
-                           Margin="0,0,12,0"
-                           VerticalAlignment="Center"
-                           Style="{StaticResource SettingsValueStyle}"
-                           Text="" />
-
-                <CheckBox x:Name="EnableCheck"
-                          Grid.Column="3"
-                          VerticalAlignment="Center"
-                          Checked="OnEnableChanged"
-                          Content="启用"
-                          Unchecked="OnEnableChanged" />
-            </Grid>
-
-            <!-- 额度明细：百分比类为横向进度条，余额类为数值行 -->
-            <StackPanel x:Name="QuotaPanel" Margin="0,10,0,0" />
-
-            <TextBlock x:Name="StatusText" Style="{StaticResource SettingsHintStyle}" />
-
-            <Border Margin="0,12,0,0"
-                    BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
-                    BorderThickness="0,1,0,0" />
-
-            <!-- 凭据 / 会话：OpenCode Go 用 API Key，四个网页源用 DPAPI 会话 -->
-            <StackPanel x:Name="ApiKeyPanel" Margin="0,12,0,0">
-                <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Text="个人 API Key（DPAPI 本地加密，仅用于查询额度）" />
-                <Grid Margin="0,6,0,0">
+            <!-- 标题行 -->
+            <Border Style="{StaticResource SettingsRowStyle}">
+                <Grid>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <PasswordBox x:Name="ApiKeyBox" Height="30" VerticalContentAlignment="Center" />
-                    <Button Grid.Column="1" Margin="8,0,0,0" Padding="12,2" Click="OnSaveKeyClick" Content="保存 Key" />
-                    <Button Grid.Column="2" Margin="8,0,0,0" Padding="12,2" Click="OnClearKeyClick" Content="清除" />
+
+                    <Path x:Name="IconPath"
+                          Width="20"
+                          Height="20"
+                          VerticalAlignment="Center"
+                          Fill="{DynamicResource AccentFillColorDefaultBrush}"
+                          Stretch="Uniform" />
+
+                    <StackPanel Grid.Column="1"
+                                Margin="12,0,12,0"
+                                VerticalAlignment="Center">
+                        <TextBlock x:Name="NameText"
+                                   FontSize="14"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                        <TextBlock x:Name="ModeText"
+                                   Margin="0,2,0,0"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Typography.NumeralAlignment="Tabular" />
+                    </StackPanel>
+
+                    <ToggleButton x:Name="EnableCheck"
+                                  Grid.Column="2"
+                                  Checked="OnEnableChanged"
+                                  Style="{StaticResource SettingsSwitchStyle}"
+                                  Unchecked="OnEnableChanged" />
+
+                    <Button x:Name="ExpandButton"
+                            Grid.Column="3"
+                            Width="32"
+                            Height="32"
+                            Margin="8,0,0,0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Click="OnExpandClick">
+                        <Path x:Name="ExpandGlyph"
+                              Width="10"
+                              Height="6"
+                              Data="M1,1 L5,5 L9,1"
+                              Stroke="{DynamicResource TextFillColorSecondaryBrush}"
+                              StrokeEndLineCap="Round"
+                              StrokeStartLineCap="Round"
+                              StrokeThickness="1.4" />
+                    </Button>
                 </Grid>
-                <TextBlock x:Name="KeyStateText" Style="{StaticResource SettingsValueStyle}" />
+            </Border>
+
+            <!-- 展开区：额度明细 + 凭据状态 + 单源操作 -->
+            <StackPanel x:Name="DetailPanel">
+                <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <StackPanel>
+                        <StackPanel x:Name="QuotaPanel" />
+                        <TextBlock x:Name="StatusText" Style="{StaticResource SettingsHintStyle}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                <!-- 凭据 / 会话：OpenCode Go 用 API Key，四个网页源用 DPAPI 会话 -->
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <StackPanel>
+                        <StackPanel x:Name="ApiKeyPanel">
+                            <TextBlock Style="{StaticResource SettingsRowTitleStyle}"
+                                       Text="个人 API Key（DPAPI 本地加密，仅用于查询额度）" />
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <PasswordBox x:Name="ApiKeyBox" Height="30" VerticalContentAlignment="Center" />
+                                <Button Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        Padding="12,2"
+                                        Click="OnClearKeyClick"
+                                        Content="清除 Key" />
+                                <Button Grid.Column="2"
+                                        Margin="8,0,0,0"
+                                        Padding="12,2"
+                                        Click="OnSaveKeyClick"
+                                        Content="保存 Key"
+                                        Style="{StaticResource AccentButtonStyle}" />
+                            </Grid>
+                            <TextBlock x:Name="KeyStateText" Style="{StaticResource SettingsValueStyle}" />
+                        </StackPanel>
+
+                        <Grid x:Name="SessionPanel">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}"
+                                           Text="浏览器的登录会话（DPAPI 加密）" />
+                                <TextBlock x:Name="SessionStateText" Style="{StaticResource SettingsValueStyle}" />
+                            </StackPanel>
+                            <Button x:Name="DisconnectButton"
+                                    Grid.Column="1"
+                                    Padding="12,2"
+                                    VerticalAlignment="Center"
+                                    Click="OnDisconnectClick"
+                                    Content="断开会话" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                <!-- 单源操作 -->
+                <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="UpdatedText" Style="{StaticResource SettingsValueStyle}" />
+                                <TextBlock x:Name="ActionHintText"
+                                           Style="{StaticResource SettingsHintStyle}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <Button x:Name="ActionButton"
+                                    Grid.Column="1"
+                                    MinWidth="104"
+                                    Padding="12,3"
+                                    VerticalAlignment="Center"
+                                    Click="OnActionClick"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                        </Grid>
+                </Border>
             </StackPanel>
-
-            <Grid x:Name="SessionPanel" Margin="0,12,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock FontSize="12" Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                               Text="浏览器的登录会话（DPAPI 加密）" />
-                    <TextBlock x:Name="SessionStateText" Style="{StaticResource SettingsValueStyle}" />
-                </StackPanel>
-                <Button x:Name="DisconnectButton"
-                        Grid.Column="1"
-                        Padding="12,2"
-                        VerticalAlignment="Center"
-                        Click="OnDisconnectClick"
-                        Content="断开会话" />
-            </Grid>
-
-            <!-- 单源操作 -->
-            <Grid Margin="0,12,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="ActionHintText"
-                           VerticalAlignment="Center"
-                           Style="{StaticResource SettingsHintStyle}"
-                           TextWrapping="Wrap" />
-                <Button x:Name="ActionButton"
-                        Grid.Column="1"
-                        MinWidth="112"
-                        Padding="12,3"
-                        VerticalAlignment="Center"
-                        Click="OnActionClick" />
-            </Grid>
         </StackPanel>
     </Border>
 </UserControl>

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -31,13 +32,15 @@ internal sealed partial class SettingsWindow : Window
 
         _session = session;
 
+        NavVersionText.Text = $"桌面伴侣 · v{Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1"}";
+
         var entries = new List<NavEntry>
         {
-            AddPage("常规与外观", NavIcons.General, new GeneralPage(session)),
-            AddPage("小猫外观与模型", NavIcons.Pet, new PetPage()),
-            AddPage("灵动岛与胶囊", NavIcons.Island, new IslandPage(session)),
+            AddPage("通用设置", NavIcons.General, new GeneralPage(session)),
+            AddPage("陪伴外观", NavIcons.Pet, new PetPage()),
+            AddPage("灵动岛", NavIcons.Island, new IslandPage(session)),
             AddPage("天气服务", NavIcons.Weather, new WeatherPage(session)),
-            AddPage("AI 额度采集", NavIcons.AiQuota, new AiQuotaPage(session)),
+            AddPage("模型用量", NavIcons.AiQuota, new AiQuotaPage(session)),
         };
 
         NavList.ItemsSource = entries;
@@ -95,22 +98,22 @@ internal sealed partial class SettingsWindow : Window
 }
 
 /// <summary>
-/// 设置窗口左侧导航的矢量图标（15×15 视图框）。用内联 <see cref="Geometry"/> 而不是图标字体，
+/// 设置窗口左侧导航的矢量图标（15×15 视图框，显示尺寸 18）。用内联 <see cref="Geometry"/> 而不是图标字体，
 /// 避免依赖系统字体版本，也能随主题自动换色。
 /// </summary>
 internal static class NavIcons
 {
-    /// <summary>常规与外观：窗口外框加两条内容线。</summary>
+    /// <summary>通用设置：窗口外框加两条内容线。</summary>
     public static readonly Geometry General = Geometry.Parse(
         "M2,4 A2,2 0 0 1 4,2 H11 A2,2 0 0 1 13,4 V11 A2,2 0 0 1 11,13 H4 A2,2 0 0 1 2,11 Z " +
         "M4.5,5 H10.5 V6.4 H4.5 Z M4.5,8.2 H10.5 V9.6 H4.5 Z");
 
-    /// <summary>小猫外观：猫耳与头部轮廓。</summary>
+    /// <summary>陪伴外观：猫耳与头部轮廓。</summary>
     public static readonly Geometry Pet = Geometry.Parse(
         "M2.6,5.2 L2,1.6 L5.6,3.6 Z M12.4,5.2 L13,1.6 L9.4,3.6 Z " +
         "M1.6,8.4 A5.9,5.2 0 1 1 13.4,8.4 A5.9,5.2 0 1 1 1.6,8.4 Z");
 
-    /// <summary>灵动岛与胶囊：横向胶囊轮廓。</summary>
+    /// <summary>灵动岛：横向胶囊轮廓。</summary>
     public static readonly Geometry Island = Geometry.Parse(
         "M5,4.2 H10 A3.8,3.8 0 0 1 10,11.8 H5 A3.8,3.8 0 0 1 5,4.2 Z M5,6.2 A1.8,1.8 0 0 0 5,9.8 H10 " +
         "A1.8,1.8 0 0 0 10,6.2 Z");
@@ -119,7 +122,7 @@ internal static class NavIcons
     public static readonly Geometry Weather = Geometry.Parse(
         "M4.4,12.4 A3,3 0 0 1 4.2,6.4 A4.1,4.1 0 0 1 11.6,6.6 A2.9,2.9 0 0 1 11.4,12.4 Z");
 
-    /// <summary>AI 额度采集：三根高低不同的柱子。</summary>
+    /// <summary>模型用量：三根高低不同的柱子。</summary>
     public static readonly Geometry AiQuota = Geometry.Parse(
         "M1.8,12.6 H4.6 V8.4 H1.8 Z M6.1,12.6 H8.9 V4.4 H6.1 Z M10.4,12.6 H13.2 V6.8 H10.4 Z");
 }

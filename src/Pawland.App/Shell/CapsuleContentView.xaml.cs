@@ -55,6 +55,22 @@ internal sealed partial class CapsuleContentView : UserControl
         AiQuotaText.Text = CapsuleSummary.FormatAiSlot(aiQuota);
         AiQuotaText.ToolTip = CapsuleSummary.FormatAiTooltip(aiQuota);
         AiSlot.ToolTip = AiQuotaText.ToolTip;
+        ApplyQuotaTone(aiQuota);
+    }
+
+    /// <summary>按已用比例给额度数值上三档语义色；余额类与缺失数据保持主文本色。</summary>
+    /// <param name="snapshot">当前轮播到的额度快照，可以为 <see langword="null"/>。</param>
+    private void ApplyQuotaTone(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot?.TightestRemainingPercent() is not double remaining)
+        {
+            AiQuotaText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
+            return;
+        }
+
+        AiQuotaText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            QuotaTonePalette.TextBrushKey(QuotaUsage.FromRemaining(remaining)));
     }
 
     /// <summary>切换磁吸预览外观。</summary>

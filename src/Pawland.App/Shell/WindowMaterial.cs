@@ -83,6 +83,9 @@ internal static class WindowMaterial
         if (msg == WindowMessage.SettingChange && IsColorThemeChange(lParam))
         {
             DwmWindow.TrySetImmersiveDarkMode(hwnd, IsDarkMode());
+
+            // 额度的三档语义色是自备的深浅色色值，不跟系统主题字典，需要同步换一份。
+            QuotaTonePalette.SyncWithSystem();
         }
 
         return IntPtr.Zero;

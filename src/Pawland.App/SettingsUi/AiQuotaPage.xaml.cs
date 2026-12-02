@@ -10,7 +10,7 @@ using Pawland.Native.Browser;
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 设置窗口的第五个分组：AI 额度采集（ADR-0006、ADR-0007）。
+/// 设置窗口的第五个分组：模型用量（ADR-0006、ADR-0007）。
 /// </summary>
 /// <remarks>
 /// <para>顶部是浏览器远程调试的总开关、首选浏览器与只读端口检测；下面是五个来源的独立卡片。
@@ -66,6 +66,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
         BrowserCollectionCheck.IsChecked = quota.BrowserCollectionEnabled;
+        AiQuotaCapsuleSwitch.IsChecked = _session.Settings.Island.AiQuotaCapsuleEnabled;
         SelectBrowserKind(quota.Browser);
         UserDataDirectoryBox.Text = quota.UserDataDirectory;
         UserDataDirectoryBox.Visibility = quota.Browser == ChromiumBrowserKind.Custom
@@ -94,6 +95,18 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         {
             card.Detach();
         }
+    }
+
+    /// <summary>收起态额度槽位的总开关：关闭后不再轮播，也不再调度后台轮询。</summary>
+    private void OnCapsuleEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        _session.Settings.Island.AiQuotaCapsuleEnabled = AiQuotaCapsuleSwitch.IsChecked == true;
+        BrowserStatusText.Text = _session.SaveAndApply() ?? BrowserStatusText.Text;
     }
 
     private void OnBrowserCollectionChanged(object sender, RoutedEventArgs e)
