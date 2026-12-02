@@ -384,7 +384,9 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
             {
                 AiQuotaSession.Clear(_secretStore, SecretSlots.AntigravityWebSession);
                 return (
-                    Failure(now, "Antigravity 网页会话已失效，请在浏览器中重新打开页面后点「刷新」重新连接。"),
+                    Failure(
+                        now,
+                        $"Antigravity 网页会话已失效（HTTP {(int)response.StatusCode}），请在浏览器中重新打开页面后点「刷新」重新连接。"),
                     true);
             }
 

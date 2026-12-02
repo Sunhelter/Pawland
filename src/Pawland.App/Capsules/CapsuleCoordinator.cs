@@ -291,6 +291,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
 
         BeginRefresh();
+        DateTimeOffset? savedAtBefore = AiQuotaSessionMetadata.TryReadSavedAt(_composition.Secrets, kind);
 
         try
         {
@@ -301,6 +302,10 @@ internal sealed class CapsuleCoordinator : IDisposable
                     allowInteractiveBrowserConnect: true,
                     _lifetime.Token)
                 .ConfigureAwait(false);
+
+            LogFailedSnapshots(snapshots, "manual-single", savedAtBefore is DateTimeOffset ts
+                ? new Dictionary<AiQuotaProviderKind, DateTimeOffset> { [kind] = ts }
+                : null);
 
             if (snapshots.Count > 0)
             {
@@ -317,6 +322,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Debug.WriteLine($"单源额度刷新失败：{ex.Message}");
+            _composition.ErrorLog.Append(DateTimeOffset.Now, kind, "manual-single", ex.Message, savedAtBefore);
         }
         finally
         {
@@ -491,11 +497,15 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <param name="token">取消令牌。</param>
     private async Task RefreshStaggeredAsync(CancellationToken token)
     {
+        Dictionary<AiQuotaProviderKind, DateTimeOffset> savedAtBefore = CaptureSessionSavedAtMap();
+
         try
         {
             IReadOnlyList<AiQuotaSnapshot> refreshed = await _quota
                 .RefreshNextAsync(token)
                 .ConfigureAwait(false);
+
+            LogFailedSnapshots(refreshed, "staggered", savedAtBefore);
 
             if (refreshed.Count > 0)
             {
@@ -512,6 +522,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Debug.WriteLine($"错峰额度刷新失败：{ex.Message}");
+            _composition.ErrorLog.Append(DateTimeOffset.Now, provider: null, "staggered", ex.Message);
         }
     }
 
@@ -521,13 +532,16 @@ internal sealed class CapsuleCoordinator : IDisposable
     private async Task RefreshAiQuotaAsync(bool force, CancellationToken token)
     {
         BeginRefresh();
+        Dictionary<AiQuotaProviderKind, DateTimeOffset> savedAtBefore = CaptureSessionSavedAtMap();
 
         try
         {
             // 手动刷新是显式动作：允许来源各连一次浏览器，与后台轮询的纯 HTTP 路径分开。
-            await _quota
+            IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
                 .RefreshAsync(force, allowInteractiveBrowserConnect: true, token)
                 .ConfigureAwait(false);
+
+            LogFailedSnapshots(snapshots, "manual-all", savedAtBefore);
 
             lock (_carouselGate)
             {
@@ -541,11 +555,60 @@ internal sealed class CapsuleCoordinator : IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             Debug.WriteLine($"AI 额度刷新失败：{ex.Message}");
+            _composition.ErrorLog.Append(DateTimeOffset.Now, provider: null, "manual-all", ex.Message);
         }
         finally
         {
             EndRefresh();
             PublishUpdated();
+        }
+    }
+
+    /// <summary>刷新前采样各网页来源的会话保存时刻，避免失效清槽后丢失会话存活时长。</summary>
+    private Dictionary<AiQuotaProviderKind, DateTimeOffset> CaptureSessionSavedAtMap()
+    {
+        var map = new Dictionary<AiQuotaProviderKind, DateTimeOffset>();
+
+        foreach (AiQuotaProviderKind kind in Enum.GetValues<AiQuotaProviderKind>())
+        {
+            DateTimeOffset? savedAt = AiQuotaSessionMetadata.TryReadSavedAt(_composition.Secrets, kind);
+            if (savedAt is DateTimeOffset ts)
+            {
+                map[kind] = ts;
+            }
+        }
+
+        return map;
+    }
+
+    /// <summary>将本轮刷新中失败或带错误摘要的快照写入本地错误日志，便于长期观察会话有效期。</summary>
+    /// <param name="snapshots">本轮返回的快照。</param>
+    /// <param name="trigger">触发路径标识。</param>
+    /// <param name="savedAtBefore">刷新前采样到的会话保存时刻。</param>
+    private void LogFailedSnapshots(
+        IReadOnlyList<AiQuotaSnapshot> snapshots,
+        string trigger,
+        IReadOnlyDictionary<AiQuotaProviderKind, DateTimeOffset>? savedAtBefore)
+    {
+        DateTimeOffset now = DateTimeOffset.Now;
+
+        foreach (AiQuotaSnapshot snapshot in snapshots)
+        {
+            if (snapshot.Succeeded && string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
+            {
+                continue;
+            }
+
+            DateTimeOffset? savedAt = savedAtBefore is not null
+                && savedAtBefore.TryGetValue(snapshot.Provider, out DateTimeOffset ts)
+                ? ts
+                : null;
+
+            string message = !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
+                ? snapshot.ErrorMessage
+                : "未知采集失败";
+
+            _composition.ErrorLog.Append(now, snapshot.Provider, trigger, message, savedAt);
         }
     }
 

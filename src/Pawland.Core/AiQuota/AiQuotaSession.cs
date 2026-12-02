@@ -128,3 +128,38 @@ internal static class AiQuotaSession
         }
     }
 }
+
+/// <summary>
+/// 网页会话的非敏感元信息查询，仅暴露保存时刻，绝不对外泄露 Cookie 或邮箱。
+/// </summary>
+public static class AiQuotaSessionMetadata
+{
+    /// <summary>
+    /// 读取指定来源最近一次保存网页会话的时刻，用于在会话失效时记录存活时长。
+    /// </summary>
+    /// <param name="store">凭据存储。</param>
+    /// <param name="provider">AI 额度来源。</param>
+    /// <returns>会话保存时刻；该来源不使用结构化网页会话或尚未连接时为 <see langword="null"/>。</returns>
+    public static DateTimeOffset? TryReadSavedAt(ISecretStore store, Capsules.AiQuotaProviderKind provider)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+
+        string? slot = provider switch
+        {
+            Capsules.AiQuotaProviderKind.GeminiWeb => SecretSlots.GeminiSession,
+            Capsules.AiQuotaProviderKind.WorkBuddy => SecretSlots.WorkBuddySession,
+            Capsules.AiQuotaProviderKind.AntigravityWeb => SecretSlots.AntigravityWebSession,
+            _ => null,
+        };
+
+        if (slot is null)
+        {
+            return null;
+        }
+
+        WebSessionPayload? payload = AiQuotaSession.Load(store, slot);
+        return payload is { SavedAt: DateTimeOffset savedAt } && savedAt != default
+            ? savedAt
+            : null;
+    }
+}
