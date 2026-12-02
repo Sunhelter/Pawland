@@ -130,7 +130,18 @@ internal static class AiQuotaSession
 }
 
 /// <summary>
-/// 网页会话的非敏感元信息查询，仅暴露保存时刻，绝不对外泄露 Cookie 或邮箱。
+/// 某个来源的网页会话状态（ADR-0007）：是否已保存，以及保存时刻（仅结构化会话记录时刻）。
+/// </summary>
+/// <remarks>
+/// <see cref="SavedAt"/> 为 <see langword="null"/> 不代表没有会话：DeepSeek 只保存一个访问令牌，
+/// 载荷里没有时间戳，界面只展示「已连接」而不编造保存时刻。
+/// </remarks>
+/// <param name="HasSession">凭据槽位里是否有可用的会话。</param>
+/// <param name="SavedAt">会话保存时刻；该来源不记录时刻时为 <see langword="null"/>。</param>
+public readonly record struct AiQuotaSessionState(bool HasSession, DateTimeOffset? SavedAt);
+
+/// <summary>
+/// 网页会话的非敏感元信息查询，仅暴露是否存在与保存时刻，绝不对外泄露 Cookie、令牌或邮箱。
 /// </summary>
 public static class AiQuotaSessionMetadata
 {
@@ -141,25 +152,90 @@ public static class AiQuotaSessionMetadata
     /// <param name="provider">AI 额度来源。</param>
     /// <returns>会话保存时刻；该来源不使用结构化网页会话或尚未连接时为 <see langword="null"/>。</returns>
     public static DateTimeOffset? TryReadSavedAt(ISecretStore store, Capsules.AiQuotaProviderKind provider)
+        => ReadState(store, provider).SavedAt;
+
+    /// <summary>
+    /// 读取指定来源的会话状态，供设置页展示「已保存时刻 / 已连接 / 未连接」并决定「断开会话」是否可用。
+    /// </summary>
+    /// <param name="store">凭据存储。</param>
+    /// <param name="provider">AI 额度来源。</param>
+    /// <returns>会话状态；该来源不用网页会话（例如 OpenCode Go 只存 API Key）时两项均为空。</returns>
+    public static AiQuotaSessionState ReadState(ISecretStore store, Capsules.AiQuotaProviderKind provider)
     {
         ArgumentNullException.ThrowIfNull(store);
 
-        string? slot = provider switch
-        {
-            Capsules.AiQuotaProviderKind.GeminiWeb => SecretSlots.GeminiSession,
-            Capsules.AiQuotaProviderKind.WorkBuddy => SecretSlots.WorkBuddySession,
-            Capsules.AiQuotaProviderKind.AntigravityWeb => SecretSlots.AntigravityWebSession,
-            _ => null,
-        };
-
+        string? slot = SessionSlotOf(provider);
         if (slot is null)
         {
-            return null;
+            return default;
+        }
+
+        // DeepSeek 存的是裸访问令牌而非结构化载荷，读不出保存时刻，只回「有没有」。
+        if (provider == Capsules.AiQuotaProviderKind.DeepSeekWeb)
+        {
+            return new AiQuotaSessionState(ReadTokenExists(store, slot), null);
         }
 
         WebSessionPayload? payload = AiQuotaSession.Load(store, slot);
-        return payload is { SavedAt: DateTimeOffset savedAt } && savedAt != default
-            ? savedAt
-            : null;
+        if (payload is null)
+        {
+            return default;
+        }
+
+        return new AiQuotaSessionState(
+            HasSession: true,
+            SavedAt: payload.SavedAt == default ? null : payload.SavedAt);
+    }
+
+    /// <summary>
+    /// 清除指定来源的网页会话，用于设置页的「断开会话」入口。
+    /// </summary>
+    /// <param name="store">凭据存储。</param>
+    /// <param name="provider">AI 额度来源。</param>
+    /// <returns>该来源使用网页会话且槽位已删除时为 <see langword="true"/>。</returns>
+    public static bool ClearSession(ISecretStore store, Capsules.AiQuotaProviderKind provider)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+
+        string? slot = SessionSlotOf(provider);
+        if (slot is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return store.Delete(slot);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>取来源对应的网页会话槽位；不用网页会话的来源返回 <see langword="null"/>。</summary>
+    /// <param name="provider">AI 额度来源。</param>
+    private static string? SessionSlotOf(Capsules.AiQuotaProviderKind provider) => provider switch
+    {
+        Capsules.AiQuotaProviderKind.GeminiWeb => SecretSlots.GeminiSession,
+        Capsules.AiQuotaProviderKind.WorkBuddy => SecretSlots.WorkBuddySession,
+        Capsules.AiQuotaProviderKind.AntigravityWeb => SecretSlots.AntigravityWebSession,
+        Capsules.AiQuotaProviderKind.DeepSeekWeb => SecretSlots.DeepSeekWebSession,
+        _ => null,
+    };
+
+    /// <summary>判断纯令牌槽位里是否有内容，读取失败一律按没有处理。</summary>
+    /// <param name="store">凭据存储。</param>
+    /// <param name="slot">槽位名。</param>
+    private static bool ReadTokenExists(ISecretStore store, string slot)
+    {
+        try
+        {
+            return !string.IsNullOrWhiteSpace(store.ReadString(slot));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 }

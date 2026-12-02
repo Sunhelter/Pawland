@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
 using Pawland.App.Capsules;
+using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
 using Pawland.App.Tray;
 using Pawland.Core.Settings;
@@ -78,11 +79,18 @@ public partial class App : Application
     {
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(
+            // 设置会话复用宿主已装配的胶囊组合根与调度器：不重复建 HttpClient、凭据存储与浏览器定位器。
+            var session = new SettingsSession(
                 _settings,
-                _settingsStore?.FilePath,
                 _settingsStore,
-                () => _shell?.ApplySettings());
+                _settingsStore?.FilePath,
+                _capsuleComposition,
+                _capsuleCoordinator,
+                () => _shell?.ApplySettings(),
+                () => _shell?.IsPetVisible ?? _settings.Pet.Visible,
+                visible => _shell?.SetPetVisible(visible));
+
+            _settingsWindow = new SettingsWindow(session);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 

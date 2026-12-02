@@ -279,17 +279,36 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>
-    /// 手动刷新单个 AI 来源，用于设置页 Phase 2C 的单源「从浏览器刷新 / 连接」入口。
+    /// 手动刷新天气，忽略刷新间隔。供设置页天气分组的「立即刷新」入口使用。
     /// </summary>
-    /// <param name="kind">要刷新的来源。</param>
+    /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
     /// <returns>刷新任务。</returns>
-    public async Task RefreshProviderAsync(AiQuotaProviderKind kind)
+    public async Task RefreshWeatherNowAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed)
+        if (_disposed || cancellationToken.IsCancellationRequested)
         {
             return;
         }
 
+        // 链接到生命周期令牌：应用退出与窗口关闭两条路径都能取消在途请求。
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        await RefreshWeatherAsync(force: true, linked.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 手动刷新单个 AI 来源，用于设置页 Phase 2C 的单源「从浏览器刷新 / 连接」入口。
+    /// </summary>
+    /// <param name="kind">要刷新的来源。</param>
+    /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途连接。</param>
+    /// <returns>刷新任务。</returns>
+    public async Task RefreshProviderAsync(AiQuotaProviderKind kind, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         BeginRefresh();
         DateTimeOffset? savedAtBefore = AiQuotaSessionMetadata.TryReadSavedAt(_composition.Secrets, kind);
 
@@ -300,7 +319,7 @@ internal sealed class CapsuleCoordinator : IDisposable
                     kind,
                     force: true,
                     allowInteractiveBrowserConnect: true,
-                    _lifetime.Token)
+                    linked.Token)
                 .ConfigureAwait(false);
 
             LogFailedSnapshots(snapshots, "manual-single", savedAtBefore is DateTimeOffset ts

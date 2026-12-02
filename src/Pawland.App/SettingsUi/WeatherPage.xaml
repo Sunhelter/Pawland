@@ -1,0 +1,224 @@
+<UserControl x:Class="Pawland.App.SettingsUi.WeatherPage"
+             x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{DynamicResource AppFontFamily}">
+    <!--
+        分组四：天气服务（ADR-0006、ADR-0007）。
+        Open-Meteo 免 Key 开箱可用；和风天气需要自备专属 Host 与 API Key，Key 只经 DPAPI 落盘（ADR-0005）。
+    -->
+    <StackPanel Margin="24,20,24,24">
+        <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="天气服务" />
+        <TextBlock Style="{StaticResource SettingsPageSubtitleStyle}"
+                   Text="默认使用免 Key 的 Open-Meteo；也可以切到自备 Key 的和风天气，换取更准的本地实况。" />
+
+        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="数据源" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="天气数据源" />
+                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                   Text="Open-Meteo 无需注册；和风天气需要官方分配的专属 Host 与 API Key。" />
+                    </StackPanel>
+                    <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="OpenMeteoOption"
+                                         Checked="OnProviderChecked"
+                                         Content="Open-Meteo"
+                                         GroupName="WeatherProvider"
+                                         Style="{StaticResource SettingsSegmentStyle}"
+                                         Tag="OpenMeteo" />
+                            <RadioButton x:Name="QWeatherOption"
+                                         Checked="OnProviderChecked"
+                                         Content="和风天气"
+                                         GroupName="WeatherProvider"
+                                         Style="{StaticResource SettingsSegmentStyle}"
+                                         Tag="QWeather" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Border x:Name="FallbackNotice"
+                        Margin="0,12,0,0"
+                        Padding="12,8"
+                        Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                        CornerRadius="{DynamicResource ControlCornerRadius}"
+                        Visibility="Collapsed">
+                    <TextBlock FontSize="12"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               Text="当前实际回退为 Open-Meteo：已选择和风天气，但还没有填写合法的专属 Host。"
+                               TextWrapping="Wrap" />
+                </Border>
+
+                <TextBlock x:Name="ProviderHint" Style="{StaticResource SettingsHintStyle}" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="定位" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="定位方式" />
+                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                   Text="自动定位按出口 IP 估算城市；需要精确到时区时建议手动指定。" />
+                    </StackPanel>
+                    <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="AutoLocationOption"
+                                         Checked="OnLocationModeChecked"
+                                         Content="自动定位"
+                                         GroupName="WeatherLocation"
+                                         Style="{StaticResource SettingsSegmentStyle}"
+                                         Tag="Auto" />
+                            <RadioButton x:Name="ManualLocationOption"
+                                         Checked="OnLocationModeChecked"
+                                         Content="手动指定城市"
+                                         GroupName="WeatherLocation"
+                                         Style="{StaticResource SettingsSegmentStyle}"
+                                         Tag="Manual" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <StackPanel x:Name="ManualCityPanel" Margin="0,12,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="CitySearchBox"
+                                 Height="32"
+                                 VerticalContentAlignment="Center"
+                                 KeyDown="OnCitySearchKeyDown"
+                                 TextChanged="OnCitySearchTextChanged" />
+                        <Button x:Name="CitySearchButton"
+                                Grid.Column="1"
+                                MinWidth="72"
+                                Padding="12,3"
+                                Click="OnCitySearchClick"
+                                Content="搜索" />
+                    </Grid>
+
+                    <ListBox x:Name="CityResults"
+                             MaxHeight="132"
+                             Margin="0,8,0,0"
+                             DisplayMemberPath="Display"
+                             SelectionChanged="OnCitySelected"
+                             Visibility="Collapsed" />
+
+                    <TextBlock x:Name="CitySearchStatusText" Style="{StaticResource SettingsHintStyle}"
+                               Text="输入城市名后回车或点「搜索」，从候选里选一个。" />
+                    <TextBlock x:Name="SelectedCityText" Style="{StaticResource SettingsValueStyle}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="和风天气凭据" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel>
+                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="专属 Host" />
+                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                           Text="填写和风天气控制台分配的专属 Host，形如 abcd.qweatherapi.com：只填域名，不带 https:// 与路径。填写后立即校验，保存时写入配置文件（不含任何密钥）。" />
+                <TextBox x:Name="HostBox"
+                         Height="32"
+                         Margin="0,8,0,0"
+                         VerticalContentAlignment="Center"
+                         LostFocus="OnHostLostFocus"
+                         TextChanged="OnHostTextChanged" />
+                <TextBlock x:Name="HostStatusText" Style="{StaticResource SettingsHintStyle}" />
+
+                <Border Margin="0,14,0,0"
+                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="0,1,0,0" />
+
+                <TextBlock Margin="0,14,0,0" Style="{StaticResource SettingsRowTitleStyle}" Text="API Key" />
+                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                           Text="经 Windows DPAPI 加密存放在 %APPDATA%\Pawland\credentials，不会进入 settings.json，也不会回显明文。" />
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <PasswordBox x:Name="QWeatherKeyBox"
+                                 Height="32"
+                                 VerticalContentAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Margin="8,0,0,0"
+                            Padding="12,3"
+                            Click="OnSaveKeyClick"
+                            Content="保存 Key" />
+                    <Button Grid.Column="2"
+                            Margin="8,0,0,0"
+                            Padding="12,3"
+                            Click="OnClearKeyClick"
+                            Content="清除 Key" />
+                </Grid>
+                <TextBlock x:Name="KeyStatusText" Style="{StaticResource SettingsValueStyle}" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="刷新" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="120" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="刷新间隔" />
+                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                   Text="和风天气有月度请求上限，间隔不宜太小。" />
+                    </StackPanel>
+                    <Slider x:Name="IntervalSlider"
+                            Grid.Column="1"
+                            Margin="12,0,0,0"
+                            VerticalAlignment="Center"
+                            IsSnapToTickEnabled="True"
+                            Maximum="180"
+                            Minimum="5"
+                            TickFrequency="5"
+                            ValueChanged="OnIntervalChanged" />
+                    <TextBlock x:Name="IntervalText"
+                               Grid.Column="2"
+                               Margin="12,0,0,0"
+                               MinWidth="72"
+                               VerticalAlignment="Center"
+                               Style="{StaticResource SettingsValueStyle}"
+                               Text="30 分钟" />
+                </Grid>
+
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="当前数据" />
+                        <TextBlock x:Name="CacheStatusText" Style="{StaticResource SettingsRowDescriptionStyle}" />
+                    </StackPanel>
+                    <Button x:Name="RefreshNowButton"
+                            Grid.Column="1"
+                            MinWidth="88"
+                            Padding="12,3"
+                            VerticalAlignment="Center"
+                            Click="OnRefreshNowClick"
+                            Content="立即刷新" />
+                </Grid>
+                <TextBlock x:Name="StatusText" Style="{StaticResource SettingsHintStyle}" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

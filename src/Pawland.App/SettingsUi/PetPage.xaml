@@ -1,0 +1,213 @@
+<UserControl x:Class="Pawland.App.SettingsUi.PetPage"
+             x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{DynamicResource AppFontFamily}">
+    <!--
+        分组二：小猫外观与模型（ADR-0006）。Phase 3 才落地的选项全部置灰并标注「随 Phase 3 提供」，
+        不做点击无反应的假开关。
+    -->
+    <StackPanel Margin="24,20,24,24">
+        <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="小猫外观与模型" />
+        <TextBlock Style="{StaticResource SettingsPageSubtitleStyle}"
+                   Text="桌面小猫的毛色模型、键盘联动比例与桌面行为开关。本页为 Phase 3 的规划项，当前版本仍是占位小猫。" />
+
+        <Border Margin="0,16,0,0" Style="{StaticResource SettingsCardStyle}">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="毛色模型" />
+                    <Border Grid.Column="1" Style="{StaticResource SettingsPillStyle}">
+                        <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="随 Phase 3 提供" />
+                    </Border>
+                </Grid>
+
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 奶牛猫：默认模型 -->
+                    <Border Padding="14"
+                            Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource OverlayCornerRadius}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontSize="13" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                               Text="奶牛猫" />
+                                    <Border Margin="8,0,0,0" Style="{StaticResource SettingsPillStyle}">
+                                        <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="默认" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Margin="0,4,0,0" FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Text="黑背白胸 · 倒 V 通鼻白斑"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                            <!-- 奶牛猫剪影：猫耳与头部各画一层，避免同一 Path 的奇偶填充在重叠处挖洞 -->
+                            <Grid Grid.Column="1"
+                                  Width="56"
+                                  Height="50"
+                                  Margin="8,0,0,0">
+                                <Path Data="M8,18 L3,2 L19,10 Z M48,18 L53,2 L37,10 Z"
+                                      Fill="{DynamicResource TextFillColorSecondaryBrush}"
+                                      Stretch="None" />
+                                <Path Data="M5,30 A23,17 0 1 1 51,30 A23,17 0 1 1 5,30 Z"
+                                      Fill="{DynamicResource TextFillColorSecondaryBrush}"
+                                      Stretch="None" />
+                                <Path Data="M18,29 A3,3.6 0 1 1 24,29 A3,3.6 0 1 1 18,29 Z M32,29 A3,3.6 0 1 1 38,29 A3,3.6 0 1 1 32,29 Z"
+                                      Fill="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                                      Stretch="None" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- 三花猫：可选皮肤 -->
+                    <Border Grid.Column="2"
+                            Padding="14"
+                            Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="{DynamicResource OverlayCornerRadius}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock FontSize="13" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                               Text="三花猫" />
+                                    <Border Margin="8,0,0,0" Style="{StaticResource SettingsPillStyle}">
+                                        <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="可选" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Margin="0,4,0,0" FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Text="经典橘黑斑块 · 三花配色"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                            <!-- 三花猫剪影：在同一轮廓上叠一块橘黑斑，配色区分靠分层的独立 Path -->
+                            <Grid Grid.Column="1"
+                                  Width="56"
+                                  Height="50"
+                                  Margin="8,0,0,0">
+                                <Path Data="M8,18 L3,2 L19,10 Z M48,18 L53,2 L37,10 Z"
+                                      Fill="{DynamicResource TextFillColorSecondaryBrush}"
+                                      Stretch="None" />
+                                <Path Data="M5,30 A23,17 0 1 1 51,30 A23,17 0 1 1 5,30 Z"
+                                      Fill="{DynamicResource TextFillColorSecondaryBrush}"
+                                      Stretch="None" />
+                                <Path Data="M35,17 C46,18 50,25 50,31 C43,31 37,26 35,17 Z"
+                                      Fill="{DynamicResource AccentFillColorDefaultBrush}"
+                                      Stretch="None" />
+                                <Path Data="M18,29 A3,3.6 0 1 1 24,29 A3,3.6 0 1 1 18,29 Z M32,29 A3,3.6 0 1 1 38,29 A3,3.6 0 1 1 32,29 Z"
+                                      Fill="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                                      Stretch="None" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="键盘联动" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="键盘布局" />
+                    <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                               Text="决定小猫身前机械键盘的宽度与键位比例。" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+                    <Border Style="{StaticResource SettingsSegmentHostStyle}">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton IsChecked="True" IsEnabled="False"
+                                         Content="65%"
+                                         GroupName="KeyboardLayout"
+                                         Style="{StaticResource SettingsSegmentStyle}" />
+                            <RadioButton IsEnabled="False"
+                                         Content="98"
+                                         GroupName="KeyboardLayout"
+                                         Style="{StaticResource SettingsSegmentStyle}" />
+                            <RadioButton IsEnabled="False"
+                                         Content="104"
+                                         GroupName="KeyboardLayout"
+                                         Style="{StaticResource SettingsSegmentStyle}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Margin="8,0,0,0" Style="{StaticResource SettingsPillStyle}">
+                        <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="随 Phase 3 提供" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="桌面行为" />
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="完全点击穿透（按住 Alt 接管）" />
+                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                   Text="开启后连猫身也不接收点击；按住 Alt 可临时拖拽位置、吸附成岛或呼出右键菜单。" />
+                    </StackPanel>
+                    <CheckBox Grid.Column="1"
+                              VerticalAlignment="Center"
+                              IsChecked="True"
+                              IsEnabled="False" />
+                    <Border Grid.Column="2" Margin="12,0,0,0" Style="{StaticResource SettingsPillStyle}">
+                        <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="随 Phase 3 提供" />
+                    </Border>
+                </Grid>
+
+                <Border Margin="0,12,0,0"
+                        BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="0,1,0,0" />
+
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="空闲自动打盹并停帧" />
+                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                   Text="无键鼠操作时停止渲染循环，保证桌面空闲时 CPU 占用接近 0%。" />
+                    </StackPanel>
+                    <CheckBox Grid.Column="1"
+                              VerticalAlignment="Center"
+                              IsChecked="True"
+                              IsEnabled="False" />
+                    <Border Grid.Column="2" Margin="12,0,0,0" Style="{StaticResource SettingsPillStyle}">
+                        <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="随 Phase 3 提供" />
+                    </Border>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

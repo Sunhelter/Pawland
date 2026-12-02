@@ -9,7 +9,7 @@ Pawland 在设计阶段参考了以下采用 MIT 许可的开源项目。**当�
 - 仓库：<https://github.com/Renly1994/xiaotang-daozai>
 - 许可：MIT License
 - 版权：Copyright (c) xiaotang-daozai 原作者
-- 参考范围：灵动岛核心交互、弹簧形变手感、非激活窗口与点击穿透方案；Phase 2 信息胶囊中 `DevToolsActivePort` 远程调试连接思路、和风天气专属 Host 校验与月度请求计数保护、WorkBuddy 积分汇总接口路径参考、Gemini Web 额度 GraphQL 接口方案（`/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery` 端点、`query_signature`／`variables` 查询串与 `data.viewer.rpcs.getUsageInfo.pools[]` 字段路径；该项目同时注明其 Gemini 方案源自 CodexBar）。本仓库只复用上述协议事实（地址、参数与字段路径），不含对方的源代码或静态资源；未引入 Antigravity CLI，Antigravity 仍走纯 Web 采集。
+- 参考范围：灵动岛核心交互、弹簧形变手感、非激活窗口与点击穿透方案；Phase 2 信息胶囊中 `DevToolsActivePort` 远程调试连接思路、和风天气专属 Host 校验与月度请求计数保护、WorkBuddy 积分汇总接口路径参考、Gemini Web 额度 GraphQL 接口方案（`/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery` 端点、`query_signature`／`variables` 查询串与 `data.viewer.rpcs.getUsageInfo.pools[]` 字段路径；该项目同时注明其 Gemini 方案源自 CodexBar）。设置窗口「AI 额度采集」页的交互组织（五源独立开关、单源连接与断开、浏览器远程调试引导的位置与措辞）也参考了该项目。本仓库只复用上述协议事实（地址、参数与字段路径）与交互信息架构，不含对方的源代码、样式表或静态资源；未引入 Antigravity CLI，Antigravity 仍走纯 Web 采集。
 
 ### 7paws
 

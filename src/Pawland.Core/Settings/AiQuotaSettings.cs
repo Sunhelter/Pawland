@@ -97,6 +97,39 @@ public sealed class AiQuotaSettings
         _ => false,
     };
 
+    /// <summary>启用或停用某个来源，供设置页的独立开关使用。</summary>
+    /// <param name="kind">来源标识。</param>
+    /// <param name="enabled">目标状态。</param>
+    /// <returns>确实改动了配置时为 <see langword="true"/>；未定义的来源返回 <see langword="false"/>。</returns>
+    public bool SetProviderEnabled(AiQuotaProviderKind kind, bool enabled)
+    {
+        if (IsProviderEnabled(kind) == enabled)
+        {
+            return false;
+        }
+
+        switch (kind)
+        {
+            case AiQuotaProviderKind.GeminiWeb:
+                GeminiWebEnabled = enabled;
+                return true;
+            case AiQuotaProviderKind.WorkBuddy:
+                WorkBuddyEnabled = enabled;
+                return true;
+            case AiQuotaProviderKind.OpenCodeGo:
+                OpenCodeGoEnabled = enabled;
+                return true;
+            case AiQuotaProviderKind.AntigravityWeb:
+                AntigravityWebEnabled = enabled;
+                return true;
+            case AiQuotaProviderKind.DeepSeekWeb:
+                DeepSeekWebEnabled = enabled;
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>
     /// 修正反序列化后的非法取值：未定义的枚举退回各自默认值，所有间隔裁剪到合法区间。
     /// </summary>

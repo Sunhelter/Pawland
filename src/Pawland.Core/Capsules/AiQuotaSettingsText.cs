@@ -1,0 +1,143 @@
+using System.Globalization;
+using Pawland.Core.AiQuota;
+
+namespace Pawland.Core.Capsules;
+
+/// <summary>
+/// 设置窗口「AI 额度采集」页的文案与状态判定（ADR-0006、ADR-0007）。
+/// </summary>
+/// <remarks>
+/// <para>这里只产出纯文本与布尔结果，不引用任何 WPF 类型，便于单元测试直接覆盖：
+/// 凭据只有「已配置 / 未配置」两种可见状态，任何情况下都不回显明文；会话只展示保存时刻。</para>
+/// <para>额度明细与灵动岛双环分工（ADR-0006）：设置页用横向进度条展示每个百分比窗口，
+/// 所以这里只需要窗口的标签、剩余比例与按精度格式化的重置倒计时，不再挑选双环窗口。</para>
+/// </remarks>
+public static class AiQuotaSettingsText
+{
+    /// <summary>API Key 已保存时展示的状态。</summary>
+    public const string ApiKeyConfigured = "已配置（DPAPI 本地加密）";
+
+    /// <summary>API Key 未保存时展示的状态。</summary>
+    public const string ApiKeyMissing = "未配置";
+
+    /// <summary>网页会话不存在时展示的状态。</summary>
+    public const string SessionMissing = "未连接";
+
+    /// <summary>网页会话存在但没有保存时刻时展示的状态。</summary>
+    public const string SessionConnected = "已连接";
+
+    /// <summary>额度数值缺失时的占位符。</summary>
+    public const string ValuePlaceholder = "--";
+
+    /// <summary>格式化 API Key 的可见状态，永不包含密钥内容。</summary>
+    /// <param name="configured">凭据槽位里是否已保存 Key。</param>
+    /// <returns>「已配置（DPAPI 本地加密）」或「未配置」。</returns>
+    public static string FormatApiKeyState(bool configured) => configured ? ApiKeyConfigured : ApiKeyMissing;
+
+    /// <summary>格式化网页会话的可见状态。</summary>
+    /// <param name="state">会话状态。</param>
+    /// <returns>「未连接」/「已连接」/「已连接 · 保存于 2026-12-02 14:05」。</returns>
+    public static string FormatSessionState(AiQuotaSessionState state)
+    {
+        if (!state.HasSession)
+        {
+            return SessionMissing;
+        }
+
+        return state.SavedAt is DateTimeOffset savedAt
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"已连接 · 保存于 {savedAt.ToLocalTime():yyyy-MM-dd HH:mm}")
+            : SessionConnected;
+    }
+
+    /// <summary>格式化单个额度窗口的数值。</summary>
+    /// <param name="window">额度窗口。</param>
+    /// <returns>百分比类形如 <c>78%</c>，数额类形如 <c>¥24.5</c>；没有可用数值时为 <c>--</c>。</returns>
+    public static string FormatWindowValue(QuotaWindow window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        if (window.RemainingPercent is double percent && double.IsFinite(percent))
+        {
+            return CapsuleSummary.FormatPercent(percent);
+        }
+
+        return window.RemainingAmount is double amount && double.IsFinite(amount)
+            ? CapsuleSummary.FormatAmount(amount, window.Unit)
+            : ValuePlaceholder;
+    }
+
+    /// <summary>格式化额度窗口的明细行，数值与重置倒计时用间隔号连接。</summary>
+    /// <param name="window">额度窗口。</param>
+    /// <param name="now">当前时刻，用于把重置时刻换算成倒计时。</param>
+    /// <returns>形如 <c>78% · 2 小时 15 分后重置</c>；没有重置信息时只有数值。</returns>
+    public static string FormatWindowDetail(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        string value = FormatWindowValue(window);
+        string countdown = QuotaResetFormatter.FormatCountdown(window, now);
+
+        return countdown.Length == 0 ? value : string.Concat(value, " · ", countdown);
+    }
+
+    /// <summary>判断某个窗口是否应以横向进度条展示（只有百分比类窗口有进度可言）。</summary>
+    /// <param name="window">额度窗口。</param>
+    /// <returns>剩余比例为有限数时为 <see langword="true"/>。</returns>
+    public static bool IsProgressWindow(QuotaWindow window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        return window.RemainingPercent is double percent && double.IsFinite(percent);
+    }
+
+    /// <summary>把剩余比例裁到进度条可用的区间。</summary>
+    /// <param name="window">额度窗口。</param>
+    /// <returns>0 到 100 的进度值；没有百分比时为 0。</returns>
+    public static double ProgressValue(QuotaWindow window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        return window.RemainingPercent is double percent && double.IsFinite(percent)
+            ? Math.Clamp(percent, 0.0, 100.0)
+            : 0.0;
+    }
+
+    /// <summary>格式化来源的状态提示：失败给原因，过期给缓存时刻，正常返回空串。</summary>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    /// <returns>一到两句中文提示；没有异常状态时为空串。</returns>
+    public static string FormatSnapshotStatus(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return "尚未采集，点下方的按钮连接一次。";
+        }
+
+        if (!snapshot.Succeeded)
+        {
+            return string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
+                ? "采集失败，请稍后重试。"
+                : snapshot.ErrorMessage!;
+        }
+
+        if (!snapshot.IsStale)
+        {
+            return string.Empty;
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"显示 {snapshot.FetchedAt.ToLocalTime():HH:mm} 的缓存数据");
+    }
+
+    /// <summary>格式化快照的采集时间。</summary>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    /// <returns>形如 <c>更新于 14:05</c>；没有采集时间时为空串。</returns>
+    public static string FormatSnapshotTime(AiQuotaSnapshot? snapshot)
+        => snapshot is null || snapshot.FetchedAt == default
+            ? string.Empty
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"更新于 {snapshot.FetchedAt.ToLocalTime():HH:mm}");
+}
