@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
@@ -109,7 +110,13 @@ public sealed class SettingsPanelTextTests
     {
         Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSnapshotTime(null));
         Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSnapshotTime(new AiQuotaSnapshot()));
-        Assert.Equal("更新于 14:00", AiQuotaSettingsText.FormatSnapshotTime(new AiQuotaSnapshot { FetchedAt = Now }));
+
+        // 展示的是本机时区的时刻，断言不能写死字符串：CI 跑在 UTC 上。
+        string expected = string.Create(
+            CultureInfo.CurrentCulture,
+            $"更新于 {Now.ToLocalTime():HH:mm}");
+
+        Assert.Equal(expected, AiQuotaSettingsText.FormatSnapshotTime(new AiQuotaSnapshot { FetchedAt = Now }));
     }
 
     [Fact]
