@@ -102,7 +102,7 @@
                         <TextBlock Margin="0,8,0,0"
                                    FontSize="12"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="关闭时不会探测端口、不会连接浏览器。WorkBuddy、DeepSeek、Gemini、OpenCode Go 仍可用已保存的会话或 API Key 刷新；Antigravity 只能显示上次缓存。"
+                                   Text="关闭时不会探测端口、不会连接浏览器。五个来源都可用已保存的会话或 API Key 刷新；首次接入需要手动刷新连一次浏览器取会话。"
                                    TextWrapping="Wrap" />
 
                         <TextBlock Margin="0,12,0,4"

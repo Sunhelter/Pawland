@@ -150,10 +150,13 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
     - 解析拆成静态纯函数：先剥 `)]}'` 前缀；响应以 `<` 开头、HTTP 401/403 或 GraphQL `errors[].extensions.status.code == 16` 判为会话失效并清空槽位；`code == 7` 判为无权限（不清槽，会话本身可用）；429 判为限流。
     - 窗口取自 `data.viewer.rpcs.getUsageInfo.pools[]`：`GXU_FIVE_HOURLY` → 「5 小时」、`GXU_WEEKLY` → 「本周」，`percentageUsed`（0–1 浮点）按 `(1 - used) * 100` 换算成剩余百分比，`gxu.windowRefreshesAt` 作为重置时刻并标 `Second`；`subscriptionTier == "TIER1"` 时套餐名填 `AI Pro`，其余档位留空不猜。
     - 旧的 `/usage` DOM 文本解析（额度块扫描、随界面语言变化的标题与方向词）与 `BrowserOnly => true` 一并删除：Gemini 现在属于「有 DPAPI 会话即可后台静默刷新」的来源，即使浏览器采集开关关闭，只要会话还在就继续参与错峰轮询。
-  - **Antigravity 保持纯 Web、不引入 CLI 依赖，但只在显式刷新时读页面**：
-    - 面板背后的只读接口需要页面动态上下文与短期签名，本次修订未能确认到可脱敏离线复放的地址与认证方式，因此按预案保留 `AntigravityWebQuotaProvider` 的 CDP 面板解析，不臆造接口、不引入 Antigravity CLI。
-    - `BrowserOnly` 的语义改为「只有连浏览器读页面这一条采集路径」：该来源不进后台错峰队列，只在用户显式刷新（`allowInteractiveBrowserConnect: true`）时连一次浏览器；平时展示最近一次成功快照与其 `FetchedAt`，不产生失败噪音。
-    - 后续若确认接口可用 Cookie / Token 纯 HTTP 复放，按 Gemini 的同一结构改成「一次取会话存入 `SecretSlots.AntigravityWebSession` + 后台静默 HTTP」，解析同样拆静态纯函数并补脱敏样本单测。
+  - **Antigravity 联调结论：可纯 HTTP 复放，改为与 Gemini 同一结构，不引入 CLI**：
+    - 联调方式：开发者已登录并打开 `antigravity.google.com/remote`，经本机 `DevToolsActivePort` 附加到该页，只读枚举 `performance.getEntriesByType('resource')` 找到 `GetUserQuotaSummary`，再在页面内只读点击「设置 → Models」由 CDP 抓取真实请求与响应；全程不导航、不写入站点数据、不关闭标签页。
+    - 接口：`POST https://aicode.clients6.google.com/$rpc/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/GetUserQuotaSummary`，空 body，`Content-Type: application/json+protobuf`，带 `Origin: https://antigravity.google.com`、页面内置的公开 `x-goog-api-key`、`x-user-agent: grpc-web-javascript/0.1`、`x-goog-authuser: 0` 与 `Authorization: SAPISIDHASH <ts>_<sha1>`（同值再给 `SAPISID1PHASH` / `SAPISID3PHASH`）。
+    - 复放验证：外部只用 Cookie 或 Cookie + API Key 都是 401；补上 `sha1("<ts> <SAPISID> <https://antigravity.google.com>")` 计算出的 `SAPISIDHASH` 得到 200。摘要按请求现算，因此不需要保存任何短期令牌，也不需要页面 JS 或 Antigravity CLI。
+    - 因此改为：显式连接时连一次 CDP，从 `/remote`（含 `/remote/<id>` 子路径）读取 `.google.com` 域 Cookie（要求命中 `SID` / `__Secure-1PSID` / `__Secure-3PSID` 之一且含 `SAPISID`），经 `ISecretStore` 存入 `SecretSlots.AntigravityWebSession`；之后定时与手动刷新全部走纯 HTTP，`BrowserOnly` 不再为真，Antigravity 重新参与后台错峰轮询。
+    - 解析同 Gemini 一样拆静态纯函数：响应形态为 `[[[null, [groups], "说明"]]]`，每组是「额度行数组 + 分组名 + 说明」，行的字段为 `[id, 标签, 窗口类型, 剩余比例(0–1), null, [重置 Unix 秒], 说明文案]`，直接换算成剩余百分比并标 `Second`；接口不给套餐名与账号，`PlanName` 与账号栏留空、不猜。
+    - 旧的 Models & Usage 面板 DOM 文本解析与 `QuotaTextLines` 随之删除，避免留下两套互相矛盾的口径。
   - **后台零 CDP 落实在上下文层，而不是各来源自觉遵守**：
     - `AiQuotaFetchContext.AllowInteractiveBrowserConnect` 为 `false` 时，`GetCdpAsync` 直接返回 `null` 并给出统一原因「后台静默刷新不会连接浏览器，只使用已保存的会话」，连端口探测都不会发生。
     - `AiQuotaCapsuleService.RefreshNextAsync`（`PeriodicTimer` 错峰轮询的唯一入口）恒以 `false` 创建上下文；`RefreshAsync` / `RefreshProviderAsync` 由调用方显式传 `allowInteractiveBrowserConnect: true`，只有 `CapsuleCoordinator` 的手动刷新与单源刷新入口这样做。在途刷新的去重键也包含该标记，后台与显式请求不会互相复用。
