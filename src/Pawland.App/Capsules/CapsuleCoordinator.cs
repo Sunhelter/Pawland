@@ -588,7 +588,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     private void LogFailedSnapshots(
         IReadOnlyList<AiQuotaSnapshot> snapshots,
         string trigger,
-        IReadOnlyDictionary<AiQuotaProviderKind, DateTimeOffset>? savedAtBefore)
+        Dictionary<AiQuotaProviderKind, DateTimeOffset>? savedAtBefore)
     {
         DateTimeOffset now = DateTimeOffset.Now;
 
