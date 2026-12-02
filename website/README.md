@@ -14,6 +14,9 @@ pnpm build      # 类型检查 + 打包到 dist/
 
 ```
 website/
+├── DESIGN.md               # 官网极简编辑风设计规范（色彩、字体、布局、动效）
+├── design/
+│   └── pawland.html        # 静态设计稿（可直接浏览器打开预览，不参与构建）
 ├── index.html              # 入口，页面 meta / favicon
 ├── wrangler.jsonc          # Cloudflare Workers 配置
 ├── public/logo.png         # 来自 assets/logo 的副本
@@ -27,5 +30,6 @@ website/
 
 ## 待办
 
+- 按 [DESIGN.md](./DESIGN.md) 与 [design/pawland.html](./design/pawland.html) 设计稿重构当前占位页。
 - 首个 Preview 版本发布后，补下载入口（`site.download`）与更新日志。
-- 主题色取自 `assets/logo/pawland-logo.png`：主体深藏青 `#0b1422`，点缀薄荷 `#6fe3b0` / 粉 `#ff9fb2` / 黄 `#ffc93c`。
+
