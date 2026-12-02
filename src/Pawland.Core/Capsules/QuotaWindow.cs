@@ -26,6 +26,24 @@ public sealed class QuotaWindow
     /// <summary>额度重置时刻；未知时为 <see langword="null"/>。</summary>
     public DateTimeOffset? ResetsAt { get; set; }
 
+    /// <summary>距快照时刻的剩余时长；没有重置信息时为 <see langword="null"/>。</summary>
+    /// <remarks>
+    /// 页面文案只给到「6 天 4 小时」或「15:36」这种粒度时，倒计时本身也会带同样量级的误差，
+    /// 由 <see cref="ResetPrecision"/> 标注可信程度，界面不要把它当成精确到秒的时间。
+    /// </remarks>
+    public TimeSpan? ResetCountdown { get; set; }
+
+    /// <summary>
+    /// <see cref="ResetsAt"/> 与 <see cref="ResetCountdown"/> 的可信精度。
+    /// </summary>
+    /// <remarks>
+    /// 接口直接返回 ISO 时间戳时为 <see cref="ResetTimePrecision.Second"/>；
+    /// 页面只给到分钟或小时时为 <see cref="ResetTimePrecision.Minute"/> /
+    /// <see cref="ResetTimePrecision.Hour"/>；没有重置信息时为
+    /// <see cref="ResetTimePrecision.Unknown"/>。
+    /// </remarks>
+    public ResetTimePrecision ResetPrecision { get; set; }
+
     /// <summary>重置倒计时文案，例如「2 小时 15 分后重置」；解析不到时为空串。</summary>
     public string ResetInText { get; set; } = string.Empty;
 

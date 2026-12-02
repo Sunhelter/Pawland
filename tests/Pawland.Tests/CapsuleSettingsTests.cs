@@ -62,7 +62,6 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.False(quota.AntigravityWebEnabled);
         Assert.Equal(AiQuotaSettings.DefaultRefreshIntervalMinutes, quota.RefreshIntervalMinutes);
         Assert.Equal(string.Empty, quota.UserDataDirectory);
-        Assert.Equal(string.Empty, quota.OpenCodeConsoleUrl);
     }
 
     [Fact]
@@ -92,7 +91,6 @@ public sealed class CapsuleSettingsTests : IDisposable
                     WorkBuddyEnabled = false,
                     OpenCodeGoEnabled = true,
                     AntigravityWebEnabled = true,
-                    OpenCodeConsoleUrl = "https://opencode.ai/console/org/go",
                     RefreshIntervalMinutes = 15,
                 },
             },
@@ -116,7 +114,6 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.False(actual.Island.AiQuota.WorkBuddyEnabled);
         Assert.True(actual.Island.AiQuota.OpenCodeGoEnabled);
         Assert.True(actual.Island.AiQuota.AntigravityWebEnabled);
-        Assert.Equal("https://opencode.ai/console/org/go", actual.Island.AiQuota.OpenCodeConsoleUrl);
         Assert.Equal(15, actual.Island.AiQuota.RefreshIntervalMinutes);
     }
 
@@ -281,26 +278,6 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.Equal(WeatherProviderKind.OpenMeteo, settings.Island.Weather.Provider);
         Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
         Assert.Equal(ChromiumBrowserKind.Edge, settings.Island.AiQuota.Browser);
-    }
-
-    [Fact]
-    public void Load_ClearsNonHttpConsoleUrl()
-    {
-        Directory.CreateDirectory(_directory);
-        File.WriteAllText(
-            _settingsPath,
-            """
-            {
-              "island": {
-                "aiQuota": { "openCodeConsoleUrl": "javascript:alert(1)" }
-              }
-            }
-            """);
-        var store = new JsonSettingsStore(_settingsPath);
-
-        PawlandSettings settings = store.Load();
-
-        Assert.Equal(string.Empty, settings.Island.AiQuota.OpenCodeConsoleUrl);
     }
 
     [Fact]

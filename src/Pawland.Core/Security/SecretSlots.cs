@@ -23,8 +23,8 @@ public static class SecretSlots
     /// <summary>WorkBuddy 的网页会话凭据。</summary>
     public const string WorkBuddySession = "workbuddy-session";
 
-    /// <summary>OpenCode Go 的网页会话凭据。</summary>
-    public const string OpenCodeGoSession = "opencode-go-session";
+    /// <summary>OpenCode Go 的个人 API Key（Bearer 认证，仅用于查询额度，ADR-0007）。</summary>
+    public const string OpenCodeGoApiKey = "opencode-go-api-key";
 
     /// <summary>Antigravity Web 的网页会话凭据。</summary>
     public const string AntigravityWebSession = "antigravity-web-session";
