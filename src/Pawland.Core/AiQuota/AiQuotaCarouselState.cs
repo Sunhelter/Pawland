@@ -122,17 +122,28 @@ public sealed class AiQuotaCarouselState
             return null;
         }
 
+        // 固定来源一旦恢复可用就必须切回，不能因为当前展示源仍在候选里就一直停留。
+        // 这样设置页实时改 FixedCarouselProvider 或把模式切到 Fixed 也能立即生效。
+        AiQuotaProviderKind fixedProvider = _settings.FixedCarouselProvider;
+        if (_settings.CarouselMode == AiQuotaCarouselMode.Fixed && eligible.Contains(fixedProvider))
+        {
+            if (_current != fixedProvider)
+            {
+                _current = fixedProvider;
+                _switchedAt = now;
+            }
+
+            return _current;
+        }
+
         if (_current is not AiQuotaProviderKind current || !eligible.Contains(current))
         {
-            _current = _settings.CarouselMode == AiQuotaCarouselMode.Fixed
-                && eligible.Contains(_settings.FixedCarouselProvider)
-                    ? _settings.FixedCarouselProvider
-                    : eligible[0];
+            _current = eligible[0];
             _switchedAt = now;
             return _current;
         }
 
-        if (advance)
+        if (advance && eligible.Count > 1)
         {
             int index = eligible.IndexOf(current);
             _current = eligible[(index + 1) % eligible.Count];

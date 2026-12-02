@@ -26,8 +26,8 @@ public readonly record struct SnapOptions
     public double ThresholdPixels { get; }
 
     /// <summary>
-    /// 按 1 倍 DPI 换算出的默认参数：全部边缘、阈值 24 物理像素。
-    /// 真机应改用 <see cref="FromDip"/>，由调用方传入当前 DPI 缩放。
+    /// 按 1 倍 DPI 换算出的默认参数：顶边与左右边框、阈值 24 物理像素。
+    /// 底边成岛需显式传入 <see cref="SnapEdges.Bottom"/>，真机应改用 <see cref="FromDip"/>。
     /// </summary>
     public static SnapOptions Default => new(SnapEdges.All, DefaultThresholdDip);
 

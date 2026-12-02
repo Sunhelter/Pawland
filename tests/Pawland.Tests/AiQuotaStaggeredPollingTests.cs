@@ -226,6 +226,22 @@ public sealed class AiQuotaStaggeredPollingTests : IDisposable
             provider => Assert.Equal(0, provider.CallCount));
     }
 
+    [Fact]
+    public async Task ConcurrentScopes_SaveCacheWithoutCorruption()
+    {
+        AiQuotaCapsuleService service = CreateService();
+
+        await Task.WhenAll(
+            service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token),
+            service.RefreshNextAsync(TestRuntime.Token),
+            service.RefreshProviderAsync(AiQuotaProviderKind.WorkBuddy, cancellationToken: TestRuntime.Token));
+
+        AiQuotaCacheState? state = CreateCache().Load();
+        Assert.NotNull(state);
+        Assert.NotEmpty(state.Snapshots);
+        Assert.Equal(5, service.CurrentSnapshots.Count);
+    }
+
     private static AiQuotaSnapshot Success(AiQuotaProviderKind kind, string displayName, double percent) => new()
     {
         Provider = kind,
@@ -234,13 +250,16 @@ public sealed class AiQuotaStaggeredPollingTests : IDisposable
         Windows = [new QuotaWindow { Label = "每周", RemainingPercent = percent }],
     };
 
+    private JsonFileCache<AiQuotaCacheState> CreateCache()
+        => new(_cachePath, CapsulesJsonContext.Default.AiQuotaCacheState);
+
     private AiQuotaCapsuleService CreateService(
         IChromiumEndpointResolver? resolver = null,
         Func<Uri, IChromiumCdpClient>? clientFactory = null)
         => new(
             _settings,
             [_gemini, _workBuddy, _openCode, _antigravity, _deepSeek],
-            new JsonFileCache<AiQuotaCacheState>(_cachePath, CapsulesJsonContext.Default.AiQuotaCacheState),
+            CreateCache(),
             resolver,
             clientFactory,
             _clock.Read);

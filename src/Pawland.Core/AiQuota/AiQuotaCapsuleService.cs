@@ -29,6 +29,7 @@ public sealed class AiQuotaCapsuleService
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
     private readonly Lock _gate = new();
+    private readonly Lock _cacheGate = new();
     private readonly AiQuotaSettings _settings;
     private readonly List<IAiQuotaProvider> _providers;
     private readonly JsonFileCache<AiQuotaCacheState> _cache;
@@ -655,29 +656,34 @@ public sealed class AiQuotaCapsuleService
             return;
         }
 
-        var state = new AiQuotaCacheState { SavedAt = now };
-
-        lock (_gate)
+        // All / Next / Single 可以并发落盘：取快照与写文件必须串行，
+        // 否则较早组装的状态可能晚于较新的状态写回，缓存反而倒退。
+        lock (_cacheGate)
         {
-            var all = new List<AiQuotaSnapshot>(_lastSuccess.Count);
-            foreach (IAiQuotaProvider provider in _providers)
+            var state = new AiQuotaCacheState { SavedAt = now };
+
+            lock (_gate)
             {
-                if (_lastSuccess.TryGetValue(provider.Kind, out AiQuotaSnapshot? snapshot))
+                var all = new List<AiQuotaSnapshot>(_lastSuccess.Count);
+                foreach (IAiQuotaProvider provider in _providers)
                 {
-                    all.Add(CloneSnapshot(snapshot, isStale: false, errorMessage: null));
+                    if (_lastSuccess.TryGetValue(provider.Kind, out AiQuotaSnapshot? snapshot))
+                    {
+                        all.Add(CloneSnapshot(snapshot, isStale: false, errorMessage: null));
+                    }
                 }
+
+                state.Snapshots = all;
             }
 
-            state.Snapshots = all;
-        }
-
-        try
-        {
-            _cache.Save(state);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 缓存写不进去时继续运行，下次刷新仍会尝试。
+            try
+            {
+                _cache.Save(state);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 缓存写不进去时继续运行，下次刷新仍会尝试。
+            }
         }
     }
 

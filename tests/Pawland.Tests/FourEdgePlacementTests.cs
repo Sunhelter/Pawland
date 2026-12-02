@@ -158,11 +158,12 @@ public sealed class FourEdgePlacementTests
     {
         var window = new PixelRect(300.0, 1000.0, 200.0, 200.0);
 
+        var options = new SnapOptions(SnapEdges.Bottom, SnapOptions.DefaultThresholdDip);
         SnapEvaluation result = SnapEvaluator.Evaluate(
             new PixelPoint(400.0, 1040.0),
             window,
             WorkArea,
-            SnapOptions.Default,
+            options,
             new PixelSize(120.0, 36.0));
 
         Assert.Equal(SnapEdges.Bottom, result.Edge);
@@ -175,18 +176,21 @@ public sealed class FourEdgePlacementTests
     {
         var window = new PixelRect(300.0, 1065.0, 200.0, 200.0);
 
+        var options = new SnapOptions(SnapEdges.Bottom, SnapOptions.DefaultThresholdDip);
         SnapEvaluation result = SnapEvaluator.Evaluate(
-            new PixelPoint(400.0, 1065.0), window, WorkArea, SnapOptions.Default);
+            new PixelPoint(400.0, 1065.0), window, WorkArea, options);
 
         Assert.Equal(SnapEvaluation.Miss, result);
     }
 
     [Fact]
-    public void SnapEdges_All_IncludesBottom()
+    public void SnapEdges_Bottom_IsOptInUntilAppAdapts()
     {
         SnapOptions options = SnapOptions.Default;
 
-        Assert.True(options.Allows(SnapEdges.Bottom));
+        // 默认拖拽不会突然在底边成岛，符合 App 当前仅适配顶边 Flyout 的现状。
+        Assert.False(options.Allows(SnapEdges.Bottom));
         Assert.True(options.Allows(SnapEdges.All));
+        Assert.True(new SnapOptions(SnapEdges.Bottom, SnapOptions.DefaultThresholdDip).Allows(SnapEdges.Bottom));
     }
 }

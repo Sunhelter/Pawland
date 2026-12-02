@@ -86,6 +86,39 @@ public sealed class AiQuotaCarouselStateTests
     }
 
     [Fact]
+    public void Fixed_SwitchesBackWhenConfiguredProviderBecomesAvailable()
+    {
+        var settings = CreateSettings(AiQuotaCarouselMode.Fixed);
+        settings.FixedCarouselProvider = AiQuotaProviderKind.WorkBuddy;
+        var state = new AiQuotaCarouselState(settings);
+        AiQuotaSnapshot[] onlyGemini = [Snapshot(AiQuotaProviderKind.GeminiWeb)];
+        AiQuotaSnapshot[] both =
+        [
+            Snapshot(AiQuotaProviderKind.GeminiWeb),
+            Snapshot(AiQuotaProviderKind.WorkBuddy),
+        ];
+
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, state.Tick(onlyGemini, Now));
+        Assert.Equal(AiQuotaProviderKind.WorkBuddy, state.Tick(both, Now.AddSeconds(1)));
+
+        // 设置页实时改固定来源也要立即生效，不必等外部 Reset。
+        settings.FixedCarouselProvider = AiQuotaProviderKind.GeminiWeb;
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, state.Tick(both, Now.AddSeconds(2)));
+    }
+
+    [Fact]
+    public void Timed_WithSingleEligibleProvider_DoesNotRefreshSwitchedAtOnTick()
+    {
+        AiQuotaCarouselState state = CreateState(AiQuotaCarouselMode.Timed, 5);
+        AiQuotaSnapshot[] snapshots = [Snapshot(AiQuotaProviderKind.GeminiWeb)];
+
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, state.Tick(snapshots, Now));
+        Assert.Equal(Now, state.SwitchedAt);
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, state.Tick(snapshots, Now.AddMinutes(10)));
+        Assert.Equal(Now, state.SwitchedAt);
+    }
+
+    [Fact]
     public void Tick_WhenCurrentProviderDisabled_FallsBackToFirstEligible()
     {
         var settings = CreateSettings(AiQuotaCarouselMode.OnLatestRefresh);

@@ -33,6 +33,12 @@ public sealed class DeepSeekWebQuotaProviderTests
 
     private const string MissingTokenSample = """{"code":40002,"msg":"Missing Token","data":null}""";
 
+    private const string AmountNoPeriodSample =
+        """{"code":0,"msg":"","data":{"biz_code":0,"biz_msg":"","biz_data":{"series":[{"buckets":[{"usage":{"REQUEST":3}}]}],"function_series":[]}}}""";
+
+    private const string CostNoPeriodSample =
+        """{"code":0,"msg":"","data":{"biz_code":0,"biz_msg":"","biz_data":{"data":[{"currency":"CNY","series":[{"buckets":[{"cost":"1.5"}]}],"function_series":[]}]}}}""";
+
     private const string InvalidParamSample =
         """{"code":0,"msg":"","data":{"biz_code":1,"biz_msg":"INVALID_PARAM","biz_data":null}}""";
 
@@ -81,6 +87,18 @@ public sealed class DeepSeekWebQuotaProviderTests
         Assert.Equal(8.0, function.RemainingAmount!.Value, 6);
         Assert.Equal("server-tool-search", function.Group);
         Assert.Equal("call", function.Unit);
+    }
+
+    [Fact]
+    public void ParseSnapshot_WithoutPeriodFields_HasNoLeadingSpaceInLabels()
+    {
+        AiQuotaSnapshot snapshot = DeepSeekWebQuotaProvider.ParseSnapshot(
+            SummarySample, AmountNoPeriodSample, CostNoPeriodSample, Now);
+
+        Assert.True(snapshot.Succeeded);
+        Assert.Equal(3.0, Amount(snapshot, "REQUEST", "次"), 6);
+        Assert.Equal(1.5, Amount(snapshot, "消费金额", "CNY"), 6);
+        Assert.DoesNotContain(snapshot.Windows, window => window.Label.StartsWith(' '));
     }
 
     [Theory]
@@ -197,6 +215,89 @@ public sealed class DeepSeekWebQuotaProviderTests
     }
 
     [Fact]
+    public async Task FetchAsync_WhenCachedTokenRejected_RenewsSessionFromBrowser()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.DeepSeekWebSession, "expired-token");
+        int calls = 0;
+        var handler = new RecordingHttpMessageHandler(request =>
+        {
+            calls++;
+            string body = calls <= 3 ? MissingTokenSample : SampleFor(request.Uri.AbsolutePath);
+            return HttpResponses.Json(body);
+        });
+        using var http = new HttpClient(handler);
+        var client = new FakeCdpClient
+        {
+            EvaluateHandler = _ => ChromiumEvaluationResult.Success("\"  renewed-token  \""),
+        };
+        client.Targets.Add(new ChromiumTargetInfo("tab-1", "page", DeepSeekWebQuotaProvider.UsagePageUrl, "DeepSeek"));
+        var provider = new DeepSeekWebQuotaProvider(store, http);
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(Context(client), TestRuntime.Token);
+
+        Assert.True(snapshot.Succeeded);
+        Assert.Equal(6, calls);
+        Assert.Equal("renewed-token", store.ReadString(SecretSlots.DeepSeekWebSession));
+        Assert.Equal("Bearer renewed-token", handler.Requests[3].Header("Authorization"));
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenFreshTokenHitsTransientFailure_KeepsCachedToken()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.DeepSeekWebSession, Token);
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("{}", HttpStatusCode.BadGateway));
+        using var http = new HttpClient(handler);
+        var client = new FakeCdpClient
+        {
+            EvaluateHandler = _ => ChromiumEvaluationResult.Success("\"fresh-token\""),
+        };
+        client.Targets.Add(new ChromiumTargetInfo("tab-1", "page", DeepSeekWebQuotaProvider.UsagePageUrl, "DeepSeek"));
+        var provider = new DeepSeekWebQuotaProvider(store, http);
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(Context(client), TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("暂时不可用", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Equal(Token, store.ReadString(SecretSlots.DeepSeekWebSession));
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenHttp401_RejectsSession()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.DeepSeekWebSession, Token);
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(MissingTokenSample, HttpStatusCode.Unauthorized));
+        using var http = new HttpClient(handler);
+        var provider = new DeepSeekWebQuotaProvider(store, http);
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(new AiQuotaSettings { DeepSeekWebEnabled = true }, null, string.Empty, () => Now),
+            TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Null(store.ReadString(SecretSlots.DeepSeekWebSession));
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenHttpClientTimesOut_ReportsTimeout()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.DeepSeekWebSession, Token);
+        var handler = new RecordingHttpMessageHandler(_ => throw new TaskCanceledException("client timeout"));
+        using var http = new HttpClient(handler);
+        var provider = new DeepSeekWebQuotaProvider(store, http);
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(Context(null), TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("超时", snapshot.ErrorMessage!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Disconnect_ClearsCachedSession()
     {
         var store = new InMemorySecretStore();
@@ -208,6 +309,16 @@ public sealed class DeepSeekWebQuotaProviderTests
 
         Assert.Null(store.ReadString(SecretSlots.DeepSeekWebSession));
     }
+
+    /// <summary>按接口路径取联调样本。</summary>
+    /// <param name="path">接口路径。</param>
+    private static string SampleFor(string path) => path switch
+    {
+        DeepSeekWebQuotaProvider.SummaryApiPath => SummarySample,
+        DeepSeekWebQuotaProvider.AmountApiPath => AmountSample,
+        DeepSeekWebQuotaProvider.CostApiPath => CostSample,
+        _ => "{}",
+    };
 
     /// <summary>按接口路径返回联调样本，确保三个请求各自拿到对应响应。</summary>
     /// <param name="summary">账户汇总响应。</param>

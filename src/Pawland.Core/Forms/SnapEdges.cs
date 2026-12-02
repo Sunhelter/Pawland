@@ -28,6 +28,10 @@ public enum SnapEdges
     /// <summary>左右两侧。</summary>
     Sides = Left | Right,
 
-    /// <summary>全部支持判定的边缘。</summary>
-    All = Top | Sides | Bottom,
+    /// <summary>
+    /// 默认参与判定的边缘：顶边与左右边框。底边成岛需调用方显式加入
+    /// <see cref="Bottom"/>——现有 App 的展开逻辑仍按顶边胶囊处理（<see cref="SnapEvaluation.FormsIsland"/>），
+    /// 在 App 适配前不能让默认拖拽突然变成底边岛。
+    /// </summary>
+    All = Top | Sides,
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using Pawland.Core.AiQuota.Cdp;
 using Pawland.Core.Capsules;
@@ -191,6 +192,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         {
             string? token = ReadToken();
             bool hadToken = token is not null;
+            bool cachedRejected = false;
 
             if (token is not null)
             {
@@ -203,31 +205,45 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
                     return cached;
                 }
 
-                if (rejected)
-                {
-                    ClearToken();
-                    return Failure(now, "DeepSeek 网页会话已失效，请重新登录用量页后刷新。");
-                }
+                cachedRejected = rejected;
             }
 
+            // 缓存凭据被拒也不能立刻判死刑：用户可能已在浏览器重新登录，
+            // 先用 CDP 取一次新凭据再决定是清槽还是保留。
             if (context.Cdp is IChromiumCdpClient client)
             {
                 string? fresh = await ReadTokenFromBrowserAsync(client, cancellationToken).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(fresh) && fresh.Length <= MaxTokenLength)
+                if (!string.IsNullOrWhiteSpace(fresh))
                 {
-                    WriteToken(fresh);
-                    (AiQuotaSnapshot? live, _) = await FetchWithTokenAsync(
-                            fresh, start, end, tz, now, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (live is not null)
+                    string trimmed = fresh.Trim();
+                    if (trimmed.Length is > 0 and <= MaxTokenLength)
                     {
-                        return live;
-                    }
+                        (AiQuotaSnapshot? live, bool liveRejected) = await FetchWithTokenAsync(
+                                trimmed, start, end, tz, now, cancellationToken)
+                            .ConfigureAwait(false);
+                        if (live is not null)
+                        {
+                            // 采集成功后才写槽，避免无效凭据来回写入/删除。
+                            WriteToken(trimmed);
+                            return live;
+                        }
 
-                    // 接口明确拒绝这个凭据，清掉避免后续每轮都拿它打无效请求。
-                    ClearToken();
-                    return Failure(now, "DeepSeek 网页会话已失效，请重新登录用量页后刷新。");
+                        if (liveRejected)
+                        {
+                            ClearToken();
+                            return Failure(now, "DeepSeek 网页会话已失效，请重新登录用量页后刷新。");
+                        }
+
+                        // 新凭据本身有效，只是这次接口瞬时失败：不写也不删缓存。
+                        return Failure(now, "DeepSeek 额度接口暂时不可用，请稍后重试。");
+                    }
                 }
+            }
+
+            if (cachedRejected)
+            {
+                ClearToken();
+                return Failure(now, "DeepSeek 网页会话已失效，请重新登录用量页后刷新。");
             }
 
             return hadToken
@@ -266,29 +282,31 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         string amountUri = $"{SiteUrl}{AmountApiPath}?start={start}&end={end}&tz={tz}";
         string costUri = $"{SiteUrl}{CostApiPath}?start={start}&end={end}&tz={tz}";
 
-        Task<string?> summaryTask = GetJsonAsync($"{SiteUrl}{SummaryApiPath}", token, cancellationToken);
-        Task<string?> amountTask = GetJsonAsync(amountUri, token, cancellationToken);
-        Task<string?> costTask = GetJsonAsync(costUri, token, cancellationToken);
+        Task<(string? Body, bool SessionRejected)> summaryTask =
+            GetJsonAsync($"{SiteUrl}{SummaryApiPath}", token, cancellationToken);
+        Task<(string? Body, bool SessionRejected)> amountTask =
+            GetJsonAsync(amountUri, token, cancellationToken);
+        Task<(string? Body, bool SessionRejected)> costTask =
+            GetJsonAsync(costUri, token, cancellationToken);
 
         await Task.WhenAll(summaryTask, amountTask, costTask).ConfigureAwait(false);
 
-        string? summaryBody = await summaryTask.ConfigureAwait(false);
-        string? amountBody = await amountTask.ConfigureAwait(false);
-        string? costBody = await costTask.ConfigureAwait(false);
+        (string? summaryBody, bool summaryRejected) = await summaryTask.ConfigureAwait(false);
+        (string? amountBody, bool amountRejected) = await amountTask.ConfigureAwait(false);
+        (string? costBody, bool costRejected) = await costTask.ConfigureAwait(false);
 
-        bool rejected = IsSessionRejected(summaryBody)
-            || IsSessionRejected(amountBody)
-            || IsSessionRejected(costBody);
+        bool rejected = summaryRejected || amountRejected || costRejected;
 
         AiQuotaSnapshot snapshot = ParseSnapshot(summaryBody, amountBody, costBody, now);
         return snapshot.Succeeded ? (snapshot, false) : (null, rejected);
     }
 
-    /// <summary>只读 GET 一个同源接口；网络失败返回 <see langword="null"/>，不抛给其他来源。</summary>
+    /// <summary>只读 GET 一个同源接口；HTTP 401 与响应体错误码都视为凭据被拒。</summary>
     /// <param name="uri">接口地址。</param>
     /// <param name="token">Bearer 凭据。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    private async Task<string?> GetJsonAsync(
+    /// <param name="cancellationToken">调用方取消令牌。</param>
+    /// <returns>响应正文与「凭据是否被拒」标记；网络异常返回空正文。</returns>
+    private async Task<(string? Body, bool SessionRejected)> GetJsonAsync(
         string uri,
         string token,
         CancellationToken cancellationToken)
@@ -300,13 +318,25 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
             request.Headers.TryAddWithoutValidation("Accept", "application/json");
 
             using HttpResponseMessage response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                return (null, true);
+            }
+
             return response.IsSuccessStatusCode
-                ? await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)
-                : null;
+                ? (body, IsSessionRejected(body))
+                : (null, false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // HttpClient 自身超时抛的是 TaskCanceledException，不想被误判成默认失败。
+            throw new TimeoutException("读取 DeepSeek 额度接口超时。");
         }
         catch (HttpRequestException)
         {
-            return null;
+            return (null, false);
         }
     }
 
@@ -524,7 +554,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         {
             AddWindow(windows, new QuotaWindow
             {
-                Label = $"{period} {name}",
+                Label = PeriodLabel(period, name),
                 RemainingAmount = value,
                 Unit = UnitForCounter(name),
             });
@@ -549,7 +579,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
                     AddWindow(windows, new QuotaWindow
                     {
                         Group = AiQuotaText.ReadString(function, "model"),
-                        Label = $"{period} {name}",
+                        Label = PeriodLabel(period, name),
                         RemainingAmount = value,
                         Unit = unit,
                     });
@@ -595,13 +625,19 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
             {
                 AddWindow(windows, new QuotaWindow
                 {
-                    Label = $"{period} 消费金额",
+                    Label = PeriodLabel(period, "消费金额"),
                     RemainingAmount = value,
                     Unit = currency,
                 });
             }
         }
     }
+
+    /// <summary>拼接时段与指标名；接口没给时段时不留下前导空格。</summary>
+    /// <param name="period">时段标签，可能为空。</param>
+    /// <param name="name">接口字段名或中文指标名。</param>
+    private static string PeriodLabel(string period, string name)
+        => period.Length > 0 ? $"{period} {name}" : name;
 
     /// <summary>按接口自带的 start / end 生成时段标签，接口没给时间时返回空串。</summary>
     /// <param name="amountBiz">请求与 Token 统计的业务数据。</param>
