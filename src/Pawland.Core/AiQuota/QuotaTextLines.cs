@@ -75,7 +75,7 @@ internal static class QuotaTextLines
                 bool isPureResetLine = percent is null
                     && (matchedLabel is null || MatchLabel(AiQuotaText.RemoveDurations(line), rules) is null);
 
-                if (isPureResetLine && windows.Count > 0)
+                if (isPureResetLine && pendingLabel is null && windows.Count > 0)
                 {
                     AttachReset(windows[^1], resetText, now);
                     continue;
@@ -161,6 +161,18 @@ internal static class QuotaTextLines
         }
 
         window.ResetInText = resetText;
-        window.ResetsAt = AiQuotaText.TryParseResetAt(resetText, now);
+
+        if (!AiQuotaText.TryParseReset(resetText, now, out DateTimeOffset at, out ResetTimePrecision precision))
+        {
+            return;
+        }
+
+        window.ResetsAt = at;
+        window.ResetPrecision = precision;
+
+        TimeSpan countdown = at - now;
+        window.ResetCountdown = countdown > TimeSpan.Zero
+            ? AiQuotaText.AlignDown(countdown, precision)
+            : null;
     }
 }

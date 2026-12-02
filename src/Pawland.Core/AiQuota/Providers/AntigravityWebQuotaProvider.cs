@@ -21,26 +21,35 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     /// <summary>Edge 的远程调试开关页面。</summary>
     public const string RemoteDebuggingPage = "edge://inspect/#remote-debugging";
 
-    /// <summary>读取页面文本的只读脚本。</summary>
+    /// <summary>
+    /// 只读定位脚本：从页面里取出「Models &amp; Usage」面板的最小容器文本。
+    /// </summary>
+    /// <remarks>
+    /// 整页 <c>innerText</c> 会混入对话正文（正文里也可能出现「Weekly Limit Remaining」这类字样），
+    /// 因此这里按「同时含面板副标题、套餐行与额度行」的条件筛选，并对候选按文本长度升序取最小容器。
+    /// </remarks>
     public const string PageTextScript =
-        "(() => ({ text: document.body ? document.body.innerText : '' }))()";
+        """
+        (() => {
+          const all = Array.from(document.querySelectorAll('body *'));
+          const candidates = all.filter(el => {
+            const t = el.innerText || '';
+            return t.indexOf('Models & Usage') >= 0
+              && t.indexOf('Your plan:') >= 0
+              && t.indexOf('Weekly Limit Remaining') >= 0;
+          });
+          if (!candidates.length) { return { text: '' }; }
+          candidates.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+          return { text: candidates[0].innerText || '' };
+        })()
+        """;
 
-    /// <summary>页面文案到额度窗口标签的映射，长的关键词排在前面。</summary>
+    /// <summary>面板原文到额度窗口标签的映射；标签直接使用原文，不做翻译。</summary>
     private static readonly QuotaLabelRule[] LabelRules =
     [
-        new("five hour", "5 小时"),
-        new("five-hour", "5 小时"),
-        new("5 hour", "5 小时"),
-        new("5 小时", "5 小时"),
-        new("5小时", "5 小时"),
-        new("weekly", "每周"),
-        new("每周", "每周"),
-        new("daily", "每天"),
-        new("每天", "每天"),
+        new("Weekly Limit Remaining", "Weekly Limit Remaining"),
+        new("Five Hour Limit Remaining", "Five Hour Limit Remaining"),
     ];
-
-    /// <summary>可能的套餐名，按具体到宽泛排列。</summary>
-    private static readonly string[] KnownPlans = ["Google AI Ultra", "Google AI Pro", "Antigravity Pro"];
 
     /// <inheritdoc />
     public AiQuotaProviderKind Kind => AiQuotaProviderKind.AntigravityWeb;
@@ -175,11 +184,20 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     /// <param name="text">页面纯文本。</param>
     private static string DetectPlan(string text)
     {
-        foreach (string plan in KnownPlans)
+        foreach (string rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            if (text.Contains(plan, StringComparison.OrdinalIgnoreCase))
+            string line = rawLine.Trim();
+
+            // 面板把套餐写成「Your plan: <名称>」；升级建议里也会出现「Google AI Ultra」，
+            // 所以只认这个前缀，避免把可升级的目标当成当前套餐。
+            if (line.StartsWith("Your plan:", StringComparison.OrdinalIgnoreCase))
             {
-                return plan;
+                return line["Your plan:".Length..].Trim();
+            }
+
+            if (line.StartsWith("Your plan：", StringComparison.OrdinalIgnoreCase))
+            {
+                return line["Your plan：".Length..].Trim();
             }
         }
 

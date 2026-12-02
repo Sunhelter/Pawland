@@ -35,6 +35,10 @@ public sealed class OpenCodeGoQuotaProviderTests
 
         Assert.Equal("滚动 5 小时", snapshot.Windows[0].Label);
         Assert.Equal(100.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
+        Assert.Equal(ResetTimePrecision.Second, snapshot.Windows[0].ResetPrecision);
+        Assert.Equal(
+            TimeSpan.FromHours(4) + TimeSpan.FromMinutes(56) + TimeSpan.FromSeconds(35),
+            snapshot.Windows[0].ResetCountdown);
         Assert.Equal(new DateTimeOffset(2026, 12, 2, 9, 26, 35, 339, TimeSpan.Zero), snapshot.Windows[0].ResetsAt);
 
         Assert.Equal("每周", snapshot.Windows[1].Label);

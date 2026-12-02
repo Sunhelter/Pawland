@@ -114,11 +114,19 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
                     continue;
                 }
 
+                DateTimeOffset? resetsAt = AiQuotaText.ReadTimestamp(meterElement, "resetsAt", "resets_at");
+
                 windows.Add(new QuotaWindow
                 {
                     Label = MapMeterLabel(meter),
                     RemainingPercent = 100.0 - Math.Clamp(usedValue, 0.0, 100.0),
-                    ResetsAt = AiQuotaText.ReadTimestamp(meterElement, "resetsAt", "resets_at"),
+                    ResetsAt = resetsAt,
+
+                    // 接口返回的是 ISO 时间戳，不存在页面文案那种精度损失。
+                    ResetPrecision = resetsAt is null ? ResetTimePrecision.Unknown : ResetTimePrecision.Second,
+                    ResetCountdown = resetsAt is DateTimeOffset at && at > fetchedAt
+                        ? AiQuotaText.AlignDown(at - fetchedAt, ResetTimePrecision.Second)
+                        : null,
                 });
             }
 

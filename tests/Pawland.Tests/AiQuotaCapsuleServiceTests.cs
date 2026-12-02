@@ -297,6 +297,44 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     }
 
     [Fact]
+    public void Cache_RoundTripsResetCountdownAndPrecision()
+    {
+        DateTimeOffset resetsAt = _clock.Now.AddHours(3);
+        CreateCache().Save(new AiQuotaCacheState
+        {
+            SavedAt = _clock.Now,
+            Snapshots =
+            [
+                new AiQuotaSnapshot
+                {
+                    Provider = AiQuotaProviderKind.OpenCodeGo,
+                    DisplayName = "OpenCode Go",
+                    FetchedAt = _clock.Now,
+                    Windows =
+                    [
+                        new QuotaWindow
+                        {
+                            Label = "滚动 5 小时",
+                            RemainingPercent = 40,
+                            ResetsAt = resetsAt,
+                            ResetCountdown = TimeSpan.FromHours(3),
+                            ResetPrecision = ResetTimePrecision.Second,
+                        },
+                    ],
+                },
+            ],
+        });
+
+        AiQuotaSnapshot? loaded = CreateCache().Load()?.Find(AiQuotaProviderKind.OpenCodeGo);
+
+        Assert.NotNull(loaded);
+        QuotaWindow window = Assert.Single(loaded.Windows);
+        Assert.Equal(resetsAt, window.ResetsAt);
+        Assert.Equal(TimeSpan.FromHours(3), window.ResetCountdown);
+        Assert.Equal(ResetTimePrecision.Second, window.ResetPrecision);
+    }
+
+    [Fact]
     public void RestoreFromCache_MarksStaleAndKeepsRefreshDue()
     {
         DateTimeOffset cachedAt = _clock.Now.AddHours(-2);

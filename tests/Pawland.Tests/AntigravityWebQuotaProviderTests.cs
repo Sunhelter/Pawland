@@ -17,7 +17,7 @@ public sealed class AntigravityWebQuotaProviderTests
         """
         Settings
         Models & Usage
-        Google AI Pro
+        Your plan: Google AI Pro
         Gemini Models
         Weekly Limit Remaining
         74%
@@ -45,12 +45,12 @@ public sealed class AntigravityWebQuotaProviderTests
         Assert.Equal(4, snapshot.Windows.Count);
 
         Assert.Equal("Gemini Models", snapshot.Windows[0].Group);
-        Assert.Equal("每周", snapshot.Windows[0].Label);
+        Assert.Equal("Weekly Limit Remaining", snapshot.Windows[0].Label);
         Assert.Equal(74.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
         Assert.Equal(Now.AddDays(2), snapshot.Windows[0].ResetsAt);
 
         Assert.Equal("Gemini Models", snapshot.Windows[1].Group);
-        Assert.Equal("5 小时", snapshot.Windows[1].Label);
+        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[1].Label);
         Assert.Equal(12.0, snapshot.Windows[1].RemainingPercent!.Value, 6);
         Assert.Equal(Now.AddHours(3), snapshot.Windows[1].ResetsAt);
 
@@ -58,9 +58,70 @@ public sealed class AntigravityWebQuotaProviderTests
         Assert.Equal(45.0, snapshot.Windows[2].RemainingPercent!.Value, 6);
 
         Assert.Equal("Claude and GPT models", snapshot.Windows[3].Group);
-        Assert.Equal("5 小时", snapshot.Windows[3].Label);
+        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[3].Label);
         Assert.Equal(8.0, snapshot.Windows[3].RemainingPercent!.Value, 6);
         Assert.Equal(Now.AddHours(5), snapshot.Windows[3].ResetsAt);
+    }
+
+    /// <summary>真实面板文本（对话正文不在面板内，数值为页面原值）。</summary>
+    private const string LivePanelText =
+        """
+        Models & Usage
+        Manage your model quota and credits.
+        Plan
+        Your plan: Google AI Pro
+        You can upgrade to a Google AI Ultra plan to receive higher rate limits.
+        Upgrade to AI Ultra
+        Gemini Models
+        Weekly Limit Remaining
+        You have used some of your weekly limit, it will fully refresh in 6 days, 4 hours.
+        94%
+        Five Hour Limit Remaining
+        You have used some of your 5-hour limit, it will fully refresh in 4 hours, 3 minutes.
+        95%
+        Claude and GPT models
+        Weekly Limit Remaining
+        You have used some of your weekly limit, it will fully refresh in 1 day, 11 hours.
+        35%
+        Five Hour Limit Remaining
+        100%
+        """;
+
+    [Fact]
+    public void ParseUsagePanelText_RealPanel_ReadsAllWindowsAndPlan()
+    {
+        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(LivePanelText, Now);
+
+        Assert.True(snapshot.Succeeded);
+
+        // 升级建议里也有「Google AI Ultra」，只能取「Your plan:」后面的当前套餐。
+        Assert.Equal("Google AI Pro", snapshot.PlanName);
+        Assert.Equal(4, snapshot.Windows.Count);
+
+        Assert.Equal("Gemini Models", snapshot.Windows[0].Group);
+        Assert.Equal("Weekly Limit Remaining", snapshot.Windows[0].Label);
+        Assert.Equal(94.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
+        Assert.Equal(Now.AddDays(6).AddHours(4), snapshot.Windows[0].ResetsAt);
+        Assert.Equal(TimeSpan.FromDays(6) + TimeSpan.FromHours(4), snapshot.Windows[0].ResetCountdown);
+        Assert.Equal(ResetTimePrecision.Hour, snapshot.Windows[0].ResetPrecision);
+
+        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[1].Label);
+        Assert.Equal(95.0, snapshot.Windows[1].RemainingPercent!.Value, 6);
+        Assert.Equal(Now.AddHours(4).AddMinutes(3), snapshot.Windows[1].ResetsAt);
+        Assert.Equal(TimeSpan.FromHours(4) + TimeSpan.FromMinutes(3), snapshot.Windows[1].ResetCountdown);
+        Assert.Equal(ResetTimePrecision.Minute, snapshot.Windows[1].ResetPrecision);
+
+        Assert.Equal("Claude and GPT models", snapshot.Windows[2].Group);
+        Assert.Equal(35.0, snapshot.Windows[2].RemainingPercent!.Value, 6);
+        Assert.Equal(Now.AddDays(1).AddHours(11), snapshot.Windows[2].ResetsAt);
+
+        Assert.Equal("Claude and GPT models", snapshot.Windows[3].Group);
+        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[3].Label);
+        // 只有百分比、没有刷新文案时，重置时刻与倒计时都留空。
+        Assert.Equal(100.0, snapshot.Windows[3].RemainingPercent!.Value, 6);
+        Assert.Null(snapshot.Windows[3].ResetsAt);
+        Assert.Null(snapshot.Windows[3].ResetCountdown);
+        Assert.Equal(ResetTimePrecision.Unknown, snapshot.Windows[3].ResetPrecision);
     }
 
     [Fact]
@@ -78,7 +139,7 @@ public sealed class AntigravityWebQuotaProviderTests
         Assert.Equal(2, snapshot.Windows.Count);
         Assert.Equal(74.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
         Assert.Equal(Now.AddDays(2), snapshot.Windows[0].ResetsAt);
-        Assert.Equal("5 小时", snapshot.Windows[1].Label);
+        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[1].Label);
     }
 
     [Fact]
@@ -87,7 +148,7 @@ public sealed class AntigravityWebQuotaProviderTests
         AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(
             """
             Gemini Models
-            Weekly Limit
+            Weekly Limit Remaining
             Used 30%
             """,
             Now);

@@ -8,79 +8,152 @@ using Pawland.Core.Settings;
 namespace Pawland.Tests;
 
 /// <summary>
-/// Gemini Web 额度源的测试：页面文本解析、Cookie 过滤、会话保存与失效引导（ADR-0007）。
-/// 全部离线，不访问 Google。
+/// Gemini Web 额度源的测试：按额度块解析、随界面语言变化的标题与方向词、时间点重置（ADR-0007）。
+/// 页面结构取自 2026-12-02 的真实 `/usage` 页面，对话与昵称不在额度块内。
 /// </summary>
 public sealed class GeminiWebQuotaProviderTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 2, 8, 0, 0, TimeSpan.FromHours(8));
 
-    private const string UsageText =
+    /// <summary>中文界面：块首行是「当前用量」「每周限额」，重置时间是 24 小时制。</summary>
+    private const string ChinesePayload =
         """
-        Gemini
-        Google AI Pro
-        5 小时
-        已使用 64%
-        2 小时 15 分后重置
-        每周
-        剩余 82%
+        {"blocks":[
+          "当前用量\ninfo\n已使用 7%\n重置时间：15:36",
+          "每周限额\n重置时间：12月8日13:36\n已使用 3%"
+        ],"text":"Gemini\nExample User\nPro\n用量限额\nPRO\n","email":""}
+        """;
+
+    /// <summary>英文界面：同一套结构，标题、方向词与时间格式都换成了英文与 12 小时制。</summary>
+    private const string EnglishPayload =
+        """
+        {"blocks":[
+          "Current usage\n7% used\nResets at 3:36 PM",
+          "Weekly limit\nResets at Dec 8, 1:36 PM\n3% used"
+        ],"text":"Gemini\nExample User\nPro\nUsage limits\nPRO\n","email":""}
         """;
 
     [Fact]
-    public void ParseUsageText_ReadsDirectionAndResetCountdown()
+    public void ParseUsagePayload_ChineseInterface_ReadsWindowsAndClockResets()
     {
-        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsageText(UsageText, Now);
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(ChinesePayload, Now);
 
         Assert.True(snapshot.Succeeded);
-        Assert.Null(snapshot.ErrorMessage);
-        Assert.Equal(AiQuotaProviderKind.GeminiWeb, snapshot.Provider);
-        Assert.Equal("Google AI Pro", snapshot.PlanName);
+        Assert.Equal("Pro", snapshot.PlanName);
         Assert.Equal(2, snapshot.Windows.Count);
 
-        QuotaWindow fiveHour = snapshot.Windows[0];
-        Assert.Equal("5 小时", fiveHour.Label);
-        Assert.Equal(36.0, fiveHour.RemainingPercent!.Value, 6);
-        Assert.Equal(Now.AddHours(2).AddMinutes(15), fiveHour.ResetsAt);
-        Assert.Contains("重置", fiveHour.ResetInText, StringComparison.Ordinal);
+        // 标签直接用页面原文，不做翻译。
+        Assert.Equal("当前用量", snapshot.Windows[0].Label);
+        Assert.Equal(93.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
+        Assert.Equal(new DateTimeOffset(2026, 12, 2, 15, 36, 0, TimeSpan.FromHours(8)), snapshot.Windows[0].ResetsAt);
+        Assert.Equal(TimeSpan.FromHours(7) + TimeSpan.FromMinutes(36), snapshot.Windows[0].ResetCountdown);
+        Assert.Equal(ResetTimePrecision.Minute, snapshot.Windows[0].ResetPrecision);
 
-        QuotaWindow weekly = snapshot.Windows[1];
-        Assert.Equal("每周", weekly.Label);
-        Assert.Equal(82.0, weekly.RemainingPercent!.Value, 6);
-        Assert.Null(weekly.ResetsAt);
+        Assert.Equal("每周限额", snapshot.Windows[1].Label);
+        Assert.Equal(97.0, snapshot.Windows[1].RemainingPercent!.Value, 6);
+        Assert.Equal(new DateTimeOffset(2026, 12, 8, 13, 36, 0, TimeSpan.FromHours(8)), snapshot.Windows[1].ResetsAt);
     }
 
     [Fact]
-    public void ParseUsageText_SkipsPercentagesWithoutLabel()
+    public void ParseUsagePayload_EnglishInterface_KeepsOriginalLabelsAndParsesAmPm()
     {
-        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsageText(
-            "Gemini\n整体进度 40%\n每周\n75%",
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(EnglishPayload, Now);
+
+        Assert.True(snapshot.Succeeded);
+        Assert.Equal(2, snapshot.Windows.Count);
+
+        Assert.Equal("Current usage", snapshot.Windows[0].Label);
+        Assert.Equal(93.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
+        Assert.Equal(new DateTimeOffset(2026, 12, 2, 15, 36, 0, TimeSpan.FromHours(8)), snapshot.Windows[0].ResetsAt);
+
+        Assert.Equal("Weekly limit", snapshot.Windows[1].Label);
+        Assert.Equal(97.0, snapshot.Windows[1].RemainingPercent!.Value, 6);
+        Assert.Equal(new DateTimeOffset(2026, 12, 8, 13, 36, 0, TimeSpan.FromHours(8)), snapshot.Windows[1].ResetsAt);
+        Assert.Equal(ResetTimePrecision.Minute, snapshot.Windows[1].ResetPrecision);
+    }
+
+    [Fact]
+    public void ParseUsagePayload_WithoutDirectionWord_DefaultsToUsed()
+    {
+        // 界面语言未知时没有任何方向词可匹配：页面语义是「已使用」，必须按已使用换算而不是按剩余。
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(
+            """{"blocks":["Límite semanal\n7%"],"text":""}""",
             Now);
 
         Assert.True(snapshot.Succeeded);
         QuotaWindow window = Assert.Single(snapshot.Windows);
-        Assert.Equal("每周", window.Label);
-        Assert.Equal(75.0, window.RemainingPercent!.Value, 6);
-    }
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    public void ParseUsageText_EmptyText_ReturnsFailure(string text)
-    {
-        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsageText(text, Now);
-
-        Assert.False(snapshot.Succeeded);
-        Assert.Empty(snapshot.Windows);
-        Assert.Contains("Gemini", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Equal("Límite semanal", window.Label);
+        Assert.Equal(93.0, window.RemainingPercent!.Value, 6);
     }
 
     [Fact]
-    public void ParseUsageText_WithoutQuota_ReturnsGuidanceFailure()
+    public void ParseUsagePayload_WhenBlockSaysRemaining_DoesNotInvert()
     {
-        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsageText("Gemini\n开始对话", Now);
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(
+            """{"blocks":["每周限额\n剩余 82%"],"text":""}""",
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal("每周限额", window.Label);
+        Assert.Equal(82.0, window.RemainingPercent!.Value, 6);
+        Assert.Null(window.ResetsAt);
+        Assert.Null(window.ResetCountdown);
+        Assert.Equal(ResetTimePrecision.Unknown, window.ResetPrecision);
+    }
+
+    [Fact]
+    public void ParseUsagePayload_WhenResetClockAlreadyPassed_MovesToNextDay()
+    {
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(
+            """{"blocks":["当前用量\n已使用 10%\n重置时间：07:00"],"text":""}""",
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal(90.0, window.RemainingPercent!.Value, 6);
+        Assert.Equal(new DateTimeOffset(2026, 12, 3, 7, 0, 0, TimeSpan.FromHours(8)), window.ResetsAt);
+        Assert.Equal(TimeSpan.FromHours(23), window.ResetCountdown);
+    }
+
+    [Fact]
+    public void ParseUsagePayload_SkipsBlocksWithoutTitleOrPercent()
+    {
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(
+            """{"blocks":["已使用 40%","当前用量\n已使用 20%"],"text":""}""",
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal("当前用量", window.Label);
+        Assert.Equal(80.0, window.RemainingPercent!.Value, 6);
+    }
+
+    [Fact]
+    public void ParseUsagePayload_MasksAccountFromEmail()
+    {
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(
+            """{"blocks":["当前用量\n已使用 5%"],"text":"Example","email":"mailto:demo.user@gmail.com"}""",
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        Assert.Equal("de***@gmail.com", snapshot.AccountLabel);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("{ broken")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("{\"blocks\":[]}")]
+    public void ParseUsagePayload_WithoutBlocks_ReturnsFailure(string? valueJson)
+    {
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(valueJson, Now);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("gemini.google.com/usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Empty(snapshot.Windows);
+        Assert.False(string.IsNullOrWhiteSpace(snapshot.ErrorMessage));
     }
 
     [Fact]
@@ -93,7 +166,7 @@ public sealed class GeminiWebQuotaProviderTests
         client.Cookies.Add(new ChromiumCookie("YOUTUBE_TOKEN", "youtube-cookie", ".youtube.com", "/", true, true));
         client.EvaluateHandler = _ => ChromiumEvaluationResult.Success(
             """
-            {"text":"Google AI Pro\n每周\n剩余 82%\n","email":"mailto:demo.user@gmail.com"}
+            {"blocks":["Google AI Pro\n每周限额\n剩余 82%"],"text":"Pro","email":"mailto:demo.user@gmail.com"}
             """);
 
         var provider = new GeminiWebQuotaProvider(store, new HttpClient(new RecordingHttpMessageHandler(
@@ -170,10 +243,13 @@ public sealed class GeminiWebQuotaProviderTests
 
         Assert.False(snapshot.Succeeded);
         Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+
+        // 失效的会话不留在凭据库里。
+        Assert.Null(store.ReadString(SecretSlots.GeminiSession));
     }
 
     [Fact]
-    public async Task Fetch_WithSession_RendersBackgroundPage()
+    public async Task Fetch_WithValidSessionButNoPage_AsksToOpenUsagePage()
     {
         var store = new InMemorySecretStore();
         store.WriteString(
@@ -182,7 +258,7 @@ public sealed class GeminiWebQuotaProviderTests
 
         var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("<html><body><p>每周</p><p>剩余 55%</p></body></html>"),
+            Content = new StringContent("<html><body><div id=\"app\"></div></body></html>"),
         });
         var provider = new GeminiWebQuotaProvider(store, new HttpClient(handler));
 
@@ -190,9 +266,8 @@ public sealed class GeminiWebQuotaProviderTests
             new AiQuotaFetchContext(new AiQuotaSettings(), cdp: null, "未开启远程调试。", () => Now),
             TestRuntime.Token);
 
-        Assert.True(snapshot.Succeeded);
-        Assert.Equal("de***@gmail.com", snapshot.AccountLabel);
-        Assert.Equal(55.0, Assert.Single(snapshot.Windows).RemainingPercent!.Value, 6);
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("gemini.google.com/usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
     }
 
     [Fact]

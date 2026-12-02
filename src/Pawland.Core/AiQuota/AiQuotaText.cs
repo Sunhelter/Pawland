@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota;
 
@@ -23,7 +24,20 @@ internal static partial class AiQuotaText
     /// <summary>表示「已使用」的文案片段；命中后需要把百分比换算成剩余。</summary>
     private static readonly string[] UsedMarkers =
     [
-        "已使用", "已用", "已消耗", "已花费", "used", "consumed", "spent",
+        // 中文 / 繁体
+        "已使用", "已用", "已消耗", "已花费", "使用",
+        // 英文与其他常见界面语言（Gemini 界面文案随用户语言变化）
+        "used", "consumed", "spent",
+        "使用済み", "사용", "verwendet", "benutzt", "genutzt",
+        "utilisé", "utilise", "utilizado", "utilizada", "utilizzato", "использовано",
+    ];
+
+    /// <summary>表示「剩余」的文案片段；命中时百分比本身就是剩余量，不需要反转。</summary>
+    private static readonly string[] RemainingMarkers =
+    [
+        "剩余", "剩餘", "可用", "余量", "餘量",
+        "remaining", "left", "available",
+        "残り", "남은", "verbleibend", "restant", "disponible", "осталось", "rimanente", "restante",
     ];
 
     /// <summary>表示「重置」的文案片段。</summary>
@@ -43,6 +57,18 @@ internal static partial class AiQuotaText
     /// <summary>匹配邮箱地址，用于从页面文本里取账号标识。</summary>
     [GeneratedRegex(@"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")]
     private static partial Regex EmailPattern();
+
+    /// <summary>匹配带日期的时间点，例如 <c>12月8日13:36</c>。</summary>
+    [GeneratedRegex(@"(?<mo>\d{1,2})月(?<d>\d{1,2})日\s*(?<h>\d{1,2})[:：](?<m>\d{2})")]
+    private static partial Regex DatedClockPattern();
+
+    /// <summary>匹配仅有时分的时间点，例如 <c>15:36</c>、<c>3:36 PM</c>。</summary>
+    [GeneratedRegex(@"(?<![\d:])(?<h>\d{1,2})[:：](?<m>\d{2})(?:\s*(?<ampm>AM|PM|am|pm))?(?!\d)")]
+    private static partial Regex ClockPattern();
+
+    /// <summary>匹配英文月份加日期，例如 <c>Dec 8</c>、<c>December 8,</c>。</summary>
+    [GeneratedRegex(@"(?<mon>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*(?<d>\d{1,2})")]
+    private static partial Regex EnglishDatePattern();
 
     /// <summary>匹配普通数值（排除百分比与小数字符串里的碎块），用于读「剩余积分」这类金额。</summary>
     [GeneratedRegex(@"(?<![\d.,])(?<value>\d{1,3}(?:,\d{3})*(?:\.\d+)?)(?![\d.,]*\s*%)")]
@@ -148,7 +174,9 @@ internal static partial class AiQuotaText
     {
         if (string.IsNullOrWhiteSpace(line)
             || !MentionsAny(line, ResetMarkers)
-            || !DurationPattern().IsMatch(line))
+            || (!DurationPattern().IsMatch(line)
+                && !DatedClockPattern().IsMatch(line)
+                && !ClockPattern().IsMatch(line)))
         {
             return null;
         }
@@ -157,20 +185,225 @@ internal static partial class AiQuotaText
         return trimmed.Length <= MaxResetTextLength ? trimmed : trimmed[..MaxResetTextLength];
     }
 
-    /// <summary>把倒计时文案换算成重置时刻。</summary>
-    /// <param name="resetText">倒计时文案，例如「2 小时 15 分后重置」。</param>
+    /// <summary>把重置文案换算成时刻，并标注该时刻的可信精度。</summary>
+    /// <param name="resetText">重置文案，可以是「2 小时 15 分后重置」这种时长，也可以是「15:36」这种时间点。</param>
     /// <param name="now">当前时刻。</param>
-    /// <returns>重置时刻；文案里没有可解析的时长时为 <see langword="null"/>。</returns>
-    internal static DateTimeOffset? TryParseResetAt(string? resetText, DateTimeOffset now)
-        => TryParseDuration(resetText, out TimeSpan duration) ? now + duration : null;
+    /// <param name="at">换算出的重置时刻。</param>
+    /// <param name="precision">该时刻的精度：时长取最细单位，时间点固定为分钟。</param>
+    /// <returns>解析成功时为 <see langword="true"/>。</returns>
+    internal static bool TryParseReset(
+        string? resetText,
+        DateTimeOffset now,
+        out DateTimeOffset at,
+        out ResetTimePrecision precision)
+    {
+        at = default;
+
+        if (TryParseDuration(resetText, out TimeSpan duration, out precision))
+        {
+            at = now + duration;
+            return true;
+        }
+
+        precision = ResetTimePrecision.Unknown;
+        if (TryParseClock(resetText, now, out at))
+        {
+            precision = ResetTimePrecision.Minute;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>把「时分」或「月日时分」的时间点换算成具体时刻。</summary>
+    /// <param name="text">包含时间点的文本，可以为 <see langword="null"/>。</param>
+    /// <param name="now">当前时刻，用于补齐缺失的年月日。</param>
+    /// <param name="at">换算后的时刻。</param>
+    /// <returns>解析成功时为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// 页面只给「15:36」或「12月8日13:36」这类相对时间：前者按今天补齐、已过则顺延到明天，
+    /// 后者按今年补齐、已过则顺延到明年，避免展示一个已经过去的重置时刻。
+    /// </remarks>
+    internal static bool TryParseClock(string? text, DateTimeOffset now, out DateTimeOffset at)
+    {
+        at = default;
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        Match dated = DatedClockPattern().Match(text);
+        if (dated.Success
+            && TryReadClock(dated, out int datedHour, out int datedMinute))
+        {
+            return TryBuild(
+                now.Year,
+                ReadGroup(dated, "mo"),
+                ReadGroup(dated, "d"),
+                datedHour,
+                datedMinute,
+                now,
+                out at);
+        }
+
+        // 英文界面把日期写成「Dec 8, 1:36 PM」，与中文的「12月8日13:36」不是同一套格式。
+        Match englishDate = EnglishDatePattern().Match(text);
+        if (englishDate.Success
+            && ClockPattern().Match(text) is Match englishClock
+            && englishClock.Success
+            && TryReadClock(englishClock, out int englishHour, out int englishMinute))
+        {
+            int month = MonthFromName(englishDate.Groups["mon"].Value);
+            if (month > 0
+                && TryBuild(now.Year, month, ReadGroup(englishDate, "d"), englishHour, englishMinute, now, out at))
+            {
+                return true;
+            }
+        }
+
+        Match clock = ClockPattern().Match(text);
+        if (!clock.Success || !TryReadClock(clock, out int hour, out int minute))
+        {
+            return false;
+        }
+
+        var sameDay = new DateTimeOffset(now.Year, now.Month, now.Day, hour, minute, 0, now.Offset);
+        at = sameDay < now ? sameDay.AddDays(1) : sameDay;
+        return true;
+    }
+
+    /// <summary>读取匹配里的时与分，并按 AM/PM 换算成 24 小时制。</summary>
+    /// <param name="match">包含 h / m / ampm 分组的匹配。</param>
+    /// <param name="hour">24 小时制的小时。</param>
+    /// <param name="minute">分钟。</param>
+    private static bool TryReadClock(Match match, out int hour, out int minute)
+    {
+        hour = 0;
+        minute = 0;
+
+        if (!int.TryParse(match.Groups["h"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rawHour)
+            || !int.TryParse(match.Groups["m"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int rawMinute)
+            || rawHour > 23
+            || rawMinute > 59)
+        {
+            return false;
+        }
+
+        string ampm = match.Groups["ampm"].Value;
+        hour = rawHour;
+        minute = rawMinute;
+
+        if (ampm.Length == 0)
+        {
+            return true;
+        }
+
+        bool isPm = ampm.Equals("PM", StringComparison.OrdinalIgnoreCase);
+        if (isPm && rawHour < 12)
+        {
+            hour = rawHour + 12;
+        }
+        else if (!isPm && rawHour == 12)
+        {
+            hour = 0;
+        }
+
+        return true;
+    }
+
+    /// <summary>把英文月份缩写换算成月份数字。</summary>
+    /// <param name="name">月份文本，例如 <c>Dec</c>。</param>
+    /// <returns>1 到 12；无法识别时为 0。</returns>
+    private static int MonthFromName(string name) => name.Length < 3
+        ? 0
+        : name[..3].ToLowerInvariant() switch
+        {
+            "jan" => 1,
+            "feb" => 2,
+            "mar" => 3,
+            "apr" => 4,
+            "may" => 5,
+            "jun" => 6,
+            "jul" => 7,
+            "aug" => 8,
+            "sep" => 9,
+            "oct" => 10,
+            "nov" => 11,
+            "dec" => 12,
+            _ => 0,
+        };
+
+    /// <summary>按给定年月日时分构造时刻，日期非法时返回 <see langword="false"/>。</summary>
+    /// <param name="year">年。</param>
+    /// <param name="month">月。</param>
+    /// <param name="day">日。</param>
+    /// <param name="hour">时。</param>
+    /// <param name="minute">分。</param>
+    /// <param name="now">当前时刻，用于取时区偏移与判断是否已过。</param>
+    /// <param name="at">构造出的时刻。</param>
+    private static bool TryBuild(
+        int year,
+        int month,
+        int day,
+        int hour,
+        int minute,
+        DateTimeOffset now,
+        out DateTimeOffset at)
+    {
+        at = default;
+
+        if (month is < 1 or > 12 || day is < 1 or > 31 || hour > 23 || minute > 59)
+        {
+            return false;
+        }
+
+        try
+        {
+            var candidate = new DateTimeOffset(year, month, day, hour, minute, 0, now.Offset);
+
+            // 2 月 30 日这类日期会被构造函数滚到下个月，必须回查月日是否还是原来的。
+            if (candidate.Month != month || candidate.Day != day)
+            {
+                return false;
+            }
+
+            at = candidate < now ? candidate.AddYears(1) : candidate;
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>读取正则分组里的整数。</summary>
+    /// <param name="match">匹配结果。</param>
+    /// <param name="groupName">分组名。</param>
+    private static int ReadGroup(Match match, string groupName)
+        => int.TryParse(match.Groups[groupName].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
+            ? value
+            : 0;
 
     /// <summary>解析中英文倒计时文案里的时长。</summary>
     /// <param name="text">待解析的文本，可以为 <see langword="null"/>。</param>
     /// <param name="duration">解析到的时长。</param>
     /// <returns>至少解析出一段有效时长且不超过 <see cref="MaxDuration"/> 时为 <see langword="true"/>。</returns>
     internal static bool TryParseDuration(string? text, out TimeSpan duration)
+        => TryParseDuration(text, out duration, out _);
+
+    /// <summary>解析中英文倒计时文案里的时长，并给出最细单位的精度。</summary>
+    /// <param name="text">待解析的文本，可以为 <see langword="null"/>。</param>
+    /// <param name="duration">解析到的时长。</param>
+    /// <param name="precision">最细单位的精度，例如「6 days, 4 hours」为小时级。</param>
+    /// <returns>至少解析出一段有效时长且不超过 <see cref="MaxDuration"/> 时为 <see langword="true"/>。</returns>
+    internal static bool TryParseDuration(
+        string? text,
+        out TimeSpan duration,
+        out ResetTimePrecision precision)
     {
         duration = TimeSpan.Zero;
+        precision = ResetTimePrecision.Unknown;
 
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -193,17 +426,48 @@ internal static partial class AiQuotaText
             }
 
             duration += unit * value;
+            precision = Finer(precision, PrecisionOf(unit));
             found = true;
         }
 
         if (!found || duration <= TimeSpan.Zero || duration > MaxDuration)
         {
             duration = TimeSpan.Zero;
+            precision = ResetTimePrecision.Unknown;
             return false;
         }
 
         return true;
     }
+
+    /// <summary>把时长按给定精度向下取整，避免把「6 天 4 小时」展示成带秒的倒计时。</summary>
+    /// <param name="value">原始时长。</param>
+    /// <param name="precision">目标精度。</param>
+    /// <returns>对齐到该精度单位的时长。</returns>
+    internal static TimeSpan AlignDown(TimeSpan value, ResetTimePrecision precision) => precision switch
+    {
+        ResetTimePrecision.Day => TimeSpan.FromDays(Math.Floor(value.TotalDays)),
+        ResetTimePrecision.Hour => TimeSpan.FromHours(Math.Floor(value.TotalHours)),
+        ResetTimePrecision.Minute => TimeSpan.FromMinutes(Math.Floor(value.TotalMinutes)),
+        ResetTimePrecision.Second => TimeSpan.FromSeconds(Math.Floor(value.TotalSeconds)),
+        _ => value,
+    };
+
+    /// <summary>取两个精度里更细的一个。</summary>
+    /// <param name="left">精度一。</param>
+    /// <param name="right">精度二。</param>
+    private static ResetTimePrecision Finer(ResetTimePrecision left, ResetTimePrecision right)
+        => (int)left >= (int)right ? left : right;
+
+    /// <summary>判断一个时间单位对应哪一级精度。</summary>
+    /// <param name="unit">单个单位对应的时长。</param>
+    private static ResetTimePrecision PrecisionOf(TimeSpan unit) => unit.TotalDays >= 1
+        ? ResetTimePrecision.Day
+        : unit.TotalHours >= 1
+            ? ResetTimePrecision.Hour
+            : unit.TotalMinutes >= 1
+                ? ResetTimePrecision.Minute
+                : ResetTimePrecision.Second;
 
     /// <summary>把时间单位文本换算成一段时长。</summary>
     /// <param name="unit">单位文本，可能带大小写差异。</param>
@@ -257,6 +521,20 @@ internal static partial class AiQuotaText
 
         return $"{head}***@{domain}";
     }
+
+    /// <summary>判断文本是否表达了「剩余」的含义。</summary>
+    /// <param name="text">待判断的文本，可以为 <see langword="null"/>。</param>
+    /// <returns>命中任一语言的「剩余」写法时为 <see langword="true"/>。</returns>
+    internal static bool MentionsRemaining(string? text) => MentionsAny(text, RemainingMarkers);
+
+    /// <summary>判断文本里是否含时间点（含日期的时间点也算）。</summary>
+    /// <param name="text">待判断的文本，可以为 <see langword="null"/>。</param>
+    /// <returns>含时间点时为 <see langword="true"/>。</returns>
+    internal static bool ContainsClock(string? text)
+        => !string.IsNullOrEmpty(text)
+            && (DatedClockPattern().IsMatch(text)
+                || EnglishDatePattern().IsMatch(text)
+                || ClockPattern().IsMatch(text));
 
     /// <summary>判断文本是否包含任意一个片段。</summary>
     /// <param name="text">待检查的文本，可以为 <see langword="null"/>。</param>

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Pawland.Core.AiQuota.Cdp;
@@ -42,22 +41,12 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         + " const text = await response.text();"
         + " return { status: response.status, body: text }; })()";
 
-    /// <summary>读取页面文本的只读脚本，作为接口调用失败时的兜底。</summary>
-    public const string PageTextScript =
-        "(() => ({ text: document.body ? document.body.innerText : '' }))()";
-
     /// <summary>读取 Cookie 时限定的地址范围。</summary>
     private static readonly string[] CookieScopeUrls =
     [
         "https://www.workbuddy.cn/",
         "https://www.codebuddy.cn/",
     ];
-
-    /// <summary>候选的套餐数组字段名。</summary>
-    private static readonly string[] PackageArrayNames = ["Packages", "packages"];
-
-    /// <summary>候选的积分分组数组字段名。</summary>
-    private static readonly string[] CreditGroupArrayNames = ["CreditGroups", "creditGroups"];
 
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
@@ -148,118 +137,21 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
             snapshot.PlanName = AiQuotaText.ReadString(
                 root,
                 "SubscriptionPackageName",
-                "subscriptionPackageName",
-                "PlanName",
-                "planName",
-                "PackageName");
+                "subscriptionPackageName");
 
             var windows = new List<QuotaWindow>();
-            var labelCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
-            AppendPackages(root, PackageArrayNames, windows, labelCounts);
-            AppendPackages(root, CreditGroupArrayNames, windows, labelCounts);
+            // 只读接口给出的分组明细；Packages 是同一笔额度的另一种视图，不重复取。
+            AppendCreditGroups(root, windows);
 
             if (windows.Count == 0)
             {
-                return Fail(snapshot, "未能从 WorkBuddy 额度接口解析到积分额度，接口结构可能已变更。");
+                return Fail(snapshot, "WorkBuddy 额度接口没有返回可用的积分分组。");
             }
 
             snapshot.Windows = windows;
             return snapshot;
         }
-    }
-
-    /// <summary>解析用量页文本，作为接口不可用时的兜底。</summary>
-    /// <param name="text">页面纯文本，可以为 <see langword="null"/>。</param>
-    /// <param name="fetchedAt">快照时刻。</param>
-    /// <returns>快照；没有识别到积分信息时返回失败快照。</returns>
-    public static AiQuotaSnapshot ParseUsagePageText(string? text, DateTimeOffset fetchedAt)
-    {
-        var snapshot = new AiQuotaSnapshot
-        {
-            Provider = AiQuotaProviderKind.WorkBuddy,
-            DisplayName = "WorkBuddy",
-            FetchedAt = fetchedAt,
-        };
-
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return Fail(snapshot, "没有读取到 WorkBuddy 用量页内容，请确认页面已打开并加载完成。");
-        }
-
-        var windows = new List<QuotaWindow>();
-        string? planName = null;
-
-        foreach (string rawLine in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
-        {
-            string line = rawLine.Trim();
-            if (line.Length == 0)
-            {
-                continue;
-            }
-
-            if (planName is null && line.Contains("套餐", StringComparison.Ordinal))
-            {
-                planName = line.Length <= 40 ? line : line[..40];
-            }
-
-            if (!line.Contains(CreditUnit, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            double? percent = AiQuotaText.TryReadPercent(line);
-            if (percent is double percentValue)
-            {
-                double? remaining = AiQuotaText.ToRemainingPercent(line, percentValue);
-                if (remaining is not null)
-                {
-                    windows.Add(new QuotaWindow
-                    {
-                        Label = "积分余额",
-                        RemainingPercent = Math.Clamp(remaining.Value, 0.0, 100.0),
-                    });
-                }
-
-                continue;
-            }
-
-            double? amount = AiQuotaText.TryReadAmount(line);
-            if (amount is not double amountValue)
-            {
-                continue;
-            }
-
-            var window = new QuotaWindow
-            {
-                Label = ResolvePageLabel(line),
-                RemainingAmount = amountValue,
-                Unit = CreditUnit,
-            };
-
-            string? resetText = AiQuotaText.ExtractResetText(line);
-            if (resetText is not null)
-            {
-                window.ResetInText = resetText;
-                window.ResetsAt = AiQuotaText.TryParseResetAt(resetText, fetchedAt);
-            }
-
-            windows.Add(window);
-
-            if (windows.Count >= 6)
-            {
-                break;
-            }
-        }
-
-        if (windows.Count == 0)
-        {
-            return Fail(snapshot, $"未能从 WorkBuddy 用量页识别到积分信息，请确认页面已加载（{UsagePageUrl}）。");
-        }
-
-        snapshot.PlanName = planName ?? string.Empty;
-        snapshot.Windows = windows;
-        return snapshot;
     }
 
     /// <inheritdoc />
@@ -407,12 +299,7 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
             if (snapshot is null)
             {
-                snapshot = await FetchPageTextAsync(client, session, now, cancellationToken).ConfigureAwait(false);
-            }
-
-            if (snapshot is null)
-            {
-                return Failure(now, "未能从 WorkBuddy 页面读取到积分额度，请刷新页面后重试。");
+                return Failure(now, "未能从 WorkBuddy 页面调用积分接口，请刷新页面后重试。");
             }
 
             if (cookieHeader.Length > 0)
@@ -481,44 +368,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>读取页面文本并解析积分信息。</summary>
-    /// <param name="client">CDP 客户端。</param>
-    /// <param name="session">已附加的会话。</param>
-    /// <param name="now">当前时刻。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    private static async Task<AiQuotaSnapshot?> FetchPageTextAsync(
-        IChromiumCdpClient client,
-        IChromiumCdpSession session,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        ChromiumEvaluationResult evaluation = await client
-            .EvaluateAsync(session, PageTextScript, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (!evaluation.Succeeded || string.IsNullOrWhiteSpace(evaluation.ValueJson))
-        {
-            return null;
-        }
-
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(evaluation.ValueJson);
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            string text = AiQuotaText.ReadString(document.RootElement, "text");
-            AiQuotaSnapshot snapshot = ParseUsagePageText(text, now);
-            return snapshot.Succeeded ? snapshot : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
     /// <summary>根据会话来源决定汇总接口地址，CodeBuddy 用户请求自己的域名。</summary>
     /// <param name="baseUrl">会话保存时的站点根地址。</param>
     private static Uri ResolveSummaryApiUri(string? baseUrl)
@@ -533,181 +382,43 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         return new Uri(DefaultSiteUrl + SummaryApiPath, UriKind.Absolute);
     }
 
-    /// <summary>把套餐数组追加成额度窗口。</summary>
-    /// <param name="root">响应根对象。</param>
-    /// <param name="arrayNames">候选数组字段名。</param>
+    /// <summary>把接口返回的积分分组逐项转成额度窗口。</summary>
+    /// <param name="root">响应根对象（已解包 <c>data</c>）。</param>
     /// <param name="windows">目标窗口列表。</param>
-    /// <param name="labelCounts">标签重名计数，用于区分同类多项。</param>
-    private static void AppendPackages(
-        JsonElement root,
-        string[] arrayNames,
-        List<QuotaWindow> windows,
-        Dictionary<string, int> labelCounts)
+    private static void AppendCreditGroups(JsonElement root, List<QuotaWindow> windows)
     {
-        JsonElement array = default;
-        bool found = false;
-
-        foreach (string name in arrayNames)
-        {
-            if (AiQuotaText.TryGetProperty(root, name, out JsonElement candidate)
-                && candidate.ValueKind == JsonValueKind.Array)
-            {
-                array = candidate;
-                found = true;
-                break;
-            }
-        }
-
-        if (!found)
+        if (!AiQuotaText.TryGetProperty(root, "CreditGroups", out JsonElement groups)
+            || groups.ValueKind != JsonValueKind.Array)
         {
             return;
         }
 
-        foreach (JsonElement item in array.EnumerateArray())
+        foreach (JsonElement group in groups.EnumerateArray())
         {
-            if (item.ValueKind != JsonValueKind.Object)
+            if (group.ValueKind != JsonValueKind.Object)
             {
                 continue;
             }
 
-            double? remaining = AiQuotaText.ReadNumber(
-                item,
-                "Remaining",
-                "remaining",
-                "RemainingCredit",
-                "remainingCredit",
-                "RemainCredit",
-                "RemainingAmount",
-                "remainingAmount",
-                "Balance",
-                "balance",
-                "Credit",
-                "credit");
-
-            double? total = AiQuotaText.ReadNumber(
-                item,
-                "Total",
-                "total",
-                "TotalCredit",
-                "totalCredit",
-                "TotalAmount",
-                "totalAmount",
-                "Quota",
-                "quota");
-
-            if (remaining is null)
-            {
-                double? used = AiQuotaText.ReadNumber(item, "Used", "used", "Consumed", "consumed", "UsedCredit", "usedCredit");
-                if (used is double usedValue && total is double totalValue)
-                {
-                    remaining = Math.Max(totalValue - usedValue, 0.0);
-                }
-            }
-
-            if (remaining is not double remainingValue || !double.IsFinite(remainingValue))
+            string name = AiQuotaText.ReadString(group, "Name");
+            if (name.Length == 0
+                || AiQuotaText.ReadNumber(group, "CycleRemainCapacity") is not double remaining
+                || !double.IsFinite(remaining))
             {
                 continue;
             }
 
-            string type = AiQuotaText.ReadString(
-                item,
-                "PackageType",
-                "packageType",
-                "GroupType",
-                "groupType",
-                "Type",
-                "type",
-                "Category",
-                "category");
-
-            string name = AiQuotaText.ReadString(
-                item,
-                "PackageName",
-                "packageName",
-                "Name",
-                "name",
-                "Title",
-                "title");
-
-            string label = MapPackageLabel(type, name);
-            labelCounts.TryGetValue(label, out int count);
-            labelCounts[label] = count + 1;
-            if (count > 0)
+            windows.Add(new QuotaWindow
             {
-                label = string.Create(CultureInfo.InvariantCulture, $"{label} {count + 1}");
-            }
-
-            var window = new QuotaWindow
-            {
-                Label = label,
-                RemainingAmount = remainingValue,
+                Label = name,
+                RemainingAmount = remaining,
+                RemainingPercent = AiQuotaText.ReadNumber(group, "CycleTotalCapacity")
+                    is double total && total > 0
+                    ? Math.Clamp(remaining / total * 100.0, 0.0, 100.0)
+                    : null,
                 Unit = CreditUnit,
-            };
-
-            if (total is double totalValueForPercent && totalValueForPercent > 0)
-            {
-                window.RemainingPercent = Math.Clamp(remainingValue / totalValueForPercent * 100.0, 0.0, 100.0);
-            }
-
-            window.ResetsAt = AiQuotaText.ReadTimestamp(
-                item,
-                "ExpireAt",
-                "expireAt",
-                "ExpiresAt",
-                "expiresAt",
-                "EndTime",
-                "endTime",
-                "ValidUntil",
-                "validUntil");
-
-            windows.Add(window);
+            });
         }
-    }
-
-    /// <summary>把套餐类型映射成中文标签，类型未知时退回接口给的名称。</summary>
-    /// <param name="type">套餐类型，例如 <c>plan_base</c>。</param>
-    /// <param name="name">接口给出的名称。</param>
-    private static string MapPackageLabel(string? type, string? name)
-    {
-        string normalized = type?.Trim().ToLowerInvariant() ?? string.Empty;
-
-        switch (normalized)
-        {
-            case "plan_base":
-                return "套餐基础额度";
-            case "plan_bonus":
-                return "加赠额度";
-            case "addon":
-            case "plan_addon":
-            case "add_on":
-                return "加量包";
-            case "benefit":
-                return "赠送额度";
-            default:
-                return string.IsNullOrWhiteSpace(name) ? "其他额度" : name.Trim();
-        }
-    }
-
-    /// <summary>从页面文案里挑一个合适的窗口标签。</summary>
-    /// <param name="line">命中的文本行。</param>
-    private static string ResolvePageLabel(string line)
-    {
-        if (line.Contains("加赠", StringComparison.Ordinal))
-        {
-            return "加赠额度";
-        }
-
-        if (line.Contains("加量", StringComparison.Ordinal))
-        {
-            return "加量包";
-        }
-
-        if (line.Contains("赠送", StringComparison.Ordinal))
-        {
-            return "赠送额度";
-        }
-
-        return "积分余额";
     }
 
     /// <summary>生成「怎么让采集跑起来」的中文引导。</summary>

@@ -89,3 +89,26 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - Key 存入 `SecretSlots.OpenCodeGoApiKey`（DPAPI 加密），不落 `settings.json`；401 提示 Key 失效、403 透出服务端的 `error.message`、429 提示限流。
   - 同步删除已失效的 `AiQuotaSettings.OpenCodeConsoleUrl` 与 `SecretSlots.OpenCodeGoSession`，避免留下不再起作用的配置与槽位。
   - 该接口不提供套餐档位（Go / Go Plus）与账户余额，故 `PlanName` 与信用额度字段留空，不用猜测值填充。
+- 2026-12-02：WorkBuddy 积分解析按真实接口响应校正：
+  - 汇总接口 `POST /billing/meter/get-user-resource-summary` 的真实结构为 `{ code, msg, requestId, data: { Packages[], TotalCredits, SubscriptionPackageName, CreditGroups[] } }`，额度字段是 `CycleTotalCapacity` / `CycleRemainCapacity`（字符串形式的数值），单位 `credits`。
+  - `Packages`（按积分包）与 `CreditGroups`（按 `plan_base` / `plan_bonus` / `addon` / `benefit` 分类）是同一笔额度的两种视图，两者求和一致；只取 `CreditGroups` 生成窗口，避免同一额度被算两次。
+  - 标签直接用分组自带的 `Name`（接口已给中文名），接口给几项就展示几项，包括当前为 0 的类别；不做 `TotalCredits`、`Packages` 或 `used/total` 反推等兜底，避免用推测值替代接口字段。
+- 2026-12-02：Gemini 用量页解析按真实页面校正：
+  - 该页是纯 DOM 渲染，页面脚本里没有可用的结构化 JSON，额度只有「当前用量」与「每周限额」两段，百分比是**已使用**，重置信息是时间点（`15:36`、`12月8日13:36`）而不是倒计时。
+  - 窗口标签取自额度块首行的页面原文，不翻译成「5 小时」这类需要推断的文案。
+  - 时间点按当天 / 当年补齐时区与日期，已过则顺延到次日 / 次年，避免展示已经过去的重置时刻。
+  - 套餐名取页面上单独一行的 `Pro` / `PRO`；页面不提供邮箱，账号栏位留空，不从昵称推测。
+- 2026-12-02：Antigravity 的 Models & Usage 面板解析按真实页面校正：
+  - `/remote` 是对话页，整页 `innerText` 会混进对话正文（正文里也可能出现 `Weekly Limit Remaining` 这类字样），改为在页面内定位同时包含「Models & Usage」「Your plan:」「Weekly Limit Remaining」的最小容器，只解析该容器文本；整页直读会多出无归属的 0% 窗口。
+  - 套餐名只取「Your plan:」后面那一段；面板里的「You can upgrade to a Google AI Ultra plan」是升级建议，不能当成当前套餐，否则会把 Pro 误读为 Ultra。
+  - 额度按面板原文的 `Weekly Limit Remaining` / `Five Hour Limit Remaining` 两段识别，窗口标签直接使用原文，不做翻译；刷新文案（`it will fully refresh in 6 days, 4 hours`）换算成重置时刻，没有刷新文案的窗口（如仅 `100%`）不填重置时间。
+- 2026-12-02：额度窗口新增重置倒计时与精度标记：
+  - `QuotaWindow` 增加 `ResetCountdown` 与 `ResetPrecision`（`Unknown` / `Day` / `Hour` / `Minute` / `Second`），界面据精度决定倒计时怎么展示。
+  - OpenCode Go 的 `resetsAt` 是接口 ISO 时间戳，标记 `Second`；Gemini 与 Antigravity 只有页面文案（`15:36`、`in 6 days, 4 hours`），分别标 `Minute` / `Hour`，倒计时按该精度向下取整，不展示页面并未提供的秒级精度。
+  - 窗口已用满且页面没有刷新文案时（例如 Antigravity 的 `Five Hour Limit Remaining 100%`），重置时刻、倒计时与精度全部留空，不补猜测值。
+- 2026-12-02：两个页面的界面语言差异按各自实际情况处理：
+  - Gemini 界面跟随用户语言，且页面没有 `data-*`、aria 这类与语言无关的标识，class 名是构建期哈希，不能当选择器。改为按「含百分比 + 含时间点」定位额度块，块首行作为窗口标签（页面原文），含百分比的行取数值，含时间点的行取重置；标签随界面语言变化，不做翻译。
+  - Gemini 用量页固定展示「已使用」（中文「已使用 7%」、英文 `7% used` 均已验证），因此默认按已使用换算，只有行内明确写「剩余 / remaining」时才把数值直接当剩余量，未知语言不会把方向弄反。Antigravity 固定展示剩余（`Weekly Limit Remaining`），沿用相反判断。
+  - 时间点支持中文「12月8日13:36」、24 小时制「15:36」与英文「Dec 8, 1:36 PM」。
+  - Antigravity 只有英文界面，保持英文关键词（`Weekly Limit Remaining` / `Five Hour Limit Remaining`），不引入多余的多语言分支。
+  - 中文界面下页面只给到分钟（`15:36`、`12月8日13:36`），英文界面的 12 小时制同样只到分钟，因此这两处精度统一标 `Minute`；Gemini 会话过期时直接清空对应凭据槽位，避免继续用失效 Cookie 反复请求。
