@@ -50,49 +50,6 @@ public sealed class AiQuotaProviderMatchingTests
         => Assert.Equal(expected, WorkBuddyQuotaProvider.IsUsagePage(new Uri(url)));
 
     [Theory]
-    [InlineData("https://opencode.ai/console/org_abc123/go", true)]
-    [InlineData("https://opencode.ai/console/any-organization/go/", true)]
-    [InlineData("https://www.opencode.ai/console/x/go", true)]
-    [InlineData("https://opencode.ai/console/org_abc123", false)]
-    [InlineData("https://opencode.ai/console/org_abc123/billing", false)]
-    [InlineData("https://opencode.ai/console//go", false)]
-    [InlineData("https://opencode.ai/go", false)]
-    [InlineData("https://notopencode.ai/console/org/go", false)]
-    public void OpenCodeGo_MatchesConsolePageDynamically(string url, bool expected)
-        => Assert.Equal(expected, OpenCodeGoQuotaProvider.IsGoConsolePage(new Uri(url)));
-
-    [Fact]
-    public void OpenCodeGo_ConfiguredUrlTakesPriority()
-    {
-        var settings = new AiQuotaSettings
-        {
-            OpenCodeConsoleUrl = "https://opencode.ai/console/my-team/go",
-        };
-
-        Assert.True(OpenCodeGoQuotaProvider.MatchesConsolePage(
-            new Uri("https://opencode.ai/console/my-team/go?tab=usage"),
-            settings));
-        Assert.True(OpenCodeGoQuotaProvider.MatchesConsolePage(
-            new Uri("https://opencode.ai/console/my-team/go/"),
-            settings));
-
-        // 填了自定义地址后，其他组织的控制台页不再命中，避免读到别人的额度。
-        Assert.False(OpenCodeGoQuotaProvider.MatchesConsolePage(
-            new Uri("https://opencode.ai/console/another-team/go"),
-            settings));
-    }
-
-    [Fact]
-    public void OpenCodeGo_WithoutConfiguredUrl_MatchesAnyOrganization()
-    {
-        var settings = new AiQuotaSettings();
-
-        Assert.True(OpenCodeGoQuotaProvider.MatchesConsolePage(
-            new Uri("https://opencode.ai/console/another-team/go"),
-            settings));
-    }
-
-    [Theory]
     [InlineData("https://antigravity.google.com/remote", true)]
     [InlineData("https://antigravity.google.com/remote/", true)]
     [InlineData("https://antigravity.google.com/remote?panel=usage", true)]
@@ -107,9 +64,6 @@ public sealed class AiQuotaProviderMatchingTests
     {
         Assert.Throws<ArgumentNullException>(() => GeminiWebQuotaProvider.IsUsagePage(null!));
         Assert.Throws<ArgumentNullException>(() => WorkBuddyQuotaProvider.IsUsagePage(null!));
-        Assert.Throws<ArgumentNullException>(() => OpenCodeGoQuotaProvider.IsGoConsolePage(null!));
         Assert.Throws<ArgumentNullException>(() => AntigravityWebQuotaProvider.IsRemotePage(null!));
-        Assert.Throws<ArgumentNullException>(() => OpenCodeGoQuotaProvider.MatchesConsolePage(null!, new AiQuotaSettings()));
-        Assert.Throws<ArgumentNullException>(() => OpenCodeGoQuotaProvider.MatchesConsolePage(new Uri("https://opencode.ai/"), null!));
     }
 }

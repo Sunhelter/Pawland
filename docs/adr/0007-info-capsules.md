@@ -83,3 +83,9 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - 四个适配器的页面匹配固定为：Gemini `/usage` 与 `/u/<数字>/usage`、WorkBuddy `workbuddy.cn/profile/plans-usage` 与 `codebuddy.cn` 任意页、OpenCode `/console/<组织>/go`（自定义地址非空时改为精确匹配该页）、Antigravity `/remote`。解析全部拆成静态纯函数，可直接用合成 JSON / 文本离线单测。
   - 会话只写 `ISecretStore`：Gemini 仅保存 `.google.com` 与 `.gemini.google.com` 两域的 Cookie 与脱敏邮箱（`SecretSlots.GeminiSession`）；WorkBuddy 保存同源 Cookie 与站点根地址（`SecretSlots.WorkBuddySession`），接口返回 401 时再走 CDP 同源 `fetch` 重新取会话。OpenCode 与 Antigravity 不落任何凭据。
   - `AiQuotaCapsuleService` 单源 30 秒超时、按来源隔离异常；失败时回退该来源上次成功快照并保留原始 `FetchedAt`、标记 `IsStale = true`，缓存只写成功快照；并发刷新沿用天气胶囊的共享 `PendingRefresh` + 等待方引用计数，每个调用方按自身令牌独立取消。
+- 2026-12-02：OpenCode Go 改为走官方额度接口，移除该源的 CDP 文本解析：
+  - `GET https://opencode.ai/inference/go/v1/usage`（Bearer 个人 API Key）返回 `rolling` / `weekly` / `monthly` 的 `percent`（**已用**百分比 0–100）与 `resetsAt`；快照统一按剩余比例表达，写入前换算为 `100 - percent`。
+  - 该接口没有独立的订阅续期信息，月度额度重置时刻只保留在 `monthly` 窗口的 `ResetsAt` 上，不额外引入续期字段；`status` 为 `rate-limited` 且缺 `percent` 时按已用满处理。
+  - Key 存入 `SecretSlots.OpenCodeGoApiKey`（DPAPI 加密），不落 `settings.json`；401 提示 Key 失效、403 透出服务端的 `error.message`、429 提示限流。
+  - 同步删除已失效的 `AiQuotaSettings.OpenCodeConsoleUrl` 与 `SecretSlots.OpenCodeGoSession`，避免留下不再起作用的配置与槽位。
+  - 该接口不提供套餐档位（Go / Go Plus）与账户余额，故 `PlanName` 与信用额度字段留空，不用猜测值填充。
