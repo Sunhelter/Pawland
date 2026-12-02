@@ -78,7 +78,11 @@ public partial class App : Application
     {
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(_settings, _settingsStore?.FilePath);
+            _settingsWindow = new SettingsWindow(
+                _settings,
+                _settingsStore?.FilePath,
+                _settingsStore,
+                () => _shell?.ApplySettings());
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 

@@ -57,6 +57,10 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public string DisplayName => "Antigravity";
 
+    /// <inheritdoc />
+    /// <remarks>额度只存在于页面弹窗文本里，没有可离线复用的接口。</remarks>
+    public bool BrowserOnly => true;
+
     /// <summary>判断地址是否为 Antigravity 的 remote 页面。</summary>
     /// <param name="uri">页面地址。</param>
     /// <returns>命中 <c>antigravity.google.com/remote</c> 时为 <see langword="true"/>。</returns>
@@ -109,7 +113,8 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
 
         DateTimeOffset now = context.Now;
 
-        if (context.Cdp is not IChromiumCdpClient client)
+        IChromiumCdpClient? client = await context.GetCdpAsync(cancellationToken).ConfigureAwait(false);
+        if (client is null)
         {
             return Guidance(context, now);
         }

@@ -137,3 +137,7 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - 组合根 `CapsuleComposition` 统一装配 `DpapiSecretStore`（`PawlandPaths.CredentialsDirectory`）、共享 `HttpClient`、Chromium 端点解析器、天气服务与五源额度服务；由 `App` 持有，Phase 2C 的设置窗口复用同一组实例。
   - `CapsuleCoordinator` 负责天气定时刷新、AI 错峰轮询与收起态轮播：天气与额度各一条 `PeriodicTimer` 循环，轮播在「按最新更新」模式下由刷新完成事件推进、自定义间隔模式由 `DispatcherTimer` 调用 `Tick`；岛体隐藏、全屏避让与退出时取消本会话令牌并停掉轮播定时器，重新可见后恢复。轮播状态由互斥锁串行化，后台刷新与 UI 定时器不会同时改它。
   - 双环窗口按标签语义挑选外环（5 小时 / 滚动）与内环（每周），Antigravity 多分组时取剩余最紧的分组；余额类来源展示主余额与至多两条辅助用量，失败或过期只展示中文原因与缓存时间，绝不写成 `0%`。
+- 2026-12-02：浏览器采集（CDP）改为用户显式开启，默认关闭：
+  - `AiQuotaSettings.BrowserCollectionEnabled` 默认 `false`。关闭时调度层不探测 `DevToolsActivePort`、不建立 CDP 连接、不读取任何标签页；WorkBuddy、DeepSeek、OpenCode Go 仍可用已保存的 DPAPI 会话或 API Key 刷新，Gemini 与 Antigravity 因为只有页面 DOM / 面板文本，整轮跳过刷新，仅展示上次缓存并标记过期。
+  - CDP 连接改为按需惰性建立：`AiQuotaFetchContext.GetCdpAsync` 只在来源确实需要时执行一次连接，本轮内复用；WorkBuddy / DeepSeek 有有效会话时刷新完全不经过浏览器，只有会话失效才连一次续期。连接预算限制在单源超时的一半，握手卡住时先拿到「连接超时」原因，来源仍有余量回退缓存。
+  - 设置窗口新增「AI 额度采集」分组：采集开关、只读端口探测状态（只读 `DevToolsActivePort` 文件）、调试页地址复制、按已启用来源打开采集页面、重新检测。内置页（`edge://` / `chrome://`）无法从外部程序直接跳转，因此提供复制地址而不是强行拉起浏览器。

@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Pawland 设置"
         Width="520"
-        Height="440"
-        MinHeight="360"
+        Height="580"
+        MinHeight="420"
         MinWidth="440"
         Background="Transparent"
         FontFamily="{StaticResource AppFontFamily}"
@@ -13,6 +13,7 @@
     <!--
         标准设置窗口：原生 Mica 材质 + Fluent 2 排版（ADR-0006）。
         间距一律取 4px / 8px 网格；颜色与圆角用主题令牌，深浅色随系统自动切换。
+        本期只补「AI 额度采集」这一组，5 分组重构留给 Phase 2C。
     -->
     <Grid Margin="24">
         <Grid.RowDefinitions>
@@ -76,6 +77,82 @@
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                        Text="随 Phase 4 提供" />
                         </Grid>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Margin="0,16,0,8"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                           Text="AI 额度采集" />
+
+                <Border Padding="16"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource OverlayCornerRadius}">
+                    <StackPanel>
+                        <CheckBox x:Name="BrowserCollectionCheck"
+                                  FontSize="14"
+                                  Checked="OnBrowserCollectionChanged"
+                                  Content="允许通过浏览器读取额度（远程调试 / CDP）"
+                                  Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                  Unchecked="OnBrowserCollectionChanged" />
+
+                        <TextBlock Margin="0,8,0,0"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Text="关闭时不会探测端口、不会连接浏览器。WorkBuddy、DeepSeek、OpenCode Go 仍可用已保存的会话或 API Key 刷新；Gemini 与 Antigravity 只能显示上次缓存。"
+                                   TextWrapping="Wrap" />
+
+                        <TextBlock Margin="0,12,0,4"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                   Text="开启步骤" />
+
+                        <TextBlock FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap">
+                            <Run Text="1. 复制下面的调试页地址，在浏览器地址栏打开并开启远程调试。" />
+                            <LineBreak />
+                            <Run Text="2. 用同一个浏览器登录并保持对应额度页面打开。" />
+                            <LineBreak />
+                            <Run Text="3. 回到 Pawland 刷新额度；之后刷新优先使用已保存的会话，只有会话失效才再连浏览器。" />
+                        </TextBlock>
+
+                        <TextBlock x:Name="BrowserDebugPageText"
+                                   Margin="0,8,0,0"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                   TextWrapping="Wrap" />
+
+                        <WrapPanel Margin="0,8,0,0">
+                            <Button Margin="0,0,8,0"
+                                    Padding="12,3"
+                                    Click="OnCopyDebugPageClick"
+                                    Content="复制调试页地址" />
+                            <Button x:Name="OpenUsagePagesButton"
+                                    Margin="0,0,8,0"
+                                    Padding="12,3"
+                                    Click="OnOpenUsagePagesClick"
+                                    Content="打开采集页面" />
+                            <Button Padding="12,3"
+                                    Click="OnRedetectClick"
+                                    Content="重新检测" />
+                        </WrapPanel>
+
+                        <TextBlock x:Name="BrowserDetectText"
+                                   Margin="0,8,0,0"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap" />
+
+                        <TextBlock Margin="0,4,0,0"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                   Text="Pawland 只读页面与同源接口，不会导航、不会写入页面，也不会启动或关闭浏览器。"
+                                   TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
 

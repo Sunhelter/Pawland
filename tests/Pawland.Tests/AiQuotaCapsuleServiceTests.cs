@@ -14,7 +14,12 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     private readonly string _directory;
     private readonly string _cachePath;
     private readonly FakeClock _clock = new();
-    private readonly AiQuotaSettings _settings = new() { RefreshIntervalMinutes = 5 };
+    // 本组测试覆盖的是「用户已开启浏览器采集」时的调度行为；关闭时的门控在 BrowserCollectionGatingTests 里。
+    private readonly AiQuotaSettings _settings = new()
+    {
+        RefreshIntervalMinutes = 5,
+        BrowserCollectionEnabled = true,
+    };
     private readonly FakeAiQuotaProvider _gemini = new(AiQuotaProviderKind.GeminiWeb, "Gemini");
     private readonly FakeAiQuotaProvider _workBuddy = new(AiQuotaProviderKind.WorkBuddy, "WorkBuddy");
     private readonly FakeAiQuotaProvider _openCode = new(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go");

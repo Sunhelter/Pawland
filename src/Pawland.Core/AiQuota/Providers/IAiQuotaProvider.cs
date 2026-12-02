@@ -25,6 +25,15 @@ public interface IAiQuotaProvider
     /// </summary>
     bool RequiresBrowser => true;
 
+    /// <summary>
+    /// 是否离开浏览器就完全拿不到数据（只有页面 DOM / 面板文本，没有可缓存的会话或接口）。
+    /// </summary>
+    /// <remarks>
+    /// 用户关闭浏览器采集时，调度层会跳过这类来源，只保留有 HTTP 会话或 API Key 的来源刷新，
+    /// 避免每轮都产出「无法采集」的失败快照；它们上次成功的缓存仍会作为过期数据展示。
+    /// </remarks>
+    bool BrowserOnly => false;
+
     /// <summary>采集一次额度。</summary>
     /// <param name="context">采集上下文。</param>
     /// <param name="cancellationToken">取消令牌；取消时应向外抛出，其余异常都应转换成失败快照。</param>

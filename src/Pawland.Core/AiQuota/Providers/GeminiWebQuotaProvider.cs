@@ -85,6 +85,10 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public string DisplayName => "Gemini";
 
+    /// <inheritdoc />
+    /// <remarks>用量页是纯 DOM 渲染，没有可离线复用的额度接口，离开浏览器就拿不到新数据。</remarks>
+    public bool BrowserOnly => true;
+
     /// <summary>判断地址是否为 Gemini 用量页（含 <c>/u/&lt;数字&gt;/usage</c> 多账号形态）。</summary>
     /// <param name="uri">页面地址。</param>
     /// <returns>命中时为 <see langword="true"/>。</returns>
@@ -216,7 +220,8 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
 
         try
         {
-            if (context.Cdp is IChromiumCdpClient client)
+            IChromiumCdpClient? client = await context.GetCdpAsync(cancellationToken).ConfigureAwait(false);
+            if (client is not null)
             {
                 AiQuotaSnapshot? live = await FetchFromBrowserAsync(client, now, cancellationToken).ConfigureAwait(false);
                 if (live is not null)

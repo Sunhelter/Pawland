@@ -28,6 +28,10 @@ public sealed class AiQuotaCapsuleService
     /// <summary>连接浏览器调试端口的超时上限；握手卡住时不该拖住整轮刷新。</summary>
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>用户关闭浏览器采集时返回的统一原因。</summary>
+    private const string BrowserCollectionDisabledReason =
+        "浏览器采集未开启。请在设置中开启，并按指引打开浏览器远程调试与额度页面。";
+
     private readonly Lock _gate = new();
     private readonly Lock _cacheGate = new();
     private readonly AiQuotaSettings _settings;
@@ -83,7 +87,11 @@ public sealed class AiQuotaCapsuleService
         _clientFactory = cdpClientFactory ?? (uri => new WebSocketCdpClient(uri));
         _clock = clock ?? (() => DateTimeOffset.Now);
         _sourceTimeout = timeout;
-        _connectTimeout = timeout < ConnectTimeout ? timeout : ConnectTimeout;
+
+        // 连接最多占单源预算的一半：握手卡住时先拿到「连接超时」的原因，
+        // 来源还有余量回退到缓存会话，而不是整轮都报采集超时。
+        TimeSpan connectBudget = TimeSpan.FromTicks(Math.Min(timeout.Ticks / 2, ConnectTimeout.Ticks));
+        _connectTimeout = connectBudget > TimeSpan.Zero ? connectBudget : timeout;
     }
 
     /// <summary>已启用来源的当前快照，按注册顺序排列；从未采集过的来源不会出现在列表里。</summary>
@@ -396,11 +404,11 @@ public sealed class AiQuotaCapsuleService
         List<IAiQuotaProvider> enabled = scope.Kind switch
         {
             RefreshScopeKind.Next => SelectNextProviderCore(),
-            RefreshScopeKind.Single => SelectEnabledProviders()
+            RefreshScopeKind.Single => SelectRefreshableProviders()
                 .Where(provider => provider.Kind == scope.Provider)
                 .Take(1)
                 .ToList(),
-            _ => SelectEnabledProviders(),
+            _ => SelectRefreshableProviders(),
         };
 
         if (enabled.Count == 0)
@@ -425,31 +433,45 @@ public sealed class AiQuotaCapsuleService
             }
         }
 
+        // 浏览器连接改为按需：只有来源确实要用时才连一次，本轮内所有来源复用。
         IChromiumCdpClient? client = null;
-        string unavailableReason = string.Empty;
+        string unavailableReason = _settings.BrowserCollectionEnabled
+            ? string.Empty
+            : BrowserCollectionDisabledReason;
 
-        bool needsBrowser = false;
-        foreach (IAiQuotaProvider provider in enabled)
+        AiQuotaFetchContext? context = null;
+        Task<IChromiumCdpClient?>? connectTask = null;
+        var connectGate = new Lock();
+
+        async Task<IChromiumCdpClient?> ConnectAsync(CancellationToken token)
         {
-            if (provider.RequiresBrowser)
+            Task<IChromiumCdpClient?> task;
+            lock (connectGate)
             {
-                needsBrowser = true;
-                break;
+                connectTask ??= ConnectOnceAsync(token);
+                task = connectTask;
             }
+
+            return await task.WaitAsync(token).ConfigureAwait(false);
         }
 
-        if (needsBrowser)
+        async Task<IChromiumCdpClient?> ConnectOnceAsync(CancellationToken token)
         {
-            (client, unavailableReason) = await TryConnectAsync(cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            unavailableReason = "当前启用的来源都不需要浏览器。";
+            (IChromiumCdpClient? connected, string reason) = await TryConnectAsync(token).ConfigureAwait(false);
+            client = connected;
+            unavailableReason = reason;
+            context?.ReportCdpUnavailable(reason);
+            return connected;
         }
 
         try
         {
-            var context = new AiQuotaFetchContext(_settings, client, unavailableReason, _clock);
+            context = new AiQuotaFetchContext(
+                _settings,
+                cdp: null,
+                unavailableReason,
+                _clock,
+                ConnectAsync);
 
             var tasks = new Task<AiQuotaSnapshot>[enabled.Count];
             for (int index = 0; index < enabled.Count; index++)
@@ -475,6 +497,11 @@ public sealed class AiQuotaCapsuleService
     private async Task<(IChromiumCdpClient? Client, string Reason)> TryConnectAsync(
         CancellationToken cancellationToken)
     {
+        if (!_settings.BrowserCollectionEnabled)
+        {
+            return (null, BrowserCollectionDisabledReason);
+        }
+
         if (_resolver is null)
         {
             return (null, "未配置浏览器远程调试端点，只能读取缓存会话。");
@@ -708,7 +735,7 @@ public sealed class AiQuotaCapsuleService
         return list;
     }
 
-    /// <summary>取出当前配置下已启用的来源，保持注册顺序。</summary>
+    /// <summary>取出当前配置下已启用的来源，保持注册顺序（含只展示缓存、本轮不刷新的来源）。</summary>
     private List<IAiQuotaProvider> SelectEnabledProviders()
     {
         var list = new List<IAiQuotaProvider>(_providers.Count);
@@ -724,12 +751,34 @@ public sealed class AiQuotaCapsuleService
         return list;
     }
 
+    /// <summary>取出本轮可以刷新的来源：关闭浏览器采集时跳过离开浏览器就没有数据的来源。</summary>
+    private List<IAiQuotaProvider> SelectRefreshableProviders()
+    {
+        var list = new List<IAiQuotaProvider>(_providers.Count);
+
+        foreach (IAiQuotaProvider provider in _providers)
+        {
+            if (IsSelectable(provider))
+            {
+                list.Add(provider);
+            }
+        }
+
+        return list;
+    }
+
+    /// <summary>判断某个来源在当前配置下是否参与刷新。</summary>
+    /// <param name="provider">来源实现。</param>
+    private bool IsSelectable(IAiQuotaProvider provider)
+        => IsEnabled(provider.Kind)
+            && (_settings.BrowserCollectionEnabled || !provider.BrowserOnly);
+
     /// <summary>取错峰队列中的下一个已启用来源，并把游标推进一位；来源集合变化时游标自动取模。</summary>
     private List<IAiQuotaProvider> SelectNextProviderCore()
     {
         lock (_gate)
         {
-            List<IAiQuotaProvider> enabled = SelectEnabledProviders();
+            List<IAiQuotaProvider> enabled = SelectRefreshableProviders();
             if (enabled.Count == 0)
             {
                 return [];
@@ -747,7 +796,7 @@ public sealed class AiQuotaCapsuleService
     {
         foreach (IAiQuotaProvider provider in _providers)
         {
-            if (IsEnabled(provider.Kind) && !_snapshots.ContainsKey(provider.Kind))
+            if (IsSelectable(provider) && !_snapshots.ContainsKey(provider.Kind))
             {
                 return false;
             }
