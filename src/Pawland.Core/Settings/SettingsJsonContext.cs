@@ -19,6 +19,7 @@ namespace Pawland.Core.Settings;
 [JsonSerializable(typeof(PawlandSettings))]
 [JsonSerializable(typeof(WeatherSettings))]
 [JsonSerializable(typeof(AiQuotaSettings))]
+[JsonSerializable(typeof(DiagnosticsSettings))]
 internal sealed partial class SettingsJsonContext : JsonSerializerContext
 {
 }

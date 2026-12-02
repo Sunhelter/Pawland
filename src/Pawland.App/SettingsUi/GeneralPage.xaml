@@ -58,9 +58,55 @@
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="日志级别" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="控制 pawland-errors.log 记录到哪一级；排查完记得调回「仅错误」。" />
+                            </StackPanel>
+
+                            <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="LogErrorOption"
+                                                 Checked="OnLogLevelChecked"
+                                                 Content="仅错误"
+                                                 GroupName="LogLevel"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Error" />
+                                    <RadioButton x:Name="LogWarningOption"
+                                                 Checked="OnLogLevelChecked"
+                                                 Content="含警告"
+                                                 GroupName="LogLevel"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Warning" />
+                                    <RadioButton x:Name="LogInformationOption"
+                                                 Checked="OnLogLevelChecked"
+                                                 Content="含信息"
+                                                 GroupName="LogLevel"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Information" />
+                                    <RadioButton x:Name="LogDebugOption"
+                                                 Checked="OnLogLevelChecked"
+                                                 Content="调试"
+                                                 GroupName="LogLevel"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Debug" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="目录" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="调试采集失败时，可先看日志目录里的 quota-errors.log。" />
+                                           Text="异常与采集失败都会写进日志目录的 pawland-errors.log。" />
                                 <TextBlock x:Name="DirectoryStatusText" Style="{StaticResource SettingsHintStyle}" />
                             </StackPanel>
 

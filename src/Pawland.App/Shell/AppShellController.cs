@@ -8,6 +8,7 @@ using Pawland.App.Capsules;
 using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
 using Pawland.Core.Physics;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 using Pawland.Native.Windowing;
 using Pawland.Pet;
@@ -270,7 +271,7 @@ internal sealed class AppShellController : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // 保存失败只影响位置记忆，不能拖垮退出流程。
-            Debug.WriteLine($"保存配置失败：{ex.Message}");
+            _capsules.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "settings/save", ex);
         }
     }
 
@@ -379,7 +380,7 @@ internal sealed class AppShellController : IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // 手动刷新的失败已经落在服务层的中文状态里，这里只记录。
-            Debug.WriteLine($"手动刷新失败：{ex.Message}");
+            _capsules.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "capsule/manual-refresh", ex);
         }
     }
 

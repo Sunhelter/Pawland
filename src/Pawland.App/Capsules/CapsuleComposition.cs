@@ -3,6 +3,7 @@ using System.Net.Http;
 using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
@@ -54,7 +55,7 @@ internal sealed class CapsuleComposition : IDisposable
         Geocoding = new OpenMeteoGeocodingService(_httpClient);
         BrowserLocator = new ChromiumBrowserLocator();
         EndpointResolver = new NativeChromiumEndpointResolver(settings.Island.AiQuota, BrowserLocator);
-        ErrorLog = new QuotaErrorLog(PawlandPaths.QuotaErrorLogFile);
+        Diagnostics = new ErrorLog(PawlandPaths.ErrorLogFile, settings.Diagnostics.MinimumLevel);
     }
 
     /// <summary>凭据存储，任何 Token / Cookie / Key 都只写在这里。</summary>
@@ -69,8 +70,8 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>额度采集用的端点解析器。</summary>
     public NativeChromiumEndpointResolver EndpointResolver { get; }
 
-    /// <summary>AI 额度采集错误日志（只记录脱敏错误摘要与会话存活时长，不记录凭据）。</summary>
-    public QuotaErrorLog ErrorLog { get; }
+    /// <summary>统一日志：异常按 Error 记，单源采集失败按 Warning 记。</summary>
+    public ErrorLog Diagnostics { get; }
 
     /// <summary>共享的 HTTP 客户端，随应用退出统一释放。</summary>
     public HttpClient HttpClient => _httpClient;

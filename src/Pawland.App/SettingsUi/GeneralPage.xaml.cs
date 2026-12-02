@@ -2,6 +2,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 
 namespace Pawland.App.SettingsUi;
@@ -16,6 +17,8 @@ namespace Pawland.App.SettingsUi;
 internal sealed partial class GeneralPage : UserControl, ISettingsPage
 {
     private readonly SettingsSession _session;
+
+    private bool _loading = true;
 
     /// <param name="session">设置会话，提供配置路径、小猫显隐与目录入口。</param>
     public GeneralPage(SettingsSession session)
@@ -33,6 +36,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
         VersionText.Text = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1";
         Refresh();
+        _loading = false;
     }
 
     /// <inheritdoc />
@@ -43,6 +47,8 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
             ? "显示中：拖动小猫到屏幕边缘可吸附成灵动岛。"
             : "已隐藏：灵动岛与托盘仍在运行，可随时从这里的按钮或托盘菜单恢复。";
         PetToggleButton.Content = visible ? "隐藏小猫" : "显示小猫";
+
+        SelectLogLevel(_session.Settings.Diagnostics.MinimumLevel);
     }
 
     /// <inheritdoc />
@@ -56,6 +62,45 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         Refresh();
     }
 
+    private void OnLogLevelChecked(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        if (sender is not FrameworkElement { Tag: string tag } || !Enum.TryParse(tag, out LogLevel level))
+        {
+            return;
+        }
+
+        _session.Settings.Diagnostics.MinimumLevel = level;
+
+        // 不用重启即生效：同一份日志实例改最低级别即可。
+        if (_session.Composition is { } composition)
+        {
+            composition.Diagnostics.MinimumLevel = level;
+        }
+
+        string? error = _session.SaveAndApply();
+        if (!string.IsNullOrEmpty(error))
+        {
+            DirectoryStatusText.Text = error;
+        }
+    }
+
+    private void SelectLogLevel(LogLevel level)
+    {
+        _loading = true;
+
+        LogErrorOption.IsChecked = level == LogLevel.Error;
+        LogWarningOption.IsChecked = level == LogLevel.Warning;
+        LogInformationOption.IsChecked = level == LogLevel.Information;
+        LogDebugOption.IsChecked = level == LogLevel.Debug;
+
+        _loading = false;
+    }
+
     private void OnOpenSettingsDirectoryClick(object sender, RoutedEventArgs e)
         => DirectoryStatusText.Text = SettingsSession.TryOpenDirectory(PawlandPaths.SettingsDirectory) ?? string.Empty;
 
@@ -63,8 +108,8 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
     {
         string? error = SettingsSession.TryOpenDirectory(PawlandPaths.LogsDirectory);
         DirectoryStatusText.Text = error
-            ?? (File.Exists(PawlandPaths.QuotaErrorLogFile)
+            ?? (File.Exists(PawlandPaths.ErrorLogFile)
                 ? "已在资源管理器中打开日志目录。"
-                : "日志目录已打开：还没有 quota-errors.log，说明暂时没有采集失败记录。");
+                : "日志目录已打开：还没有 pawland-errors.log，说明暂时没有记录到失败。");
     }
 }

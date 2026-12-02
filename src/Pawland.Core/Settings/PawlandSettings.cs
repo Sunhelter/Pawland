@@ -21,6 +21,9 @@ public sealed class PawlandSettings
     /// <summary>岛态与信息胶囊的开关。</summary>
     public IslandSettings Island { get; set; } = new();
 
+    /// <summary>诊断日志级别。</summary>
+    public DiagnosticsSettings Diagnostics { get; set; } = new();
+
     /// <summary>创建一份全部取默认值的配置。</summary>
     /// <returns>新的配置实例，各组均为独立对象。</returns>
     public static PawlandSettings CreateDefault() => new();
@@ -49,6 +52,11 @@ public sealed class PawlandSettings
         if (Island is null)
         {
             Island = new IslandSettings();
+        }
+
+        if (Diagnostics is null)
+        {
+            Diagnostics = new DiagnosticsSettings();
         }
 
         Island.Normalize();
