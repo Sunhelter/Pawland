@@ -23,6 +23,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     private bool _aiQuotaVisible;
     private IReadOnlyList<QuotaSourceModel> _sources = [];
     private bool _sourcesEmptyVisible;
+    private bool _sourcesLoadingVisible;
     private bool _emptyStateVisible;
     private string _updatedText = string.Empty;
     private bool _isRefreshing;
@@ -116,6 +117,13 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         private set => SetProperty(ref _sourcesEmptyVisible, value);
     }
 
+    /// <summary>来源已配置但首轮采集尚未返回时的占位提示。</summary>
+    public bool SourcesLoadingVisible
+    {
+        get => _sourcesLoadingVisible;
+        private set => SetProperty(ref _sourcesLoadingVisible, value);
+    }
+
     /// <summary>两个胶囊都关闭时展示空态。</summary>
     public bool EmptyStateVisible
     {
@@ -156,12 +164,14 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     /// <param name="snapshots">已启用来源的额度快照。</param>
     /// <param name="weatherEnabled">天气胶囊是否开启。</param>
     /// <param name="quotaEnabled">AI 额度胶囊是否开启。</param>
+    /// <param name="aiSourcesConfigured">配置里是否至少开启了一个额度来源。</param>
     /// <param name="now">当前时刻，用于把重置时刻换算成倒计时。</param>
     public void Update(
         WeatherSnapshot? weather,
         IReadOnlyList<AiQuotaSnapshot> snapshots,
         bool weatherEnabled,
         bool quotaEnabled,
+        bool aiSourcesConfigured,
         DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
@@ -174,7 +184,10 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
 
         List<QuotaSourceModel> sources = BuildSources(snapshots, now);
         Sources = sources;
-        SourcesEmptyVisible = quotaEnabled && sources.Count == 0;
+
+        // 区分「没配来源」与「配了但首轮还没回来」：前者引导去设置，后者说明正在采集。
+        SourcesEmptyVisible = quotaEnabled && !aiSourcesConfigured;
+        SourcesLoadingVisible = quotaEnabled && aiSourcesConfigured && sources.Count == 0;
         UpdatedText = BuildUpdatedText(weather, snapshots);
     }
 

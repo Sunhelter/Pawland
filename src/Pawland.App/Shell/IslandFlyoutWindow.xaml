@@ -168,6 +168,13 @@
                                TextWrapping="Wrap"
                                Visibility="{Binding SourcesEmptyVisible, Converter={StaticResource BoolToVisibility}}" />
 
+                    <TextBlock Margin="2,0,0,4"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               Text="正在采集额度数据…"
+                               TextWrapping="Wrap"
+                               Visibility="{Binding SourcesLoadingVisible, Converter={StaticResource BoolToVisibility}}" />
+
                     <ItemsControl ItemsSource="{Binding Sources}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>

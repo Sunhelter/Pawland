@@ -322,11 +322,14 @@ internal sealed class AppShellController : IDisposable
         _capsule.UpdateWeather(weather);
         _capsule.UpdateQuota(AiQuotaAggregate.Create(snapshots));
 
+        AiQuotaSettings quota = _settings.Island.AiQuota;
+
         _flyout.Model.Update(
             weather,
             snapshots,
             _settings.Island.WeatherCapsuleEnabled,
             _settings.Island.AiQuotaCapsuleEnabled,
+            quota.GeminiWebEnabled || quota.WorkBuddyEnabled || quota.OpenCodeGoEnabled || quota.AntigravityWebEnabled,
             DateTimeOffset.Now);
 
         _flyout.Model.SetRefreshing(_capsules.IsRefreshing);
