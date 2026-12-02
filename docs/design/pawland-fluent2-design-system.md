@@ -1,7 +1,8 @@
 ---
-name: "Pawland · 爪爪岛 Fluent 2 Design System"
-description: "遵循 Fluent 2 Design Token 的 Windows 11 桌面灵动岛与桌宠小猫 UI 设计规范，涵盖 Mica 设置窗口、Acrylic 灵动岛胶囊与三花猫品牌视觉。"
----
+
+## Pawland · 爪爪岛 Design System
+
+遵循 Fluent 2 Design Token 的 Windows 11 桌面灵动岛与桌宠小猫 UI 设计规范，涵盖 Mica 设置窗口、Acrylic 灵动岛胶囊与三花猫品牌视觉。
 
 ## Overview
 
@@ -18,12 +19,11 @@ description: "遵循 Fluent 2 Design Token 的 Windows 11 桌面灵动岛与桌�
 
 ## Colors
 
-色彩体系以 **Fluent 2 品牌橙（`#F7630C` / `ColorBrandBackground`）** 为核心强调色，呼应爪爪岛桌面小猫的温暖活力与机械键盘的暖橘点缀，并自动跟随 Windows 系统深浅色模式切换；同时保留 **Fluent 蓝（Tertiary Blue）** 作为辅助信息与次级圆环点缀。
+色彩体系遵循 **「中性材质主导 + 系统强调色动态派生 + 语义色严格隔离」** 的三层结构，使应用在用户选择**任意 Windows 系统强调色**时都能保持和谐与可读性：
 
-- **Brand / Primary（Fluent 品牌橙）**：用于主操作按钮、选中态指示器、开关激活态、灵动岛关键进度条与余额高亮。浅色模式使用符合 WCAG AA 对比度的 `#A43D00`（容器强调色 `#F7630C`），深色模式提亮为 `#FFB597` 以确保暗色亚克力表面上的清晰可读性。
-- **Neutral Surfaces（Fluent `ColorNeutralBackground1..4`）**：`surface` 对应 Mica 窗口底色；`surface-container-lowest` 至 `surface-container-highest` 对应层级递增的设置卡片与悬浮胶囊内层表面。
-- **Tertiary（Fluent 辅助蓝）**：用于双层运动圆环的对比通道、天气/信息辅助标识及次级交互提示。
-- **Semantic Status（状态语义色）**：独立于深浅色组之外的通用状态色——`success`（额度充足/连接正常）、`warning`（缓存降级/接近限额）、`error`（采集失败/Key 无效）。
+- **Dynamic System Accent（跟随系统强调色，可选任意颜色）**：主强调色不写死单一品牌色，而是实时读取 Windows 系统个性化强调色（用于主操作按钮、选中指示条、开关激活态、页码激活横线与余额高亮）。在此基础上自动派生三档对比度安全色：`Accent`（控件填充）、`AccentText`（自动按亮度计算满足 WCAG AA `≥ 4.5:1` 的文本/前景色，自动适配深浅底色）以及 `AccentSubtle`（`12%` 不透明度浅底，用于悬停与标签高亮）。
+- **Neutral Dominance（中性色主导，占 90%+ 面积）**：所有窗口底板、Mica/Acrylic 表面、边框与正文字体均使用纯粹中性灰阶——画布衬底 `#E9ECEF`、Light Mica `#F3F3F3`、设置卡片 `#FFFFFF`、Dark Acrylic `#202020`，确保任意系统强调色都不会与底色冲突。
+- **Semantic Status（独立状态与额度语义色）**：严格独立于系统强调色之外，不随主题色改变——AI 额度按**已用百分比**着色：**已用 `< 80%`** 为绿色（Light `#107C10` / Dark `#4ADE80`），**已用 `80%–99%`** 为黄色（Light `#EAB308` / Dark `#FACC15`），**已用 `≥ 100%`** 为红色（Light `#BA1A1A` / Dark `#F87171`），确保即使用户把系统强调色设为红或绿，额度与告警状态依然清晰无歧义。
 
 ```yaml
 colors:
@@ -190,19 +190,20 @@ typography:
     fontFeature: "tnum"
 ```
 
-## Layout & Spacing
+## Layout &amp; Spacing
 
 遵循 Fluent 2 的 **4px 基础步进与 8px 主栅格系统**，针对 Pawland 的三类核心界面形态制定差异化布局规则：
 
-1. **灵动岛收起态胶囊（Collapsed Island Capsule）**：
-   - 固定高度 `36px`，贴近屏幕顶部安全区（距顶边 `8px`），轮廓之外完全点击穿透。
-   - 根据「时间 / 天气 / AI 额度」开关组合切换固定宽度档位（单槽位 `136px`、双槽位 `228px`、全开 `312px`），内部槽位间距 `12px`，左右内边距 `16px`。
+1. **灵动岛收起态（Collapsed Island：形态 A 悬浮胶囊态 / 形态 B 附着刘海态）**：
+   - **形态 A · 悬浮胶囊态**：固定高度 `36px`，支持工作区 `rcWork` 上 / 下 / 左 / 右四边停靠与自由移动，距所贴边默认 `8px`（可自定义），轮廓之外完全点击穿透；内部槽位按「Logo · 时间 · 分割线 · 天气 · 分割线 · AI 额度」排列，左右内边距 `16px`。
+   - **形态 B · 附着刘海态**：固定 `0px` 平齐贴靠屏幕物理边缘（默认顶边 `top: 0`，支持 `rcWork` 上 / 下 / 左 / 右四边停靠），高度 `40px`，外侧圆角 `8px` 并在贴边交界处各向外延伸 `14px` 内凹反圆角（Outward Notch Fillet，随停靠边方向自动翻转），与屏幕边缘自然融为一体；内部信息顺序与形态 A 完全一致。
 2. **灵动岛展开态卡片（Expanded Island Card）**：
    - 固定宽度 `380px`，最大高度 `440px`，内边距 `16px`，模块间距 `12px`。
-   - 顶部为「天气摘要 + 手动刷新」双栏区，下方为按来源分组的 AI 额度明细列表（`Gemini Web` / `WorkBuddy` / `OpenCode Go` / `Antigravity Web`），每行高度 `44px`。
+   - 顶部为「天气摘要 + 手动刷新」双栏区，下方为按来源分组的 AI 额度与余额明细（`Gemini Web` / `OpenCode Go` / `Antigravity Web` / `WorkBuddy` / `DeepSeek Web`），其中额度类使用双层圆环、余额类使用紧凑卡片，每行高度 `44px`。
 3. **原生设置窗口（Mica Settings Window）**：
    - 桌面端采用 `220px` 左侧导航栏 + 流式内容区（内容最大宽度 `760px`），窗口最小宽度 `640px`；窄屏或紧凑模式下折叠为顶部标签栏。
-   - 设置分组卡片内部垂直间距 `8px`，卡片之间间距 `16px`，页面外边距 `24px`。
+   - **分组内部（Intra-group）**：常规设置项在同一分组容器内以 `1px` 细横线垂直分割；当同一分组内包含多个独立卡片（如支持拖动排序的模块卡片）时，**分组内卡片间距**为 `6px`（仅用于分组内独立卡片之间，不应用于分组之间）。
+   - **分组之间（Inter-group）**：不同设置分组之间的垂直间距为 `20px`，分组标题与卡片之间为 `8px`，页面外边距 `24px`。
 
 ```yaml
 spacing:
@@ -215,9 +216,9 @@ spacing:
   page-margin: 24px
 ```
 
-## Elevation & Depth
+## Elevation &amp; Depth
 
-Fluent 2 通过**材质分层（Material Layering）**与**柔和环境阴影（Ambient Shadow）**表达界面深度，而非厚重边框：
+Fluent 2 通过\*\*材质分层（Material Layering）**与**柔和环境阴影（Ambient Shadow）\*\*表达界面深度，而非厚重边框：
 
 - **Mica（云母材质 — 设置窗口）**：设置窗口底板使用 `surface`（模拟系统桌面壁纸透色），其上的设置条目卡片使用 `surface-container-lowest`（浅色纯白 `#FFFFFF` / 深色 `#0B0E13` 之上或 `surface-container-low`），搭配 `1px` `outline-variant` 极细描边（对应 Fluent 2 `ColorNeutralStroke2`），不使用强投影。
 - **Acrylic（亚克力材质 — 灵动岛胶囊与展开卡片）**：由于灵动岛悬浮于所有应用之上（`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`），必须具备清晰的背景分离度：
@@ -243,7 +244,7 @@ rounded:
   full: 9999px
 ```
 
-## Motion & Micro-interaction
+## Motion &amp; Micro-interaction
 
 动效体系融合 **Fluent 2 精确减速曲线** 与 **Pawland.Core 弹簧物理引擎**：
 
@@ -272,15 +273,15 @@ motion:
     timingFunction: cubic-bezier(0.34, 1.56, 0.64, 1)
 ```
 
-## Voice & Content Strategy
+## Voice &amp; Content Strategy
 
-- **语调与人格（Tone of Voice）**：**温和、克制、技术可靠**。以爪爪岛小猫的轻量陪伴感为底色，但设置项与数据展示保持工具软件的精准与简练（例：用「已使用离线缓存 · 14:20」而非「糟糕，网络断开了哦~」）。
+- **语调与人格（Tone of Voice）**：**温和、克制、技术可靠**。以爪爪岛小猫的轻量陪伴感为底色，但设置项与数据展示保持工具软件的精准与简练（例：用「已使用离线缓存 · 14:20」而非「糟糕，网络断开了哦\~」）。
 - **术语统一（Terminology）**：
   - 统一使用「**小猫**」指代桌宠本体，「**灵动岛**」指代顶边吸附形态，「**信息胶囊**」指代时间/天气/AI 额度模块，「**设置**」而非「偏好设置/选项」。
-  - 五个 AI 额度/余额来源名称保持官方原文大小写：`Gemini Web`、`OpenCode Go`、`Antigravity Web`、`WorkBuddy`（积分余额）、`DeepSeek API`（账户余额）。
+  - 五个 AI 额度/余额来源名称保持官方原文大小写：`Gemini Web`、`OpenCode Go`、`Antigravity Web`、`WorkBuddy`（积分余额）、`DeepSeek Web`（账户余额与时段用量）。
 - **操作文案（Action Labels）**：按钮使用明确的「动词 + 对象」短语（如「立即刷新」「保存 Key」「恢复默认」「隐藏小猫」），避免使用模糊的「确定」「提交」。
-- **空状态、降级与错误文案（States & Resilience）**：
-  - **未开启胶囊**：明确提示隐私与零请求原则——「信息胶囊默认关闭，开启前不会发起任何网络请求或探测本地浏览器。」
+- **空状态、降级与错误文案（States &amp; Resilience）**：
+  - **未开启采集**：明确提示隐私与零请求原则——「浏览器远程调试采集默认关闭，开启前不会探测本地浏览器或建立 CDP 连接。」（天气默认免 Key 使用 Open-Meteo，开关默认开启。）
   - **断网/单源失败**：遵循单源隔离降级策略——失败项在各自条目内显示温和错误标签与最近一次成功缓存的时间戳（如 `缓存于 14:05`），并提供一键「重试」图标，绝不影响其他正常来源的展示。
   - **数字与时间格式**：时间使用 24 小时制等宽数字（`HH:mm`），温度统一带单位（`23°C`），额度同时支持剩余百分比（`78%`）与具体分项配额。
 
@@ -303,3 +304,4 @@ Component implementations live as individual HTML sticker sheet files in
 - **Do**：任何设置中的 Key（和风天气 Key、OpenCode Go Key）输入框默认掩码隐藏，提示「经 DPAPI 本地加密存储」。
 - **Don't**：严禁在灵动岛未开启对应胶囊时展示诱导性红点、弹窗或营销角标。
 - **Don't**：严禁在界面中明文回显凭据、Token 或浏览器调试端口原始路径。
+
