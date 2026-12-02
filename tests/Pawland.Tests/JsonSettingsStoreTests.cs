@@ -53,8 +53,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.True(settings.Pet.Visible);
         Assert.True(settings.Startup.CloseToTray);
         Assert.False(settings.Startup.RunAtStartup);
-        Assert.True(settings.Island.WeatherCapsuleEnabled);
-        Assert.True(settings.Island.AiQuotaCapsuleEnabled);
+        Assert.False(settings.Island.WeatherCapsuleEnabled);
+        Assert.False(settings.Island.AiQuotaCapsuleEnabled);
         Assert.False(Directory.Exists(_directory));
     }
 
@@ -219,7 +219,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.False(settings.Pet.Visible);
         Assert.Equal(PawlandSettings.CurrentVersion, settings.Version);
         Assert.True(settings.Startup.CloseToTray);
-        Assert.True(settings.Island.WeatherCapsuleEnabled);
+        Assert.False(settings.Island.WeatherCapsuleEnabled);
     }
 
     [Fact]

@@ -109,21 +109,29 @@ internal sealed class CapsulePollingHost : IDisposable
     /// 手动刷新：只刷新已开启的胶囊，忽略刷新间隔。供展开卡片上的刷新按钮与设置保存后使用。
     /// </summary>
     /// <returns>刷新任务；两个胶囊都关闭时立即完成。</returns>
-    public Task RefreshEnabledAsync()
+    public Task RefreshEnabledAsync() => RefreshAsync(CapsuleRefreshScope.All);
+
+    /// <summary>
+    /// 按范围刷新已开启的胶囊。设置页只在改动确实影响某个胶囊时才刷新它，
+    /// 避免「改天气间隔」顺手连一次浏览器。
+    /// </summary>
+    /// <param name="scope">需要刷新的范围。</param>
+    /// <returns>刷新任务；范围内没有已开启的胶囊时立即完成。</returns>
+    public Task RefreshAsync(CapsuleRefreshScope scope)
     {
-        if (_disposed)
+        if (_disposed || scope == CapsuleRefreshScope.None)
         {
             return Task.CompletedTask;
         }
 
         var tasks = new List<Task>(2);
 
-        if (_settings.Island.WeatherCapsuleEnabled)
+        if (scope.HasFlag(CapsuleRefreshScope.Weather) && _settings.Island.WeatherCapsuleEnabled)
         {
             tasks.Add(RefreshWeatherAsync(force: true, _lifetime.Token));
         }
 
-        if (_settings.Island.AiQuotaCapsuleEnabled)
+        if (scope.HasFlag(CapsuleRefreshScope.AiQuota) && _settings.Island.AiQuotaCapsuleEnabled)
         {
             tasks.Add(RefreshAiQuotaAsync(force: true, _lifetime.Token));
         }

@@ -169,14 +169,15 @@ internal sealed class AppShellController : IDisposable
     }
 
     /// <summary>
-    /// 设置页保存后重新应用：切换数据源、启停轮询、按新开关调整槽位与宽度，并立即刷新一次。
+    /// 设置页保存后重新应用：切换数据源、启停轮询、按新开关调整槽位与宽度，并按改动范围刷新一次。
     /// </summary>
-    public void ApplySettings()
+    /// <param name="scope">本次改动影响的胶囊范围；为 <see cref="CapsuleRefreshScope.None"/> 时只应用不刷新。</param>
+    public void ApplySettings(CapsuleRefreshScope scope)
     {
         _capsules.ApplySettings();
         SyncCapsuleSlots();
         RefreshCapsuleContent();
-        RefreshAfterSettingsChanged();
+        RefreshAfterSettingsChanged(scope);
     }
 
     /// <summary>托盘「显示/隐藏小猫」：关闭时停渲染并释放猫窗，已吸附的岛按 ADR-0002 留在屏幕上。</summary>
@@ -359,12 +360,13 @@ internal sealed class AppShellController : IDisposable
         }
     }
 
-    /// <summary>设置保存后立即刷新一次，让用户马上看到新数据源或新开关的结果。</summary>
-    private async void RefreshAfterSettingsChanged()
+    /// <summary>设置保存后按改动范围立即刷新一次，让用户马上看到新数据源或新开关的结果。</summary>
+    /// <param name="scope">需要刷新的胶囊范围。</param>
+    private async void RefreshAfterSettingsChanged(CapsuleRefreshScope scope)
     {
         try
         {
-            await _capsules.RefreshEnabledAsync();
+            await _capsules.RefreshAsync(scope);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

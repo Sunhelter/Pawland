@@ -18,8 +18,8 @@ public sealed class PawlandSettingsTests
         Assert.False(settings.Startup.RunAtStartup);
         Assert.True(settings.Startup.CloseToTray);
         Assert.True(settings.Pet.Visible);
-        Assert.True(settings.Island.WeatherCapsuleEnabled);
-        Assert.True(settings.Island.AiQuotaCapsuleEnabled);
+        Assert.False(settings.Island.WeatherCapsuleEnabled);
+        Assert.False(settings.Island.AiQuotaCapsuleEnabled);
     }
 
     [Fact]

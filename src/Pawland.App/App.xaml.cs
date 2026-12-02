@@ -91,8 +91,8 @@ public partial class App : Application
         _settingsWindow.Activate();
     }
 
-    /// <summary>设置页改了配置：重建数据源、调整槽位并立即刷新一次胶囊。</summary>
-    private void OnSettingsChanged(object? sender, EventArgs e) => _shell?.ApplySettings();
+    /// <summary>设置页改了配置：重建数据源、调整槽位，并按改动范围立即刷新对应胶囊。</summary>
+    private void OnSettingsChanged(object? sender, CapsuleRefreshScope scope) => _shell?.ApplySettings(scope);
 
     private void OnSettingsWindowClosed(object? sender, EventArgs e)
     {

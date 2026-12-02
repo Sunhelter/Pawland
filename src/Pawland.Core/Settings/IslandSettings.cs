@@ -7,11 +7,19 @@ namespace Pawland.Core.Settings;
 /// </remarks>
 public sealed class IslandSettings
 {
-    /// <summary>是否在岛态展示天气胶囊。</summary>
-    public bool WeatherCapsuleEnabled { get; set; } = true;
+    /// <summary>是否在岛态展示天气胶囊。默认关闭，由用户在设置里主动开启。</summary>
+    /// <remarks>
+    /// 胶囊一旦开启就会按间隔发起网络请求，AI 额度还会去探测并连接浏览器的远程调试端口。
+    /// 未做任何配置就弹出调试连接、或让「只想看时间」的用户持续产生出站请求，都不该作为默认行为。
+    /// </remarks>
+    public bool WeatherCapsuleEnabled { get; set; }
 
-    /// <summary>是否在岛态展示 AI 额度胶囊。</summary>
-    public bool AiQuotaCapsuleEnabled { get; set; } = true;
+    /// <summary>是否在岛态展示 AI 额度胶囊。默认关闭，由用户在设置里主动开启。</summary>
+    /// <remarks>
+    /// 与 <see cref="WeatherCapsuleEnabled"/> 同理：默认开启会在应用启动瞬间探测 Chromium 调试端口，
+    /// 用户还没同意就被连上浏览器。必须在设置里显式打开后才允许采集。
+    /// </remarks>
+    public bool AiQuotaCapsuleEnabled { get; set; }
 
     /// <summary>天气胶囊的数据源、定位与刷新配置（ADR-0007）。</summary>
     public WeatherSettings Weather { get; set; } = new();

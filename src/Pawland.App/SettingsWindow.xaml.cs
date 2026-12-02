@@ -75,8 +75,8 @@ internal sealed partial class SettingsWindow : Window
         UpdateSecretStates();
     }
 
-    /// <summary>任一配置被修改并落盘后触发，由组合根据此重建数据源并刷新胶囊。</summary>
-    public event EventHandler? SettingsChanged;
+    /// <summary>任一配置被修改并落盘后触发，携带本次改动影响的胶囊范围。</summary>
+    public event EventHandler<CapsuleRefreshScope>? SettingsChanged;
 
     /// <summary>同步「小猫」一行的状态文案，托盘切换可见性后由组合根调用。</summary>
     /// <param name="visible">小猫当前是否显示。</param>
@@ -101,7 +101,7 @@ internal sealed partial class SettingsWindow : Window
         QWeatherKeyBox.Clear();
         OpenCodeKeyBox.Clear();
 
-        Commit();
+        Commit(CapsuleRefreshScope.None);
 
         base.OnClosed(e);
     }
@@ -157,7 +157,7 @@ internal sealed partial class SettingsWindow : Window
         }
 
         _settings.Island.WeatherCapsuleEnabled = WeatherEnabledCheck.IsChecked == true;
-        Commit();
+        Commit(CapsuleRefreshScope.Weather);
     }
 
     private void OnWeatherProviderChanged(object sender, SelectionChangedEventArgs e)
@@ -170,7 +170,7 @@ internal sealed partial class SettingsWindow : Window
         _settings.Island.Weather.Provider = (WeatherProviderKind)Math.Max(WeatherProviderCombo.SelectedIndex, 0);
         UpdateProviderRows();
         UpdateQWeatherHostHint();
-        Commit();
+        Commit(CapsuleRefreshScope.Weather);
     }
 
     private void OnLocationModeChanged(object sender, SelectionChangedEventArgs e)
@@ -182,7 +182,7 @@ internal sealed partial class SettingsWindow : Window
 
         _settings.Island.Weather.LocationMode = (WeatherLocationMode)Math.Max(LocationModeCombo.SelectedIndex, 0);
         UpdateLocationRows();
-        Commit();
+        Commit(CapsuleRefreshScope.Weather);
     }
 
     private void OnWeatherIntervalChanged(object sender, SelectionChangedEventArgs e)
@@ -197,7 +197,7 @@ internal sealed partial class SettingsWindow : Window
             WeatherSettings.MinRefreshIntervalMinutes,
             WeatherSettings.MaxRefreshIntervalMinutes);
 
-        Commit();
+        Commit(CapsuleRefreshScope.Weather);
     }
 
     /// <summary>Host 输入时只做即时校验，落盘放在失焦时，避免每敲一个字符写一次配置。</summary>
@@ -221,7 +221,7 @@ internal sealed partial class SettingsWindow : Window
 
         _settings.Island.Weather.QWeatherHost = QWeatherHostBox.Text.Trim();
         UpdateQWeatherHostHint();
-        Commit();
+        Commit(CapsuleRefreshScope.Weather);
     }
 
     /// <summary>城市搜索：调用 Open-Meteo 地理编码，结果列表选中后写入坐标与时区。</summary>
@@ -278,7 +278,7 @@ internal sealed partial class SettingsWindow : Window
 
         UpdateLocationRows();
         CitySearchHint.Text = $"已选择：{location.Name}";
-        Commit();
+        Commit(CapsuleRefreshScope.Weather);
     }
 
     private void OnSaveQWeatherKey(object sender, RoutedEventArgs e)
@@ -299,14 +299,14 @@ internal sealed partial class SettingsWindow : Window
 
         QWeatherKeyBox.Clear();
         UpdateSecretStates();
-        Commit();
+        Commit(CapsuleRefreshScope.Weather);
     }
 
     private void OnClearQWeatherKey(object sender, RoutedEventArgs e)
     {
         TryDeleteSecret(SecretSlots.QWeatherKey);
         UpdateSecretStates();
-        Commit();
+        Commit(CapsuleRefreshScope.Weather);
     }
 
     // ---------- AI 额度胶囊 ----------
@@ -319,7 +319,7 @@ internal sealed partial class SettingsWindow : Window
         }
 
         _settings.Island.AiQuotaCapsuleEnabled = AiQuotaEnabledCheck.IsChecked == true;
-        Commit();
+        Commit(CapsuleRefreshScope.AiQuota);
     }
 
     private void OnBrowserChanged(object sender, SelectionChangedEventArgs e)
@@ -331,7 +331,7 @@ internal sealed partial class SettingsWindow : Window
 
         _settings.Island.AiQuota.Browser = (ChromiumBrowserKind)Math.Max(BrowserCombo.SelectedIndex, 0);
         UpdateBrowserRows();
-        Commit();
+        Commit(CapsuleRefreshScope.AiQuota);
     }
 
     private void OnUserDataDirectoryCommit(object sender, RoutedEventArgs e)
@@ -342,7 +342,7 @@ internal sealed partial class SettingsWindow : Window
         }
 
         _settings.Island.AiQuota.UserDataDirectory = UserDataDirectoryBox.Text.Trim();
-        Commit();
+        Commit(CapsuleRefreshScope.AiQuota);
     }
 
     private void OnQuotaIntervalChanged(object sender, SelectionChangedEventArgs e)
@@ -357,7 +357,7 @@ internal sealed partial class SettingsWindow : Window
             AiQuotaSettings.MinRefreshIntervalMinutes,
             AiQuotaSettings.MaxRefreshIntervalMinutes);
 
-        Commit();
+        Commit(CapsuleRefreshScope.AiQuota);
     }
 
     private void OnSourceToggleChanged(object sender, RoutedEventArgs e)
@@ -373,7 +373,7 @@ internal sealed partial class SettingsWindow : Window
         quota.OpenCodeGoEnabled = OpenCodeGoCheck.IsChecked == true;
         quota.AntigravityWebEnabled = AntigravityCheck.IsChecked == true;
 
-        Commit();
+        Commit(CapsuleRefreshScope.AiQuota);
     }
 
     /// <summary>测试连接：只读探测端口文件，并把中文引导直接显示在按钮右侧。</summary>
@@ -414,28 +414,28 @@ internal sealed partial class SettingsWindow : Window
 
         OpenCodeKeyBox.Clear();
         UpdateSecretStates();
-        Commit();
+        Commit(CapsuleRefreshScope.AiQuota);
     }
 
     private void OnClearOpenCodeKey(object sender, RoutedEventArgs e)
     {
         TryDeleteSecret(SecretSlots.OpenCodeGoApiKey);
         UpdateSecretStates();
-        Commit();
+        Commit(CapsuleRefreshScope.AiQuota);
     }
 
     private void OnClearGeminiSession(object sender, RoutedEventArgs e)
     {
         TryDeleteSecret(SecretSlots.GeminiSession);
         UpdateSecretStates();
-        Commit();
+        Commit(CapsuleRefreshScope.AiQuota);
     }
 
     private void OnClearWorkBuddySession(object sender, RoutedEventArgs e)
     {
         TryDeleteSecret(SecretSlots.WorkBuddySession);
         UpdateSecretStates();
-        Commit();
+        Commit(CapsuleRefreshScope.AiQuota);
     }
 
     // ---------- 状态同步 ----------
@@ -561,7 +561,8 @@ internal sealed partial class SettingsWindow : Window
     };
 
     /// <summary>落盘并通知组合根立即生效。写盘失败只提示，内存配置仍会应用。</summary>
-    private void Commit()
+    /// <param name="scope">本次改动影响的胶囊范围；只落盘不刷新时传 <see cref="CapsuleRefreshScope.None"/>。</param>
+    private void Commit(CapsuleRefreshScope scope)
     {
         if (_loading)
         {
@@ -578,6 +579,6 @@ internal sealed partial class SettingsWindow : Window
             SaveStateText.Text = $"保存失败：{ex.Message}";
         }
 
-        SettingsChanged?.Invoke(this, EventArgs.Empty);
+        SettingsChanged?.Invoke(this, scope);
     }
 }

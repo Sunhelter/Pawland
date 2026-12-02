@@ -50,7 +50,7 @@ Pawland/
 └── docs/                      # 设计文档与架构决策记录（ADR）
 ```
 
-当前处于 Phase 2（基础信息胶囊）收官：`Pawland.App` 已启用 `.NET 10` WPF 原生 Fluent 2 主题（跟随系统深浅色与强调色），设置窗口使用原生 Mica，灵动岛收起态胶囊与展开态卡片分别由固定尺寸的原生 Acrylic 窗口承载（`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`、置顶、不抢焦点），前台切换自动收起、全屏应用覆盖时自动避让。收起态按开关在「时间 / 天气 / AI 额度」槽位间切换固定宽度档位，均使用等宽数字；展开态展示天气详情与按来源分组的额度明细，并支持手动刷新。天气默认走免 Key 的 Open-Meteo，可切换自备 Key 的和风天气（专属 Host 校验 + 月度请求计数上限）；AI 额度通过本机 Chromium 远程调试（优先 Edge）只读采集 Gemini Web / WorkBuddy / OpenCode Go / Antigravity Web 四源，单源失败只影响自身并与离线缓存降级。和风 Key、OpenCode Go Key 与网页会话一律经 DPAPI 加密存放，不进 `settings.json`。桌面上的占位小猫跑通了「自由拖拽 ↔ 顶边吸附成岛 ↔ 向下拖离还原」的闭环（弹簧驱动吸附位移，`Esc` 取消，轮廓外点击穿透），托盘「显示/隐藏小猫」与已吸附的岛解耦。正式小猫视图在后续阶段接入。
+当前处于 Phase 2（基础信息胶囊）收官：两个信息胶囊默认关闭，需在设置里主动开启，开启前不产生任何出站请求、也不探测浏览器。`Pawland.App` 已启用 `.NET 10` WPF 原生 Fluent 2 主题（跟随系统深浅色与强调色），设置窗口使用原生 Mica，灵动岛收起态胶囊与展开态卡片分别由固定尺寸的原生 Acrylic 窗口承载（`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`、置顶、不抢焦点），前台切换自动收起、全屏应用覆盖时自动避让。收起态按开关在「时间 / 天气 / AI 额度」槽位间切换固定宽度档位，均使用等宽数字；展开态展示天气详情与按来源分组的额度明细，并支持手动刷新。天气默认走免 Key 的 Open-Meteo，可切换自备 Key 的和风天气（专属 Host 校验 + 月度请求计数上限）；AI 额度通过本机 Chromium 远程调试（优先 Edge）只读采集 Gemini Web / WorkBuddy / OpenCode Go / Antigravity Web 四源，单源失败只影响自身并与离线缓存降级。和风 Key、OpenCode Go Key 与网页会话一律经 DPAPI 加密存放，不进 `settings.json`。桌面上的占位小猫跑通了「自由拖拽 ↔ 顶边吸附成岛 ↔ 向下拖离还原」的闭环（弹簧驱动吸附位移，`Esc` 取消，轮廓外点击穿透），托盘「显示/隐藏小猫」与已吸附的岛解耦。正式小猫视图在后续阶段接入。
 
 文档：托盘实现见 [ADR-0004](./docs/adr/0004-tray-icon.md)，配置持久化见 [ADR-0005](./docs/adr/0005-settings-persistence.md)，形态模型见 [ADR-0002](./docs/adr/0002-pet-forms.md)，视觉规范见 [ADR-0006](./docs/adr/0006-fluent2-ui-design.md)，信息胶囊见 [ADR-0007](./docs/adr/0007-info-capsules.md)，整体进度见 [ROADMAP.md](./ROADMAP.md)。
 
