@@ -52,8 +52,8 @@ public static class DevToolsActivePortParser
         string[] lines = raw.Split('\n');
         int count = lines.Length;
 
-        // 只容忍文件末尾的换行（可能是空串或仅剩 \r），中间的空行一律算多余行。
-        while (count > 0 && lines[count - 1].AsSpan().TrimEnd('\r').IsWhiteSpace())
+        // 只容忍末尾恰好一个换行；其余空行（含仅剩空白的行）都算多余行。
+        if (count > 1 && lines[count - 1].AsSpan().TrimEnd('\r').IsEmpty)
         {
             count--;
         }

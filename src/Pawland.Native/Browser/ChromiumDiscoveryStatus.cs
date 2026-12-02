@@ -17,4 +17,7 @@ public enum ChromiumDiscoveryStatus
 
     /// <summary>自定义目录未填写、不存在，或其中没有端口文件。</summary>
     CustomDirectoryUnavailable = 3,
+
+    /// <summary>端口文件存在，但被其他进程独占或权限不足，本次无法读取。</summary>
+    PortFileUnreadable = 4,
 }

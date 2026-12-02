@@ -7,7 +7,7 @@ namespace Pawland.Native.Tests;
 
 /// <summary>
 /// DPAPI 凭据存储的契约测试：密文不含明文、读写往返、覆盖与删除、损坏与跨熵回退、
-/// 非法槽位拒绝与并发送写（ADR-0007）。每个测试使用独立临时目录，不触碰用户的 `%APPDATA%`。
+/// 非法槽位拒绝与并发读写（ADR-0007）。每个测试使用独立临时目录，不触碰用户的 `%APPDATA%`。
 /// </summary>
 public sealed class DpapiSecretStoreTests : IDisposable
 {
@@ -123,6 +123,18 @@ public sealed class DpapiSecretStoreTests : IDisposable
         var store = new DpapiSecretStore(_directory);
 
         Assert.Throws<ArgumentNullException>(() => store.Write(Slot, null!));
+    }
+
+    [Fact]
+    public void Write_CiphertextLargerThanReadLimit_ThrowsWithoutCreatingFile()
+    {
+        var store = new DpapiSecretStore(_directory);
+
+        // 读取侧上限为 1 MB（DpapiSecretStore.MaxCiphertextBytes），写入侧必须同样拦住。
+        byte[] oversized = new byte[(1024 * 1024) + 1];
+
+        Assert.Throws<InvalidOperationException>(() => store.Write(Slot, oversized));
+        Assert.False(Directory.Exists(_directory));
     }
 
     [Fact]

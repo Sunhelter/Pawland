@@ -50,7 +50,7 @@ public sealed class ChromiumDiscoveryResult
         return new ChromiumDiscoveryResult(
             ChromiumDiscoveryStatus.Found,
             endpoint,
-            $"已连接 {browserName} 的远程调试端口 {endpoint.Port}。",
+            $"已发现 {browserName} 的远程调试端口 {endpoint.Port}。",
             checkedPaths);
     }
 
@@ -76,5 +76,13 @@ public sealed class ChromiumDiscoveryResult
     internal static ChromiumDiscoveryResult CustomDirectoryUnavailable(string message, string[] checkedPaths)
     {
         return new ChromiumDiscoveryResult(ChromiumDiscoveryStatus.CustomDirectoryUnavailable, null, message, checkedPaths);
+    }
+
+    /// <summary>构造「端口文件无法读取」结果。</summary>
+    /// <param name="message">中文指引。</param>
+    /// <param name="checkedPaths">已检查的候选路径。</param>
+    internal static ChromiumDiscoveryResult PortFileUnreadable(string message, string[] checkedPaths)
+    {
+        return new ChromiumDiscoveryResult(ChromiumDiscoveryStatus.PortFileUnreadable, null, message, checkedPaths);
     }
 }

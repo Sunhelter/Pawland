@@ -93,6 +93,15 @@ public sealed class DevToolsActivePortParserTests
         Assert.False(DevToolsActivePortParser.TryParse(raw, out _, out _));
     }
 
+    [Theory]
+    [InlineData("9222\n" + BrowserPath + "\n\n")]
+    [InlineData("9222\n" + BrowserPath + "\n   \n")]
+    [InlineData("9222\n" + BrowserPath + "\n\t\n")]
+    public void TryParse_RejectsTrailingBlankOrWhitespaceLines(string raw)
+    {
+        Assert.False(DevToolsActivePortParser.TryParse(raw, out _, out _));
+    }
+
     [Fact]
     public void TryParse_RejectsBlankLineBetweenEntries()
     {

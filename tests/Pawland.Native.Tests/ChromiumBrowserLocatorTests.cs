@@ -170,6 +170,23 @@ public sealed class ChromiumBrowserLocatorTests : IDisposable
     }
 
     [Fact]
+    public void Locate_WhenPortFileLocked_ReturnsUnreadable()
+    {
+        string path = WritePortFile("Microsoft", "Edge", 9222);
+        var locator = new ChromiumBrowserLocator(_localAppData);
+
+        ChromiumDiscoveryResult result;
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            result = locator.Locate(ChromiumBrowserKind.Edge);
+        }
+
+        Assert.Equal(ChromiumDiscoveryStatus.PortFileUnreadable, result.Status);
+        Assert.Null(result.Endpoint);
+        Assert.Contains("无法读取", result.Message);
+    }
+
+    [Fact]
     public void Locate_Custom_WithUserDataDirectory()
     {
         string userData = Path.Combine(_localAppData, "Portable", "User Data");
@@ -263,6 +280,30 @@ public sealed class ChromiumBrowserLocatorTests : IDisposable
     }
 
     [Fact]
+    public void Locate_Custom_WhenPortFileEmpty_ReturnsInvalid()
+    {
+        string portFilePath = WriteCustomPortFile(string.Empty);
+        var locator = new ChromiumBrowserLocator(_localAppData);
+
+        ChromiumDiscoveryResult result = locator.Locate(ChromiumBrowserKind.Custom, Path.GetDirectoryName(portFilePath));
+
+        Assert.Equal(ChromiumDiscoveryStatus.InvalidPortFile, result.Status);
+        Assert.Contains("为空", result.Message);
+    }
+
+    [Fact]
+    public void Locate_Custom_WhenPortFileTooLarge_ReturnsInvalid()
+    {
+        string portFilePath = WriteCustomPortFile(new string('9', DevToolsActivePortParser.MaxFileBytes + 1));
+        var locator = new ChromiumBrowserLocator(_localAppData);
+
+        ChromiumDiscoveryResult result = locator.Locate(ChromiumBrowserKind.Custom, Path.GetDirectoryName(portFilePath));
+
+        Assert.Equal(ChromiumDiscoveryStatus.InvalidPortFile, result.Status);
+        Assert.Contains("过大", result.Message);
+    }
+
+    [Fact]
     public void Locate_Custom_WhenPathPointsToOtherFile_ReturnsHint()
     {
         string other = Path.Combine(_localAppData, "notes.txt");
@@ -305,5 +346,16 @@ public sealed class ChromiumBrowserLocatorTests : IDisposable
     private static string BuildPortFile(int port)
     {
         return $"{port}\r\n/devtools/browser/{Identifier}\r\n";
+    }
+
+    /// <summary>在临时目录下写一个自定义浏览器的端口文件，返回文件路径。</summary>
+    /// <param name="content">文件内容。</param>
+    private string WriteCustomPortFile(string content)
+    {
+        string directory = Path.Combine(_localAppData, "Portable", "User Data");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, ChromiumBrowserLocator.PortFileName);
+        File.WriteAllText(path, content);
+        return path;
     }
 }

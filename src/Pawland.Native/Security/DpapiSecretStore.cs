@@ -119,6 +119,7 @@ public sealed class DpapiSecretStore : ISecretStore
     /// <exception cref="ArgumentException"><paramref name="slot"/> 不合法。</exception>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> 为 <see langword="null"/>。</exception>
     /// <exception cref="CryptographicException">DPAPI 加密失败。</exception>
+    /// <exception cref="InvalidOperationException">加密后的密文超过 <see cref="MaxCiphertextBytes"/>，保存后将无法读回。</exception>
     /// <exception cref="IOException">写入或替换文件失败。</exception>
     /// <exception cref="UnauthorizedAccessException">目录不可写。</exception>
     public void Write(string slot, byte[] value)
@@ -134,6 +135,14 @@ public sealed class DpapiSecretStore : ISecretStore
         try
         {
             byte[] ciphertext = Protect(plaintext);
+
+            // 读取侧会把超过上限的文件当作无效，写侧必须先拦住，避免写出自己读不回的密文。
+            if (ciphertext.Length > MaxCiphertextBytes)
+            {
+                throw new InvalidOperationException(
+                    $"凭据密文超过 {MaxCiphertextBytes} 字节上限，无法保存。");
+            }
+
             string path = GetFilePath(slot);
 
             lock (_gate)
@@ -190,7 +199,9 @@ public sealed class DpapiSecretStore : ISecretStore
     /// <param name="ciphertext">已加密内容。</param>
     private static void WriteAtomically(string path, byte[] ciphertext)
     {
-        string tempPath = path + TempFileSuffix;
+        // 临时名带随机后缀：多个实例或进程同时写同一槽位时不会互相覆盖半成品，
+        // 失败清理也只会删掉自己这一个临时文件。
+        string tempPath = $"{path}.{Guid.NewGuid():N}{TempFileSuffix}";
         try
         {
             using (var stream = new FileStream(
@@ -205,14 +216,8 @@ public sealed class DpapiSecretStore : ISecretStore
                 stream.Flush(flushToDisk: true);
             }
 
-            if (File.Exists(path))
-            {
-                File.Replace(tempPath, path, destinationBackupFileName: null);
-            }
-            else
-            {
-                File.Move(tempPath, path);
-            }
+            // MoveFileEx(REPLACE_EXISTING) 在同目录内是原子替换，省掉 Exists 判断与替换之间的竞态。
+            File.Move(tempPath, path, overwrite: true);
         }
         catch
         {
@@ -319,13 +324,28 @@ public sealed class DpapiSecretStore : ISecretStore
 
             try
             {
+                // 空输出（零长度或空指针）视为无法解密，避免 Marshal.Copy 抛异常破坏 Read 的返回 null 契约。
+                if (output.cbData == 0 || output.pbData == IntPtr.Zero)
+                {
+                    return null;
+                }
+
                 var plaintext = new byte[output.cbData];
                 Marshal.Copy(output.pbData, plaintext, 0, plaintext.Length);
                 return plaintext;
             }
             finally
             {
-                CryptoInterop.LocalFree(output.pbData);
+                if (output.pbData != IntPtr.Zero)
+                {
+                    // 非托管缓冲区里是明文，释放前先清零，避免释放后仍残留在进程堆中。
+                    if (output.cbData > 0)
+                    {
+                        CryptographicOperations.ZeroMemory(new Span<byte>((void*)output.pbData, (int)output.cbData));
+                    }
+
+                    CryptoInterop.LocalFree(output.pbData);
+                }
             }
         }
     }

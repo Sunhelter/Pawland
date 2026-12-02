@@ -1,3 +1,4 @@
+using System.Text;
 using Pawland.Core.Settings;
 
 namespace Pawland.Native.Browser;
@@ -75,6 +76,7 @@ public sealed class ChromiumBrowserLocator
         var checkedPaths = new List<string>(candidates.Length);
         string? invalidPath = null;
         string? invalidReason = null;
+        string? unreadablePath = null;
 
         foreach ((ChromiumBrowserKind kind, string path) in candidates)
         {
@@ -88,6 +90,12 @@ public sealed class ChromiumBrowserLocator
             PortFileReadStatus readStatus = TryReadPortFile(path, out string? content);
             if (readStatus == PortFileReadStatus.Missing)
             {
+                continue;
+            }
+
+            if (readStatus == PortFileReadStatus.Unreadable)
+            {
+                unreadablePath ??= path;
                 continue;
             }
 
@@ -116,10 +124,18 @@ public sealed class ChromiumBrowserLocator
             return ChromiumDiscoveryResult.Found(endpoint, [.. checkedPaths]);
         }
 
+        // 内容明确无效比「暂时读不到」更能指导用户操作，优先报告前者。
         if (invalidPath is not null)
         {
             return ChromiumDiscoveryResult.InvalidPortFile(
                 $"远程调试端口文件格式无效：{invalidPath}（{invalidReason}）。请重新开启浏览器远程调试后重试。",
+                [.. checkedPaths]);
+        }
+
+        if (unreadablePath is not null)
+        {
+            return ChromiumDiscoveryResult.PortFileUnreadable(
+                $"远程调试端口文件被其他进程独占或权限不足，无法读取：{unreadablePath}。请关闭占用该文件的程序后重试。",
                 [.. checkedPaths]);
         }
 
@@ -187,6 +203,13 @@ public sealed class ChromiumBrowserLocator
                 [portFilePath]);
         }
 
+        if (readStatus == PortFileReadStatus.Unreadable)
+        {
+            return ChromiumDiscoveryResult.PortFileUnreadable(
+                $"远程调试端口文件被其他进程独占或权限不足，无法读取：{portFilePath}。请关闭占用该文件的程序后重试。",
+                [portFilePath]);
+        }
+
         if (readStatus == PortFileReadStatus.Missing)
         {
             return ChromiumDiscoveryResult.CustomDirectoryUnavailable(
@@ -214,7 +237,7 @@ public sealed class ChromiumBrowserLocator
             : "未找到 Microsoft Edge 的远程调试端口文件，也未在 Google Chrome 的默认目录中找到。请在 Edge 地址栏打开 edge://inspect/#remote-debugging 开启远程调试后重试。";
     }
 
-    /// <summary>读取端口文件内容，并把「不存在 / 过大 / 可读」区分开。</summary>
+    /// <summary>读取端口文件内容，并把「不存在 / 为空 / 过大 / 被占用 / 可读」区分开。</summary>
     /// <param name="path">端口文件路径。</param>
     /// <param name="content">读取到的文本；不可读时为 <see langword="null"/>。</param>
     private static PortFileReadStatus TryReadPortFile(string path, out string? content)
@@ -223,37 +246,43 @@ public sealed class ChromiumBrowserLocator
 
         try
         {
-            var file = new FileInfo(path);
-            if (!file.Exists)
-            {
-                return PortFileReadStatus.Missing;
-            }
+            // 共享读写 + 允许删除：浏览器更新端口文件时不会因为共享冲突而读不到，
+            // 同时用打开后的 stream.Length 判断大小，避开 FileInfo 与读取之间的 TOCTOU。
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
 
-            // 先按长度拦掉异常大文件，避免把无关文件整个读进内存。
-            if (file.Length > DevToolsActivePortParser.MaxFileBytes)
-            {
-                return PortFileReadStatus.TooLarge;
-            }
-
-            if (file.Length == 0)
+            if (stream.Length == 0)
             {
                 return PortFileReadStatus.Empty;
             }
 
-            content = File.ReadAllText(path);
+            if (stream.Length > DevToolsActivePortParser.MaxFileBytes)
+            {
+                return PortFileReadStatus.TooLarge;
+            }
+
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
+            content = reader.ReadToEnd();
             return PortFileReadStatus.Read;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return PortFileReadStatus.Missing;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            // 文件被浏览器独占或权限不足属于临时状态，按不可读处理，不删除也不修改原文件。
-            return PortFileReadStatus.Missing;
+            // 被其他进程独占或权限不足属于临时状态，单独报告，避免误判成「没开远程调试」。
+            return PortFileReadStatus.Unreadable;
         }
     }
 
     /// <summary>端口文件读取结果。</summary>
     private enum PortFileReadStatus
     {
-        /// <summary>文件不存在或无法读取。</summary>
+        /// <summary>文件不存在。</summary>
         Missing,
 
         /// <summary>文件存在但长度为 0。</summary>
@@ -261,6 +290,9 @@ public sealed class ChromiumBrowserLocator
 
         /// <summary>文件超过大小上限。</summary>
         TooLarge,
+
+        /// <summary>文件存在但被独占或权限不足，本次无法读取。</summary>
+        Unreadable,
 
         /// <summary>已读出文本。</summary>
         Read,
