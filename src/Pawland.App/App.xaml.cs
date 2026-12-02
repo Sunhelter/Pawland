@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
+using Pawland.App.Capsules;
 using Pawland.App.Shell;
 using Pawland.App.Tray;
 using Pawland.Core.Settings;
@@ -8,16 +9,19 @@ using Pawland.Core.Settings;
 namespace Pawland.App;
 
 /// <summary>
-/// 应用入口与组合根：持有托盘图标、设置窗口与灵动岛/小猫协调器，负责它们的生命周期编排。
+/// 应用入口与组合根：持有托盘图标、信息胶囊容器与调度器、设置窗口与灵动岛协调器，负责它们的生命周期编排。
 /// 退出走托盘菜单（ADR-0004、ADR-0005）；对外可见的形态与位置由
-/// <see cref="AppShellController"/> 统一管理（ADR-0002）。
+/// <see cref="AppShellController"/> 统一管理（ADR-0002）；胶囊服务由
+/// <see cref="CapsuleComposition"/> 装配、<see cref="CapsuleCoordinator"/> 调度（ADR-0007）。
 /// </summary>
-[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "App 生命周期与进程一致，托盘与协调器在 OnExit 中释放。")]
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "App 生命周期与进程一致，托盘、胶囊容器与协调器在 OnExit 中释放。")]
 public partial class App : Application
 {
     private SettingsWindow? _settingsWindow;
     private TrayIconHost? _tray;
     private AppShellController? _shell;
+    private CapsuleComposition? _capsuleComposition;
+    private CapsuleCoordinator? _capsuleCoordinator;
     private ISettingsStore? _settingsStore;
     private PawlandSettings _settings = PawlandSettings.CreateDefault();
 
@@ -30,13 +34,17 @@ public partial class App : Application
         _settingsStore = CreateSettingsStore();
         _settings = _settingsStore.Load();
 
+        // 胶囊服务与协调器由 App 持有：Phase 2C 的设置窗口复用同一组实例，不重复建 HttpClient 与凭据存储。
+        _capsuleComposition = new CapsuleComposition(_settings);
+        _capsuleCoordinator = new CapsuleCoordinator(_settings, _capsuleComposition, Dispatcher);
+
         _tray = new TrayIconHost(Path.Combine(AppContext.BaseDirectory, "Assets", "pawland.ico"));
         _tray.TogglePetRequested += OnTogglePetRequested;
         _tray.OpenSettingsRequested += OnOpenSettingsRequested;
         _tray.ExitRequested += OnExitRequested;
         _tray.Show();
 
-        _shell = new AppShellController(_settings, _settingsStore);
+        _shell = new AppShellController(_settings, _settingsStore, _capsuleCoordinator);
         _shell.PetVisibilityChanged += OnPetVisibilityChanged;
 
         // 恢复上次的形态与位置：小猫落在右下角或记忆位置，岛态则直接显示胶囊。
@@ -49,6 +57,8 @@ public partial class App : Application
     {
         _shell?.Save();
         _shell?.Dispose();
+        _capsuleCoordinator?.Dispose();
+        _capsuleComposition?.Dispose();
         _tray?.Dispose();
 
         base.OnExit(e);
