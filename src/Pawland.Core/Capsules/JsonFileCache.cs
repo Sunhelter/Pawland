@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Pawland.Core.Storage;
 
 namespace Pawland.Core.Capsules;
 
@@ -107,16 +108,7 @@ public sealed class JsonFileCache<T>
                     stream.Flush(flushToDisk: true);
                 }
 
-                try
-                {
-                    // 目标存在时原子替换；目标不存在会抛 FileNotFoundException。
-                    File.Replace(tempPath, _filePath, destinationBackupFileName: null, ignoreMetadataErrors: true);
-                }
-                catch (FileNotFoundException)
-                {
-                    // 首次写入，或目标被另一个实例抢先删掉：直接落位。
-                    File.Move(tempPath, _filePath, overwrite: true);
-                }
+                AtomicFile.Commit(tempPath, _filePath);
             }
             finally
             {

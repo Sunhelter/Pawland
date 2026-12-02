@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Pawland.Core.Storage;
 
 namespace Pawland.Core.Settings;
 
@@ -102,16 +103,7 @@ public sealed class JsonSettingsStore : ISettingsStore
                     stream.Flush(flushToDisk: true);
                 }
 
-                try
-                {
-                    // 目标存在时原子替换并顺手写出备份；目标不存在会抛 FileNotFoundException。
-                    File.Replace(tempPath, _filePath, BackupFilePath, ignoreMetadataErrors: true);
-                }
-                catch (FileNotFoundException)
-                {
-                    // 首次写入，或目标被另一个实例抢先删掉：直接落位，overwrite 兜住后者。
-                    File.Move(tempPath, _filePath, overwrite: true);
-                }
+                AtomicFile.Commit(tempPath, _filePath, BackupFilePath);
             }
             finally
             {

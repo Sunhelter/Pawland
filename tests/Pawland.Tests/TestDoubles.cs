@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading.Channels;
 using Pawland.Core.AiQuota.Cdp;
@@ -16,6 +17,45 @@ internal static class TestRuntime
 {
     /// <summary>当前测试的取消令牌，传给被测 API 以便测试被中止时能及时退出。</summary>
     public static CancellationToken Token => TestContext.Current.CancellationToken;
+}
+
+/// <summary>
+/// 首次异常捕获器：验证「虽然被 catch 住、但根本不该抛」的异常没有发生。
+/// </summary>
+/// <remarks>只看当前线程：被测代码是同步调用，别的测试线程抛出的同名异常不该算到本次调用头上。</remarks>
+internal static class FirstChanceWatcher
+{
+    /// <summary>执行一段同步代码，返回它在当前线程上抛出的指定类型首次异常。</summary>
+    /// <typeparam name="TException">要观察的异常类型。</typeparam>
+    /// <param name="action">要执行的代码。</param>
+    /// <returns>捕获到的异常列表，正常情况下应为空。</returns>
+    public static IReadOnlyList<Exception> Capture<TException>(Action action)
+        where TException : Exception
+    {
+        int threadId = Environment.CurrentManagedThreadId;
+        var captured = new List<Exception>();
+
+        EventHandler<FirstChanceExceptionEventArgs> handler = (_, e) =>
+        {
+            if (e.Exception is TException && Environment.CurrentManagedThreadId == threadId)
+            {
+                captured.Add(e.Exception);
+            }
+        };
+
+        AppDomain.CurrentDomain.FirstChanceException += handler;
+
+        try
+        {
+            action();
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= handler;
+        }
+
+        return captured;
+    }
 }
 
 /// <summary>可手动推进的时钟，用于刷新间隔、跨月计数与熔断冷却的测试。</summary>

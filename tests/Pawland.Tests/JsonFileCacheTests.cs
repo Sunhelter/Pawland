@@ -34,6 +34,18 @@ public sealed class JsonFileCacheTests : IDisposable
     }
 
     [Fact]
+    public void Save_FirstWrite_DoesNotThrowFileNotFoundBeforeLanding()
+    {
+        // 目标文件还不存在时不能靠 File.Replace 抛异常来探测：调试器会把这种被吞掉的首次异常
+        // 当成启动期错误报出来。异常设置里勾选「引发时中断」也必须干净通过。
+        IReadOnlyList<Exception> thrown = FirstChanceWatcher.Capture<FileNotFoundException>(
+            () => CreateCache().Save(new WeatherSnapshot { CityName = "西安" }));
+
+        Assert.Empty(thrown);
+        Assert.Equal("西安", CreateCache().Load()!.CityName);
+    }
+
+    [Fact]
     public void Load_WhenFileMissing_ReturnsNullWithoutCreatingDirectory()
     {
         JsonFileCache<WeatherSnapshot> cache = CreateCache();

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Pawland.Core.Capsules;
+using Pawland.Core.Storage;
 
 namespace Pawland.Core.Weather;
 
@@ -140,14 +141,7 @@ public sealed class MonthlyQuotaTracker
                 stream.Flush(flushToDisk: true);
             }
 
-            try
-            {
-                File.Replace(tempPath, _filePath, destinationBackupFileName: null, ignoreMetadataErrors: true);
-            }
-            catch (FileNotFoundException)
-            {
-                File.Move(tempPath, _filePath, overwrite: true);
-            }
+            AtomicFile.Commit(tempPath, _filePath);
 
             return true;
         }
