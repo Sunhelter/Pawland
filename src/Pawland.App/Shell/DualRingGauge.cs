@@ -176,7 +176,7 @@ internal sealed class DualRingGauge : FrameworkElement
 
         var center = new Point(ActualWidth / 2.0, ActualHeight / 2.0);
         var trackPen = new Pen(TrackBrush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        trackPen.Freeze();
+        FreezeIfPossible(trackPen);
 
         if (HasOuter)
         {
@@ -226,7 +226,7 @@ internal sealed class DualRingGauge : FrameworkElement
         }
 
         var pen = new Pen(brush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        pen.Freeze();
+        FreezeIfPossible(pen);
 
         if (clamped >= 99.99)
         {
@@ -264,6 +264,19 @@ internal sealed class DualRingGauge : FrameworkElement
     {
         double radians = degrees * Math.PI / 180.0;
         return new Point(center.X + (radius * Math.Cos(radians)), center.Y + (radius * Math.Sin(radians)));
+    }
+
+    /// <summary>
+    /// 能冻结就冻结：外环画刷来自主题动态资源，可能带有动画或数据绑定而无法冻结，
+    /// 直接 <see cref="Freezable.Freeze()"/> 会抛 <see cref="InvalidOperationException"/> 把整次渲染打断。
+    /// </summary>
+    /// <param name="freezable">待尝试冻结的画笔或画刷。</param>
+    private static void FreezeIfPossible(Freezable freezable)
+    {
+        if (freezable.CanFreeze)
+        {
+            freezable.Freeze();
+        }
     }
 
     private static SolidColorBrush Freeze(SolidColorBrush brush)
