@@ -1,3 +1,5 @@
+using Pawland.Core.Forms;
+
 namespace Pawland.Core.Settings;
 
 /// <summary>岛态与信息胶囊的开关，以及两个胶囊各自的详细配置（ADR-0007）。</summary>
@@ -7,6 +9,30 @@ namespace Pawland.Core.Settings;
 /// </remarks>
 public sealed class IslandSettings
 {
+    /// <summary>悬浮胶囊态距工作区边缘的默认留白（DIP）。</summary>
+    public const double DefaultEdgeMarginDip = 8.0;
+
+    /// <summary>悬浮胶囊态距工作区边缘的最小留白（DIP），贴边时不留白。</summary>
+    public const double MinEdgeMarginDip = 0.0;
+
+    /// <summary>悬浮胶囊态距工作区边缘的最大留白（DIP）。</summary>
+    public const double MaxEdgeMarginDip = 64.0;
+
+    /// <summary>收起态外观形态，默认悬浮胶囊态。</summary>
+    public IslandAppearance Appearance { get; set; } = IslandAppearance.FloatingCapsule;
+
+    /// <summary>定位方式，默认贴工作区边缘停靠。</summary>
+    public IslandPositionMode PositionMode { get; set; } = IslandPositionMode.Docked;
+
+    /// <summary><see cref="IslandPositionMode.Docked"/> 下的停靠边，默认上边。</summary>
+    public IslandDockEdge DockEdge { get; set; } = IslandDockEdge.Top;
+
+    /// <summary>
+    /// 悬浮胶囊态距所贴工作区边缘的留白（DIP），物理像素换算由平台层完成。
+    /// 物理刘海附着态忽略此值，固定平齐贴边（0px）。
+    /// </summary>
+    public double EdgeMarginDip { get; set; } = DefaultEdgeMarginDip;
+
     /// <summary>是否在岛态展示天气胶囊。</summary>
     public bool WeatherCapsuleEnabled { get; set; } = true;
 
@@ -39,6 +65,35 @@ public sealed class IslandSettings
         if (AiQuota is null)
         {
             AiQuota = new AiQuotaSettings();
+        }
+
+        if (!Enum.IsDefined(Appearance))
+        {
+            Appearance = IslandAppearance.FloatingCapsule;
+        }
+
+        if (!Enum.IsDefined(PositionMode))
+        {
+            PositionMode = IslandPositionMode.Docked;
+        }
+
+        if (!Enum.IsDefined(DockEdge))
+        {
+            DockEdge = IslandDockEdge.Top;
+        }
+
+        EdgeMarginDip = double.IsFinite(EdgeMarginDip)
+            ? Math.Clamp(EdgeMarginDip, MinEdgeMarginDip, MaxEdgeMarginDip)
+            : DefaultEdgeMarginDip;
+
+        if (X is double x && !double.IsFinite(x))
+        {
+            X = null;
+        }
+
+        if (Y is double y && !double.IsFinite(y))
+        {
+            Y = null;
         }
 
         Weather.Normalize();

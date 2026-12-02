@@ -36,6 +36,9 @@ public readonly record struct PixelRect(double Left, double Top, double Width, d
     /// <summary>水平中轴，用于顶边吸附时的居中计算。</summary>
     public double CenterX => Left + (Width / 2.0);
 
+    /// <summary>垂直中轴，用于左右边停靠时的居中计算。</summary>
+    public double CenterY => Top + (Height / 2.0);
+
     /// <summary>宽或高不为正。</summary>
     public bool IsEmpty => Width <= 0.0 || Height <= 0.0;
 

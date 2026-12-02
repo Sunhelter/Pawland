@@ -1,3 +1,5 @@
+using Pawland.Core.Capsules;
+
 namespace Pawland.Core.Settings;
 
 /// <summary>
@@ -14,6 +16,24 @@ public sealed class AiQuotaSettings
 
     /// <summary>默认刷新间隔（分钟）。</summary>
     public const int DefaultRefreshIntervalMinutes = 5;
+
+    /// <summary>错峰轮询间隔下限（分钟）：一次只刷新一个来源，过快会高频打扰站点。</summary>
+    public const int MinStaggeredPollIntervalMinutes = 1;
+
+    /// <summary>错峰轮询间隔上限（分钟）。</summary>
+    public const int MaxStaggeredPollIntervalMinutes = 60;
+
+    /// <summary>默认错峰轮询间隔（分钟），五个来源全轮完一轮约十分钟。</summary>
+    public const int DefaultStaggeredPollIntervalMinutes = 2;
+
+    /// <summary>收起态自定义轮播间隔下限（秒）。</summary>
+    public const int MinCarouselIntervalSeconds = 5;
+
+    /// <summary>收起态自定义轮播间隔上限（秒）。</summary>
+    public const int MaxCarouselIntervalSeconds = 600;
+
+    /// <summary>默认收起态自定义轮播间隔（秒）。</summary>
+    public const int DefaultCarouselIntervalSeconds = 15;
 
     /// <summary>优先连接的 Chromium 浏览器，默认 Edge。</summary>
     public ChromiumBrowserKind Browser { get; set; } = ChromiumBrowserKind.Edge;
@@ -33,11 +53,42 @@ public sealed class AiQuotaSettings
     /// <summary>是否启用 Antigravity Web 额度源。</summary>
     public bool AntigravityWebEnabled { get; set; }
 
+    /// <summary>是否启用 DeepSeek Web 额度源（CDP，免填 API Key）。</summary>
+    public bool DeepSeekWebEnabled { get; set; }
+
     /// <summary>刷新间隔（分钟），落在 [<see cref="MinRefreshIntervalMinutes"/>, <see cref="MaxRefreshIntervalMinutes"/>]。</summary>
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
 
     /// <summary>
-    /// 修正反序列化后的非法取值：未定义的浏览器类型退回 Edge，刷新间隔裁剪到合法区间。
+    /// 错峰轮询间隔（分钟），落在 [<see cref="MinStaggeredPollIntervalMinutes"/>, <see cref="MaxStaggeredPollIntervalMinutes"/>]。
+    /// 每次调度只刷新队列中的下一个已启用来源。
+    /// </summary>
+    public int StaggeredPollIntervalMinutes { get; set; } = DefaultStaggeredPollIntervalMinutes;
+
+    /// <summary>收起态 AI 槽位的轮播模式。</summary>
+    public AiQuotaCarouselMode CarouselMode { get; set; } = AiQuotaCarouselMode.OnLatestRefresh;
+
+    /// <summary><see cref="AiQuotaCarouselMode.Timed"/> 模式下的轮播间隔（秒）。</summary>
+    public int CarouselIntervalSeconds { get; set; } = DefaultCarouselIntervalSeconds;
+
+    /// <summary><see cref="AiQuotaCarouselMode.Fixed"/> 模式下的固定来源；不可用时由轮播状态机回退。</summary>
+    public AiQuotaProviderKind FixedCarouselProvider { get; set; } = AiQuotaProviderKind.GeminiWeb;
+
+    /// <summary>判断某个来源在当前配置下是否启用。</summary>
+    /// <param name="kind">来源标识。</param>
+    /// <returns>已启用时为 <see langword="true"/>；未定义的来源恒为 <see langword="false"/>。</returns>
+    public bool IsProviderEnabled(AiQuotaProviderKind kind) => kind switch
+    {
+        AiQuotaProviderKind.GeminiWeb => GeminiWebEnabled,
+        AiQuotaProviderKind.WorkBuddy => WorkBuddyEnabled,
+        AiQuotaProviderKind.OpenCodeGo => OpenCodeGoEnabled,
+        AiQuotaProviderKind.AntigravityWeb => AntigravityWebEnabled,
+        AiQuotaProviderKind.DeepSeekWeb => DeepSeekWebEnabled,
+        _ => false,
+    };
+
+    /// <summary>
+    /// 修正反序列化后的非法取值：未定义的枚举退回各自默认值，所有间隔裁剪到合法区间。
     /// </summary>
     internal void Normalize()
     {
@@ -46,10 +97,28 @@ public sealed class AiQuotaSettings
             Browser = ChromiumBrowserKind.Edge;
         }
 
+        if (!Enum.IsDefined(CarouselMode))
+        {
+            CarouselMode = AiQuotaCarouselMode.OnLatestRefresh;
+        }
+
+        if (!Enum.IsDefined(FixedCarouselProvider))
+        {
+            FixedCarouselProvider = AiQuotaProviderKind.GeminiWeb;
+        }
+
         UserDataDirectory = string.IsNullOrWhiteSpace(UserDataDirectory) ? string.Empty : UserDataDirectory.Trim();
         RefreshIntervalMinutes = Math.Clamp(
             RefreshIntervalMinutes,
             MinRefreshIntervalMinutes,
             MaxRefreshIntervalMinutes);
+        StaggeredPollIntervalMinutes = Math.Clamp(
+            StaggeredPollIntervalMinutes,
+            MinStaggeredPollIntervalMinutes,
+            MaxStaggeredPollIntervalMinutes);
+        CarouselIntervalSeconds = Math.Clamp(
+            CarouselIntervalSeconds,
+            MinCarouselIntervalSeconds,
+            MaxCarouselIntervalSeconds);
     }
 }

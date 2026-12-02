@@ -29,6 +29,9 @@ public static class SecretSlots
     /// <summary>Antigravity Web 的网页会话凭据。</summary>
     public const string AntigravityWebSession = "antigravity-web-session";
 
+    /// <summary>DeepSeek Web 的网页会话凭据（只读采集用量页后的缓存）。</summary>
+    public const string DeepSeekWebSession = "deepseek-web-session";
+
     /// <summary>判断槽位名是否合法。</summary>
     /// <param name="slot">待校验的槽位名，可以为 <see langword="null"/>。</param>
     /// <returns>长度在 1 到 <see cref="MaxLength"/> 之间且只含安全字符时为 <see langword="true"/>。</returns>
