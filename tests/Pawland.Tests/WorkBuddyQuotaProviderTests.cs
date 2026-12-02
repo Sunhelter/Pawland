@@ -75,6 +75,22 @@ public sealed class WorkBuddyQuotaProviderTests
     }
 
     [Fact]
+    public void ParseResourceSummary_ReadsThousandSeparatedStrings()
+    {
+        AiQuotaSnapshot snapshot = WorkBuddyQuotaProvider.ParseResourceSummary(
+            """
+            { "CreditGroups": [
+                { "Name": "套餐基础积分", "CycleTotalCapacity": "2,000", "CycleRemainCapacity": "1,500.50" } ] }
+            """,
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal(1500.50, window.RemainingAmount!.Value, 6);
+        Assert.Equal(75.025, window.RemainingPercent!.Value, 3);
+    }
+
+    [Fact]
     public void ParseResourceSummary_DoesNotDoubleCountPackagesAndCreditGroups()
     {
         AiQuotaSnapshot snapshot = WorkBuddyQuotaProvider.ParseResourceSummary(SummaryJson, Now);
@@ -180,6 +196,7 @@ public sealed class WorkBuddyQuotaProviderTests
 
         Assert.False(snapshot.Succeeded);
         Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Null(store.ReadString(SecretSlots.WorkBuddySession));
     }
 
     [Fact]

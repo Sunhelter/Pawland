@@ -256,6 +256,49 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Refresh_WhenOnlyHttpSourcesEnabled_DoesNotTouchBrowser()
+    {
+        _settings.GeminiWebEnabled = false;
+        _settings.WorkBuddyEnabled = false;
+        _settings.OpenCodeGoEnabled = true;
+        _openCode.RequiresBrowser = false;
+
+        var resolver = new StubChromiumEndpointResolver
+        {
+            Result = ChromiumEndpointResult.Found(
+                new Uri("ws://127.0.0.1:9222/devtools/browser/6f8f5a3e-1c2b-4f6a-9d3e-2b1c0a9f8e7d")),
+        };
+        var client = new FakeCdpClient();
+        AiQuotaCapsuleService service = CreateService(resolver, _ => client);
+
+        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        Assert.Single(snapshots);
+        Assert.Equal(0, resolver.ResolveCount);
+        Assert.Equal(0, client.ConnectCount);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenConnectHangs_TimesOutWithoutBlockingSources()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new FakeCdpClient { ConnectGate = gate };
+        var resolver = new StubChromiumEndpointResolver
+        {
+            Result = ChromiumEndpointResult.Found(
+                new Uri("ws://127.0.0.1:9222/devtools/browser/6f8f5a3e-1c2b-4f6a-9d3e-2b1c0a9f8e7d")),
+        };
+        AiQuotaCapsuleService service = CreateService(resolver, _ => client, sourceTimeout: TimeSpan.FromMilliseconds(150));
+
+        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        Assert.All(snapshots, snapshot => Assert.True(snapshot.Succeeded));
+        Assert.Contains("超时", _gemini.LastContext!.CdpUnavailableReason, StringComparison.Ordinal);
+
+        gate.SetResult();
+    }
+
+    [Fact]
     public async Task Refresh_WhenResolverThrows_IsolatesTheFailure()
     {
         var resolver = new StubChromiumEndpointResolver { Throw = new InvalidOperationException("读取端口文件失败。") };

@@ -143,6 +143,21 @@ public sealed class AntigravityWebQuotaProviderTests
     }
 
     [Fact]
+    public void ParseUsagePanelText_RemainingWordingWinsOverUsedWording()
+    {
+        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(
+            """
+            Gemini Models
+            Weekly Limit Remaining
+            可使用 80%
+            """,
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        Assert.Equal(80.0, Assert.Single(snapshot.Windows).RemainingPercent!.Value, 6);
+    }
+
+    [Fact]
     public void ParseUsagePanelText_ConvertsUsedPercentToRemaining()
     {
         AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(

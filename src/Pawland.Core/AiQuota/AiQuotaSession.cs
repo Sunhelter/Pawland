@@ -86,7 +86,8 @@ internal static class AiQuotaSession
         WebSessionPayload? existing = Load(store, slot);
         if (existing is not null
             && string.Equals(existing.CookieHeader, payload.CookieHeader, StringComparison.Ordinal)
-            && string.Equals(existing.AccountLabel, payload.AccountLabel, StringComparison.Ordinal))
+            && string.Equals(existing.AccountLabel, payload.AccountLabel, StringComparison.Ordinal)
+            && string.Equals(existing.BaseUrl, payload.BaseUrl, StringComparison.Ordinal))
         {
             return false;
         }

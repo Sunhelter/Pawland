@@ -52,6 +52,17 @@ public sealed class CdpChannelTests
     }
 
     [Fact]
+    public async Task SendCommandAsync_WithoutStart_FailsImmediately()
+    {
+        var transport = new FakeCdpTransport();
+        await using var channel = new CdpJsonRpcChannel(transport);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => channel.SendCommandAsync("Target.getTargets", null, null, TestRuntime.Token));
+        Assert.Empty(transport.Sent);
+    }
+
+    [Fact]
     public async Task SendCommandAsync_SkipsEventNotifications()
     {
         var events = new List<string>();

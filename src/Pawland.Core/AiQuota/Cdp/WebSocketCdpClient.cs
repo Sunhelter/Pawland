@@ -222,7 +222,7 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
             // 返回 undefined 时拿不到 value，用描述兜底，避免把「没内容」误判成「空对象」。
             string description = ReadString(value, "description");
             return ChromiumEvaluationResult.Success(
-                description.Length == 0 ? null : JsonSerializer.Serialize(description));
+                description.Length == 0 ? null : "\"" + JsonEncodedText.Encode(description).ToString() + "\"");
         }
 
         return ChromiumEvaluationResult.Failure("浏览器没有返回页面脚本的执行结果。");

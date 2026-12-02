@@ -130,6 +130,31 @@ public sealed class GeminiWebQuotaProviderTests
     }
 
     [Fact]
+    public void ParseUsagePayload_WhenWordOnlyLooksLikeMonth_IgnoresDatePart()
+    {
+        // "Decimal" 以 Dec 开头但不是月份，只能按时间点解析成今天 13:36，不能当成 12 月 3 日。
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(
+            """{"blocks":["Weekly limit\n3% used\nResets at Decimal 3, 1:36 PM"],"text":""}""",
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal(new DateTimeOffset(2026, 12, 2, 13, 36, 0, TimeSpan.FromHours(8)), window.ResetsAt);
+    }
+
+    [Fact]
+    public void ParseUsagePayload_UppercaseMonth_ParsesDate()
+    {
+        AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(
+            """{"blocks":["Weekly limit\n3% used\nResets at DEC 8, 1:36 PM"],"text":""}""",
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal(new DateTimeOffset(2026, 12, 8, 13, 36, 0, TimeSpan.FromHours(8)), window.ResetsAt);
+    }
+
+    [Fact]
     public void ParseUsagePayload_MasksAccountFromEmail()
     {
         AiQuotaSnapshot snapshot = GeminiWebQuotaProvider.ParseUsagePayload(
@@ -271,9 +296,10 @@ public sealed class GeminiWebQuotaProviderTests
     }
 
     [Fact]
-    public async Task Fetch_WhenScriptFails_ReturnsFailure()
+    public async Task Fetch_WhenScriptFails_ReturnsFailureWithoutTouchingSession()
     {
         var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.GeminiSession, """{"cookieHeader":"SID=keep"}""");
         var client = new FakeCdpClient();
         client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://gemini.google.com/usage", "Gemini"));
         client.EvaluationResult = ChromiumEvaluationResult.Failure("ReferenceError");
@@ -288,6 +314,9 @@ public sealed class GeminiWebQuotaProviderTests
         Assert.False(snapshot.Succeeded);
         Assert.Contains("脚本执行失败", snapshot.ErrorMessage!, StringComparison.Ordinal);
         Assert.Equal(1, client.DetachCount);
+
+        // 解析失败时不能覆盖已有会话。
+        Assert.Equal("""{"cookieHeader":"SID=keep"}""", store.ReadString(SecretSlots.GeminiSession));
     }
 
     [Fact]

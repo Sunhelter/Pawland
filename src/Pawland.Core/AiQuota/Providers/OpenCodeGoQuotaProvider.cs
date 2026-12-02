@@ -46,6 +46,9 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public string DisplayName => "OpenCode Go";
 
+    /// <inheritdoc />
+    public bool RequiresBrowser => false;
+
     /// <summary>解析额度接口的响应。</summary>
     /// <param name="json">响应正文，可以为 <see langword="null"/>。</param>
     /// <param name="fetchedAt">快照时刻。</param>

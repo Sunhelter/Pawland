@@ -93,7 +93,7 @@ public sealed class WebSocketCdpTransport : ICdpTransport
             if (_receiveBuffer.Length > _maxMessageBytes)
             {
                 throw new CdpProtocolException(
-                    $"浏览器返回的调试消息超过 {_maxMessageBytes / 1024 / 1024} MB 上限，已中止本次采集。");
+                    $"浏览器返回的调试消息超过 {_maxMessageBytes} 字节上限，已中止本次采集。");
             }
 
             if (result.EndOfMessage)

@@ -19,6 +19,12 @@ public interface IAiQuotaProvider
     /// <summary>界面上展示的来源名称。</summary>
     string DisplayName { get; }
 
+    /// <summary>
+    /// 该来源是否需要浏览器的远程调试连接；只走 HTTP 接口的来源可覆写为 <see langword="false"/>，
+    /// 让调度层在全部启用源都不需要浏览器时跳过连接。
+    /// </summary>
+    bool RequiresBrowser => true;
+
     /// <summary>采集一次额度。</summary>
     /// <param name="context">采集上下文。</param>
     /// <param name="cancellationToken">取消令牌；取消时应向外抛出，其余异常都应转换成失败快照。</param>

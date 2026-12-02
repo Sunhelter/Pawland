@@ -193,6 +193,8 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
             if (sessionExpired)
             {
+                // 续期失败时清掉失效 Cookie，避免每轮都拿着旧会话打无效请求。
+                AiQuotaSession.Clear(_secretStore, SecretSlots.WorkBuddySession);
                 return Failure(now, "WorkBuddy 网页会话已失效，请在浏览器中重新打开用量页后再连接。");
             }
 

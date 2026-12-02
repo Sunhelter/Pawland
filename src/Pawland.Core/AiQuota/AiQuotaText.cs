@@ -25,7 +25,7 @@ internal static partial class AiQuotaText
     private static readonly string[] UsedMarkers =
     [
         // 中文 / 繁体
-        "已使用", "已用", "已消耗", "已花费", "使用",
+        "已使用", "已用", "已消耗", "已花费",
         // 英文与其他常见界面语言（Gemini 界面文案随用户语言变化）
         "used", "consumed", "spent",
         "使用済み", "사용", "verwendet", "benutzt", "genutzt",
@@ -66,8 +66,10 @@ internal static partial class AiQuotaText
     [GeneratedRegex(@"(?<![\d:])(?<h>\d{1,2})[:：](?<m>\d{2})(?:\s*(?<ampm>AM|PM|am|pm))?(?!\d)")]
     private static partial Regex ClockPattern();
 
-    /// <summary>匹配英文月份加日期，例如 <c>Dec 8</c>、<c>December 8,</c>。</summary>
-    [GeneratedRegex(@"(?<mon>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s*(?<d>\d{1,2})")]
+    /// <summary>匹配英文月份加日期，例如 <c>Dec 8</c>、<c>December 8,</c>；只认完整月份名。</summary>
+    [GeneratedRegex(
+        @"\b(?<mon>Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b\.?\s*(?<d>\d{1,2})\b",
+        RegexOptions.IgnoreCase)]
     private static partial Regex EnglishDatePattern();
 
     /// <summary>匹配普通数值（排除百分比与小数字符串里的碎块），用于读「剩余积分」这类金额。</summary>
@@ -133,6 +135,13 @@ internal static partial class AiQuotaText
         }
 
         double clamped = Math.Clamp(percent, 0.0, 100.0);
+
+        // 「可使用 80%」同时命中剩余与使用两类词，剩余优先，否则会被算成 20%。
+        if (MentionsAny(line, RemainingMarkers))
+        {
+            return clamped;
+        }
+
         return MentionsAny(line, UsedMarkers) ? 100.0 - clamped : clamped;
     }
 
@@ -532,9 +541,7 @@ internal static partial class AiQuotaText
     /// <returns>含时间点时为 <see langword="true"/>。</returns>
     internal static bool ContainsClock(string? text)
         => !string.IsNullOrEmpty(text)
-            && (DatedClockPattern().IsMatch(text)
-                || EnglishDatePattern().IsMatch(text)
-                || ClockPattern().IsMatch(text));
+            && (DatedClockPattern().IsMatch(text) || ClockPattern().IsMatch(text));
 
     /// <summary>判断文本是否包含任意一个片段。</summary>
     /// <param name="text">待检查的文本，可以为 <see langword="null"/>。</param>
@@ -637,11 +644,30 @@ internal static partial class AiQuotaText
                 _ => null,
             };
 
-            if (raw is not null
-                && double.TryParse(raw.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
+            if (raw is null)
+            {
+                continue;
+            }
+
+            // 先按不变文化的千分位解析（"1,200" / "1,500.50"），失败再当成欧式小数逗号（"7,5"）。
+            if (double.TryParse(
+                    raw,
+                    NumberStyles.Float | NumberStyles.AllowThousands,
+                    CultureInfo.InvariantCulture,
+                    out double parsed)
                 && double.IsFinite(parsed))
             {
                 return parsed;
+            }
+
+            if (double.TryParse(
+                    raw.Replace(',', '.'),
+                    NumberStyles.Float,
+                    CultureInfo.InvariantCulture,
+                    out double european)
+                && double.IsFinite(european))
+            {
+                return european;
             }
         }
 

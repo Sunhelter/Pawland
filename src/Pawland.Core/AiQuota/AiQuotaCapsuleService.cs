@@ -25,6 +25,9 @@ public sealed class AiQuotaCapsuleService
     /// <summary>单个来源的采集超时。</summary>
     public static readonly TimeSpan DefaultSourceTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>连接浏览器调试端口的超时上限；握手卡住时不该拖住整轮刷新。</summary>
+    public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
+
     private readonly Lock _gate = new();
     private readonly AiQuotaSettings _settings;
     private readonly List<IAiQuotaProvider> _providers;
@@ -33,6 +36,7 @@ public sealed class AiQuotaCapsuleService
     private readonly Func<Uri, IChromiumCdpClient> _clientFactory;
     private readonly Func<DateTimeOffset> _clock;
     private readonly TimeSpan _sourceTimeout;
+    private readonly TimeSpan _connectTimeout;
 
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _snapshots = [];
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _lastSuccess = [];
@@ -76,6 +80,7 @@ public sealed class AiQuotaCapsuleService
         _clientFactory = cdpClientFactory ?? (uri => new WebSocketCdpClient(uri));
         _clock = clock ?? (() => DateTimeOffset.Now);
         _sourceTimeout = timeout;
+        _connectTimeout = timeout < ConnectTimeout ? timeout : ConnectTimeout;
     }
 
     /// <summary>已启用来源的当前快照，按注册顺序排列；从未采集过的来源不会出现在列表里。</summary>
@@ -331,7 +336,24 @@ public sealed class AiQuotaCapsuleService
         IChromiumCdpClient? client = null;
         string unavailableReason = string.Empty;
 
-        (client, unavailableReason) = await TryConnectAsync(cancellationToken).ConfigureAwait(false);
+        bool needsBrowser = false;
+        foreach (IAiQuotaProvider provider in enabled)
+        {
+            if (provider.RequiresBrowser)
+            {
+                needsBrowser = true;
+                break;
+            }
+        }
+
+        if (needsBrowser)
+        {
+            (client, unavailableReason) = await TryConnectAsync(cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            unavailableReason = "当前启用的来源都不需要浏览器。";
+        }
 
         try
         {
@@ -385,7 +407,20 @@ public sealed class AiQuotaCapsuleService
         try
         {
             client = _clientFactory(uri);
-            await client.ConnectAsync(cancellationToken).ConfigureAwait(false);
+
+            using var connectSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            connectSource.CancelAfter(_connectTimeout);
+
+            try
+            {
+                await client.ConnectAsync(connectSource.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                await DisposeClientQuietlyAsync(client).ConfigureAwait(false);
+                return (null, $"连接浏览器调试端口（{uri.Port}）超时，请确认浏览器仍在运行。");
+            }
+
             return (client, string.Empty);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -507,7 +542,11 @@ public sealed class AiQuotaCapsuleService
         }
 
         TrySaveCache(cacheCandidates, now);
-        return BuildCurrentSnapshotList(enabled);
+
+        lock (_gate)
+        {
+            return BuildCurrentSnapshotList(enabled);
+        }
     }
 
     /// <summary>把成功快照写入缓存；磁盘错误只影响下次启动的兜底，不影响本次结果。</summary>
@@ -556,14 +595,11 @@ public sealed class AiQuotaCapsuleService
     {
         var list = new List<AiQuotaSnapshot>(providers.Count);
 
-        lock (_gate)
+        foreach (IAiQuotaProvider provider in providers)
         {
-            foreach (IAiQuotaProvider provider in providers)
+            if (_snapshots.TryGetValue(provider.Kind, out AiQuotaSnapshot? snapshot))
             {
-                if (_snapshots.TryGetValue(provider.Kind, out AiQuotaSnapshot? snapshot))
-                {
-                    list.Add(snapshot);
-                }
+                list.Add(snapshot);
             }
         }
 

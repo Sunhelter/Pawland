@@ -38,7 +38,10 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
 
     /// <param name="transport">文本帧传输，本类负责释放它。</param>
     /// <param name="maxMessageBytes">单条消息体积上限（字节）。</param>
-    /// <param name="commandTimeout">单条指令超时；传 <see langword="null"/> 时只依赖调用方的取消令牌。</param>
+    /// <param name="commandTimeout">
+    /// 单条指令超时；传 <see langword="null"/> 时使用 <see cref="DefaultCommandTimeout"/>，
+    /// 传零或负数则关闭超时、只依赖调用方的取消令牌。
+    /// </param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxMessageBytes"/> 不是正数。</exception>
     public CdpJsonRpcChannel(
         ICdpTransport transport,
@@ -96,6 +99,11 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(method);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
+        if (_pump is null)
+        {
+            throw new InvalidOperationException("CDP 通道尚未启动，请先调用 StartAsync。");
+        }
+
         if (Volatile.Read(ref _fault) is Exception fault)
         {
             throw new CdpProtocolException("CDP 连接已断开，无法继续发送指令。", fault);
@@ -112,10 +120,14 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
         {
             byte[] payload = BuildPayload(id, method, parametersJson, sessionId);
 
-            await _sendGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            using var sendSource = CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken,
+                _shutdown.Token);
+
+            await _sendGate.WaitAsync(sendSource.Token).ConfigureAwait(false);
             try
             {
-                await _transport.SendAsync(Encoding.UTF8.GetString(payload), cancellationToken).ConfigureAwait(false);
+                await _transport.SendAsync(Encoding.UTF8.GetString(payload), sendSource.Token).ConfigureAwait(false);
             }
             finally
             {
@@ -164,7 +176,10 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
         }
 
         await _transport.DisposeAsync().ConfigureAwait(false);
-        _sendGate.Dispose();
+
+        // 发送锁刻意不在这里释放：并发的发送调用可能刚走到 finally 的 Release，
+        // 提前 Dispose 会让它抛 ObjectDisposedException。SemaphoreSlim 不使用
+        // AvailableWaitHandle 时不持有需要释放的非托管资源，交给 GC 即可。
         _shutdown.Dispose();
     }
 
@@ -236,7 +251,7 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
         if (Encoding.UTF8.GetByteCount(message) > _maxMessageBytes)
         {
             var tooLarge = new CdpProtocolException(
-                $"浏览器返回的调试消息超过 {_maxMessageBytes / 1024 / 1024} MB 上限，已中止本次采集。");
+                $"浏览器返回的调试消息超过 {_maxMessageBytes} 字节上限，已中止本次采集。");
 
             Volatile.Write(ref _fault, tooLarge);
             FailAll(tooLarge);

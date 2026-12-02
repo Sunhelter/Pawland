@@ -276,6 +276,11 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             }
 
             AiQuotaSnapshot snapshot = ParseUsagePayload(evaluation.ValueJson, now);
+            if (!snapshot.Succeeded)
+            {
+                // 页面没加载完或结构异常时不覆盖已有会话，避免把可用的 Cookie 换成半成品。
+                return snapshot;
+            }
 
             IReadOnlyList<ChromiumCookie> cookies = await client
                 .GetCookiesAsync(session, CookieScopeUrls, cancellationToken)

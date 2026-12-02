@@ -248,6 +248,9 @@ internal sealed class FakeAiQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public string DisplayName { get; }
 
+    /// <inheritdoc />
+    public bool RequiresBrowser { get; set; } = true;
+
     /// <summary>下一次调用要返回的快照。</summary>
     public AiQuotaSnapshot Result { get; set; }
 
@@ -309,9 +312,14 @@ internal sealed class StubChromiumEndpointResolver : IChromiumEndpointResolver
     /// <summary>设置后 <see cref="Resolve"/> 直接抛异常，用于验证解析器的异常隔离。</summary>
     public Exception? Throw { get; set; }
 
+    /// <summary>被调用次数，用于验证「不需要浏览器时不探测」。</summary>
+    public int ResolveCount { get; private set; }
+
     /// <inheritdoc />
     public ChromiumEndpointResult Resolve()
     {
+        ResolveCount++;
+
         if (Throw is Exception exception)
         {
             throw exception;
@@ -351,14 +359,23 @@ internal sealed class FakeCdpClient : IChromiumCdpClient
     /// <summary>释放次数。</summary>
     public int DisposeCount { get; private set; }
 
+    /// <summary>设置后 <see cref="ConnectAsync"/> 会等它完成，用于构造握手卡住的场景。</summary>
+    public TaskCompletionSource? ConnectGate { get; set; }
+
     /// <inheritdoc />
-    public Task ConnectAsync(CancellationToken cancellationToken = default)
+    public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
         ConnectCount++;
 
-        return ConnectFailure is Exception failure
-            ? Task.FromException(failure)
-            : Task.CompletedTask;
+        if (ConnectGate is TaskCompletionSource gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (ConnectFailure is Exception failure)
+        {
+            throw failure;
+        }
     }
 
     /// <inheritdoc />
