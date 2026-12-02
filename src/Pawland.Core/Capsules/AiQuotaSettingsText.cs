@@ -4,13 +4,13 @@ using Pawland.Core.AiQuota;
 namespace Pawland.Core.Capsules;
 
 /// <summary>
-/// 设置窗口「AI 额度采集」页的文案与状态判定（ADR-0006、ADR-0007）。
+/// 设置窗口「模型用量」页的文案与状态判定（ADR-0006、ADR-0007）。
 /// </summary>
 /// <remarks>
 /// <para>这里只产出纯文本与布尔结果，不引用任何 WPF 类型，便于单元测试直接覆盖：
 /// 凭据只有「已配置 / 未配置」两种可见状态，任何情况下都不回显明文；会话只展示保存时刻。</para>
 /// <para>额度明细与灵动岛双环分工（ADR-0006）：设置页用横向进度条展示每个百分比窗口，
-/// 所以这里只需要窗口的标签、剩余比例与按精度格式化的重置倒计时，不再挑选双环窗口。</para>
+/// 所以这里只需要窗口的标签、已用比例与按精度格式化的重置倒计时，不再挑选双环窗口。</para>
 /// </remarks>
 public static class AiQuotaSettingsText
 {
@@ -51,16 +51,55 @@ public static class AiQuotaSettingsText
             : SessionConnected;
     }
 
+    /// <summary>格式化来源卡片的一行摘要，供收起态标题下的一句话使用。</summary>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    /// <returns>形如 <c>5 小时 64% · 每周 92%</c>；最多取前三个窗口，没有数据时为空串。</returns>
+    public static string FormatWindowSummary(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot is null || snapshot.Windows.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var parts = new List<string>(3);
+
+        foreach (QuotaWindow window in snapshot.Windows)
+        {
+            if (window is null || parts.Count == 3)
+            {
+                continue;
+            }
+
+            string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;
+
+            if (window.RemainingPercent is double percent && double.IsFinite(percent))
+            {
+                parts.Add(string.Concat(label, " ", CapsuleSummary.FormatPercent(QuotaUsage.UsedPercent(percent))));
+                continue;
+            }
+
+            if (window.RemainingAmount is double amount && double.IsFinite(amount))
+            {
+                parts.Add(string.Concat(label, " ", CapsuleSummary.FormatAmount(amount, window.Unit)));
+            }
+        }
+
+        return string.Join(" · ", parts);
+    }
+
     /// <summary>格式化单个额度窗口的数值。</summary>
     /// <param name="window">额度窗口。</param>
-    /// <returns>百分比类形如 <c>78%</c>，数额类形如 <c>¥24.5</c>；没有可用数值时为 <c>--</c>。</returns>
+    /// <returns>
+    /// 百分比类形如 <c>78%</c>（已用比例，与进度条填充、三档语义色同一口径），
+    /// 数额类形如 <c>¥24.5</c>；没有可用数值时为 <c>--</c>。
+    /// </returns>
     public static string FormatWindowValue(QuotaWindow window)
     {
         ArgumentNullException.ThrowIfNull(window);
 
         if (window.RemainingPercent is double percent && double.IsFinite(percent))
         {
-            return CapsuleSummary.FormatPercent(percent);
+            return CapsuleSummary.FormatPercent(QuotaUsage.UsedPercent(percent));
         }
 
         return window.RemainingAmount is double amount && double.IsFinite(amount)
@@ -92,16 +131,14 @@ public static class AiQuotaSettingsText
         return window.RemainingPercent is double percent && double.IsFinite(percent);
     }
 
-    /// <summary>把剩余比例裁到进度条可用的区间。</summary>
+    /// <summary>把已用比例裁到进度条可用的区间。</summary>
     /// <param name="window">额度窗口。</param>
-    /// <returns>0 到 100 的进度值；没有百分比时为 0。</returns>
+    /// <returns>0 到 100 的填充值；没有百分比时为 0。</returns>
     public static double ProgressValue(QuotaWindow window)
     {
         ArgumentNullException.ThrowIfNull(window);
 
-        return window.RemainingPercent is double percent && double.IsFinite(percent)
-            ? Math.Clamp(percent, 0.0, 100.0)
-            : 0.0;
+        return QuotaUsage.FillPercent(window.RemainingPercent);
     }
 
     /// <summary>格式化来源的状态提示：失败给原因，过期给缓存时刻，正常返回空串。</summary>

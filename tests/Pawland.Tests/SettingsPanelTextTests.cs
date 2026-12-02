@@ -42,9 +42,10 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
-    public void FormatWindowValue_UsesPercentOrAmount()
+    public void FormatWindowValue_UsesUsedPercentOrAmount()
     {
-        Assert.Equal("78%", AiQuotaSettingsText.FormatWindowValue(new QuotaWindow { RemainingPercent = 77.6 }));
+        // 剩余 77.6% 即已用 22.4%，进度条填充、档位与数值共用已用口径。
+        Assert.Equal("22%", AiQuotaSettingsText.FormatWindowValue(new QuotaWindow { RemainingPercent = 77.6 }));
 
         Assert.Equal(
             "¥24.5",
@@ -60,23 +61,23 @@ public sealed class SettingsPanelTextTests
     {
         var window = new QuotaWindow
         {
-            RemainingPercent = 30,
+            RemainingPercent = 70,
             ResetsAt = Now.AddHours(2).AddMinutes(15),
             ResetPrecision = ResetTimePrecision.Minute,
         };
 
         Assert.Equal("30% · 2 小时 15 分后重置", AiQuotaSettingsText.FormatWindowDetail(window, Now));
 
-        var noReset = new QuotaWindow { RemainingPercent = 30 };
+        var noReset = new QuotaWindow { RemainingPercent = 70 };
         Assert.Equal("30%", AiQuotaSettingsText.FormatWindowDetail(noReset, Now));
     }
 
     [Fact]
-    public void ProgressValue_ClampsAndFallsBackToZero()
+    public void ProgressValue_ClampsUsedPercentAndFallsBackToZero()
     {
-        Assert.Equal(0.0, AiQuotaSettingsText.ProgressValue(new QuotaWindow { RemainingPercent = -12 }));
-        Assert.Equal(100.0, AiQuotaSettingsText.ProgressValue(new QuotaWindow { RemainingPercent = 140 }));
-        Assert.Equal(42.0, AiQuotaSettingsText.ProgressValue(new QuotaWindow { RemainingPercent = 42 }));
+        Assert.Equal(100.0, AiQuotaSettingsText.ProgressValue(new QuotaWindow { RemainingPercent = -12 }));
+        Assert.Equal(0.0, AiQuotaSettingsText.ProgressValue(new QuotaWindow { RemainingPercent = 140 }));
+        Assert.Equal(58.0, AiQuotaSettingsText.ProgressValue(new QuotaWindow { RemainingPercent = 42 }));
         Assert.Equal(0.0, AiQuotaSettingsText.ProgressValue(new QuotaWindow { RemainingAmount = 8 }));
         Assert.True(AiQuotaSettingsText.IsProgressWindow(new QuotaWindow { RemainingPercent = 1 }));
         Assert.False(AiQuotaSettingsText.IsProgressWindow(new QuotaWindow { RemainingAmount = 1 }));

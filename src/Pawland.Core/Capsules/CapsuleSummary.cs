@@ -115,7 +115,8 @@ public static class CapsuleSummary
     /// <summary>把单个来源的快照压缩成收起态 AI 槽位的摘要文本。</summary>
     /// <param name="snapshot">当前轮播到的来源快照，可以为 <see langword="null"/>。</param>
     /// <returns>
-    /// 百分比类返回形如 <c>84%</c>，余额类返回形如 <c>¥24.5</c> 或 <c>1,280分</c>；
+    /// 百分比类返回形如 <c>84%</c>（已用比例，与双环弧长、三档语义色同一口径），
+    /// 余额类返回形如 <c>¥24.5</c> 或 <c>1,280分</c>；
     /// 没有数据时返回占位符，从未连上时返回「未连接」。
     /// </returns>
     public static string FormatAiSlot(AiQuotaSnapshot? snapshot)
@@ -131,9 +132,9 @@ public static class CapsuleSummary
             return FormatAmount(wallet.RemainingAmount!.Value, wallet.Unit);
         }
 
-        if (snapshot.TightestRemainingPercent() is double percent)
+        if (QuotaUsage.UsedPercent(snapshot.TightestRemainingPercent()) is double used)
         {
-            return FormatPercent(percent);
+            return FormatPercent(used);
         }
 
         if (amount is QuotaWindow fallback)
