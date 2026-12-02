@@ -21,6 +21,7 @@ namespace Pawland.Core.Capsules;
     AllowTrailingCommas = true)]
 [JsonSerializable(typeof(WeatherSnapshot))]
 [JsonSerializable(typeof(AiQuotaSnapshot))]
+[JsonSerializable(typeof(AiQuotaCacheState))]
 [JsonSerializable(typeof(MonthlyQuotaState))]
 public sealed partial class CapsulesJsonContext : JsonSerializerContext
 {

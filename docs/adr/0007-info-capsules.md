@@ -76,3 +76,10 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - `DpapiSecretStore` 的密文文件名固定为 `<sha256(槽位名)>.bin`（小写十六进制），槽位名只作哈希输入，不参与路径拼接；明文加密前加 1 字节格式版本，使空凭据也能走 DPAPI，读取时校验并剥离。
   - 加密解密统一使用默认应用级熵 `Pawland.SecretStore.v1`，提供不同熵的实例无法互相解密；读写删在实例内串行，落盘走「同目录唯一 `.tmp` + 刷盘 + `File.Move(overwrite)`」，写入超过 1 MB 的密文直接失败，避免写出自己读不回的文件。
   - `ChromiumBrowserLocator` 的候选顺序为「用户选择的浏览器 → 另一款默认浏览器」，自定义目录只认用户填写的路径、不回退；端口文件用共享读写方式打开，被独占时单列 `PortFileUnreadable` 而不是误报未开启远程调试；端口文件超过 4 KB 或内容为空归为格式无效，`DevToolsActivePort` 只接受 `(1024, 65535]` 的端口与 `/devtools/browser/<36 位 UUID>`。
+- 2026-12-02：`Pawland.Core` 落地通用 CDP 客户端与四源 AI 额度采集（Phase 2 核心层）：
+  - 端点抽象的 `IChromiumEndpointResolver` 只产出本机回环的 `ws` 地址，非回环或非 WebSocket 一律在 `ChromiumEndpointResult.Found` 处拒绝——远程调试端口没有鉴权，连到非本机等于把浏览器会话交出去。
+  - `CdpJsonRpcChannel` 负责分配递增 `id`、按 `id` 匹配响应、把事件通知（无 `id`）直接丢弃、把 `error` 翻译成 `CdpCommandException`；单条消息上限 2 MB（超限立即失败而不是撑大内存），单条指令默认 20 秒超时，读取任务失败后所有在途指令以同一异常结束，避免调用方悬挂。
+  - `WebSocketCdpClient` 只暴露 `GetTargets` / `AttachToTarget`（`flatten: true`）/ `DetachFromTarget` / `GetCookies` / `Evaluate`（`returnByValue` + `awaitPromise`）五个只读动作；断开只 detach 会话，不关闭标签页，也不提供导航或写入入口。
+  - 四个适配器的页面匹配固定为：Gemini `/usage` 与 `/u/<数字>/usage`、WorkBuddy `workbuddy.cn/profile/plans-usage` 与 `codebuddy.cn` 任意页、OpenCode `/console/<组织>/go`（自定义地址非空时改为精确匹配该页）、Antigravity `/remote`。解析全部拆成静态纯函数，可直接用合成 JSON / 文本离线单测。
+  - 会话只写 `ISecretStore`：Gemini 仅保存 `.google.com` 与 `.gemini.google.com` 两域的 Cookie 与脱敏邮箱（`SecretSlots.GeminiSession`）；WorkBuddy 保存同源 Cookie 与站点根地址（`SecretSlots.WorkBuddySession`），接口返回 401 时再走 CDP 同源 `fetch` 重新取会话。OpenCode 与 Antigravity 不落任何凭据。
+  - `AiQuotaCapsuleService` 单源 30 秒超时、按来源隔离异常；失败时回退该来源上次成功快照并保留原始 `FetchedAt`、标记 `IsStale = true`，缓存只写成功快照；并发刷新沿用天气胶囊的共享 `PendingRefresh` + 等待方引用计数，每个调用方按自身令牌独立取消。

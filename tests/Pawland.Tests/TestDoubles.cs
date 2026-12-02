@@ -1,6 +1,10 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Threading.Channels;
+using Pawland.Core.AiQuota.Cdp;
+using Pawland.Core.AiQuota.Providers;
+using Pawland.Core.Capsules;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
@@ -216,5 +220,247 @@ internal sealed class StubGeocodingService : IGeocodingService
     {
         CallCount++;
         return Task.FromResult(Location);
+    }
+}
+
+/// <summary>可编排的 AI 额度来源桩，用于验证调度、隔离与并发合并，不触碰浏览器与网络。</summary>
+internal sealed class FakeAiQuotaProvider : IAiQuotaProvider
+{
+    /// <summary>构造一个来源桩。</summary>
+    /// <param name="kind">来源标识。</param>
+    /// <param name="displayName">展示名称。</param>
+    public FakeAiQuotaProvider(AiQuotaProviderKind kind, string displayName)
+    {
+        Kind = kind;
+        DisplayName = displayName;
+        Result = new AiQuotaSnapshot
+        {
+            Provider = kind,
+            DisplayName = displayName,
+            Succeeded = false,
+            ErrorMessage = "未预设响应。",
+        };
+    }
+
+    /// <inheritdoc />
+    public AiQuotaProviderKind Kind { get; }
+
+    /// <inheritdoc />
+    public string DisplayName { get; }
+
+    /// <summary>下一次调用要返回的快照。</summary>
+    public AiQuotaSnapshot Result { get; set; }
+
+    /// <summary>为 <see langword="true"/> 时 <see cref="FetchAsync"/> 直接抛异常。</summary>
+    public bool Throw { get; set; }
+
+    /// <summary>抛出的异常实例。</summary>
+    public Exception Exception { get; set; } = new InvalidOperationException("采集失败。");
+
+    /// <summary>被调用次数。</summary>
+    public int CallCount { get; private set; }
+
+    /// <summary>最近一次的采集上下文。</summary>
+    public AiQuotaFetchContext? LastContext { get; private set; }
+
+    /// <summary>设置后 <see cref="FetchAsync"/> 会等它完成才返回，用于构造并发场景。</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
+    /// <summary>因取消令牌中止时完成该信号。</summary>
+    public TaskCompletionSource? CanceledSignal { get; set; }
+
+    /// <inheritdoc />
+    public async Task<AiQuotaSnapshot> FetchAsync(
+        AiQuotaFetchContext context,
+        CancellationToken cancellationToken)
+    {
+        CallCount++;
+        LastContext = context;
+
+        if (Gate is TaskCompletionSource gate)
+        {
+            try
+            {
+                await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                CanceledSignal?.TrySetResult();
+                throw;
+            }
+        }
+
+        if (Throw)
+        {
+            throw Exception;
+        }
+
+        return Result;
+    }
+}
+
+/// <summary>固定返回某个结果的端点解析桩。</summary>
+internal sealed class StubChromiumEndpointResolver : IChromiumEndpointResolver
+{
+    /// <summary>解析结果，默认是「没找到端口文件」。</summary>
+    public ChromiumEndpointResult Result { get; set; } =
+        ChromiumEndpointResult.Failure("未找到浏览器的远程调试端口文件，请先开启远程调试。");
+
+    /// <summary>设置后 <see cref="Resolve"/> 直接抛异常，用于验证解析器的异常隔离。</summary>
+    public Exception? Throw { get; set; }
+
+    /// <inheritdoc />
+    public ChromiumEndpointResult Resolve()
+    {
+        if (Throw is Exception exception)
+        {
+            throw exception;
+        }
+
+        return Result;
+    }
+}
+
+/// <summary>可编排的 CDP 客户端桩，只实现四个只读操作。</summary>
+internal sealed class FakeCdpClient : IChromiumCdpClient
+{
+    /// <summary>浏览器返回的目标列表。</summary>
+    public List<ChromiumTargetInfo> Targets { get; } = [];
+
+    /// <summary>浏览器返回的 Cookie。</summary>
+    public List<ChromiumCookie> Cookies { get; } = [];
+
+    /// <summary>按表达式返回脚本结果；为 <see langword="null"/> 时返回 <see cref="EvaluationResult"/>。</summary>
+    public Func<string, ChromiumEvaluationResult>? EvaluateHandler { get; set; }
+
+    /// <summary>默认的脚本执行结果。</summary>
+    public ChromiumEvaluationResult EvaluationResult { get; set; } = ChromiumEvaluationResult.Failure("未预设脚本结果。");
+
+    /// <summary>设置后连接直接抛异常。</summary>
+    public Exception? ConnectFailure { get; set; }
+
+    /// <summary>连接次数。</summary>
+    public int ConnectCount { get; private set; }
+
+    /// <summary>附加次数。</summary>
+    public int AttachCount { get; private set; }
+
+    /// <summary>断开次数。</summary>
+    public int DetachCount { get; private set; }
+
+    /// <summary>释放次数。</summary>
+    public int DisposeCount { get; private set; }
+
+    /// <inheritdoc />
+    public Task ConnectAsync(CancellationToken cancellationToken = default)
+    {
+        ConnectCount++;
+
+        return ConnectFailure is Exception failure
+            ? Task.FromException(failure)
+            : Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ChromiumTargetInfo>> GetTargetsAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<ChromiumTargetInfo>>(Targets);
+
+    /// <inheritdoc />
+    public Task<IChromiumCdpSession> AttachToTargetAsync(string targetId, CancellationToken cancellationToken = default)
+    {
+        AttachCount++;
+        return Task.FromResult<IChromiumCdpSession>(new ChromiumCdpSession("session-1", targetId, string.Empty));
+    }
+
+    /// <inheritdoc />
+    public Task DetachFromTargetAsync(IChromiumCdpSession session, CancellationToken cancellationToken = default)
+    {
+        DetachCount++;
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<ChromiumCookie>> GetCookiesAsync(
+        IChromiumCdpSession session,
+        IReadOnlyList<string>? urls = null,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<ChromiumCookie>>(Cookies);
+
+    /// <inheritdoc />
+    public Task<ChromiumEvaluationResult> EvaluateAsync(
+        IChromiumCdpSession session,
+        string expression,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(EvaluateHandler is null ? EvaluationResult : EvaluateHandler(expression));
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync()
+    {
+        DisposeCount++;
+        return ValueTask.CompletedTask;
+    }
+}
+
+/// <summary>脚本化的 CDP 文本传输，按需把帧塞进接收队列，避免测试真的连浏览器。</summary>
+internal sealed class FakeCdpTransport : ICdpTransport
+{
+    private readonly Channel<string> _incoming = Channel.CreateUnbounded<string>();
+
+    /// <summary>已发送的消息，按顺序排列。</summary>
+    public List<string> Sent { get; } = [];
+
+    /// <summary>每次发送后的回调，可用于按 id 拼装响应帧。</summary>
+    public Func<string, Task>? OnSend { get; set; }
+
+    /// <summary>连接时使用的地址。</summary>
+    public Uri? ConnectedUri { get; private set; }
+
+    /// <summary>是否已释放。</summary>
+    public bool Disposed { get; private set; }
+
+    /// <inheritdoc />
+    public Task ConnectAsync(Uri webSocketUri, CancellationToken cancellationToken = default)
+    {
+        ConnectedUri = webSocketUri;
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc />
+    public async Task SendAsync(string payload, CancellationToken cancellationToken = default)
+    {
+        Sent.Add(payload);
+
+        if (OnSend is not null)
+        {
+            await OnSend(payload).ConfigureAwait(false);
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> ReceiveAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await _incoming.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ChannelClosedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>把一条帧排进接收队列。</summary>
+    /// <param name="frame">完整的 JSON 文本。</param>
+    public void Enqueue(string frame) => _incoming.Writer.TryWrite(frame);
+
+    /// <summary>关闭接收队列，模拟浏览器断开连接。</summary>
+    public void Complete() => _incoming.Writer.TryComplete();
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync()
+    {
+        Disposed = true;
+        _incoming.Writer.TryComplete();
+        return ValueTask.CompletedTask;
     }
 }
