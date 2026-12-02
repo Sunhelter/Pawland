@@ -209,6 +209,7 @@ internal sealed class AppShellController : IDisposable
         bool appearanceChanged = appearance != _appearance;
         if (appearanceChanged)
         {
+            CloseFlyout();
             _capsule.Hide();
             _appearance = appearance;
             _capsule = ChooseHost(appearance);
@@ -628,7 +629,10 @@ internal sealed class AppShellController : IDisposable
     /// <param name="pointer">当前指针（物理像素）。</param>
     private bool ShouldDetachToPet(PixelPoint pointer)
     {
-        if (!_settings.Pet.Visible || _positionMode != IslandPositionMode.Docked)
+        // 只有「岛就是小猫本身」时才允许拖出成猫；关闭宠物后遗留的常驻岛只做移动。
+        if (!_settings.Pet.Visible
+            || _machine.Form != PetForm.Islanded
+            || _positionMode != IslandPositionMode.Docked)
         {
             return false;
         }
@@ -715,8 +719,11 @@ internal sealed class AppShellController : IDisposable
         {
             _dockEdge = placement.Edge;
             _capsule.ApplyDockEdge(_dockEdge);
+
+            // 从拖动中的实际位置弹到停靠点：先取起点再改写目标，否则弹簧会原地不动。
+            PixelPoint from = _islandPosition;
+            StartSpringAnimation(placement.Position, onIsland: true, from);
             _islandPosition = placement.Position;
-            StartSpringAnimation(placement.Position, onIsland: true);
         }
         else
         {
@@ -830,9 +837,9 @@ internal sealed class AppShellController : IDisposable
 
     // ---------- 弹簧吸附 ----------
 
-    private void StartSpringAnimation(PixelPoint target, bool onIsland)
+    private void StartSpringAnimation(PixelPoint target, bool onIsland, PixelPoint? origin = null)
     {
-        PixelPoint from = onIsland ? _islandPosition : _machine.Position;
+        PixelPoint from = onIsland ? origin ?? _islandPosition : origin ?? _machine.Position;
         _springOnIsland = onIsland;
         _spring.SnapTo(from.X, from.Y);
         _spring.SetTarget(target.X, target.Y);

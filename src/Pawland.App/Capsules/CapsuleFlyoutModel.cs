@@ -348,22 +348,16 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         IReadOnlyList<QuotaWindow> scope = SelectTightestGroup(snapshot.Windows, tightest);
         RingWindows rings = QuotaWindowClassifier.SelectRingWindows(scope);
 
-        string group = tightest?.Group ?? rings.Rolling?.Group ?? rings.Weekly?.Group ?? string.Empty;
-
         return new QuotaRingModel
         {
             Provider = snapshot.Provider,
             Title = title,
             Monogram = CapsuleSummary.MonogramOf(snapshot.Provider),
-            GroupLabel = group,
-            HasGroupLabel = group.Length > 0,
             HasOuter = rings.Rolling?.RemainingPercent is double,
             OuterPercent = rings.Rolling?.RemainingPercent ?? 0.0,
             HasInner = rings.Weekly?.RemainingPercent is double,
             InnerPercent = rings.Weekly?.RemainingPercent ?? 0.0,
             ValueText = CapsuleSummary.FormatAiSlot(snapshot),
-            OuterLabel = rings.Rolling?.Label ?? string.Empty,
-            InnerLabel = rings.Weekly?.Label ?? string.Empty,
             Countdown = tightest is null ? string.Empty : QuotaResetFormatter.FormatCountdown(tightest, now),
             Status = BuildSourceStatus(snapshot),
         };
@@ -504,12 +498,6 @@ internal sealed class QuotaRingModel
     /// <summary>环心的平台短标识。</summary>
     public string Monogram { get; init; } = string.Empty;
 
-    /// <summary>模型分组标题（Antigravity 这类多组来源才有）。</summary>
-    public string GroupLabel { get; init; } = string.Empty;
-
-    /// <summary>是否有分组标题。</summary>
-    public bool HasGroupLabel { get; init; }
-
     /// <summary>是否有外环（5 小时 / 滚动窗口）。</summary>
     public bool HasOuter { get; init; }
 
@@ -524,12 +512,6 @@ internal sealed class QuotaRingModel
 
     /// <summary>最紧窗口的剩余值文本，形如 <c>28%</c>。</summary>
     public string ValueText { get; init; } = CapsuleSummary.PercentPlaceholder;
-
-    /// <summary>外环窗口原文标签。</summary>
-    public string OuterLabel { get; init; } = string.Empty;
-
-    /// <summary>内环窗口原文标签。</summary>
-    public string InnerLabel { get; init; } = string.Empty;
 
     /// <summary>按精度格式化的重置倒计时。</summary>
     public string Countdown { get; init; } = string.Empty;
