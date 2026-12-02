@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using Pawland.App.Capsules;
 using Pawland.Core.Capsules;
 
 namespace Pawland.App.Shell;
@@ -22,7 +24,10 @@ internal sealed partial class CapsuleContentView : UserControl
     public void ApplySlots(bool weatherEnabled, bool quotaEnabled)
     {
         WeatherSlot.Visibility = weatherEnabled ? Visibility.Visible : Visibility.Collapsed;
-        AiQuotaText.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+        AiSlot.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        // 分割线属于「天气 → 额度」的分界，只在两者都出现时才有意义。
+        AiDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>刷新槽位内容。</summary>
@@ -30,14 +35,26 @@ internal sealed partial class CapsuleContentView : UserControl
     /// <param name="aiQuota">当前轮播到的额度快照，可以为 <see langword="null"/>。</param>
     public void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota)
     {
-        WeatherGlyphText.Text = weather is null
-            ? CapsuleSummary.UnknownGlyph
-            : CapsuleSummary.WeatherGlyph(weather.Condition);
+        WeatherGlyphPath.Data = WeatherIcons.For(weather?.Condition ?? WeatherCondition.Unknown);
         WeatherTemperatureText.Text = CapsuleSummary.FormatWeatherTemperature(weather);
         WeatherSlot.ToolTip = BuildWeatherTooltip(weather);
 
+        // 平台官方图标让「87%」有归属；没有可用来源时收起图标，只留占位数值。
+        if (aiQuota is null)
+        {
+            AiIconPath.Visibility = Visibility.Collapsed;
+            AiQuotaText.Margin = new Thickness(0);
+        }
+        else
+        {
+            AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(aiQuota.Provider));
+            AiIconPath.Visibility = Visibility.Visible;
+            AiQuotaText.Margin = new Thickness(5, 0, 0, 0);
+        }
+
         AiQuotaText.Text = CapsuleSummary.FormatAiSlot(aiQuota);
         AiQuotaText.ToolTip = CapsuleSummary.FormatAiTooltip(aiQuota);
+        AiSlot.ToolTip = AiQuotaText.ToolTip;
     }
 
     /// <summary>切换磁吸预览外观。</summary>

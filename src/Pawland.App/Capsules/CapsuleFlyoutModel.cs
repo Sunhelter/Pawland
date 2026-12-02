@@ -1,7 +1,10 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Windows.Media;
+using Pawland.App.Shell;
 using Pawland.Core.Capsules;
+using WeatherKind = Pawland.Core.Capsules.WeatherCondition;
 
 namespace Pawland.App.Capsules;
 
@@ -12,7 +15,7 @@ namespace Pawland.App.Capsules;
 internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
 {
     private bool _weatherVisible;
-    private string _weatherGlyph = CapsuleSummary.UnknownGlyph;
+    private Geometry _weatherIcon = WeatherIcons.For(WeatherKind.Unknown);
     private string _weatherTemperature = CapsuleSummary.TemperaturePlaceholder;
     private string _weatherCondition = string.Empty;
     private string _weatherCity = string.Empty;
@@ -41,11 +44,11 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         private set => SetProperty(ref _weatherVisible, value);
     }
 
-    /// <summary>天气符号。</summary>
-    public string WeatherGlyph
+    /// <summary>天气矢量图标，与收起态胶囊共用同一套几何体。</summary>
+    public Geometry WeatherIcon
     {
-        get => _weatherGlyph;
-        private set => SetProperty(ref _weatherGlyph, value);
+        get => _weatherIcon;
+        private set => SetProperty(ref _weatherIcon, value);
     }
 
     /// <summary>当前温度，形如 <c>24°</c>。</summary>
@@ -233,7 +236,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     {
         if (weather is null)
         {
-            WeatherGlyph = CapsuleSummary.UnknownGlyph;
+            WeatherIcon = WeatherIcons.For(WeatherKind.Unknown);
             WeatherTemperature = CapsuleSummary.TemperaturePlaceholder;
             WeatherCondition = "正在获取天气…";
             WeatherCity = string.Empty;
@@ -244,7 +247,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             return;
         }
 
-        WeatherGlyph = CapsuleSummary.WeatherGlyph(weather.Condition);
+        WeatherIcon = WeatherIcons.For(weather.Condition);
         WeatherTemperature = CapsuleSummary.FormatWeatherTemperature(weather);
         WeatherCondition = weather.ConditionText;
         WeatherCity = string.IsNullOrWhiteSpace(weather.CityName) ? "当前位置" : weather.CityName;

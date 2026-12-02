@@ -15,11 +15,11 @@ namespace Pawland.App.Shell;
 /// </remarks>
 internal static class NotchGeometry
 {
-    /// <summary>贴边侧的常规圆角半径（DIP）。</summary>
-    private const double CornerRadius = 14.0;
+    /// <summary>远离屏幕一侧的常规圆角半径（DIP），与设计稿的 rounded-b-lg 对齐。</summary>
+    private const double CornerRadius = 8.0;
 
-    /// <summary>与工作区边缘衔接处的反向圆角半径（DIP）。</summary>
-    private const double FlareRadius = 11.0;
+    /// <summary>与屏幕边缘衔接处的反向圆角半径（DIP），即设计稿里向两侧各延伸的 14px。</summary>
+    private const double FlareRadius = 14.0;
 
     /// <summary>每段圆弧的采样步数，10 段在 36–40px 高度内已经看不出折线。</summary>
     private const int ArcSteps = 10;
@@ -43,24 +43,26 @@ internal static class NotchGeometry
         double localHeight = horizontal ? height : width;
 
         double cr = Math.Min(CornerRadius, Math.Min(localWidth, localHeight) / 2.0);
-        double fr = Math.Min(FlareRadius, Math.Min(localWidth / 2.0, localHeight));
+        double fr = Math.Min(FlareRadius, Math.Min(localWidth / 2.0, localHeight / 2.0));
 
         var local = new List<Point>(64);
 
-        // 左上反向圆角：圆心在窗口角点，弧线向形状内部鼓出。
-        AppendArc(local, 0.0, 0.0, fr, 90.0, 0.0);
-        local.Add(new Point(localWidth - fr, 0.0));
+        // 贴边一侧平齐且满宽：左右两端各用一段反向圆角从屏幕边缘收进主体侧面，
+        // 圆心落在贴边线上（fr, 0），弧线朝窗口角点方向鼓起，看起来就是设计稿里向外延伸的 14px 衔接。
+        local.Add(new Point(0.0, 0.0));
+        AppendArc(local, fr, 0.0, fr, 180.0, 90.0);
 
-        // 右上反向圆角。
-        AppendArc(local, localWidth, 0.0, fr, 180.0, 90.0);
+        // 主体左侧竖边，收到底部的常规圆角。
+        local.Add(new Point(fr, localHeight - cr));
+        AppendArc(local, fr + cr, localHeight - cr, cr, 180.0, 90.0);
 
-        // 右侧竖边到底部常规圆角。
-        local.Add(new Point(localWidth, localHeight - cr));
-        AppendArc(local, localWidth - cr, localHeight - cr, cr, 0.0, 90.0);
+        // 底边与右侧常规圆角。
+        local.Add(new Point(localWidth - fr - cr, localHeight));
+        AppendArc(local, localWidth - fr - cr, localHeight - cr, cr, 90.0, 0.0);
 
-        // 底边到左下常规圆角。
-        local.Add(new Point(cr, localHeight));
-        AppendArc(local, cr, localHeight - cr, cr, 90.0, 180.0);
+        // 主体右侧竖边，再沿右上反向圆角回到贴边线右端。
+        local.Add(new Point(localWidth - fr, fr));
+        AppendArc(local, localWidth - fr, 0.0, fr, 90.0, 0.0);
 
         var geometry = new StreamGeometry();
         using (StreamGeometryContext context = geometry.Open())

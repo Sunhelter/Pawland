@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Pawland.App.Capsules;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
 using Pawland.Core.Security;

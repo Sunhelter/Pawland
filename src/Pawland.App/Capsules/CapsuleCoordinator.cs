@@ -209,7 +209,10 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>配置变化后重新应用：天气数据源变化时重建服务，并重启轮询与轮播计时。</summary>
+    /// <summary>
+    /// 配置变化后重新应用：天气数据源变化时重建服务，补启新打开的胶囊循环，并按新间隔重设轮播计时。
+    /// 已经在跑的循环不会被取消，避免设置页连续调参时不断抛取消异常。
+    /// </summary>
     public void ApplySettings()
     {
         if (_disposed)
@@ -217,34 +220,33 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        bool rebuilt = false;
         string signature = BuildWeatherSignature();
         if (!string.Equals(signature, _weatherSignature, StringComparison.Ordinal))
         {
             _weatherSignature = signature;
             _weather = _composition.CreateWeatherService();
             _weather.RestoreFromCache();
-            rebuilt = true;
         }
 
-        // 开关或间隔都可能变化：先停掉旧会话，再按新配置恢复。
-        bool wasActive = IsActive;
-        SetActive(false);
+        // 这里不再「先停会话再恢复」：两条循环每轮都会重新读开关与间隔，天气服务也是每次刷新时现取，
+        // 取消会话只会白白让在途的 PeriodicTimer 等待抛一批 OperationCanceledException
+        // （调试器里表现为满屏「操作已取消」），还会把已经发出的请求作废。
+        // 需要补的只有两件事：新打开的胶囊要补上循环，轮播计时按新配置重设。
         _carouselTimer.Interval = CarouselInterval;
 
-        if (wasActive)
+        if (IsActive)
         {
-            SetActive(true);
-        }
-        else
-        {
-            UpdateCarouselTimer();
+            CancellationToken token;
+            lock (_gate)
+            {
+                token = _session is { } session ? session.Token : _lifetime.Token;
+            }
+
+            StartLoops(token);
         }
 
-        if (rebuilt)
-        {
-            PublishUpdated();
-        }
+        UpdateCarouselTimer();
+        PublishUpdated();
     }
 
     /// <summary>
