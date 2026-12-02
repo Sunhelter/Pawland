@@ -112,3 +112,12 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - 时间点支持中文「12月8日13:36」、24 小时制「15:36」与英文「Dec 8, 1:36 PM」。
   - Antigravity 只有英文界面，保持英文关键词（`Weekly Limit Remaining` / `Five Hour Limit Remaining`），不引入多余的多语言分支。
   - 中文界面下页面只给到分钟（`15:36`、`12月8日13:36`），英文界面的 12 小时制同样只到分钟，因此这两处精度统一标 `Minute`；Gemini 会话过期时直接清空对应凭据槽位，避免继续用失效 Cookie 反复请求。
+- 2026-12-02：Phase 2 收官，落地组合根、后台轮询与两块窗口的真实数据：
+  - `Pawland.App/Capsules` 承担组合根职责：`CapsuleComposition` 装配 DPAPI 凭据、共享 `HttpClient`、城市搜索、浏览器定位器与两个服务；`NativeChromiumEndpointResolver` 把 `ChromiumBrowserLocator` 的探测结果直接转成 Core 的端点结果，端点仍由 `ChromiumDebugEndpoint.WebSocketUri` 拼装，不在这里重复拼地址。
+  - 天气与额度的服务实例由组合根创建，切数据源时按「数据源 + 专属 Host」签名判断是否需要重建；和风缺合法 Host 时退回 Open-Meteo（`QWeatherProvider` 构造即校验 Host，退回比在运行期抛异常合适），设置页会同步提示当前实际使用的数据源。
+  - `CapsulePollingHost` 用 `PeriodicTimer`（固定 20 秒判定一次「是否到期」）驱动刷新，真实节奏仍由服务自身的 `IsRefreshDue`（含失败退避）决定，因此改刷新间隔不需要重建定时器。两个胶囊各跑一条独立循环，开关关闭时只取消对应循环；退出时统一取消 `CancellationTokenSource`。
+  - 启动顺序固定为「先 `RestoreFromCache()` 展示上次数据 → 再按到期判定首次刷新」，避免冷启动时卡片空白；所有刷新结果经 `Dispatcher.BeginInvoke` 回到 UI 线程，后台线程不直接触碰控件。
+  - 收起态宽度改为查表的固定档位（仅有时间 136 / 时间+额度 184 / 时间+天气 196 / 三槽位 244 DIP），只在开关变化导致槽位增减时切换一次并重新居中；数据刷新只改文本，不动窗口尺寸。槽位与档位的映射抽到 `CapsuleLayout`（`Pawland.Core.Forms`），可离线单测。
+  - 倒计时格式化成 `QuotaResetFormatter`：优先用 `ResetsAt` 与当前时刻实时换算（快照里的 `ResetCountdown` 只是采集时的存量，卡片开着不会自己减少），按 `ResetPrecision` 收敛到天/小时/分/秒，`Unknown` 且无重置时刻时返回空串由界面隐藏；已过重置时刻同样返回空串，交给「缓存时间」标注。
+  - 额度卡片按来源分区，单源失败或过期只在该卡片内联展示原因；`WorkBuddy` 的积分窗口即使同时带百分比，也按「数值 + 单位」展示，因为积分口径下没有可信的配额上限，进度条会暗示一个不存在的刻度。
+  - 设置页把和风 Host 的即时校验与落盘分开：输入时只更新提示，失焦才写配置，避免每敲一个字符写一次 `settings.json`；Key 只写 `DpapiSecretStore`，界面仅回显「已保存 / 未设置」，关闭窗口时清空密码框。任一配置保存后立即通知协调器重建数据源、同步槽位并触发一次手动刷新。

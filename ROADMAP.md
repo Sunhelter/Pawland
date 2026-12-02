@@ -29,8 +29,8 @@
 
 **目标**：接入 AI 额度与天气两个信息胶囊，各自支持独立开关（ADR-0007）。
 
-- [ ] **AI 额度监控**：通过通用 Chromium 远程调试（CDP，优先支持 Microsoft Edge，兼容 Chrome 与自定义目录）读取 **Gemini Web / WorkBuddy / OpenCode Go / Antigravity Web** 的当期额度与消耗进度；收起态显示最紧周期剩余比例，展开态给出分源/分组明细与重置时间；网页会话凭据经 DPAPI 加密存储，不落明文
-- [ ] **天气**：默认使用免 Key 的 **Open-Meteo**，并支持自备 Key 的 **和风天气（QWeather）**（含专属 Host 校验、DPAPI 密钥保护与月度请求计数上限）；收起态以图标 + 温度呈现，展开态显示今日高低温、降水与风力概览；城市支持手动指定或自动定位，网络失败时展示上次缓存并标注更新时间
+- [x] **AI 额度监控**：通过通用 Chromium 远程调试（CDP，优先支持 Microsoft Edge，兼容 Chrome 与自定义目录）读取 **Gemini Web / WorkBuddy / OpenCode Go / Antigravity Web** 的当期额度与消耗进度；收起态显示最紧周期剩余比例，展开态给出分源/分组明细与重置时间；网页会话凭据经 DPAPI 加密存储，不落明文
+- [x] **天气**：默认使用免 Key 的 **Open-Meteo**，并支持自备 Key 的 **和风天气（QWeather）**（含专属 Host 校验、DPAPI 密钥保护与月度请求计数上限）；收起态以图标 + 温度呈现，展开态显示今日高低温、降水与风力概览；城市支持手动指定或自动定位，网络失败时展示上次缓存并标注更新时间
 
 ## Phase 3：小猫本体实现（v0.3.0）
 

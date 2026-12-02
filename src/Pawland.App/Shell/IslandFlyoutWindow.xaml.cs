@@ -3,6 +3,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using Pawland.App.Capsules;
 using Pawland.Core.Forms;
 using Pawland.Native.Windowing;
 
@@ -34,6 +35,8 @@ internal sealed partial class IslandFlyoutWindow : Window
     {
         InitializeComponent();
 
+        DataContext = Model;
+
         SourceInitialized += OnSourceInitialized;
         MouseEnter += OnMouseEnter;
         MouseLeave += OnMouseLeave;
@@ -44,6 +47,12 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     /// <summary>指针移出卡片，用于开始收起计时。</summary>
     public event EventHandler? PointerLeft;
+
+    /// <summary>点击卡片内的手动刷新按钮。</summary>
+    public event EventHandler? RefreshRequested;
+
+    /// <summary>卡片的数据模型，由协调器在每次快照更新后重算。</summary>
+    public CapsuleFlyoutModel Model { get; } = new();
 
     /// <summary>窗口原生句柄，未初始化时为 <see cref="IntPtr.Zero"/>。</summary>
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
@@ -176,4 +185,10 @@ internal sealed partial class IslandFlyoutWindow : Window
     private void OnMouseEnter(object sender, MouseEventArgs e) => PointerEntered?.Invoke(this, EventArgs.Empty);
 
     private void OnMouseLeave(object sender, MouseEventArgs e) => PointerLeft?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// 手动刷新：只抛事件，真正的刷新与「刷新中」状态由协调器驱动。
+    /// 按钮所在的窗口是 <c>WS_EX_NOACTIVATE</c> 工具窗，点击不会把前台焦点抢过来（ADR-0006）。
+    /// </summary>
+    private void OnRefreshClick(object sender, RoutedEventArgs e) => RefreshRequested?.Invoke(this, EventArgs.Empty);
 }

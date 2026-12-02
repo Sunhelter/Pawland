@@ -1,11 +1,12 @@
-<Window x:Class="Pawland.App.SettingsWindow"
+<Window x:ClassModifier="internal"
+        x:Class="Pawland.App.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Pawland 设置"
-        Width="520"
-        Height="440"
-        MinHeight="360"
-        MinWidth="440"
+        Width="620"
+        Height="760"
+        MinHeight="520"
+        MinWidth="560"
         Background="Transparent"
         FontFamily="{StaticResource AppFontFamily}"
         UseLayoutRounding="True"
@@ -14,10 +15,41 @@
         标准设置窗口：原生 Mica 材质 + Fluent 2 排版（ADR-0006）。
         间距一律取 4px / 8px 网格；颜色与圆角用主题令牌，深浅色随系统自动切换。
     -->
+    <Window.Resources>
+        <Style x:Key="SectionTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+            <Setter Property="Margin" Value="0,16,0,8" />
+        </Style>
+
+        <Style x:Key="RowLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        </Style>
+
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Margin" Value="0,4,0,0" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        </Style>
+
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Padding" Value="16" />
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{DynamicResource OverlayCornerRadius}" />
+        </Style>
+    </Window.Resources>
+
     <Grid Margin="24">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
@@ -29,7 +61,7 @@
             <TextBlock Margin="0,4,0,0"
                        FontSize="14"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                       Text="外观跟随 Windows 深浅色模式与强调色。" />
+                       Text="外观跟随 Windows 深浅色模式与强调色；敏感凭据经 DPAPI 加密保存，不写入配置文件。" />
         </StackPanel>
 
         <ScrollViewer Grid.Row="1"
@@ -37,17 +69,14 @@
                       HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollBarVisibility="Auto">
             <StackPanel>
+                <!-- 常规 -->
                 <TextBlock Margin="0,0,0,8"
                            FontSize="14"
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                            Text="常规" />
 
-                <Border Padding="16"
-                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="{DynamicResource OverlayCornerRadius}">
+                <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -79,17 +108,287 @@
                     </StackPanel>
                 </Border>
 
-                <TextBlock Margin="0,16,0,8"
-                           FontSize="14"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Text="关于" />
+                <!-- 天气胶囊 -->
+                <TextBlock Style="{StaticResource SectionTitle}" Text="天气胶囊" />
 
-                <Border Padding="16"
-                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                        BorderThickness="1"
-                        CornerRadius="{DynamicResource OverlayCornerRadius}">
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <CheckBox x:Name="WeatherEnabledCheck"
+                                  Content="在灵动岛上显示天气"
+                                  Click="OnWeatherEnabledChanged" />
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="112" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="数据源" />
+                            <ComboBox x:Name="WeatherProviderCombo"
+                                      Grid.Column="1"
+                                      SelectionChanged="OnWeatherProviderChanged">
+                                <ComboBoxItem Content="Open-Meteo（免 Key）" />
+                                <ComboBoxItem Content="和风天气（自备 Key）" />
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,8,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="112" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="定位方式" />
+                            <ComboBox x:Name="LocationModeCombo"
+                                      Grid.Column="1"
+                                      SelectionChanged="OnLocationModeChanged">
+                                <ComboBoxItem Content="自动定位（按出口 IP）" />
+                                <ComboBoxItem Content="手动选择城市" />
+                            </ComboBox>
+                        </Grid>
+
+                        <StackPanel x:Name="ManualCityPanel"
+                                    Margin="112,8,0,0"
+                                    Visibility="Collapsed">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="CitySearchBox"
+                                         VerticalContentAlignment="Center"
+                                         Padding="8,6" />
+                                <Button Grid.Column="1"
+                                        Margin="8,0,0,0"
+                                        Padding="14,6"
+                                        Click="OnSearchCity"
+                                        Content="搜索" />
+                            </Grid>
+                            <TextBlock x:Name="CitySearchHint" Style="{StaticResource Hint}" />
+                            <ListBox x:Name="CityResultsList"
+                                     MaxHeight="120"
+                                     Margin="0,8,0,0"
+                                     DisplayMemberPath="Name"
+                                     SelectionChanged="OnCitySelected" />
+                        </StackPanel>
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="112" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="刷新间隔" />
+                            <ComboBox x:Name="WeatherIntervalCombo"
+                                      Grid.Column="1"
+                                      SelectionChanged="OnWeatherIntervalChanged" />
+                            <TextBlock Grid.Column="2"
+                                       Margin="8,0,0,0"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       Text="分钟" />
+                        </Grid>
+
+                        <Grid x:Name="QWeatherHostRow" Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="112" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="专属 Host" />
+                            <StackPanel Grid.Column="1">
+                                <TextBox x:Name="QWeatherHostBox"
+                                         Padding="8,6"
+                                         TextChanged="OnQWeatherHostChanged"
+                                         LostFocus="OnQWeatherHostCommit"
+                                         VerticalContentAlignment="Center" />
+                                <TextBlock x:Name="QWeatherHostHint" Style="{StaticResource Hint}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid x:Name="QWeatherKeyRow" Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="112" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="API Key" />
+                            <StackPanel Grid.Column="1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="QWeatherKeyBox"
+                                                 Padding="8,6"
+                                                 VerticalContentAlignment="Center" />
+                                    <Button Grid.Column="1"
+                                            Margin="8,0,0,0"
+                                            Padding="14,6"
+                                            Click="OnSaveQWeatherKey"
+                                            Content="保存" />
+                                    <Button Grid.Column="2"
+                                            Margin="8,0,0,0"
+                                            Padding="14,6"
+                                            Click="OnClearQWeatherKey"
+                                            Content="清除" />
+                                </Grid>
+                                <TextBlock x:Name="QWeatherKeyState" Style="{StaticResource Hint}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- AI 额度胶囊 -->
+                <TextBlock Style="{StaticResource SectionTitle}" Text="AI 额度胶囊" />
+
+                <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                        <CheckBox x:Name="AiQuotaEnabledCheck"
+                                  Content="在灵动岛上显示 AI 额度"
+                                  Click="OnAiQuotaEnabledChanged" />
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="112" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="首选浏览器" />
+                            <ComboBox x:Name="BrowserCombo"
+                                      Grid.Column="1"
+                                      SelectionChanged="OnBrowserChanged">
+                                <ComboBoxItem Content="Microsoft Edge" />
+                                <ComboBoxItem Content="Google Chrome" />
+                                <ComboBoxItem Content="自定义 Chromium 目录" />
+                            </ComboBox>
+                        </Grid>
+
+                        <StackPanel x:Name="CustomDirectoryPanel"
+                                    Margin="112,8,0,0"
+                                    Visibility="Collapsed">
+                            <TextBox x:Name="UserDataDirectoryBox"
+                                     Padding="8,6"
+                                     LostFocus="OnUserDataDirectoryCommit"
+                                     VerticalContentAlignment="Center" />
+                            <TextBlock Style="{StaticResource Hint}"
+                                       Text="填写浏览器的「User Data」目录，或直接填写 DevToolsActivePort 文件路径。" />
+                        </StackPanel>
+
+                        <Grid Margin="112,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Padding="14,6"
+                                    Click="OnTestBrowserConnection"
+                                    Content="测试连接" />
+                            <TextBlock x:Name="BrowserStatusText"
+                                       Grid.Column="1"
+                                       Margin="12,0,0,0"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="112" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="刷新间隔" />
+                            <ComboBox x:Name="QuotaIntervalCombo"
+                                      Grid.Column="1"
+                                      SelectionChanged="OnQuotaIntervalChanged" />
+                            <TextBlock Grid.Column="2"
+                                       Margin="8,0,0,0"
+                                       VerticalAlignment="Center"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       Text="分钟" />
+                        </Grid>
+
+                        <TextBlock Margin="0,16,0,0"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                   Text="额度来源" />
+
+                        <StackPanel Margin="0,8,0,0">
+                            <CheckBox x:Name="GeminiWebCheck"
+                                      Content="Gemini Web（读取已登录的用量页）"
+                                      Click="OnSourceToggleChanged" />
+                            <StackPanel Margin="24,4,0,0" Orientation="Horizontal">
+                                <Button Padding="12,4"
+                                        Click="OnClearGeminiSession"
+                                        Content="清除已保存会话" />
+                                <TextBlock x:Name="GeminiSessionState"
+                                           Margin="8,0,0,0"
+                                           VerticalAlignment="Center"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Margin="0,12,0,0">
+                            <CheckBox x:Name="WorkBuddyCheck"
+                                      Content="WorkBuddy（读取套餐与积分用量）"
+                                      Click="OnSourceToggleChanged" />
+                            <StackPanel Margin="24,4,0,0" Orientation="Horizontal">
+                                <Button Padding="12,4"
+                                        Click="OnClearWorkBuddySession"
+                                        Content="清除已保存会话" />
+                                <TextBlock x:Name="WorkBuddySessionState"
+                                           Margin="8,0,0,0"
+                                           VerticalAlignment="Center"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Margin="0,12,0,0">
+                            <CheckBox x:Name="OpenCodeGoCheck"
+                                      Content="OpenCode Go（个人 API Key）"
+                                      Click="OnSourceToggleChanged" />
+                            <StackPanel Margin="24,4,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="OpenCodeKeyBox"
+                                                 Padding="8,6"
+                                                 VerticalContentAlignment="Center" />
+                                    <Button Grid.Column="1"
+                                            Margin="8,0,0,0"
+                                            Padding="14,6"
+                                            Click="OnSaveOpenCodeKey"
+                                            Content="保存" />
+                                    <Button Grid.Column="2"
+                                            Margin="8,0,0,0"
+                                            Padding="14,6"
+                                            Click="OnClearOpenCodeKey"
+                                            Content="清除" />
+                                </Grid>
+                                <TextBlock x:Name="OpenCodeKeyState" Style="{StaticResource Hint}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel Margin="0,12,0,0">
+                            <CheckBox x:Name="AntigravityCheck"
+                                      Content="Antigravity Web（读取 Models &amp; Usage 面板）"
+                                      Click="OnSourceToggleChanged" />
+                            <TextBlock Margin="24,4,0,0"
+                                       Style="{StaticResource Hint}"
+                                       Text="不保存任何凭据，直接读取已打开的页面。" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 关于 -->
+                <TextBlock Style="{StaticResource SectionTitle}" Text="关于" />
+
+                <Border Style="{StaticResource Card}">
                     <StackPanel>
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -119,5 +418,11 @@
                 </Border>
             </StackPanel>
         </ScrollViewer>
+
+        <TextBlock x:Name="SaveStateText"
+                   Grid.Row="2"
+                   Margin="0,12,0,0"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
     </Grid>
 </Window>

@@ -4,6 +4,8 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Pawland.App.Capsules;
+using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
 using Pawland.Core.Physics;
 using Pawland.Core.Settings;
@@ -40,6 +42,7 @@ internal sealed class AppShellController : IDisposable
     private readonly PawlandSettings _settings;
     private readonly ISettingsStore? _store;
     private readonly Dispatcher _dispatcher;
+    private readonly CapsulePollingHost _capsules;
 
     private readonly PetFormMachine _machine = new(default);
     private readonly Spring2D _spring = new();
@@ -72,12 +75,15 @@ internal sealed class AppShellController : IDisposable
 
     /// <param name="settings">已加载的配置，运行期修改后由 <see cref="Save"/> 落盘。</param>
     /// <param name="store">配置存储，为 <see langword="null"/> 表示本次会话不持久化。</param>
-    public AppShellController(PawlandSettings settings, ISettingsStore? store)
+    /// <param name="capsules">天气与 AI 额度的后台轮询宿主，提供快照与手动刷新入口。</param>
+    public AppShellController(PawlandSettings settings, ISettingsStore? store, CapsulePollingHost capsules)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(capsules);
 
         _settings = settings;
         _store = store;
+        _capsules = capsules;
         _dispatcher = Dispatcher.CurrentDispatcher;
 
         _capsule = new IslandCapsuleWindow();
@@ -91,6 +97,10 @@ internal sealed class AppShellController : IDisposable
 
         _flyout.PointerEntered += OnFlyoutEntered;
         _flyout.PointerLeft += OnFlyoutLeft;
+        _flyout.RefreshRequested += OnFlyoutRefreshRequested;
+
+        _capsules.Updated += OnCapsulesUpdated;
+        _capsules.RefreshStateChanged += OnRefreshStateChanged;
 
         // 承接取消拖拽热键与跨线程投递的隐藏消息窗，不参与显示。
         _messageSource = new HwndSource(new HwndSourceParameters("PawlandShellMessageWindow")
@@ -117,13 +127,16 @@ internal sealed class AppShellController : IDisposable
     public bool IsPetVisible => _settings.Pet.Visible && _pet is not null;
 
     /// <summary>
-    /// 启动常驻态：恢复形态与位置、创建窗口、挂上前台监听。
+    /// 启动常驻态：恢复形态与位置、创建窗口、挂上前台监听，并启动胶囊轮询。
     /// </summary>
     public void Start()
     {
         // 两块固定尺寸窗口都要先建句柄：吸附落点与默认落点都依赖按 DPI 换算的真实尺寸。
         _flyout.EnsureHandleCreated();
         _capsule.EnsureHandleCreated();
+
+        // 槽位要在算落点之前定下来：岛是按最终宽度居中的（ADR-0006）。
+        ApplyCapsuleSlots();
 
         if (_settings.Pet.Visible)
         {
@@ -149,6 +162,21 @@ internal sealed class AppShellController : IDisposable
         ApplyFormToWindows();
         _clockTimer.Start();
         _foreground.Start();
+
+        // 先展示磁盘缓存再按到期判定刷新；刷新结果通过 Updated 事件回到这里。
+        _capsules.Start();
+        RefreshCapsuleContent();
+    }
+
+    /// <summary>
+    /// 设置页保存后重新应用：切换数据源、启停轮询、按新开关调整槽位与宽度，并立即刷新一次。
+    /// </summary>
+    public void ApplySettings()
+    {
+        _capsules.ApplySettings();
+        SyncCapsuleSlots();
+        RefreshCapsuleContent();
+        RefreshAfterSettingsChanged();
     }
 
     /// <summary>托盘「显示/隐藏小猫」：关闭时停渲染并释放猫窗，已吸附的岛按 ADR-0002 留在屏幕上。</summary>
@@ -224,6 +252,10 @@ internal sealed class AppShellController : IDisposable
         _clockTimer.Stop();
         _hoverTimer.Stop();
 
+        _capsules.Updated -= OnCapsulesUpdated;
+        _capsules.RefreshStateChanged -= OnRefreshStateChanged;
+        _flyout.RefreshRequested -= OnFlyoutRefreshRequested;
+
         _foreground.ForegroundWindowChanged -= OnForegroundWindowChanged;
         _foreground.Dispose();
 
@@ -234,6 +266,107 @@ internal sealed class AppShellController : IDisposable
         _flyout.Close();
         _capsule.Close();
         ClosePetWindow();
+    }
+
+    // ---------- 信息胶囊 ----------
+
+    /// <summary>按开关切换收起态槽位，只改一次窗口宽度档位，不参与内容刷新。</summary>
+    /// <returns>宽度档位是否发生变化。</returns>
+    private bool ApplyCapsuleSlots()
+        => _capsule.ApplySlots(
+            _settings.Island.WeatherCapsuleEnabled,
+            _settings.Island.AiQuotaCapsuleEnabled);
+
+    /// <summary>
+    /// 开关变化后同步槽位，宽度档位变了就按当前显示器重新居中。
+    /// </summary>
+    private void SyncCapsuleSlots()
+    {
+        if (!ApplyCapsuleSlots())
+        {
+            return;
+        }
+
+        RecenterIsland();
+    }
+
+    /// <summary>宽度档位变化后把岛贴回当前显示器工作区顶边居中（不改尺寸以外的任何窗口状态）。</summary>
+    private void RecenterIsland()
+    {
+        // 拖动或磁吸预览中不抢位置：松手后由吸附流程按新宽度落点。
+        if (_dragMode != DragMode.None || _magnetPreview || !IsIslandVisibleByForm())
+        {
+            return;
+        }
+
+        MonitorInfo monitor = MonitorQuery.FromPoint(CenterOf(_islandPosition, _capsule.PhysicalSize));
+        PixelRect workArea = monitor.WorkArea.IsEmpty ? MonitorQuery.PrimaryWorkArea : monitor.WorkArea;
+
+        var size = new PixelSize(_capsule.Width * monitor.Scale, _capsule.Height * monitor.Scale);
+        _islandPosition = IslandPlacement.CapsuleTopCenter(size, workArea);
+
+        if (_capsule.IsVisible)
+        {
+            _capsule.ShowAt(_islandPosition);
+        }
+
+        MarkPositionDirty();
+    }
+
+    /// <summary>把最新快照写进收起态摘要与展开卡片。</summary>
+    private void RefreshCapsuleContent()
+    {
+        WeatherSnapshot? weather = _capsules.Weather.Current;
+        IReadOnlyList<AiQuotaSnapshot> snapshots = _capsules.Quota.CurrentSnapshots;
+
+        _capsule.UpdateWeather(weather);
+        _capsule.UpdateQuota(AiQuotaAggregate.Create(snapshots));
+
+        _flyout.Model.Update(
+            weather,
+            snapshots,
+            _settings.Island.WeatherCapsuleEnabled,
+            _settings.Island.AiQuotaCapsuleEnabled,
+            DateTimeOffset.Now);
+
+        _flyout.Model.SetRefreshing(_capsules.IsRefreshing);
+    }
+
+    private void OnCapsulesUpdated(object? sender, EventArgs e) => RefreshCapsuleContent();
+
+    private void OnRefreshStateChanged(object? sender, EventArgs e)
+    {
+        if (!_disposed)
+        {
+            _flyout.Model.SetRefreshing(_capsules.IsRefreshing);
+        }
+    }
+
+    /// <summary>卡片内的手动刷新：忽略刷新间隔，只刷已开启的胶囊。</summary>
+    private async void OnFlyoutRefreshRequested(object? sender, EventArgs e)
+    {
+        try
+        {
+            await _capsules.RefreshEnabledAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // 手动刷新失败已经由服务层转成界面提示，这里只记录，不让事件回调把异常抛到消息循环。
+            Debug.WriteLine($"手动刷新失败：{ex.Message}");
+        }
+    }
+
+    /// <summary>设置保存后立即刷新一次，让用户马上看到新数据源或新开关的结果。</summary>
+    private async void RefreshAfterSettingsChanged()
+    {
+        try
+        {
+            await _capsules.RefreshEnabledAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Debug.WriteLine($"设置保存后刷新失败：{ex.Message}");
+        }
     }
 
     /// <summary>显示小猫：岛态遗留的常驻岛保留，小猫回到记忆位置（ADR-0002 的模块解耦）。</summary>

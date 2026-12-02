@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
 using Pawland.Native.Windowing;
 
@@ -77,6 +78,46 @@ internal sealed partial class IslandCapsuleWindow : Window
     /// <param name="now">当前时间，等宽数字显示到分钟。</param>
     public void UpdateClock(DateTime now)
         => ClockText.Text = now.ToString("HH:mm", CultureInfo.CurrentCulture);
+
+    /// <summary>
+    /// 按胶囊开关切换槽位显隐与固定宽度档位。
+    /// </summary>
+    /// <param name="weatherEnabled">是否显示天气摘要。</param>
+    /// <param name="quotaEnabled">是否显示 AI 额度摘要。</param>
+    /// <returns>宽度档位发生变化时为 <see langword="true"/>，调用方需按新宽度重新居中（ADR-0006）。</returns>
+    public bool ApplySlots(bool weatherEnabled, bool quotaEnabled)
+    {
+        WeatherSlot.Visibility = CapsuleLayout.HasSlot(weatherEnabled, quotaEnabled, CapsuleSlot.Weather)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        QuotaSlot.Visibility = CapsuleLayout.HasSlot(weatherEnabled, quotaEnabled, CapsuleSlot.AiQuota)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        double width = CapsuleLayout.WidthFor(weatherEnabled, quotaEnabled);
+        if (Math.Abs(Width - width) < 0.5)
+        {
+            return false;
+        }
+
+        // 只在槽位增减时切一次档位；刷新数据不碰窗口尺寸（AGENTS.md 红线）。
+        Width = width;
+        return true;
+    }
+
+    /// <summary>刷新天气摘要。</summary>
+    /// <param name="snapshot">天气快照，为 <see langword="null"/> 时展示占位符。</param>
+    public void UpdateWeather(WeatherSnapshot? snapshot)
+    {
+        WeatherGlyphText.Text = CapsuleSummary.WeatherGlyph(snapshot?.Condition ?? WeatherCondition.Unknown);
+        WeatherTemperatureText.Text = CapsuleSummary.FormatWeatherTemperature(snapshot);
+    }
+
+    /// <summary>刷新额度摘要。</summary>
+    /// <param name="aggregate">额度聚合结果，没有百分比窗口时展示占位符。</param>
+    public void UpdateQuota(AiQuotaAggregate aggregate)
+        => QuotaPercentText.Text = CapsuleSummary.FormatQuotaPercent(aggregate);
 
     /// <summary>把胶囊移到屏幕物理像素位置并显示；已在显示时只移动。</summary>
     /// <param name="position">窗口左上角（物理像素）。</param>
