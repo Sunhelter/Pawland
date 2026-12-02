@@ -16,6 +16,12 @@ internal sealed class WebSessionPayload
     /// <summary>脱敏后的账号标识，例如 <c>zh***@gmail.com</c>；未知时为空串。</summary>
     public string AccountLabel { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 站点登录邮箱（仅 Gemini 用它作为 GraphQL 的 <c>authuser</c> 参数）。
+    /// 只在 DPAPI 密文里出现，界面上展示的是脱敏后的 <see cref="AccountLabel"/>。
+    /// </summary>
+    public string Email { get; set; } = string.Empty;
+
     /// <summary>采集时页面的来源地址，便于失效后给出准确的重新登录入口。</summary>
     public string BaseUrl { get; set; } = string.Empty;
 
@@ -87,6 +93,7 @@ internal static class AiQuotaSession
         if (existing is not null
             && string.Equals(existing.CookieHeader, payload.CookieHeader, StringComparison.Ordinal)
             && string.Equals(existing.AccountLabel, payload.AccountLabel, StringComparison.Ordinal)
+            && string.Equals(existing.Email, payload.Email, StringComparison.Ordinal)
             && string.Equals(existing.BaseUrl, payload.BaseUrl, StringComparison.Ordinal))
         {
             return false;
@@ -119,5 +126,40 @@ internal static class AiQuotaSession
         {
             // 删除失败不影响调用方流程。
         }
+    }
+}
+
+/// <summary>
+/// 网页会话的非敏感元信息查询，仅暴露保存时刻，绝不对外泄露 Cookie 或邮箱。
+/// </summary>
+public static class AiQuotaSessionMetadata
+{
+    /// <summary>
+    /// 读取指定来源最近一次保存网页会话的时刻，用于在会话失效时记录存活时长。
+    /// </summary>
+    /// <param name="store">凭据存储。</param>
+    /// <param name="provider">AI 额度来源。</param>
+    /// <returns>会话保存时刻；该来源不使用结构化网页会话或尚未连接时为 <see langword="null"/>。</returns>
+    public static DateTimeOffset? TryReadSavedAt(ISecretStore store, Capsules.AiQuotaProviderKind provider)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+
+        string? slot = provider switch
+        {
+            Capsules.AiQuotaProviderKind.GeminiWeb => SecretSlots.GeminiSession,
+            Capsules.AiQuotaProviderKind.WorkBuddy => SecretSlots.WorkBuddySession,
+            Capsules.AiQuotaProviderKind.AntigravityWeb => SecretSlots.AntigravityWebSession,
+            _ => null,
+        };
+
+        if (slot is null)
+        {
+            return null;
+        }
+
+        WebSessionPayload? payload = AiQuotaSession.Load(store, slot);
+        return payload is { SavedAt: DateTimeOffset savedAt } && savedAt != default
+            ? savedAt
+            : null;
     }
 }

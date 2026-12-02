@@ -210,7 +210,8 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
 
             // 缓存凭据被拒也不能立刻判死刑：用户可能已在浏览器重新登录，
             // 先用 CDP 取一次新凭据再决定是清槽还是保留。
-            if (context.Cdp is IChromiumCdpClient client)
+            IChromiumCdpClient? client = await context.GetCdpAsync(cancellationToken).ConfigureAwait(false);
+            if (client is not null)
             {
                 string? fresh = await ReadTokenFromBrowserAsync(client, cancellationToken).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(fresh))

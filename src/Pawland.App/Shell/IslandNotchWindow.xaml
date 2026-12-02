@@ -1,0 +1,35 @@
+<Window x:ClassModifier="internal"
+        x:Class="Pawland.App.Shell.IslandNotchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:Pawland.App.Shell"
+        Title="Pawland 灵动岛"
+        Width="238"
+        Height="40"
+        AllowsTransparency="True"
+        Background="{x:Null}"
+        FontFamily="{StaticResource AppFontFamily}"
+        ResizeMode="NoResize"
+        ShowActivated="False"
+        ShowInTaskbar="False"
+        Topmost="True"
+        UseLayoutRounding="True"
+        WindowStyle="None">
+    <!--
+        物理刘海附着态：分层透明窗口自绘矢量轮廓（ADR-0006）。原生 DWM Acrylic 与分层透明互斥，
+        因此这里用高不透明度的实体感背景层，贴边一侧画反向圆角，随四边停靠自动翻转方向。
+        窗口本身透明，鼠标落在轮廓之外时由 WPF 的透明命中测试直接穿透。
+    -->
+    <Grid>
+        <Path x:Name="SurfacePath"
+              HorizontalAlignment="Left"
+              VerticalAlignment="Top"
+              Fill="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+              Opacity="0.96"
+              Stretch="None"
+              Stroke="{DynamicResource ControlStrokeColorDefaultBrush}"
+              StrokeThickness="1" />
+
+        <shell:CapsuleContentView x:Name="CapsuleContent" />
+    </Grid>
+</Window>

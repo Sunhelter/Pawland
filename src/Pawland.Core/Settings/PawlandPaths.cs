@@ -15,6 +15,12 @@ public static class PawlandPaths
     /// <summary>快照缓存的存放目录名。</summary>
     public const string CacheFolderName = "cache";
 
+    /// <summary>运行错误日志的存放目录名。</summary>
+    public const string LogsFolderName = "logs";
+
+    /// <summary>AI 额度采集错误日志文件名（仅记录脱敏原因与会话存活时长，不记录凭据）。</summary>
+    public const string QuotaErrorLogFileName = "quota-errors.log";
+
     /// <summary>`%APPDATA%\Pawland`。</summary>
     public static string SettingsDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -28,4 +34,10 @@ public static class PawlandPaths
 
     /// <summary>`%APPDATA%\Pawland\cache`，存放天气与 AI 额度快照的离线缓存（ADR-0007）。</summary>
     public static string CacheDirectory => Path.Combine(SettingsDirectory, CacheFolderName);
+
+    /// <summary>`%APPDATA%\Pawland\logs`，存放脱敏后的诊断错误日志。</summary>
+    public static string LogsDirectory => Path.Combine(SettingsDirectory, LogsFolderName);
+
+    /// <summary>`%APPDATA%\Pawland\logs\quota-errors.log`，记录 AI 额度采集失败与会话过期时长，便于观察有效期。</summary>
+    public static string QuotaErrorLogFile => Path.Combine(LogsDirectory, QuotaErrorLogFileName);
 }

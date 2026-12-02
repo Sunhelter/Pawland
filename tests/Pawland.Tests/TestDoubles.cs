@@ -251,6 +251,9 @@ internal sealed class FakeAiQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public bool RequiresBrowser { get; set; } = true;
 
+    /// <inheritdoc />
+    public bool BrowserOnly { get; set; }
+
     /// <summary>下一次调用要返回的快照。</summary>
     public AiQuotaSnapshot Result { get; set; }
 
@@ -279,6 +282,12 @@ internal sealed class FakeAiQuotaProvider : IAiQuotaProvider
     {
         CallCount++;
         LastContext = context;
+
+        // 与真实来源保持一致：需要浏览器的来源会按需申请连接，SDK 不预先连接。
+        if (RequiresBrowser)
+        {
+            _ = await context.GetCdpAsync(cancellationToken).ConfigureAwait(false);
+        }
 
         if (Gate is TaskCompletionSource gate)
         {

@@ -16,6 +16,9 @@ namespace Pawland.Core.AiQuota;
 /// 但每个调用方按自己的取消令牌等待，互不误伤（与 <c>WeatherCapsuleService</c> 同一套模式）。</para>
 /// <para>单个来源失败不会中断其他来源：失败来源返回带 <see cref="AiQuotaSnapshot.IsStale"/>
 /// 与 <see cref="AiQuotaSnapshot.ErrorMessage"/> 的旧快照，或带失败原因的占位快照。</para>
+/// <para>后台与显式两条路径严格分开（ADR-0007 变更记录）：<see cref="RefreshNextAsync"/> 是后台
+/// 错峰轮询的唯一入口，恒为纯 HTTP，创建采集上下文时关闭交互式浏览器连接；只有用户显式触发
+/// 的全量刷新与单源刷新（<c>allowInteractiveBrowserConnect: true</c>）才允许连一次浏览器并弹授权。</para>
 /// </remarks>
 public sealed class AiQuotaCapsuleService
 {
@@ -27,6 +30,10 @@ public sealed class AiQuotaCapsuleService
 
     /// <summary>连接浏览器调试端口的超时上限；握手卡住时不该拖住整轮刷新。</summary>
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>用户关闭浏览器采集时返回的统一原因。</summary>
+    private const string BrowserCollectionDisabledReason =
+        "浏览器采集未开启。请在设置中开启，并按指引打开浏览器远程调试与额度页面。";
 
     private readonly Lock _gate = new();
     private readonly Lock _cacheGate = new();
@@ -83,7 +90,11 @@ public sealed class AiQuotaCapsuleService
         _clientFactory = cdpClientFactory ?? (uri => new WebSocketCdpClient(uri));
         _clock = clock ?? (() => DateTimeOffset.Now);
         _sourceTimeout = timeout;
-        _connectTimeout = timeout < ConnectTimeout ? timeout : ConnectTimeout;
+
+        // 连接最多占单源预算的一半：握手卡住时先拿到「连接超时」的原因，
+        // 来源还有余量回退到缓存会话，而不是整轮都报采集超时。
+        TimeSpan connectBudget = TimeSpan.FromTicks(Math.Min(timeout.Ticks / 2, ConnectTimeout.Ticks));
+        _connectTimeout = connectBudget > TimeSpan.Zero ? connectBudget : timeout;
     }
 
     /// <summary>已启用来源的当前快照，按注册顺序排列；从未采集过的来源不会出现在列表里。</summary>
@@ -206,29 +217,51 @@ public sealed class AiQuotaCapsuleService
 
     /// <summary>刷新所有已启用的来源。</summary>
     /// <param name="force">为 <see langword="true"/> 时忽略刷新间隔，供手动刷新使用。</param>
+    /// <param name="allowInteractiveBrowserConnect">
+    /// 是否允许本轮建立 CDP 连接。默认 <see langword="false"/>（纯 HTTP），只有用户显式触发的
+    /// 手动刷新才由调用方置 <see langword="true"/>；后台循环应走 <see cref="RefreshNextAsync"/>。
+    /// </param>
     /// <param name="cancellationToken">取消令牌；调用方主动取消时只影响自己，不打断仍在等待的其他调用方。</param>
     /// <returns>已启用来源的快照列表，按注册顺序排列。</returns>
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshAsync(
         bool force = false,
+        bool allowInteractiveBrowserConnect = false,
         CancellationToken cancellationToken = default)
-        => RequestRefreshAsync(new RefreshScope(RefreshScopeKind.All, default), force, respectDue: true, cancellationToken);
+        => RequestRefreshAsync(
+            new RefreshScope(RefreshScopeKind.All, default, allowInteractiveBrowserConnect),
+            force,
+            respectDue: true,
+            cancellationToken);
 
     /// <summary>
-    /// 错峰轮询：每次调度只刷新队列中的下一个已启用来源，轮转游标在并发下也只推进一次。
+    /// 后台错峰轮询：每次调度只刷新队列中的下一个已启用来源，轮转游标在并发下也只推进一次。
     /// </summary>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>本次刷新来源的快照；没有已启用来源时为空列表。</returns>
+    /// <remarks>
+    /// 本方法恒为纯 HTTP：采集上下文关闭交互式浏览器连接，来源一旦需要 CDP 就只能回退到
+    /// 已保存的会话或上一次成功的快照，因此定时轮询不会弹出浏览器的远程调试授权。
+    /// </remarks>
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshNextAsync(CancellationToken cancellationToken = default)
-        => RequestRefreshAsync(new RefreshScope(RefreshScopeKind.Next, default), force: true, respectDue: false, cancellationToken);
+        => RequestRefreshAsync(
+            new RefreshScope(RefreshScopeKind.Next, default, AllowInteractive: false),
+            force: true,
+            respectDue: false,
+            cancellationToken);
 
     /// <summary>单源手动刷新，不影响其他来源的缓存与错误状态。</summary>
     /// <param name="kind">要刷新的来源。</param>
     /// <param name="force">保留参数以兼容手动刷新入口；单源刷新始终执行。</param>
+    /// <param name="allowInteractiveBrowserConnect">
+    /// 是否允许这次刷新建立 CDP 连接。默认 <see langword="false"/>；用户点「从浏览器连接 / 刷新」
+    /// 的入口须显式置 <see langword="true"/>。
+    /// </param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>该来源的快照；来源未启用或标识非法时为空列表。</returns>
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshProviderAsync(
         AiQuotaProviderKind kind,
         bool force = true,
+        bool allowInteractiveBrowserConnect = false,
         CancellationToken cancellationToken = default)
     {
         if (!Enum.IsDefined(kind))
@@ -236,7 +269,11 @@ public sealed class AiQuotaCapsuleService
             return Task.FromResult<IReadOnlyList<AiQuotaSnapshot>>([]);
         }
 
-        return RequestRefreshAsync(new RefreshScope(RefreshScopeKind.Single, kind), force, respectDue: false, cancellationToken);
+        return RequestRefreshAsync(
+            new RefreshScope(RefreshScopeKind.Single, kind, allowInteractiveBrowserConnect),
+            force,
+            respectDue: false,
+            cancellationToken);
     }
 
     /// <summary>统一的在途刷新入口：相同范围去重，不同范围各自独立。</summary>
@@ -392,15 +429,16 @@ public sealed class AiQuotaCapsuleService
     {
         DateTimeOffset now = _clock();
         bool trackBackoff = scope.Kind == RefreshScopeKind.All;
+        bool allowInteractive = scope.AllowInteractive;
 
         List<IAiQuotaProvider> enabled = scope.Kind switch
         {
             RefreshScopeKind.Next => SelectNextProviderCore(),
-            RefreshScopeKind.Single => SelectEnabledProviders()
+            RefreshScopeKind.Single => SelectRefreshableProviders(allowInteractive)
                 .Where(provider => provider.Kind == scope.Provider)
                 .Take(1)
                 .ToList(),
-            _ => SelectEnabledProviders(),
+            _ => SelectRefreshableProviders(allowInteractive),
         };
 
         if (enabled.Count == 0)
@@ -425,31 +463,47 @@ public sealed class AiQuotaCapsuleService
             }
         }
 
+        // 浏览器连接改为按需：只有来源确实要用时才连一次，本轮内所有来源复用。
+        // 后台轮询（allowInteractive=false）下这个入口根本不会被触发。
         IChromiumCdpClient? client = null;
-        string unavailableReason = string.Empty;
+        string unavailableReason = _settings.BrowserCollectionEnabled
+            ? string.Empty
+            : BrowserCollectionDisabledReason;
 
-        bool needsBrowser = false;
-        foreach (IAiQuotaProvider provider in enabled)
+        AiQuotaFetchContext? context = null;
+        Task<IChromiumCdpClient?>? connectTask = null;
+        var connectGate = new Lock();
+
+        async Task<IChromiumCdpClient?> ConnectAsync(CancellationToken token)
         {
-            if (provider.RequiresBrowser)
+            Task<IChromiumCdpClient?> task;
+            lock (connectGate)
             {
-                needsBrowser = true;
-                break;
+                connectTask ??= ConnectOnceAsync(token);
+                task = connectTask;
             }
+
+            return await task.WaitAsync(token).ConfigureAwait(false);
         }
 
-        if (needsBrowser)
+        async Task<IChromiumCdpClient?> ConnectOnceAsync(CancellationToken token)
         {
-            (client, unavailableReason) = await TryConnectAsync(cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            unavailableReason = "当前启用的来源都不需要浏览器。";
+            (IChromiumCdpClient? connected, string reason) = await TryConnectAsync(token).ConfigureAwait(false);
+            client = connected;
+            unavailableReason = reason;
+            context?.ReportCdpUnavailable(reason);
+            return connected;
         }
 
         try
         {
-            var context = new AiQuotaFetchContext(_settings, client, unavailableReason, _clock);
+            context = new AiQuotaFetchContext(
+                _settings,
+                cdp: null,
+                unavailableReason,
+                _clock,
+                ConnectAsync,
+                allowInteractiveBrowserConnect: allowInteractive);
 
             var tasks = new Task<AiQuotaSnapshot>[enabled.Count];
             for (int index = 0; index < enabled.Count; index++)
@@ -475,6 +529,11 @@ public sealed class AiQuotaCapsuleService
     private async Task<(IChromiumCdpClient? Client, string Reason)> TryConnectAsync(
         CancellationToken cancellationToken)
     {
+        if (!_settings.BrowserCollectionEnabled)
+        {
+            return (null, BrowserCollectionDisabledReason);
+        }
+
         if (_resolver is null)
         {
             return (null, "未配置浏览器远程调试端点，只能读取缓存会话。");
@@ -708,7 +767,7 @@ public sealed class AiQuotaCapsuleService
         return list;
     }
 
-    /// <summary>取出当前配置下已启用的来源，保持注册顺序。</summary>
+    /// <summary>取出当前配置下已启用的来源，保持注册顺序（含只展示缓存、本轮不刷新的来源）。</summary>
     private List<IAiQuotaProvider> SelectEnabledProviders()
     {
         var list = new List<IAiQuotaProvider>(_providers.Count);
@@ -724,12 +783,38 @@ public sealed class AiQuotaCapsuleService
         return list;
     }
 
+    /// <summary>取出本轮可以刷新的来源：没有浏览器就拿不到数据的来源只在显式刷新时参与。</summary>
+    /// <param name="allowInteractive">
+    /// 是否允许建立 CDP 连接。为 <see langword="false"/> 时只保留能靠已保存会话或 API Key 静默刷新的来源。
+    /// </param>
+    private List<IAiQuotaProvider> SelectRefreshableProviders(bool allowInteractive)
+    {
+        var list = new List<IAiQuotaProvider>(_providers.Count);
+
+        foreach (IAiQuotaProvider provider in _providers)
+        {
+            if (IsSelectable(provider, allowInteractive))
+            {
+                list.Add(provider);
+            }
+        }
+
+        return list;
+    }
+
+    /// <summary>判断某个来源在这一轮里是否参与刷新。</summary>
+    /// <param name="provider">来源实现。</param>
+    /// <param name="allowInteractive">本轮是否允许建立 CDP 连接。</param>
+    private bool IsSelectable(IAiQuotaProvider provider, bool allowInteractive)
+        => IsEnabled(provider.Kind) && (!provider.BrowserOnly || allowInteractive);
+
     /// <summary>取错峰队列中的下一个已启用来源，并把游标推进一位；来源集合变化时游标自动取模。</summary>
+    /// <remarks>错峰队列是后台路径，只排能静默刷新的来源，绝不为「只有页面才有数据」的来源连浏览器。</remarks>
     private List<IAiQuotaProvider> SelectNextProviderCore()
     {
         lock (_gate)
         {
-            List<IAiQuotaProvider> enabled = SelectEnabledProviders();
+            List<IAiQuotaProvider> enabled = SelectRefreshableProviders(allowInteractive: false);
             if (enabled.Count == 0)
             {
                 return [];
@@ -741,13 +826,16 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>判断每个已启用来源是否都已有快照；新启用的来源需要先采集一次。</summary>
-    /// <remarks>调用方必须已持有 <see cref="_gate"/>。</remarks>
+    /// <summary>判断每个可静默刷新的已启用来源是否都已有快照；新启用的来源需要先采集一次。</summary>
+    /// <remarks>
+    /// 调用方必须已持有 <see cref="_gate"/>。这里的口径与后台队列一致：只有页面数据的来源
+    /// 本来就不会在后台自动刷新，不能因为它没有快照就让全量刷新一直判为「未采集完」。
+    /// </remarks>
     private bool HasAllEnabledSnapshotsCore()
     {
         foreach (IAiQuotaProvider provider in _providers)
         {
-            if (IsEnabled(provider.Kind) && !_snapshots.ContainsKey(provider.Kind))
+            if (IsSelectable(provider, allowInteractive: false) && !_snapshots.ContainsKey(provider.Kind))
             {
                 return false;
             }
@@ -889,7 +977,14 @@ public sealed class AiQuotaCapsuleService
     /// <summary>在途刷新的范围；相同范围的请求共用同一个任务。</summary>
     /// <param name="Kind">刷新类型。</param>
     /// <param name="Provider">单源刷新时的来源，其余类型忽略。</param>
-    private readonly record struct RefreshScope(RefreshScopeKind Kind, AiQuotaProviderKind Provider);
+    /// <param name="AllowInteractive">
+    /// 是否允许建立 CDP 连接。后台错峰轮询恒为 <see langword="false"/>，
+    /// 与显式刷新的同名范围分开，避免复用同一个在途任务。
+    /// </param>
+    private readonly record struct RefreshScope(
+        RefreshScopeKind Kind,
+        AiQuotaProviderKind Provider,
+        bool AllowInteractive);
 
     /// <summary>一次在途刷新的共享状态：解耦单个调用方的取消令牌与底层共享请求。</summary>
     private sealed class PendingRefresh(RefreshScope scope)

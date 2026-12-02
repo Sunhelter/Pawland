@@ -182,7 +182,8 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
                 sessionFailure = cached;
             }
 
-            if (context.Cdp is IChromiumCdpClient client)
+            IChromiumCdpClient? client = await context.GetCdpAsync(cancellationToken).ConfigureAwait(false);
+            if (client is not null)
             {
                 AiQuotaSnapshot? live = await FetchFromBrowserAsync(client, now, cancellationToken).ConfigureAwait(false);
                 if (live is not null)

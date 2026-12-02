@@ -14,7 +14,12 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     private readonly string _directory;
     private readonly string _cachePath;
     private readonly FakeClock _clock = new();
-    private readonly AiQuotaSettings _settings = new() { RefreshIntervalMinutes = 5 };
+    // 本组测试覆盖的是「用户已开启浏览器采集」时的调度行为；关闭时的门控在 BrowserCollectionGatingTests 里。
+    private readonly AiQuotaSettings _settings = new()
+    {
+        RefreshIntervalMinutes = 5,
+        BrowserCollectionEnabled = true,
+    };
     private readonly FakeAiQuotaProvider _gemini = new(AiQuotaProviderKind.GeminiWeb, "Gemini");
     private readonly FakeAiQuotaProvider _workBuddy = new(AiQuotaProviderKind.WorkBuddy, "WorkBuddy");
     private readonly FakeAiQuotaProvider _openCode = new(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go");
@@ -211,7 +216,8 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
         };
         AiQuotaCapsuleService service = CreateService(resolver);
 
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        // 显式刷新才会去连浏览器，才会拿到「端口文件缺失」这类原因。
+        await service.RefreshAsync(allowInteractiveBrowserConnect: true, cancellationToken: TestRuntime.Token);
 
         Assert.NotNull(_gemini.LastContext);
         Assert.Null(_gemini.LastContext!.Cdp);
@@ -229,7 +235,7 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
         var client = new FakeCdpClient();
         AiQuotaCapsuleService service = CreateService(resolver, _ => client);
 
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        await service.RefreshAsync(allowInteractiveBrowserConnect: true, cancellationToken: TestRuntime.Token);
 
         Assert.Equal(1, client.ConnectCount);
         Assert.Equal(1, client.DisposeCount);
@@ -247,7 +253,9 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
         var client = new FakeCdpClient { ConnectFailure = new CdpProtocolException("连接被拒绝。") };
         AiQuotaCapsuleService service = CreateService(resolver, _ => client);
 
-        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(
+            allowInteractiveBrowserConnect: true,
+            cancellationToken: TestRuntime.Token);
 
         Assert.Equal(2, snapshots.Count);
         Assert.All(snapshots, snapshot => Assert.True(snapshot.Succeeded));
@@ -288,9 +296,12 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
             Result = ChromiumEndpointResult.Found(
                 new Uri("ws://127.0.0.1:9222/devtools/browser/6f8f5a3e-1c2b-4f6a-9d3e-2b1c0a9f8e7d")),
         };
-        AiQuotaCapsuleService service = CreateService(resolver, _ => client, sourceTimeout: TimeSpan.FromMilliseconds(150));
+        // 单源预算给到 2 秒：连接预算取其一半（1 秒）后必然先超时，整轮又不会被并行测试的调度抖动打满。
+        AiQuotaCapsuleService service = CreateService(resolver, _ => client, sourceTimeout: TimeSpan.FromSeconds(2));
 
-        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(
+            allowInteractiveBrowserConnect: true,
+            cancellationToken: TestRuntime.Token);
 
         Assert.All(snapshots, snapshot => Assert.True(snapshot.Succeeded));
         Assert.Contains("超时", _gemini.LastContext!.CdpUnavailableReason, StringComparison.Ordinal);
@@ -304,7 +315,7 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
         var resolver = new StubChromiumEndpointResolver { Throw = new InvalidOperationException("读取端口文件失败。") };
         AiQuotaCapsuleService service = CreateService(resolver);
 
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        await service.RefreshAsync(allowInteractiveBrowserConnect: true, cancellationToken: TestRuntime.Token);
 
         Assert.Null(_gemini.LastContext!.Cdp);
         Assert.Contains("探测浏览器远程调试端口时出错", _gemini.LastContext.CdpUnavailableReason, StringComparison.Ordinal);

@@ -25,6 +25,16 @@ public interface IAiQuotaProvider
     /// </summary>
     bool RequiresBrowser => true;
 
+    /// <summary>
+    /// 是否只有「连接浏览器读页面」这一条采集路径（没有可缓存的会话或同源接口）。
+    /// </summary>
+    /// <remarks>
+    /// 为 <see langword="true"/> 的来源不会进入后台错峰队列，也不会在用户关闭浏览器采集时被刷新：
+    /// 它只在用户显式触发刷新（<c>allowInteractiveBrowserConnect: true</c>）时参与一次，
+    /// 平时界面上展示上一次成功的快照并标注更新时间。这样定时刷新不可能弹出远程调试授权。
+    /// </remarks>
+    bool BrowserOnly => false;
+
     /// <summary>采集一次额度。</summary>
     /// <param name="context">采集上下文。</param>
     /// <param name="cancellationToken">取消令牌；取消时应向外抛出，其余异常都应转换成失败快照。</param>

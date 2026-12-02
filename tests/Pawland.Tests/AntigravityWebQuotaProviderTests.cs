@@ -1,3 +1,4 @@
+using System.Net;
 using Pawland.Core.AiQuota.Cdp;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
@@ -7,117 +8,42 @@ using Pawland.Core.Settings;
 namespace Pawland.Tests;
 
 /// <summary>
-/// Antigravity Web 额度源的测试：分组额度窗口、周 / 5 小时百分比与倒计时解析（ADR-0007）。
+/// Antigravity Web 额度源的测试（ADR-0007 变更记录）：纯 HTTP 复放的认证头、响应解析、
+/// 会话失效清槽，以及「后台不连 CDP / 显式连接才连一次」两条路径。
+/// 响应样本取自 2026-12-02 与真实接口联调得到的脱敏数据（不含账号信息）。
 /// </summary>
 public sealed class AntigravityWebQuotaProviderTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 2, 8, 0, 0, TimeSpan.FromHours(8));
 
-    private const string PanelText =
-        """
-        Settings
-        Models & Usage
-        Your plan: Google AI Pro
-        Gemini Models
-        Weekly Limit Remaining
-        74%
-        Resets in 2 days
-        Five Hour Limit Remaining
-        12%
-        Resets in 3 hours
-        Claude and GPT models
-        Weekly Limit Remaining
-        45%
-        Resets in 1 day
-        Five Hour Limit Remaining
-        8%
-        Resets in 5 hours
-        """;
+    /// <summary>真实响应的核心结构：两组、每周 + 5 小时、剩余比例 0–1、重置时刻是 Unix 秒。</summary>
+    private const string QuotaBody =
+        """[[[null,[[[["gemini-weekly","Weekly Limit Remaining","weekly",0.91405976,null,["1796722809"],"You have used some of your weekly limit, it will fully refresh in 5 days, 20 hours."],["gemini-5h","Five Hour Limit Remaining","5h",0.91961884,null,["1796219292"],"You have used some of your 5-hour limit, it will fully refresh in 50 minutes."]],"Gemini Models","Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Orchestrator (Neon), Orchestrator (Carbon), Orchestrator (Argon)"],[[["3p-weekly","Weekly Limit Remaining","weekly",0.3484154,null,["1796315006"],"You have used some of your weekly limit, it will fully refresh in 1 day, 3 hours."],["3p-5h","Five Hour Limit Remaining","5h",1]],"Claude and GPT models","Models within this group: Claude Opus 5.5, Claude Sonnet 5.5"]],"Within each group, models share a weekly limit and a 5-hour limit."]]]""";
 
     [Fact]
-    public void ParseUsagePanelText_ReadsGroupedWindows()
+    public void ParseQuotaSummary_ReadsGroupedWindowsAndResets()
     {
-        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(PanelText, Now);
+        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseQuotaSummary(QuotaBody, Now);
 
-        Assert.True(snapshot.Succeeded);
+        Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
         Assert.Equal(AiQuotaProviderKind.AntigravityWeb, snapshot.Provider);
-        Assert.Equal("Google AI Pro", snapshot.PlanName);
         Assert.Equal(4, snapshot.Windows.Count);
 
         Assert.Equal("Gemini Models", snapshot.Windows[0].Group);
         Assert.Equal("Weekly Limit Remaining", snapshot.Windows[0].Label);
-        Assert.Equal(74.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
-        Assert.Equal(Now.AddDays(2), snapshot.Windows[0].ResetsAt);
-
-        Assert.Equal("Gemini Models", snapshot.Windows[1].Group);
-        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[1].Label);
-        Assert.Equal(12.0, snapshot.Windows[1].RemainingPercent!.Value, 6);
-        Assert.Equal(Now.AddHours(3), snapshot.Windows[1].ResetsAt);
-
-        Assert.Equal("Claude and GPT models", snapshot.Windows[2].Group);
-        Assert.Equal(45.0, snapshot.Windows[2].RemainingPercent!.Value, 6);
-
-        Assert.Equal("Claude and GPT models", snapshot.Windows[3].Group);
-        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[3].Label);
-        Assert.Equal(8.0, snapshot.Windows[3].RemainingPercent!.Value, 6);
-        Assert.Equal(Now.AddHours(5), snapshot.Windows[3].ResetsAt);
-    }
-
-    /// <summary>真实面板文本（对话正文不在面板内，数值为页面原值）。</summary>
-    private const string LivePanelText =
-        """
-        Models & Usage
-        Manage your model quota and credits.
-        Plan
-        Your plan: Google AI Pro
-        You can upgrade to a Google AI Ultra plan to receive higher rate limits.
-        Upgrade to AI Ultra
-        Gemini Models
-        Weekly Limit Remaining
-        You have used some of your weekly limit, it will fully refresh in 6 days, 4 hours.
-        94%
-        Five Hour Limit Remaining
-        You have used some of your 5-hour limit, it will fully refresh in 4 hours, 3 minutes.
-        95%
-        Claude and GPT models
-        Weekly Limit Remaining
-        You have used some of your weekly limit, it will fully refresh in 1 day, 11 hours.
-        35%
-        Five Hour Limit Remaining
-        100%
-        """;
-
-    [Fact]
-    public void ParseUsagePanelText_RealPanel_ReadsAllWindowsAndPlan()
-    {
-        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(LivePanelText, Now);
-
-        Assert.True(snapshot.Succeeded);
-
-        // 升级建议里也有「Google AI Ultra」，只能取「Your plan:」后面的当前套餐。
-        Assert.Equal("Google AI Pro", snapshot.PlanName);
-        Assert.Equal(4, snapshot.Windows.Count);
-
-        Assert.Equal("Gemini Models", snapshot.Windows[0].Group);
-        Assert.Equal("Weekly Limit Remaining", snapshot.Windows[0].Label);
-        Assert.Equal(94.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
-        Assert.Equal(Now.AddDays(6).AddHours(4), snapshot.Windows[0].ResetsAt);
-        Assert.Equal(TimeSpan.FromDays(6) + TimeSpan.FromHours(4), snapshot.Windows[0].ResetCountdown);
-        Assert.Equal(ResetTimePrecision.Hour, snapshot.Windows[0].ResetPrecision);
+        Assert.Equal(91.405976, snapshot.Windows[0].RemainingPercent!.Value, 6);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796722809), snapshot.Windows[0].ResetsAt);
+        Assert.Equal(ResetTimePrecision.Second, snapshot.Windows[0].ResetPrecision);
 
         Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[1].Label);
-        Assert.Equal(95.0, snapshot.Windows[1].RemainingPercent!.Value, 6);
-        Assert.Equal(Now.AddHours(4).AddMinutes(3), snapshot.Windows[1].ResetsAt);
-        Assert.Equal(TimeSpan.FromHours(4) + TimeSpan.FromMinutes(3), snapshot.Windows[1].ResetCountdown);
-        Assert.Equal(ResetTimePrecision.Minute, snapshot.Windows[1].ResetPrecision);
+        Assert.Equal(91.961884, snapshot.Windows[1].RemainingPercent!.Value, 6);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796219292), snapshot.Windows[1].ResetsAt);
 
         Assert.Equal("Claude and GPT models", snapshot.Windows[2].Group);
-        Assert.Equal(35.0, snapshot.Windows[2].RemainingPercent!.Value, 6);
-        Assert.Equal(Now.AddDays(1).AddHours(11), snapshot.Windows[2].ResetsAt);
+        Assert.Equal(34.84154, snapshot.Windows[2].RemainingPercent!.Value, 6);
 
-        Assert.Equal("Claude and GPT models", snapshot.Windows[3].Group);
+        // 只有比例、没有重置信息的那一条：剩余 100%，重置字段留空。
         Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[3].Label);
-        // 只有百分比、没有刷新文案时，重置时刻与倒计时都留空。
         Assert.Equal(100.0, snapshot.Windows[3].RemainingPercent!.Value, 6);
         Assert.Null(snapshot.Windows[3].ResetsAt);
         Assert.Null(snapshot.Windows[3].ResetCountdown);
@@ -125,97 +51,293 @@ public sealed class AntigravityWebQuotaProviderTests
     }
 
     [Fact]
-    public void ParseUsagePanelText_SingleLineLayout_CarriesGroupAndCountdown()
+    public void ParseQuotaSummary_WhenResetAlreadyPassed_LeavesCountdownEmpty()
     {
-        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(
-            """
-            Gemini Models
-            Weekly Limit Remaining 74% (Resets in 2 days)
-            Five Hour Limit Remaining 12% (Resets in 3 hours)
-            """,
+        // 联调样本的重置时刻都在将来；这里把重置时刻挪到过去，倒计时不能出现负值。
+        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseQuotaSummary(
+            """[[[null,[[[["gemini-5h","Five Hour Limit Remaining","5h",0.5,null,["1000000000"]]],"Gemini Models"]],"note"]]]""",
             Now);
 
-        Assert.True(snapshot.Succeeded);
-        Assert.Equal(2, snapshot.Windows.Count);
-        Assert.Equal(74.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
-        Assert.Equal(Now.AddDays(2), snapshot.Windows[0].ResetsAt);
-        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[1].Label);
-    }
-
-    [Fact]
-    public void ParseUsagePanelText_RemainingWordingWinsOverUsedWording()
-    {
-        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(
-            """
-            Gemini Models
-            Weekly Limit Remaining
-            可使用 80%
-            """,
-            Now);
-
-        Assert.True(snapshot.Succeeded);
-        Assert.Equal(80.0, Assert.Single(snapshot.Windows).RemainingPercent!.Value, 6);
-    }
-
-    [Fact]
-    public void ParseUsagePanelText_ConvertsUsedPercentToRemaining()
-    {
-        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(
-            """
-            Gemini Models
-            Weekly Limit Remaining
-            Used 30%
-            """,
-            Now);
-
-        Assert.True(snapshot.Succeeded);
-        Assert.Equal(70.0, Assert.Single(snapshot.Windows).RemainingPercent!.Value, 6);
+        Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Null(window.ResetCountdown);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1000000000), window.ResetsAt);
     }
 
     [Theory]
     [InlineData("")]
-    [InlineData("Antigravity\nSettings\nAbout")]
-    public void ParseUsagePanelText_WithoutQuota_ReturnsFailure(string text)
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("{ broken")]
+    [InlineData("[[[null,[]]]]")]
+    [InlineData("[[[null,[[[\"x\",\"Weekly Limit Remaining\",\"weekly\"]]]]]]")]
+    public void ParseQuotaSummary_WithoutUsableRows_ReturnsFailure(string json)
     {
-        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseUsagePanelText(text, Now);
+        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseQuotaSummary(json, Now);
 
         Assert.False(snapshot.Succeeded);
         Assert.Empty(snapshot.Windows);
-        Assert.Contains("Models & Usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(snapshot.ErrorMessage));
     }
 
     [Fact]
-    public async Task Fetch_WithOpenRemotePage_ReadsPanel()
+    public void BuildAuthorizationHeader_UsesTimestampAndSapisid()
+    {
+        // SHA1("1796215924 SAPISID-VALUE https://antigravity.google.com")，三个前缀同值。
+        const string digest = "1e35b01eb83f4222bd5c89eef4596821c0de7080";
+
+        string header = AntigravityWebQuotaProvider.BuildAuthorizationHeader("SAPISID-VALUE", 1796215924);
+
+        Assert.Equal(
+            $"SAPISIDHASH 1796215924_{digest} "
+            + $"SAPISID1PHASH 1796215924_{digest} "
+            + $"SAPISID3PHASH 1796215924_{digest}",
+            header,
+            StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void BuildAuthorizationHeader_WithoutSapisid_ReturnsEmpty()
+    {
+        Assert.Equal(string.Empty, AntigravityWebQuotaProvider.BuildAuthorizationHeader(null, 1));
+        Assert.Equal(string.Empty, AntigravityWebQuotaProvider.BuildAuthorizationHeader("  ", 1));
+    }
+
+    [Fact]
+    public void ExtractSapisid_ReadsFirstAvailableCookie()
+    {
+        Assert.Equal("abc", AntigravityWebQuotaProvider.ExtractSapisid("SID=1; SAPISID=abc; HSID=2"));
+        Assert.Equal("v2", AntigravityWebQuotaProvider.ExtractSapisid("__Secure-3PAPISID=v2; SID=1"));
+        Assert.Equal(string.Empty, AntigravityWebQuotaProvider.ExtractSapisid("SID=1; HSID=2"));
+        Assert.Equal(string.Empty, AntigravityWebQuotaProvider.ExtractSapisid(null));
+    }
+
+    [Theory]
+    [InlineData(".google.com", true)]
+    [InlineData("google.com", true)]
+    [InlineData(".antigravity.google.com", false)]
+    [InlineData(".evil.com", false)]
+    [InlineData("", false)]
+    public void IsAllowedCookieDomain_OnlyGoogleMainDomain(string domain, bool expected)
+    {
+        Assert.Equal(expected, AntigravityWebQuotaProvider.IsAllowedCookieDomain(domain));
+    }
+
+    [Fact]
+    public void BuildCookieHeader_DropsForeignDomains()
+    {
+        var cookies = new List<ChromiumCookie>
+        {
+            new("SID", "google-cookie", ".google.com", "/", true, true),
+            new("SAPISID", "sapisid", ".google.com", "/", true, true),
+            new("OTHER", "x", ".youtube.com", "/", true, true),
+        };
+
+        string header = AntigravityWebQuotaProvider.BuildCookieHeader(cookies);
+
+        Assert.Contains("SID=google-cookie", header, StringComparison.Ordinal);
+        Assert.Contains("SAPISID=sapisid", header, StringComparison.Ordinal);
+        Assert.DoesNotContain("OTHER", header, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Fetch_WithSavedSession_CallsQuotaApiWithoutBrowser()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(
+            SecretSlots.AntigravityWebSession,
+            """{"cookieHeader":"SID=ok; SAPISID=sapisid; HSID=1","baseUrl":"https://antigravity.google.com/remote"}""");
+
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(QuotaBody));
+        var provider = new AntigravityWebQuotaProvider(store, new HttpClient(handler));
+        var client = new FakeCdpClient();
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(
+                new AiQuotaSettings { AntigravityWebEnabled = true },
+                client,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: false),
+            TestRuntime.Token);
+
+        Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
+
+        RecordedRequest request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal("aicode.clients6.google.com", request.Uri.Host);
+        Assert.Equal(AntigravityWebQuotaProvider.QuotaApiUrl, request.Uri.ToString());
+        Assert.Equal("SID=ok; SAPISID=sapisid; HSID=1", request.Header("Cookie"));
+        Assert.Equal("https://antigravity.google.com", request.Header("Origin"));
+        Assert.Equal(AntigravityWebQuotaProvider.ApiKey, request.Header("X-Goog-Api-Key"));
+        Assert.Equal("0", request.Header("X-Goog-AuthUser"));
+        Assert.Equal("grpc-web-javascript/0.1", request.Header("X-User-Agent"));
+        Assert.StartsWith("SAPISIDHASH ", request.Header("Authorization")!, StringComparison.Ordinal);
+
+        // 后台路径：有会话就是纯 HTTP，不碰浏览器。
+        Assert.Equal(0, client.AttachCount);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenSessionRejected_ClearsSlotWithoutBrowser()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(
+            SecretSlots.AntigravityWebSession,
+            """{"cookieHeader":"SID=stale; SAPISID=stale"}""");
+
+        var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        var provider = new AntigravityWebQuotaProvider(store, new HttpClient(handler));
+        var client = new FakeCdpClient();
+        client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://antigravity.google.com/remote", "Antigravity"));
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(
+                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                client,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: false),
+            TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Null(store.ReadString(SecretSlots.AntigravityWebSession));
+        Assert.Equal(0, client.AttachCount);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenRedirected_StopsWithoutLeakingCookie()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(
+            SecretSlots.AntigravityWebSession,
+            """{"cookieHeader":"SID=ok; SAPISID=sapisid"}""");
+
+        var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Found)
+        {
+            Headers = { Location = new Uri("https://accounts.google.com/ServiceLogin") },
+        });
+
+        var provider = new AntigravityWebQuotaProvider(store, new HttpClient(handler));
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(
+                new AiQuotaSettings(),
+                cdp: null,
+                "未开启远程调试。",
+                () => Now,
+                allowInteractiveBrowserConnect: false),
+            TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("重定向", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Fetch_WithoutSessionInBackground_ReturnsRefreshHintWithoutConnecting()
     {
         var client = new FakeCdpClient();
         client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://antigravity.google.com/remote", "Antigravity"));
-        client.EvaluationResult = ChromiumEvaluationResult.Success(
-            """{"text":"Gemini Models\nWeekly Limit Remaining\n74%\n"}""");
 
-        var provider = new AntigravityWebQuotaProvider();
+        var provider = new AntigravityWebQuotaProvider(
+            new InMemorySecretStore(),
+            new HttpClient(new RecordingHttpMessageHandler(_ => HttpResponses.Json(QuotaBody))));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
-            new AiQuotaFetchContext(new AiQuotaSettings { AntigravityWebEnabled = true }, client, string.Empty, () => Now),
+            new AiQuotaFetchContext(
+                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                client,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: false),
             TestRuntime.Token);
 
-        Assert.True(snapshot.Succeeded);
-        QuotaWindow window = Assert.Single(snapshot.Windows);
-        Assert.Equal("Gemini Models", window.Group);
-        Assert.Equal(74.0, window.RemainingPercent!.Value, 6);
-        Assert.Equal(1, client.AttachCount);
-        Assert.Equal(1, client.DetachCount);
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("不会连接浏览器", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Equal(0, client.AttachCount);
     }
 
     [Fact]
-    public async Task Fetch_WhenRemotePageNotOpen_ReturnsPanelGuidance()
+    public async Task Fetch_WithOpenPageAndNoSession_CapturesCookiesOnceAndSaves()
+    {
+        var store = new InMemorySecretStore();
+        var client = new FakeCdpClient();
+        client.Targets.Add(new ChromiumTargetInfo(
+            "t1",
+            "page",
+            "https://antigravity.google.com/remote/8ca601ac?project=a37bf733",
+            "Antigravity"));
+        client.Cookies.Add(new ChromiumCookie("SID", "google-cookie", ".google.com", "/", true, true));
+        client.Cookies.Add(new ChromiumCookie("SAPISID", "sapisid", ".google.com", "/", true, true));
+        client.Cookies.Add(new ChromiumCookie("YOUTUBE_TOKEN", "youtube-cookie", ".youtube.com", "/", true, true));
+
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(QuotaBody));
+        var provider = new AntigravityWebQuotaProvider(store, new HttpClient(handler));
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(
+                new AiQuotaSettings { AntigravityWebEnabled = true, BrowserCollectionEnabled = true },
+                client,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: true),
+            TestRuntime.Token);
+
+        Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
+        Assert.Equal(1, client.AttachCount);
+        Assert.Equal(1, client.DetachCount);
+
+        string? session = store.ReadString(SecretSlots.AntigravityWebSession);
+        Assert.NotNull(session);
+        Assert.Contains("SAPISID=sapisid", session, StringComparison.Ordinal);
+        Assert.DoesNotContain("YOUTUBE_TOKEN", session, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Fetch_WithOpenPageButNoSapisid_ReturnsFailureWithoutSaving()
+    {
+        var store = new InMemorySecretStore();
+        var client = new FakeCdpClient();
+        client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://antigravity.google.com/remote", "Antigravity"));
+        client.Cookies.Add(new ChromiumCookie("SID", "google-cookie", ".google.com", "/", true, true));
+
+        var provider = new AntigravityWebQuotaProvider(
+            store,
+            new HttpClient(new RecordingHttpMessageHandler(_ => HttpResponses.Json(QuotaBody))));
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(
+                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                client,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: true),
+            TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("登录 Cookie", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Null(store.ReadString(SecretSlots.AntigravityWebSession));
+    }
+
+    [Fact]
+    public async Task Fetch_WhenRemotePageNotOpen_ReturnsPageGuidance()
     {
         var client = new FakeCdpClient();
         client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://antigravity.google.com/settings", "Settings"));
 
-        var provider = new AntigravityWebQuotaProvider();
+        var provider = new AntigravityWebQuotaProvider(
+            new InMemorySecretStore(),
+            new HttpClient(new RecordingHttpMessageHandler(_ => HttpResponses.Json(QuotaBody))));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
-            new AiQuotaFetchContext(new AiQuotaSettings(), client, string.Empty, () => Now),
+            new AiQuotaFetchContext(
+                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                client,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: true),
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
@@ -226,14 +348,28 @@ public sealed class AntigravityWebQuotaProviderTests
     [Fact]
     public async Task Fetch_WithoutBrowser_ReturnsRemoteDebuggingGuidance()
     {
-        var provider = new AntigravityWebQuotaProvider();
+        var provider = new AntigravityWebQuotaProvider(
+            new InMemorySecretStore(),
+            new HttpClient(new RecordingHttpMessageHandler(_ => HttpResponses.Json(QuotaBody))));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(new AiQuotaSettings(), cdp: null, "未找到远程调试端口。", () => Now),
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("Models & Usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("antigravity.google.com/remote", snapshot.ErrorMessage!, StringComparison.Ordinal);
         Assert.Contains("edge://inspect", snapshot.ErrorMessage!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Disconnect_ClearsSessionSlot()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.AntigravityWebSession, """{"cookieHeader":"SID=1; SAPISID=2"}""");
+        var provider = new AntigravityWebQuotaProvider(store, new HttpClient());
+
+        provider.Disconnect();
+
+        Assert.Null(store.ReadString(SecretSlots.AntigravityWebSession));
     }
 }

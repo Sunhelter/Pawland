@@ -2,9 +2,10 @@
         x:Class="Pawland.App.Shell.IslandCapsuleWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:Pawland.App.Shell"
         Title="Pawland 灵动岛"
-        Width="136"
-        Height="40"
+        Width="238"
+        Height="36"
         AllowsTransparency="False"
         Background="Transparent"
         FontFamily="{StaticResource AppFontFamily}"
@@ -15,40 +16,9 @@
         UseLayoutRounding="True"
         WindowStyle="None">
     <!--
-        收起态胶囊：固定规整尺寸的原生 Acrylic 窗口（ADR-0006）。内容全透明，只画文字与指示点，
-        让 DWM 的亚克力材质与系统圆角透出来；不设 CornerRadius，避免和系统圆角叠成两层。
+        悬浮胶囊态：固定 36px 高度的原生 Acrylic 窗口（ADR-0006）。
+        内容全透明，只画标识、天气与 AI 摘要，让 DWM 亚克力材质与系统圆角透出来。
+        宽度只按槽位开关切预设档位，绝不随文本或每帧变化。
     -->
-    <Grid Background="Transparent">
-        <!--
-            磁吸预览的外观层：叠在原生亚克力背景之上、文字之下。
-            非分层窗口的 Window.Opacity 只会淡化 WPF 内容，不会淡化 DWM 材质，
-            所以预览态用一层轻强调色填充 + 强调色描边来表达「这里是落点」。
-        -->
-        <Border x:Name="GhostFrame"
-                Margin="1"
-                Background="{DynamicResource AccentFillColorDefaultBrush}"
-                BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
-                BorderThickness="1.5"
-                CornerRadius="8"
-                IsHitTestVisible="False"
-                Opacity="0.18"
-                Visibility="Collapsed" />
-
-        <StackPanel x:Name="ContentPanel"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    Orientation="Horizontal">
-            <Ellipse Width="8"
-                     Height="8"
-                     Fill="{DynamicResource AccentFillColorDefaultBrush}"
-                     VerticalAlignment="Center" />
-            <TextBlock x:Name="ClockText"
-                       Margin="8,0,0,0"
-                       VerticalAlignment="Center"
-                       FontSize="15"
-                       FontWeight="SemiBold"
-                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                       Typography.NumeralAlignment="Tabular" />
-        </StackPanel>
-    </Grid>
+    <shell:CapsuleContentView x:Name="CapsuleContent" />
 </Window>

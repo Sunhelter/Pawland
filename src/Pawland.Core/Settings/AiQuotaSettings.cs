@@ -35,6 +35,16 @@ public sealed class AiQuotaSettings
     /// <summary>默认收起态自定义轮播间隔（秒）。</summary>
     public const int DefaultCarouselIntervalSeconds = 15;
 
+    /// <summary>
+    /// 是否允许通过浏览器远程调试（CDP）读取额度，默认关闭（ADR-0007）。
+    /// </summary>
+    /// <remarks>
+    /// 关闭时不会探测端口、不会连接浏览器，也不会读取任何标签页：五个来源都可用已保存的 DPAPI
+    /// 会话或 API Key 刷新，只有首次接入（还没有会话）时需要用户手动刷新连一次浏览器。
+    /// 开启后也只有用户手动刷新时才会建立连接，后台定时轮询恒为纯 HTTP（ADR-0007 变更记录）。
+    /// </remarks>
+    public bool BrowserCollectionEnabled { get; set; }
+
     /// <summary>优先连接的 Chromium 浏览器，默认 Edge。</summary>
     public ChromiumBrowserKind Browser { get; set; } = ChromiumBrowserKind.Edge;
 
