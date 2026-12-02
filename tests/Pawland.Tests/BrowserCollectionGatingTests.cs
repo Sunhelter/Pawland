@@ -44,7 +44,7 @@ public sealed class BrowserCollectionGatingTests
     }
 
     [Fact]
-    public async Task Refresh_WhenDisabled_SkipsBrowserOnlySourcesWithoutProbing()
+    public async Task Refresh_WithoutInteractiveConsent_SkipsBrowserOnlySourcesWithoutProbing()
     {
         _gemini.BrowserOnly = true;
         _workBuddy.RequiresBrowser = false;
@@ -57,9 +57,11 @@ public sealed class BrowserCollectionGatingTests
         var client = new FakeCdpClient();
         AiQuotaCapsuleService service = CreateService(resolver, client);
 
-        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(
+            allowInteractiveBrowserConnect: false,
+            cancellationToken: TestRuntime.Token);
 
-        // Gemini 只能靠页面 DOM，关闭采集后整轮都不刷新；WorkBuddy 仍可走 HTTP 会话。
+        // 只能靠页面 DOM 的来源在纯 HTTP 刷新里整轮都不参与；WorkBuddy 仍可走 HTTP 会话。
         Assert.Equal(0, _gemini.CallCount);
         Assert.Equal(1, _workBuddy.CallCount);
         Assert.Single(snapshots);
@@ -82,7 +84,7 @@ public sealed class BrowserCollectionGatingTests
         var client = new FakeCdpClient();
         AiQuotaCapsuleService service = CreateService(resolver, client);
 
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        await service.RefreshAsync(allowInteractiveBrowserConnect: true, cancellationToken: TestRuntime.Token);
 
         Assert.Null(_gemini.LastContext!.Cdp);
         Assert.Contains("浏览器采集未开启", _gemini.LastContext.CdpUnavailableReason, StringComparison.Ordinal);

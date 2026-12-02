@@ -141,3 +141,20 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - `AiQuotaSettings.BrowserCollectionEnabled` 默认 `false`。关闭时调度层不探测 `DevToolsActivePort`、不建立 CDP 连接、不读取任何标签页；WorkBuddy、DeepSeek、OpenCode Go 仍可用已保存的 DPAPI 会话或 API Key 刷新，Gemini 与 Antigravity 因为只有页面 DOM / 面板文本，整轮跳过刷新，仅展示上次缓存并标记过期。
   - CDP 连接改为按需惰性建立：`AiQuotaFetchContext.GetCdpAsync` 只在来源确实需要时执行一次连接，本轮内复用；WorkBuddy / DeepSeek 有有效会话时刷新完全不经过浏览器，只有会话失效才连一次续期。连接预算限制在单源超时的一半，握手卡住时先拿到「连接超时」原因，来源仍有余量回退缓存。
   - 设置窗口新增「AI 额度采集」分组：采集开关、只读端口探测状态（只读 `DevToolsActivePort` 文件）、调试页地址复制、按已启用来源打开采集页面、重新检测。内置页（`edge://` / `chrome://`）无法从外部程序直接跳转，因此提供复制地址而不是强行拉起浏览器。
+- 2026-12-02：修正 Gemini 与 Antigravity 的采集路径，确立「后台错峰轮询零 CDP 弹窗」原则（PR #11 修订）：
+  - **问题**：PR #11 把 Gemini 直接标成 `BrowserOnly`，调度层在浏览器采集关闭时整轮跳过它，同时在开启采集时每个后台轮询周期都可能重新连接浏览器，用户在桌面端每隔几分钟就被远程调试授权弹窗打断一次。
+  - **Gemini 改为「一次 CDP 取会话 + 后续纯 HTTP GraphQL 静默刷新」**（接口方案参考 `xiaotang-daozai`（MIT）记录的 Gemini Web GraphQL 用法，其来源为 CodexBar，出处见 `THIRD_PARTY_NOTICES.md`）：
+    - 只有用户显式连接时才连一次 CDP，从已打开的 `gemini.google.com/usage`（含 `/u/<n>/usage`）读取登录邮箱与限定域 Cookie（仅 `.google.com` / `.gemini.google.com`），并要求命中 `SID` / `__Secure-1PSID` / `__Secure-3PSID` 之一，否则不写槽位；Cookie 与邮箱一起经 `ISecretStore` 加密存入 `SecretSlots.GeminiSession`，邮箱只用于拼 `authuser`，界面仍只展示脱敏账号。
+    - 之后定时刷新与手动刷新都直接 `GET https://gemini.google.com/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery`，参数为固定的 `query_signature` / `variables` 与保存的 `authuser`；请求头带 `Cookie`、`Accept: application/json`、`Referer: https://gemini.google.com/usage`。
+    - 携带 Cookie 的请求必须关掉自动重定向：`GeminiWebQuotaProvider.CreateHttpClient` 固定 `AllowAutoRedirect = false`，由来源逐跳校验，只放行同源 `https://gemini.google.com` 上的同一个 executeQuery 路径，最多 3 跳，其他目标一律中止并给出「已中止请求以免凭据被带到别处」。
+    - 解析拆成静态纯函数：先剥 `)]}'` 前缀；响应以 `<` 开头、HTTP 401/403 或 GraphQL `errors[].extensions.status.code == 16` 判为会话失效并清空槽位；`code == 7` 判为无权限（不清槽，会话本身可用）；429 判为限流。
+    - 窗口取自 `data.viewer.rpcs.getUsageInfo.pools[]`：`GXU_FIVE_HOURLY` → 「5 小时」、`GXU_WEEKLY` → 「本周」，`percentageUsed`（0–1 浮点）按 `(1 - used) * 100` 换算成剩余百分比，`gxu.windowRefreshesAt` 作为重置时刻并标 `Second`；`subscriptionTier == "TIER1"` 时套餐名填 `AI Pro`，其余档位留空不猜。
+    - 旧的 `/usage` DOM 文本解析（额度块扫描、随界面语言变化的标题与方向词）与 `BrowserOnly => true` 一并删除：Gemini 现在属于「有 DPAPI 会话即可后台静默刷新」的来源，即使浏览器采集开关关闭，只要会话还在就继续参与错峰轮询。
+  - **Antigravity 保持纯 Web、不引入 CLI 依赖，但只在显式刷新时读页面**：
+    - 面板背后的只读接口需要页面动态上下文与短期签名，本次修订未能确认到可脱敏离线复放的地址与认证方式，因此按预案保留 `AntigravityWebQuotaProvider` 的 CDP 面板解析，不臆造接口、不引入 Antigravity CLI。
+    - `BrowserOnly` 的语义改为「只有连浏览器读页面这一条采集路径」：该来源不进后台错峰队列，只在用户显式刷新（`allowInteractiveBrowserConnect: true`）时连一次浏览器；平时展示最近一次成功快照与其 `FetchedAt`，不产生失败噪音。
+    - 后续若确认接口可用 Cookie / Token 纯 HTTP 复放，按 Gemini 的同一结构改成「一次取会话存入 `SecretSlots.AntigravityWebSession` + 后台静默 HTTP」，解析同样拆静态纯函数并补脱敏样本单测。
+  - **后台零 CDP 落实在上下文层，而不是各来源自觉遵守**：
+    - `AiQuotaFetchContext.AllowInteractiveBrowserConnect` 为 `false` 时，`GetCdpAsync` 直接返回 `null` 并给出统一原因「后台静默刷新不会连接浏览器，只使用已保存的会话」，连端口探测都不会发生。
+    - `AiQuotaCapsuleService.RefreshNextAsync`（`PeriodicTimer` 错峰轮询的唯一入口）恒以 `false` 创建上下文；`RefreshAsync` / `RefreshProviderAsync` 由调用方显式传 `allowInteractiveBrowserConnect: true`，只有 `CapsuleCoordinator` 的手动刷新与单源刷新入口这样做。在途刷新的去重键也包含该标记，后台与显式请求不会互相复用。
+    - 调度层删除「浏览器采集关闭就跳过 `BrowserOnly`」的判定，改为按本轮是否允许交互选择来源：纯 HTTP 轮次跳过只有页面的来源，显式轮次才把它们纳入；`BrowserCollectionEnabled` 仍是最外层开关，关闭时即便显式刷新也拿不到连接，只给出「浏览器采集未开启」的原因。

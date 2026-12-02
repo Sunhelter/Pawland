@@ -5,13 +5,17 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.AiQuota.Providers;
 
 /// <summary>
-/// Antigravity Web 额度源（ADR-0007）。该站点没有独立的额度地址，
+/// Antigravity Web 额度源（ADR-0007 变更记录）。该站点没有独立的额度地址，
 /// 额度只出现在 <c>antigravity.google.com/remote</c> 页面「设置 → Models &amp; Usage」弹窗里，
 /// 因此只能从已打开页面只读提取套餐名与各模型分组的周 / 5 小时剩余额度。
 /// </summary>
 /// <remarks>
-/// 页面结构为「分组标题 + 若干额度行」，用 <see cref="QuotaTextLines"/> 的行扫描逻辑解析：
-/// 分组标题行不带百分比，额度行的标签与百分比可能同行也可能分两行。
+/// <para>页面结构为「分组标题 + 若干额度行」，用 <see cref="QuotaTextLines"/> 的行扫描逻辑解析：
+/// 分组标题行不带百分比，额度行的标签与百分比可能同行也可能分两行。</para>
+/// <para>面板背后的只读接口目前没有确认到可离线复放的地址与认证方式，因此仍按「读页面」实现，
+/// 并且只在用户显式点「刷新 / 连接」时连一次浏览器：后台定时刷新既不连 CDP 也不探测端口，
+/// 界面上保留最近一次成功的快照与其更新时间。接口一旦确认可纯 HTTP 复放，再按 Gemini 的做法
+/// 改成「一次取会话 + 后台静默 HTTP」。</para>
 /// </remarks>
 public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
 {
@@ -58,7 +62,10 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     public string DisplayName => "Antigravity";
 
     /// <inheritdoc />
-    /// <remarks>额度只存在于页面弹窗文本里，没有可离线复用的接口。</remarks>
+    /// <remarks>
+    /// 额度只存在于页面弹窗文本里，没有可离线复用的接口；因此后台轮询不会把它排进队列
+    /// （调度层据 <see cref="BrowserOnly"/> 跳过），避免每隔几分钟弹一次远程调试授权。
+    /// </remarks>
     public bool BrowserOnly => true;
 
     /// <summary>判断地址是否为 Antigravity 的 remote 页面。</summary>
@@ -112,6 +119,14 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         ArgumentNullException.ThrowIfNull(context);
 
         DateTimeOffset now = context.Now;
+
+        // 后台静默刷新连一次浏览器都不该做：直接失败，让调度层保留上次成功快照与其更新时间。
+        if (!context.AllowInteractiveBrowserConnect)
+        {
+            return Failure(
+                now,
+                "后台静默刷新不会连接浏览器，Antigravity 额度只在手动刷新时从页面读取，此处展示的是上次成功的数据。");
+        }
 
         IChromiumCdpClient? client = await context.GetCdpAsync(cancellationToken).ConfigureAwait(false);
         if (client is null)

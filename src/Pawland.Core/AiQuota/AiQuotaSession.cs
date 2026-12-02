@@ -16,6 +16,12 @@ internal sealed class WebSessionPayload
     /// <summary>脱敏后的账号标识，例如 <c>zh***@gmail.com</c>；未知时为空串。</summary>
     public string AccountLabel { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 站点登录邮箱（仅 Gemini 用它作为 GraphQL 的 <c>authuser</c> 参数）。
+    /// 只在 DPAPI 密文里出现，界面上展示的是脱敏后的 <see cref="AccountLabel"/>。
+    /// </summary>
+    public string Email { get; set; } = string.Empty;
+
     /// <summary>采集时页面的来源地址，便于失效后给出准确的重新登录入口。</summary>
     public string BaseUrl { get; set; } = string.Empty;
 
@@ -87,6 +93,7 @@ internal static class AiQuotaSession
         if (existing is not null
             && string.Equals(existing.CookieHeader, payload.CookieHeader, StringComparison.Ordinal)
             && string.Equals(existing.AccountLabel, payload.AccountLabel, StringComparison.Ordinal)
+            && string.Equals(existing.Email, payload.Email, StringComparison.Ordinal)
             && string.Equals(existing.BaseUrl, payload.BaseUrl, StringComparison.Ordinal))
         {
             return false;

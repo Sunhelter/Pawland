@@ -236,4 +236,62 @@ public sealed class AntigravityWebQuotaProviderTests
         Assert.Contains("Models & Usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
         Assert.Contains("edge://inspect", snapshot.ErrorMessage!, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Provider_IsBrowserOnly_SoBackgroundQueueSkipsIt()
+    {
+        // 面板背后的接口尚未确认可纯 HTTP 复放，后台队列据此跳过该来源，只保留手动刷新。
+        var provider = new AntigravityWebQuotaProvider();
+
+        Assert.True(provider.BrowserOnly);
+    }
+
+    [Fact]
+    public async Task Fetch_InBackground_SkipsBrowserWithoutConnecting()
+    {
+        // 后台刷新必须一次 CDP 都不连，即使浏览器与页面都在手边。
+        var client = new FakeCdpClient();
+        client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://antigravity.google.com/remote", "Antigravity"));
+        client.EvaluationResult = ChromiumEvaluationResult.Success(
+            """{"text":"Gemini Models\nWeekly Limit Remaining\n74%\n"}""");
+
+        var provider = new AntigravityWebQuotaProvider();
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(
+                new AiQuotaSettings { AntigravityWebEnabled = true },
+                client,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: false),
+            TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("不会连接浏览器", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Equal(0, client.AttachCount);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenExplicitlyTriggered_ReadsPanelOnce()
+    {
+        var client = new FakeCdpClient();
+        client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://antigravity.google.com/remote", "Antigravity"));
+        client.EvaluationResult = ChromiumEvaluationResult.Success(
+            """{"text":"Gemini Models\nWeekly Limit Remaining\n74%\n"}""");
+
+        var provider = new AntigravityWebQuotaProvider();
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(
+                new AiQuotaSettings { AntigravityWebEnabled = true, BrowserCollectionEnabled = true },
+                client,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: true),
+            TestRuntime.Token);
+
+        Assert.True(snapshot.Succeeded);
+        Assert.Equal(1, client.AttachCount);
+        Assert.Equal(1, client.DetachCount);
+    }
 }

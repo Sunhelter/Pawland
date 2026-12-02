@@ -37,6 +37,7 @@ internal sealed class CapsuleComposition : IDisposable
 
     private readonly PawlandSettings _settings;
     private readonly HttpClient _httpClient;
+    private readonly HttpClient _geminiHttpClient;
 
     /// <param name="settings">已加载的配置，运行期修改后按最新值装配服务。</param>
     public CapsuleComposition(PawlandSettings settings)
@@ -46,6 +47,9 @@ internal sealed class CapsuleComposition : IDisposable
         _settings = settings;
         Secrets = new DpapiSecretStore(PawlandPaths.CredentialsDirectory);
         _httpClient = new HttpClient { Timeout = NetworkTimeout };
+
+        // Gemini 的 GraphQL 请求带 Cookie：必须关掉自动重定向，由来源逐跳校验目标是否仍是同一个接口。
+        _geminiHttpClient = GeminiWebQuotaProvider.CreateHttpClient(NetworkTimeout);
 
         Geocoding = new OpenMeteoGeocodingService(_httpClient);
         BrowserLocator = new ChromiumBrowserLocator();
@@ -103,7 +107,7 @@ internal sealed class CapsuleComposition : IDisposable
 
         IAiQuotaProvider[] providers =
         [
-            new GeminiWebQuotaProvider(Secrets, _httpClient),
+            new GeminiWebQuotaProvider(Secrets, _geminiHttpClient),
             new WorkBuddyQuotaProvider(Secrets, _httpClient),
             new OpenCodeGoQuotaProvider(Secrets, _httpClient),
             new AntigravityWebQuotaProvider(),
@@ -114,7 +118,11 @@ internal sealed class CapsuleComposition : IDisposable
     }
 
     /// <inheritdoc />
-    public void Dispose() => _httpClient.Dispose();
+    public void Dispose()
+    {
+        _geminiHttpClient.Dispose();
+        _httpClient.Dispose();
+    }
 
     /// <summary>
     /// 按当前配置选择天气数据源。和风天气缺少合法 Host 时退回 Open-Meteo：

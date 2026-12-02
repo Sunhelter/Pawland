@@ -39,8 +39,9 @@ public sealed class AiQuotaSettings
     /// 是否允许通过浏览器远程调试（CDP）读取额度，默认关闭（ADR-0007）。
     /// </summary>
     /// <remarks>
-    /// 关闭时不会探测端口、不会连接浏览器，也不会读取任何标签页：WorkBuddy / DeepSeek / OpenCode Go
-    /// 仍可用已保存的会话或 API Key 刷新；Gemini 与 Antigravity 只展示上次缓存，需用户显式开启。
+    /// 关闭时不会探测端口、不会连接浏览器，也不会读取任何标签页：WorkBuddy / DeepSeek / Gemini /
+    /// OpenCode Go 仍可用已保存的会话或 API Key 刷新；Antigravity 只展示上次缓存，需用户显式开启。
+    /// 开启后也只有用户手动刷新时才会建立连接，后台定时轮询恒为纯 HTTP（ADR-0007 变更记录）。
     /// </remarks>
     public bool BrowserCollectionEnabled { get; set; }
 

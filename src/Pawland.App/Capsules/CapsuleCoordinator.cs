@@ -247,7 +247,13 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>手动刷新全部已开启的胶囊，忽略刷新间隔。供卡片上的刷新按钮使用。</summary>
+    /// <summary>
+    /// 手动刷新全部已开启的胶囊，忽略刷新间隔。供卡片上的刷新按钮使用。
+    /// </summary>
+    /// <remarks>
+    /// 这是用户显式动作，允许每个来源在本轮最多建立一次 CDP 连接；后台错峰轮询走
+    /// <see cref="RunAiQuotaLoopAsync"/>，那条路径恒为纯 HTTP，不会弹浏览器授权。
+    /// </remarks>
     /// <returns>刷新任务；两个胶囊都关闭时立即完成。</returns>
     public Task RefreshAllAsync()
     {
@@ -272,7 +278,9 @@ internal sealed class CapsuleCoordinator : IDisposable
         return tasks.Count == 0 ? Task.CompletedTask : Task.WhenAll(tasks);
     }
 
-    /// <summary>手动刷新单个 AI 来源，用于设置页 Phase 2C 的单源刷新入口。</summary>
+    /// <summary>
+    /// 手动刷新单个 AI 来源，用于设置页 Phase 2C 的单源「从浏览器刷新 / 连接」入口。
+    /// </summary>
     /// <param name="kind">要刷新的来源。</param>
     /// <returns>刷新任务。</returns>
     public async Task RefreshProviderAsync(AiQuotaProviderKind kind)
@@ -287,7 +295,11 @@ internal sealed class CapsuleCoordinator : IDisposable
         try
         {
             IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
-                .RefreshProviderAsync(kind, force: true, _lifetime.Token)
+                .RefreshProviderAsync(
+                    kind,
+                    force: true,
+                    allowInteractiveBrowserConnect: true,
+                    _lifetime.Token)
                 .ConfigureAwait(false);
 
             if (snapshots.Count > 0)
@@ -472,6 +484,10 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>错峰刷新队列中的下一个来源，并让轮播切到刚完成刷新的来源。</summary>
+    /// <remarks>
+    /// 后台路径：服务层创建的采集上下文关闭交互式浏览器连接，来源只能读已保存的会话，
+    /// 因此这里无论刷新多少个来源都不会触发浏览器的远程调试授权弹窗。
+    /// </remarks>
     /// <param name="token">取消令牌。</param>
     private async Task RefreshStaggeredAsync(CancellationToken token)
     {
@@ -508,7 +524,10 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         try
         {
-            await _quota.RefreshAsync(force, token).ConfigureAwait(false);
+            // 手动刷新是显式动作：允许来源各连一次浏览器，与后台轮询的纯 HTTP 路径分开。
+            await _quota
+                .RefreshAsync(force, allowInteractiveBrowserConnect: true, token)
+                .ConfigureAwait(false);
 
             lock (_carouselGate)
             {

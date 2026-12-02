@@ -102,7 +102,7 @@
                         <TextBlock Margin="0,8,0,0"
                                    FontSize="12"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="关闭时不会探测端口、不会连接浏览器。WorkBuddy、DeepSeek、OpenCode Go 仍可用已保存的会话或 API Key 刷新；Gemini 与 Antigravity 只能显示上次缓存。"
+                                   Text="关闭时不会探测端口、不会连接浏览器。WorkBuddy、DeepSeek、Gemini、OpenCode Go 仍可用已保存的会话或 API Key 刷新；Antigravity 只能显示上次缓存。"
                                    TextWrapping="Wrap" />
 
                         <TextBlock Margin="0,12,0,4"
@@ -118,7 +118,7 @@
                             <LineBreak />
                             <Run Text="2. 用同一个浏览器登录并保持对应额度页面打开。" />
                             <LineBreak />
-                            <Run Text="3. 回到 Pawland 刷新额度；之后刷新优先使用已保存的会话，只有会话失效才再连浏览器。" />
+                            <Run Text="3. 回到 Pawland 点「刷新」连一次浏览器取会话；之后后台刷新只走已保存的会话，不会再连浏览器。" />
                         </TextBlock>
 
                         <TextBlock x:Name="BrowserDebugPageText"
@@ -151,7 +151,7 @@
                         <TextBlock Margin="0,4,0,0"
                                    FontSize="11"
                                    Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                   Text="Pawland 只读页面与同源接口，不会导航、不会写入页面，也不会启动或关闭浏览器。"
+                                   Text="Pawland 只读页面与同源接口，不会导航、不会写入页面，也不会启动或关闭浏览器。后台定时刷新不连接浏览器，只有你手动刷新时才建立一次调试连接。"
                                    TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>

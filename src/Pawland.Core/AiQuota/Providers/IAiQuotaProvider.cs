@@ -26,11 +26,12 @@ public interface IAiQuotaProvider
     bool RequiresBrowser => true;
 
     /// <summary>
-    /// 是否离开浏览器就完全拿不到数据（只有页面 DOM / 面板文本，没有可缓存的会话或接口）。
+    /// 是否只有「连接浏览器读页面」这一条采集路径（没有可缓存的会话或同源接口）。
     /// </summary>
     /// <remarks>
-    /// 用户关闭浏览器采集时，调度层会跳过这类来源，只保留有 HTTP 会话或 API Key 的来源刷新，
-    /// 避免每轮都产出「无法采集」的失败快照；它们上次成功的缓存仍会作为过期数据展示。
+    /// 为 <see langword="true"/> 的来源不会进入后台错峰队列，也不会在用户关闭浏览器采集时被刷新：
+    /// 它只在用户显式触发刷新（<c>allowInteractiveBrowserConnect: true</c>）时参与一次，
+    /// 平时界面上展示上一次成功的快照并标注更新时间。这样定时刷新不可能弹出远程调试授权。
     /// </remarks>
     bool BrowserOnly => false;
 
