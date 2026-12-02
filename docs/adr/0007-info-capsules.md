@@ -69,3 +69,10 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
 - **优点**：Edge 与 Chrome 用户均可零 API Key 接入 4 个常用 AI Web 额度；天气默认免配置且兼容和风自备 Key；Core/Native 职责边界清晰，全部解析/缓存/计数/聚合逻辑可在 CI 离线单测；敏感凭据全量走 DPAPI 加密。
 - **代价**：CDP 采集依赖用户手动在 `edge://inspect/#remote-debugging`（或 Chrome 对应页面）开启远程调试，且依赖站点网页结构或内部接口的稳定性（需通过良好的解析容错、过期缓存回退与清晰错误文案兜底）。
 - **开源合规**：本方案在和风天气专属 Host 校验、月度请求计数保护、CDP `DevToolsActivePort` 连接思路与 WorkBuddy 积分接口路径上参考了 `xiaotang-daozai`（MIT），同步在 `THIRD_PARTY_NOTICES.md` 中补充声明。
+
+## 变更记录
+
+- 2026-12-02：`Pawland.Native` 侧落地 DPAPI 凭据存储与 Chromium 端口探测，实现细节补充如下：
+  - `DpapiSecretStore` 的密文文件名固定为 `<sha256(槽位名)>.bin`（小写十六进制），槽位名只作哈希输入，不参与路径拼接；明文加密前加 1 字节格式版本，使空凭据也能走 DPAPI，读取时校验并剥离。
+  - 加密解密统一使用默认应用级熵 `Pawland.SecretStore.v1`，提供不同熵的实例无法互相解密；读写删在实例内串行，落盘走「同目录 `.tmp` + 刷盘 + `File.Replace`」。
+  - `ChromiumBrowserLocator` 的候选顺序为「用户选择的浏览器 → 另一款默认浏览器」，自定义目录只认用户填写的路径、不回退；端口文件超过 4 KB 或内容为空归为格式无效，`DevToolsActivePort` 只接受 `(1024, 65535]` 的端口与 `/devtools/browser/<36 位 UUID>`。
