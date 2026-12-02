@@ -14,4 +14,7 @@ public enum AiQuotaProviderKind
 
     /// <summary>Antigravity Web 的 Models &amp; Usage 面板。</summary>
     AntigravityWeb = 3,
+
+    /// <summary>DeepSeek Web 的用量页（账户余额与时段用量，通过 CDP 只读采集）。</summary>
+    DeepSeekWeb = 4,
 }

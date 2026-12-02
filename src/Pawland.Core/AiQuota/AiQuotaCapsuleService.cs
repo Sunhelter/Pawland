@@ -41,9 +41,11 @@ public sealed class AiQuotaCapsuleService
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _snapshots = [];
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _lastSuccess = [];
 
-    private PendingRefresh? _pending;
+    private readonly Dictionary<RefreshScope, PendingRefresh> _pending = [];
     private DateTimeOffset? _lastAttemptAt;
+    private DateTimeOffset? _lastStaggeredAttemptAt;
     private int _consecutiveFailures;
+    private int _staggeredCursor;
 
     /// <summary>构造额度调度服务。</summary>
     /// <param name="settings">AI 额度配置，读取时实时取值，设置界面改完立即生效。</param>
@@ -104,6 +106,12 @@ public sealed class AiQuotaCapsuleService
         AiQuotaSettings.MinRefreshIntervalMinutes,
         AiQuotaSettings.MaxRefreshIntervalMinutes));
 
+    /// <summary>错峰轮询间隔：每次调度只刷新队列中的下一个已启用来源。</summary>
+    public TimeSpan StaggeredInterval => TimeSpan.FromMinutes(Math.Clamp(
+        _settings.StaggeredPollIntervalMinutes,
+        AiQuotaSettings.MinStaggeredPollIntervalMinutes,
+        AiQuotaSettings.MaxStaggeredPollIntervalMinutes));
+
     /// <summary>连续「所有来源都失败」的次数，任一次刷新有来源成功即归零。</summary>
     public int ConsecutiveFailures
     {
@@ -131,14 +139,7 @@ public sealed class AiQuotaCapsuleService
     /// <summary>判断某个来源在当前配置下是否启用。</summary>
     /// <param name="kind">额度来源。</param>
     /// <returns>启用时为 <see langword="true"/>。</returns>
-    public bool IsEnabled(AiQuotaProviderKind kind) => kind switch
-    {
-        AiQuotaProviderKind.GeminiWeb => _settings.GeminiWebEnabled,
-        AiQuotaProviderKind.WorkBuddy => _settings.WorkBuddyEnabled,
-        AiQuotaProviderKind.OpenCodeGo => _settings.OpenCodeGoEnabled,
-        AiQuotaProviderKind.AntigravityWeb => _settings.AntigravityWebEnabled,
-        _ => false,
-    };
+    public bool IsEnabled(AiQuotaProviderKind kind) => _settings.IsProviderEnabled(kind);
 
     /// <summary>
     /// 用磁盘缓存预填当前快照，供启动时先展示上次数据。缓存内容一律标记为过期，
@@ -179,6 +180,29 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
+    /// <summary>下一次错峰轮询的时刻；从未推进过时为 <see langword="null"/>。</summary>
+    public DateTimeOffset? NextStaggeredAt
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lastStaggeredAttemptAt?.Add(StaggeredInterval);
+            }
+        }
+    }
+
+    /// <summary>判断此刻是否应推进一次错峰轮询。</summary>
+    /// <param name="now">当前时刻。</param>
+    /// <returns>从未推进过或已过错峰间隔时为 <see langword="true"/>。</returns>
+    public bool IsStaggeredDue(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            return _lastStaggeredAttemptAt is not DateTimeOffset last || now - last >= StaggeredInterval;
+        }
+    }
+
     /// <summary>刷新所有已启用的来源。</summary>
     /// <param name="force">为 <see langword="true"/> 时忽略刷新间隔，供手动刷新使用。</param>
     /// <param name="cancellationToken">取消令牌；调用方主动取消时只影响自己，不打断仍在等待的其他调用方。</param>
@@ -186,6 +210,44 @@ public sealed class AiQuotaCapsuleService
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshAsync(
         bool force = false,
         CancellationToken cancellationToken = default)
+        => RequestRefreshAsync(new RefreshScope(RefreshScopeKind.All, default), force, respectDue: true, cancellationToken);
+
+    /// <summary>
+    /// 错峰轮询：每次调度只刷新队列中的下一个已启用来源，轮转游标在并发下也只推进一次。
+    /// </summary>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>本次刷新来源的快照；没有已启用来源时为空列表。</returns>
+    public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshNextAsync(CancellationToken cancellationToken = default)
+        => RequestRefreshAsync(new RefreshScope(RefreshScopeKind.Next, default), force: true, respectDue: false, cancellationToken);
+
+    /// <summary>单源手动刷新，不影响其他来源的缓存与错误状态。</summary>
+    /// <param name="kind">要刷新的来源。</param>
+    /// <param name="force">保留参数以兼容手动刷新入口；单源刷新始终执行。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>该来源的快照；来源未启用或标识非法时为空列表。</returns>
+    public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshProviderAsync(
+        AiQuotaProviderKind kind,
+        bool force = true,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(kind))
+        {
+            return Task.FromResult<IReadOnlyList<AiQuotaSnapshot>>([]);
+        }
+
+        return RequestRefreshAsync(new RefreshScope(RefreshScopeKind.Single, kind), force, respectDue: false, cancellationToken);
+    }
+
+    /// <summary>统一的在途刷新入口：相同范围去重，不同范围各自独立。</summary>
+    /// <param name="scope">刷新范围。</param>
+    /// <param name="force">是否忽略全量刷新间隔。</param>
+    /// <param name="respectDue">是否检查全量刷新间隔。</param>
+    /// <param name="cancellationToken">调用方取消令牌。</param>
+    private Task<IReadOnlyList<AiQuotaSnapshot>> RequestRefreshAsync(
+        RefreshScope scope,
+        bool force,
+        bool respectDue,
+        CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
         {
@@ -197,21 +259,21 @@ public sealed class AiQuotaCapsuleService
 
         lock (_gate)
         {
-            if (!force && HasAllEnabledSnapshotsCore() && !IsRefreshDueCore(_clock()))
+            if (respectDue && !force && HasAllEnabledSnapshotsCore() && !IsRefreshDueCore(_clock()))
             {
                 return Task.FromResult<IReadOnlyList<AiQuotaSnapshot>>(BuildCurrentCore());
             }
 
-            if (_pending is not null)
+            if (_pending.TryGetValue(scope, out PendingRefresh? existing))
             {
-                pending = _pending;
+                pending = existing;
                 pending.WaiterCount++;
                 isStarter = false;
             }
             else
             {
-                pending = new PendingRefresh();
-                _pending = pending;
+                pending = new PendingRefresh(scope);
+                _pending[scope] = pending;
                 isStarter = true;
             }
         }
@@ -244,8 +306,11 @@ public sealed class AiQuotaCapsuleService
             lock (_gate)
             {
                 pending.WaiterCount--;
-                if (pending.WaiterCount == 0 && ReferenceEquals(_pending, pending))
+                if (pending.WaiterCount == 0
+                    && _pending.TryGetValue(pending.Scope, out PendingRefresh? current)
+                    && ReferenceEquals(current, pending))
                 {
+                    _pending.Remove(pending.Scope);
                     shouldCancel = true;
                 }
             }
@@ -273,15 +338,16 @@ public sealed class AiQuotaCapsuleService
 
         try
         {
-            snapshots = await RefreshCoreAsync(pending.Cancellation.Token).ConfigureAwait(false);
+            snapshots = await RefreshCoreAsync(pending.Scope, pending.Cancellation.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             lock (_gate)
             {
-                if (ReferenceEquals(_pending, pending))
+                if (_pending.TryGetValue(pending.Scope, out PendingRefresh? current)
+                    && ReferenceEquals(current, pending))
                 {
-                    _pending = null;
+                    _pending.Remove(pending.Scope);
                 }
             }
 
@@ -297,9 +363,10 @@ public sealed class AiQuotaCapsuleService
         // 先摘掉在途标记再完成，等待方被唤醒时看到的就是「本轮已结束」。
         lock (_gate)
         {
-            if (ReferenceEquals(_pending, pending))
+            if (_pending.TryGetValue(pending.Scope, out PendingRefresh? current)
+                && ReferenceEquals(current, pending))
             {
-                _pending = null;
+                _pending.Remove(pending.Scope);
             }
         }
 
@@ -315,22 +382,46 @@ public sealed class AiQuotaCapsuleService
         pending.Cancellation.Dispose();
     }
 
-    /// <summary>刷新主体：连接浏览器、并发采集、合并结果、写缓存。</summary>
+    /// <summary>刷新主体：按范围选来源、连接浏览器、并发采集、合并结果、写缓存。</summary>
+    /// <param name="scope">刷新范围。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    private async Task<IReadOnlyList<AiQuotaSnapshot>> RefreshCoreAsync(CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<AiQuotaSnapshot>> RefreshCoreAsync(
+        RefreshScope scope,
+        CancellationToken cancellationToken)
     {
         DateTimeOffset now = _clock();
-        List<IAiQuotaProvider> enabled = SelectEnabledProviders();
+        bool trackBackoff = scope.Kind == RefreshScopeKind.All;
+
+        List<IAiQuotaProvider> enabled = scope.Kind switch
+        {
+            RefreshScopeKind.Next => SelectNextProviderCore(),
+            RefreshScopeKind.Single => SelectEnabledProviders()
+                .Where(provider => provider.Kind == scope.Provider)
+                .Take(1)
+                .ToList(),
+            _ => SelectEnabledProviders(),
+        };
 
         if (enabled.Count == 0)
         {
-            lock (_gate)
+            if (trackBackoff)
             {
-                _lastAttemptAt = now;
-                _consecutiveFailures = 0;
+                lock (_gate)
+                {
+                    _lastAttemptAt = now;
+                    _consecutiveFailures = 0;
+                }
             }
 
             return [];
+        }
+
+        if (scope.Kind == RefreshScopeKind.Next)
+        {
+            lock (_gate)
+            {
+                _lastStaggeredAttemptAt = now;
+            }
         }
 
         IChromiumCdpClient? client = null;
@@ -366,7 +457,7 @@ public sealed class AiQuotaCapsuleService
             }
 
             AiQuotaSnapshot[] results = await Task.WhenAll(tasks).ConfigureAwait(false);
-            return ApplyResults(enabled, results, now);
+            return ApplyResults(enabled, results, now, trackBackoff);
         }
         finally
         {
@@ -476,10 +567,12 @@ public sealed class AiQuotaCapsuleService
     /// <param name="enabled">本轮参与采集的来源。</param>
     /// <param name="results">各来源的采集结果。</param>
     /// <param name="now">本轮开始时刻。</param>
+    /// <param name="trackBackoff">是否计入全量刷新的退避统计；错峰与单源刷新不改变退避节奏。</param>
     private List<AiQuotaSnapshot> ApplyResults(
         List<IAiQuotaProvider> enabled,
         AiQuotaSnapshot[] results,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        bool trackBackoff)
     {
         int succeeded = 0;
         var cacheCandidates = new List<AiQuotaSnapshot>(enabled.Count);
@@ -537,8 +630,11 @@ public sealed class AiQuotaCapsuleService
                 _snapshots[provider.Kind] = result;
             }
 
-            _lastAttemptAt = now;
-            _consecutiveFailures = succeeded > 0 ? 0 : _consecutiveFailures + 1;
+            if (trackBackoff)
+            {
+                _lastAttemptAt = now;
+                _consecutiveFailures = succeeded > 0 ? 0 : _consecutiveFailures + 1;
+            }
         }
 
         TrySaveCache(cacheCandidates, now);
@@ -620,6 +716,23 @@ public sealed class AiQuotaCapsuleService
         }
 
         return list;
+    }
+
+    /// <summary>取错峰队列中的下一个已启用来源，并把游标推进一位；来源集合变化时游标自动取模。</summary>
+    private List<IAiQuotaProvider> SelectNextProviderCore()
+    {
+        lock (_gate)
+        {
+            List<IAiQuotaProvider> enabled = SelectEnabledProviders();
+            if (enabled.Count == 0)
+            {
+                return [];
+            }
+
+            int index = _staggeredCursor % enabled.Count;
+            _staggeredCursor = (index + 1) % enabled.Count;
+            return [enabled[index]];
+        }
     }
 
     /// <summary>判断每个已启用来源是否都已有快照；新启用的来源需要先采集一次。</summary>
@@ -754,14 +867,38 @@ public sealed class AiQuotaCapsuleService
         return list;
     }
 
-    /// <summary>一次在途刷新的共享状态：解耦单个调用方的取消令牌与底层共享请求。</summary>
-    private sealed class PendingRefresh
+    /// <summary>刷新范围的类型：全量、错峰下一个、单源手动。</summary>
+    private enum RefreshScopeKind
     {
+        /// <summary>刷新全部已启用来源。</summary>
+        All = 0,
+
+        /// <summary>只刷新错峰队列中的下一个来源。</summary>
+        Next = 1,
+
+        /// <summary>只刷新指定来源。</summary>
+        Single = 2,
+    }
+
+    /// <summary>在途刷新的范围；相同范围的请求共用同一个任务。</summary>
+    /// <param name="Kind">刷新类型。</param>
+    /// <param name="Provider">单源刷新时的来源，其余类型忽略。</param>
+    private readonly record struct RefreshScope(RefreshScopeKind Kind, AiQuotaProviderKind Provider);
+
+    /// <summary>一次在途刷新的共享状态：解耦单个调用方的取消令牌与底层共享请求。</summary>
+    private sealed class PendingRefresh(RefreshScope scope)
+    {
+        /// <summary>本次刷新的范围。</summary>
+        public RefreshScope Scope { get; } = scope;
+
+        /// <summary>所有等待方共享的完成信号。</summary>
         public TaskCompletionSource<IReadOnlyList<AiQuotaSnapshot>> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>底层共享请求的取消源。</summary>
         public CancellationTokenSource Cancellation { get; } = new();
 
+        /// <summary>仍在等待的调用方数量。</summary>
         public int WaiterCount { get; set; } = 1;
     }
 }

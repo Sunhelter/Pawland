@@ -4,9 +4,8 @@ namespace Pawland.Core.Forms;
 /// 吸附评估纯函数：不接触窗口对象，只做几何判定，便于单元测试（ADR-0002）。
 /// </summary>
 /// <remarks>
-/// <para>当前只支持顶边成岛：顶边命中即返回可成岛的吸附点，左右边框只做贴边对齐、不换形态，
-/// 四角不做特殊处理（顶边优先）。后续扩展边缘适配时只改这里的判定，
-/// 状态机与视图不动。</para>
+/// <para>上下边命中都返回可成岛的吸附点，左右边框只做贴边对齐、不换形态；
+/// 四角不做特殊处理（顶边优先）。扩展边缘适配时只改这里的判定，状态机与视图不动。</para>
 /// <para><b>命中判定看指针，落点计算看窗口。</b>ADR-0002 约定输入指针物理坐标，这里照此实现：
 /// 拖拽时用户可能抓住窗口中部或偏下位置，指针拖到屏幕顶边时窗口上沿早已是负坐标，
 /// 若改用窗口边缘距离判定，指针明明贴着顶边却会因为越界太远而判为未命中。
@@ -61,6 +60,19 @@ public static class SnapEvaluator
                 workArea).X;
 
             return new SnapEvaluation(SnapEdges.Top, new PixelPoint(x, workArea.Top));
+        }
+
+        // 下边同样可以成岛：水平居中，纵向贴工作区下沿（避让任务栏，锚定 rcWork）。
+        if (options.Allows(SnapEdges.Bottom)
+            && IsWithin(pointerPosition.X, workArea.Left, workArea.Right)
+            && Math.Abs(pointerPosition.Y - workArea.Bottom) <= threshold)
+        {
+            PixelSize islandSize = settledSize is { IsEmpty: false } s ? s : windowBounds.Size;
+            var target = new PixelPoint(workArea.CenterX - (islandSize.Width / 2.0), workArea.Bottom - islandSize.Height);
+
+            return new SnapEvaluation(
+                SnapEdges.Bottom,
+                WorkAreaGeometry.ClampToWorkArea(target, islandSize, workArea));
         }
 
         // 左右边框只贴边对齐：纵向位置保持并钳制在工作区内，窗口尺寸不变。

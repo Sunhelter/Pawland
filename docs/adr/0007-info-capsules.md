@@ -122,4 +122,14 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
     - 收起态 AI 槽位改为展示单个已启用来源，支持两种模式：**按最新更新切换（默认）**——每当某个源完成错峰刷新时平滑切至该源，其余时间静默零重绘；以及**自定义间隔轮播**或**固定单源**。
     - AI 槽位设定固定 `MinWidth`，避免百分比（`84%`）、积分（`1,280分`）与余额（`¥24.5`）长度差异引发灵动岛宽度跳变。
   - **AI 额度设置页**：交互与配置项布局参考 `xiaotang-daozai`（MIT），提供浏览器类型/远程调试状态检测与引导、5 源独立开关、OpenCode Go API Key 掩码输入（DPAPI）、横向进度条明细与单源立即刷新/测试入口（落地代码时同步在 `THIRD_PARTY_NOTICES.md` 补充说明）。
+- 2026-12-02：新增第 5 源 `DeepSeek Web`，采集与解析按真实页面联调校正（只读 CDP + 同源只读接口，不解析 DOM）：
+  - 联调方式：通过浏览器 `DevToolsActivePort` 给出的本机 WebSocket 端点附加到已打开的 `https://platform.deepseek.com/usage` 页，只读枚举 `performance.getEntriesByType('resource')` 得到接口地址，再在页面内以只读 GET 取得响应样本。全程不导航、不写入页面、不关闭标签页；端点只接受本机回环。
+  - 凭据位置是页面 `localStorage.userToken`（联调时确认存在），作为 `Authorization: Bearer <token>` 使用；只写 `SecretSlots.DeepSeekWebSession` 并经 `ISecretStore` 加密，不进 `settings.json` 与缓存。401 语义体现在响应体 `code = 40002`（`Missing Token`）：命中即清空槽位并提示重新登录，避免带着失效凭据反复请求。
+  - 三个只读接口的真实结构与用法：
+    - `GET /api/v0/users/get_user_summary`：`{ code, msg, data: { biz_code, biz_msg, biz_data } }`，`biz_data.normal_wallets[]` / `bonus_wallets[]` 的 `balance` 是字符串形式的金额，`total_costs[].amount` 是累计消费；`currency` 为 `CNY`。成功时 `code` 与 `biz_code` 都为 `0`。
+    - `GET /api/v0/usage/by_api_key/amount?start=<unix秒>&end=<unix秒>&tz=<UTC偏移秒>`：`biz_data` 给出 `start` / `end` / `bucket` / `series[].buckets[].usage`，用量字段名按接口原文保留（`RESPONSE_TOKEN`、`REQUEST`、`PROMPT_CACHE_HIT_TOKEN`、`PROMPT_CACHE_MISS_TOKEN`）；`function_series[].buckets[].usage.FUNCTION_CALL` 另带 `unit`。
+    - `GET /api/v0/usage/by_api_key/cost?...`：`biz_data.data[].currency` 与 `series[].buckets[].cost`（字符串金额）给出同时段的消费。
+  - 区间按页面同款口径构造：当地零点到次日零点，`tz` 取当前时区相对 UTC 的秒数（GMT+8 为 `28800`），页面提示所有日期按 GMT+8 显示且数据可能延迟 5 分钟。过宽区间（联调时试过一个月）返回 `biz_code = 1` / `INVALID_PARAM`，不做区间猜测，固定用「今天」；时段标签由接口自带的 `start` / `end` 推导，接口未给时间则不填。
+  - 解析全部拆成静态纯函数：钱包与累计消费转成余额窗口，时段用量按接口字段名动态累加成窗口（指标名不翻译），单位取接口 `currency` 或由字段名给出（`REQUEST` 为「次」、`TOKEN` 为「Tokens」）；失败、缺字段、非有限数与错误码都返回带中文原因的失败快照，不把未知金额当成 0。
+  - 离线单测使用上述联调响应的脱敏样本（API Key 名称与 tracking id 已打码），覆盖余额、时段用量、错误码、会话失效清槽与浏览器不可用引导。
 
