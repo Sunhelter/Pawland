@@ -1,4 +1,3 @@
-using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -62,54 +61,56 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         Refresh();
     }
 
-    private void OnLogLevelChecked(object sender, RoutedEventArgs e)
+    private void OnLogLevelChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading)
+        if (_loading || LogLevelBox.SelectedItem is not ComboBoxItem { Tag: string tag })
         {
             return;
         }
 
-        if (sender is not FrameworkElement { Tag: string tag } || !Enum.TryParse(tag, out LogLevel level))
+        if (!Enum.TryParse(tag, out LogLevel level))
         {
             return;
         }
 
         _session.Settings.Diagnostics.MinimumLevel = level;
 
-        // 不用重启即生效：同一份日志实例改最低级别即可。
+        // 不用重启即生效：改内存里同一份日志实例的最低级别即可。
         if (_session.Composition is { } composition)
         {
             composition.Diagnostics.MinimumLevel = level;
         }
 
-        string? error = _session.SaveAndApply();
-        if (!string.IsNullOrEmpty(error))
-        {
-            DirectoryStatusText.Text = error;
-        }
+        ShowError(_session.SaveAndApply());
     }
 
     private void SelectLogLevel(LogLevel level)
     {
         _loading = true;
 
-        LogErrorOption.IsChecked = level == LogLevel.Error;
-        LogWarningOption.IsChecked = level == LogLevel.Warning;
-        LogInformationOption.IsChecked = level == LogLevel.Information;
-        LogDebugOption.IsChecked = level == LogLevel.Debug;
+        LogLevelBox.SelectedIndex = level switch
+        {
+            LogLevel.Warning => 1,
+            LogLevel.Information => 2,
+            LogLevel.Debug => 3,
+            _ => 0,
+        };
 
         _loading = false;
     }
 
     private void OnOpenSettingsDirectoryClick(object sender, RoutedEventArgs e)
-        => DirectoryStatusText.Text = SettingsSession.TryOpenDirectory(PawlandPaths.SettingsDirectory) ?? string.Empty;
+        => ShowError(SettingsSession.TryOpenDirectory(PawlandPaths.SettingsDirectory));
 
     private void OnOpenLogsDirectoryClick(object sender, RoutedEventArgs e)
+        => ShowError(SettingsSession.TryOpenDirectory(PawlandPaths.LogsDirectory));
+
+    // 只有失败才提示，成功不打扰。
+    private static void ShowError(string? error)
     {
-        string? error = SettingsSession.TryOpenDirectory(PawlandPaths.LogsDirectory);
-        DirectoryStatusText.Text = error
-            ?? (File.Exists(PawlandPaths.ErrorLogFile)
-                ? "已在资源管理器中打开日志目录。"
-                : "日志目录已打开：还没有 pawland-errors.log，说明暂时没有记录到失败。");
+        if (!string.IsNullOrEmpty(error))
+        {
+            MessageBox.Show(error, "Pawland", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 }

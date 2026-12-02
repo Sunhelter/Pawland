@@ -14,9 +14,9 @@
         <Setter Property="CornerRadius" Value="{DynamicResource OverlayCornerRadius}" />
     </Style>
 
-    <!-- 卡片内的一行：上下 12、左右 16，标题与描述纵向 2px -->
+    <!-- 卡片内的一行：上下 14、左右 16（对齐 03-1 的 px-4 py-3.5） -->
     <Style x:Key="SettingsRowStyle" TargetType="Border">
-        <Setter Property="Padding" Value="16,12" />
+        <Setter Property="Padding" Value="16,14" />
     </Style>
 
     <!-- 行内分割线：1px 细横线，只在同一张卡片内部使用 -->
@@ -49,6 +49,7 @@
     <!-- 行标题 / 说明 / 提示 -->
     <Style x:Key="SettingsRowTitleStyle" TargetType="TextBlock">
         <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
@@ -90,9 +91,9 @@
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
     </Style>
 
-    <!-- 状态徽章：用于「随 Phase 3 提供」这类短标签 -->
+    <!-- 状态徽章：用于「随 Phase 4 提供」这类短标签 -->
     <Style x:Key="SettingsPillStyle" TargetType="Border">
-        <Setter Property="Padding" Value="8,2" />
+        <Setter Property="Padding" Value="10,4" />
         <Setter Property="CornerRadius" Value="4" />
         <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
@@ -100,7 +101,7 @@
     </Style>
 
     <Style x:Key="SettingsPillTextStyle" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
     </Style>
@@ -145,9 +146,9 @@
     <!-- 左侧导航项：选中态用强调色指示条，悬停用轻量填充 -->
     <Style x:Key="SettingsNavItemStyle" TargetType="ListBoxItem">
         <Setter Property="Padding" Value="12,8" />
-        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="Margin" Value="0,2" />
         <Setter Property="FontSize" Value="14" />
-        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Template">
             <Setter.Value>
@@ -170,13 +171,12 @@
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
                             <Setter TargetName="Indicator" Property="Visibility" Value="Visible" />
-                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-                            <Setter Property="FontWeight" Value="SemiBold" />
+                            <Setter Property="FontWeight" Value="Medium" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
