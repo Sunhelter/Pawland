@@ -11,7 +11,7 @@ namespace Pawland.App;
 
 /// <summary>
 /// 应用入口与组合根：持有托盘图标、信息胶囊容器与调度器、设置窗口与灵动岛协调器，负责它们的生命周期编排。
-/// 退出走托盘菜单（ADR-0004、ADR-0005）；对外可见的形态与位置由
+/// 退出由托盘菜单触发（ADR-0004、ADR-0005）；对外可见的形态与位置由
 /// <see cref="AppShellController"/> 统一管理（ADR-0002）；胶囊服务由
 /// <see cref="CapsuleComposition"/> 装配、<see cref="CapsuleCoordinator"/> 调度（ADR-0007）。
 /// </summary>

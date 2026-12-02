@@ -162,16 +162,10 @@ public static class IslandPlacement
     }
 
     /// <summary>取某个方向需要的卡片跨度。</summary>
-    /// <param name="direction">弹出方向。</param>
-    /// <param name="flyoutSize">卡片尺寸。</param>
     private static double RequiredExtent(FlyoutDirection direction, PixelSize flyoutSize)
         => direction is FlyoutDirection.Down or FlyoutDirection.Up ? flyoutSize.Height : flyoutSize.Width;
 
     /// <summary>按方向算出卡片的理想左上角（尚未钳制）。</summary>
-    /// <param name="capsule">胶囊矩形。</param>
-    /// <param name="flyoutSize">卡片尺寸。</param>
-    /// <param name="direction">弹出方向。</param>
-    /// <param name="gap">间距。</param>
     private static PixelPoint Offset(
         PixelRect capsule,
         PixelSize flyoutSize,

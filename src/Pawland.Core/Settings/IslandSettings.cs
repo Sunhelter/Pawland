@@ -33,10 +33,8 @@ public sealed class IslandSettings
     /// </summary>
     public double EdgeMarginDip { get; set; } = DefaultEdgeMarginDip;
 
-    /// <summary>是否在岛态展示天气胶囊。</summary>
     public bool WeatherCapsuleEnabled { get; set; } = true;
 
-    /// <summary>是否在岛态展示 AI 额度胶囊。</summary>
     public bool AiQuotaCapsuleEnabled { get; set; } = true;
 
     /// <summary>天气胶囊的数据源、定位与刷新配置（ADR-0007）。</summary>

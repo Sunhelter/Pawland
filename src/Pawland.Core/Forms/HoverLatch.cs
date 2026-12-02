@@ -5,7 +5,7 @@ namespace Pawland.Core.Forms;
 /// </summary>
 /// <remarks>
 /// <para>两块窗口各自独立，指针从胶囊移向卡片时会先经过一段什么都不盖住的桌面区域，
-/// 直接按 <c>MouseLeave</c> 收起会导致卡片刚移进去就消失，因此用宽限计时兜住这段空档。</para>
+/// 直接按 <c>MouseLeave</c> 收起会导致卡片刚移进去就消失，因此用宽限计时覆盖这段空档。</para>
 /// <para>时钟由调用方注入（<see cref="TimeSpan"/> 时间戳），不含计时器与 WPF 依赖，
 /// 可以在单元测试里直接推进时间验证判定。</para>
 /// </remarks>
@@ -27,7 +27,6 @@ public sealed class HoverLatch
         _gracePeriod = value;
     }
 
-    /// <summary>宽限时间。</summary>
     public TimeSpan GracePeriod => _gracePeriod;
 
     /// <summary>指针当前是否停在胶囊或卡片上。</summary>

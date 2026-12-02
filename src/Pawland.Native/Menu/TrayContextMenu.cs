@@ -12,7 +12,6 @@ public sealed class TrayContextMenu : IDisposable
     private uint _nextCommandId = 1;
     private bool _disposed;
 
-    /// <summary>创建一个空菜单。</summary>
     public TrayContextMenu()
     {
         _handle = NativeMethods.CreatePopupMenu();
@@ -40,9 +39,8 @@ public sealed class TrayContextMenu : IDisposable
     }
 
     /// <summary>
-    /// 把文案里的 <c>&amp;</c> 双写，避免被 Win32 菜单当成助记符前缀吃掉。
+    /// 把文案里的 <c>&amp;</c> 双写，避免被 Win32 菜单当作助记符前缀。
     /// </summary>
-    /// <param name="text">原始文案。</param>
     /// <returns>可直接传给 <c>AppendMenu</c> 的文案。</returns>
     internal static string EscapeMnemonic(string? text)
     {

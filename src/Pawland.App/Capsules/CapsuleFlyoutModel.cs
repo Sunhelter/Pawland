@@ -260,7 +260,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     }
 
     /// <summary>今日高低温：只有一端的来源只展示那一段，不补猜测值。</summary>
-    /// <param name="weather">天气快照。</param>
     private static string BuildRange(WeatherSnapshot weather)
     {
         bool hasHigh = weather.TodayHighCelsius.HasValue;
@@ -282,7 +281,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     }
 
     /// <summary>降水与风力：有概率优先用概率，没有再退回降水量。</summary>
-    /// <param name="weather">天气快照。</param>
     private static string BuildDetail(WeatherSnapshot weather)
     {
         var parts = new List<string>(2);
@@ -311,7 +309,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     }
 
     /// <summary>过期与失败提示：两者都带上「上次更新时间」，不让用户误以为是刚拉到的新数据。</summary>
-    /// <param name="weather">天气快照。</param>
     private static string BuildWeatherStatus(WeatherSnapshot weather)
     {
         string time = FormatTime(weather.FetchedAt);
@@ -328,8 +325,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     }
 
     /// <summary>构造双环卡片：优先在剩余最紧的分组内挑 5 小时与每周窗口。</summary>
-    /// <param name="snapshot">来源快照。</param>
-    /// <param name="now">当前时刻。</param>
     private static QuotaRingModel BuildRing(AiQuotaSnapshot snapshot, DateTimeOffset now)
     {
         string title = string.IsNullOrWhiteSpace(snapshot.DisplayName)
@@ -368,7 +363,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     }
 
     /// <summary>余额类卡片：主指标取第一个数值窗口，其余窗口压成一行元信息。</summary>
-    /// <param name="snapshot">来源快照。</param>
     private static QuotaBalanceModel BuildBalance(AiQuotaSnapshot snapshot)
     {
         string title = string.IsNullOrWhiteSpace(snapshot.DisplayName)
@@ -453,8 +447,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     }
 
     /// <summary>取最新一份数据的更新时间；没有任何数据时返回空串。</summary>
-    /// <param name="weather">天气快照。</param>
-    /// <param name="snapshots">额度快照。</param>
     private static string BuildUpdatedText(WeatherSnapshot? weather, IReadOnlyList<AiQuotaSnapshot> snapshots)
     {
         DateTimeOffset? latest = weather?.FetchedAt;
@@ -496,7 +488,6 @@ internal sealed class QuotaRingModel
     /// <summary>来源标识，供无障碍与提示使用。</summary>
     public AiQuotaProviderKind Provider { get; init; }
 
-    /// <summary>来源名称。</summary>
     public string Title { get; init; } = string.Empty;
 
     /// <summary>环心的平台短标识。</summary>
@@ -520,26 +511,21 @@ internal sealed class QuotaRingModel
     /// <summary>按精度格式化的重置倒计时。</summary>
     public string Countdown { get; init; } = string.Empty;
 
-    /// <summary>是否有倒计时可展示。</summary>
     public bool HasCountdown => Countdown.Length > 0;
 
     /// <summary>失败或过期提示。</summary>
     public string Status { get; init; } = string.Empty;
 
-    /// <summary>是否展示提示。</summary>
     public bool HasStatus => Status.Length > 0;
 }
 
 /// <summary>余额 / 积分类卡片的展示数据。</summary>
 internal sealed class QuotaBalanceModel
 {
-    /// <summary>来源标识。</summary>
     public AiQuotaProviderKind Provider { get; init; }
 
-    /// <summary>来源名称。</summary>
     public string Title { get; init; } = string.Empty;
 
-    /// <summary>平台短标识。</summary>
     public string Monogram { get; init; } = string.Empty;
 
     /// <summary>主指标数值文本，形如 <c>¥24.5</c> 或 <c>1,280分</c>。</summary>
@@ -551,12 +537,10 @@ internal sealed class QuotaBalanceModel
     /// <summary>其余窗口的一行摘要，例如时段用量。</summary>
     public string Detail { get; init; } = string.Empty;
 
-    /// <summary>是否有摘要行。</summary>
     public bool HasDetail => Detail.Length > 0;
 
     /// <summary>失败或过期提示。</summary>
     public string Status { get; init; } = string.Empty;
 
-    /// <summary>是否展示提示。</summary>
     public bool HasStatus => Status.Length > 0;
 }

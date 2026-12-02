@@ -4,7 +4,7 @@ using System.Text.Json.Serialization.Metadata;
 namespace Pawland.Core.Settings;
 
 /// <summary>
-/// 基于 <see cref="System.Text.Json"/> 的配置文件存储。写入走「临时文件 + 原子替换」，
+/// 基于 <see cref="System.Text.Json"/> 的配置文件存储。写入采用「临时文件 + 原子替换」，
 /// 读取失败时隔离损坏文件并回退到备份或默认值（ADR-0005）。
 /// </summary>
 public sealed class JsonSettingsStore : ISettingsStore
@@ -167,7 +167,7 @@ public sealed class JsonSettingsStore : ISettingsStore
         }
     }
 
-    /// <summary>用备份内容补回主文件，让恢复结果活到下次启动；失败只影响兜底，不影响本次读取。</summary>
+    /// <summary>用备份内容补回主文件，让恢复结果活到下次启动；失败只影响这次回写，不影响本次读取。</summary>
     private void RestorePrimaryFromBackup()
     {
         try

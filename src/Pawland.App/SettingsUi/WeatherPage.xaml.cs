@@ -16,7 +16,7 @@ namespace Pawland.App.SettingsUi;
 /// 设置窗口的第四个分组：天气服务（ADR-0006、ADR-0007）。
 /// </summary>
 /// <remarks>
-/// <para>数据源、定位方式、刷新间隔改动后立即写盘；和风天气的 Host 走
+/// <para>数据源、定位方式、刷新间隔改动后立即写盘；和风天气的 Host 由
 /// <see cref="QWeatherHostValidator"/> 即时校验，API Key 只写 <see cref="ISecretStore"/>，
 /// 界面上永远只显示「已配置 / 未配置」。</para>
 /// <para>城市搜索复用宿主 <see cref="CapsuleComposition.Geocoding"/> 的共享 <c>HttpClient</c>，
@@ -515,7 +515,6 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         => OpenExternal("https://creativecommons.org/licenses/by/4.0/");
 
     /// <summary>用默认浏览器打开公开链接；失败不打断设置页，也不弹错误框。</summary>
-    /// <param name="url">目标地址。</param>
     private static void OpenExternal(string url)
     {
         try

@@ -13,7 +13,7 @@ namespace Pawland.App.Shell;
 /// <remarks>
 /// <para>小猫属于异形轮廓（含耳朵与尾巴镂空），因此这里用 <c>AllowsTransparency="True"</c> 的分层窗口，
 /// 而不是灵动岛那种原生 Acrylic 窗口：分层窗口的像素 alpha 为 0 的区域可以跨进程穿透到桌面。</para>
-/// <para><c>WM_NCHITTEST</c> 只做本线程内的兜底：轮廓外返回 <c>HTTRANSPARENT</c>，
+/// <para><c>WM_NCHITTEST</c> 只处理本线程内的命中测试：轮廓外返回 <c>HTTRANSPARENT</c>，
 /// 真正的跨进程穿透靠透明像素，两者都要满足（见 <see cref="OutlineHitTest"/> 的说明）。</para>
 /// </remarks>
 internal sealed partial class PetWindow : Window
@@ -41,10 +41,8 @@ internal sealed partial class PetWindow : Window
         LostMouseCapture += OnLostMouseCapture;
     }
 
-    /// <summary>指针在小猫上按下。</summary>
     public event EventHandler<ShellPointerEventArgs>? PointerPressed;
 
-    /// <summary>拖拽中指针移动。</summary>
     public event EventHandler<ShellPointerEventArgs>? PointerMoved;
 
     /// <summary>指针释放（含捕获意外丢失）。</summary>

@@ -56,8 +56,6 @@ internal static class QuotaTonePalette
     }
 
     /// <summary>按档位取数值文本的画刷资源键：黄色在浅底上要换更深的色值才够对比度。</summary>
-    /// <param name="tone">额度档位。</param>
-    /// <returns>三档语义色之一的资源键。</returns>
     internal static string TextBrushKey(QuotaUsageTone tone) => tone switch
     {
         QuotaUsageTone.Caution => "QuotaToneCautionTextBrush",
@@ -66,8 +64,6 @@ internal static class QuotaTonePalette
     };
 
     /// <summary>按档位取进度条与圆弧的画刷资源键。</summary>
-    /// <param name="tone">额度档位。</param>
-    /// <returns>三档语义色之一的资源键。</returns>
     internal static string FillBrushKey(QuotaUsageTone tone) => tone switch
     {
         QuotaUsageTone.Caution => "QuotaToneCautionBrush",

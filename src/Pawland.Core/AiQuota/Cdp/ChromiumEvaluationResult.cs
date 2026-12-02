@@ -22,15 +22,12 @@ public sealed class ChromiumEvaluationResult
     /// <summary>页面脚本抛出的异常描述；成功时为 <see langword="null"/>。</summary>
     public string? ExceptionText { get; }
 
-    /// <summary>构造成功结果。</summary>
     /// <param name="valueJson">返回值的 JSON 文本。</param>
-    /// <returns>成功结果。</returns>
     public static ChromiumEvaluationResult Success(string? valueJson)
         => new(true, valueJson, null);
 
     /// <summary>构造失败结果。</summary>
     /// <param name="exceptionText">中文或原始异常描述，可为空串。</param>
-    /// <returns>失败结果。</returns>
     public static ChromiumEvaluationResult Failure(string? exceptionText)
         => new(false, null, string.IsNullOrWhiteSpace(exceptionText) ? "页面脚本执行失败。" : exceptionText);
 }

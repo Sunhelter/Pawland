@@ -30,7 +30,7 @@ internal static partial class NativeMethods
     /// <summary>提示文本由外壳在悬停时自动弹出（需配合 v4 通知）。</summary>
     internal const uint NIF_SHOWTIP = 0x00000080;
 
-    /// <summary>v4 通知：回调携带事件类型与屏幕锚点，右键走 WM_CONTEXTMENU。</summary>
+    /// <summary>v4 通知：回调携带事件类型与屏幕锚点，右键由 WM_CONTEXTMENU 处理。</summary>
     internal const uint NOTIFYICON_VERSION_4 = 4;
 
     // LoadImage 参数。
@@ -40,7 +40,7 @@ internal static partial class NativeMethods
     /// <summary>系统小图标尺寸，托盘图标使用该尺寸以匹配任务栏缩放。</summary>
     internal const int SM_CXSMICON = 49;
 
-    /// <summary>系统默认应用图标（IDI_APPLICATION），图标文件缺失时兜底。</summary>
+    /// <summary>系统默认应用图标（IDI_APPLICATION），图标文件缺失时使用。</summary>
     internal static readonly IntPtr IDI_APPLICATION = 32512;
 
     // 弹出菜单项属性。

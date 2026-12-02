@@ -25,7 +25,6 @@ internal sealed class SettingsSession : IDisposable
     private bool _petVisible;
     private bool _disposed;
 
-    /// <summary>构造设置会话。</summary>
     /// <param name="settings">已加载的配置对象，页面直接改它。</param>
     /// <param name="store">配置存储；为 <see langword="null"/> 时改动只在本会话生效。</param>
     /// <param name="settingsFilePath">配置文件路径，用于展示与打开目录。</param>
@@ -72,7 +71,6 @@ internal sealed class SettingsSession : IDisposable
     /// <summary>小猫可见性变化（本窗口切换或托盘切换都会触发）。</summary>
     public event EventHandler? PetVisibilityChanged;
 
-    /// <summary>当前配置对象。</summary>
     public PawlandSettings Settings { get; }
 
     /// <summary>配置存储；为 <see langword="null"/> 时表示本次会话不持久化。</summary>
@@ -93,11 +91,8 @@ internal sealed class SettingsSession : IDisposable
     /// <summary>窗口是否已关闭；晚到的异步结果据此直接丢弃。</summary>
     public bool IsClosed => _disposed;
 
-    /// <summary>小猫当前是否可见。</summary>
     public bool IsPetVisible => _readPetVisible?.Invoke() ?? _petVisible;
 
-    /// <summary>切换小猫可见性，并同步本窗口展示。</summary>
-    /// <param name="visible">目标可见状态。</param>
     public void SetPetVisible(bool visible)
     {
         if (_disposed)
@@ -111,7 +106,6 @@ internal sealed class SettingsSession : IDisposable
     }
 
     /// <summary>由宿主在托盘切换可见性后同步，不重复触发写入。</summary>
-    /// <param name="visible">当前可见状态。</param>
     public void NotifyPetVisibility(bool visible)
     {
         if (_disposed)
@@ -154,7 +148,6 @@ internal sealed class SettingsSession : IDisposable
     }
 
     /// <summary>用系统文件管理器打开一个目录，失败时返回中文原因。</summary>
-    /// <param name="path">目标目录。</param>
     /// <returns>打开成功时为 <see langword="null"/>。</returns>
     public static string? TryOpenDirectory(string path)
     {

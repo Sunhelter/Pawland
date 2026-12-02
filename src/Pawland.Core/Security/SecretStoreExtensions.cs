@@ -6,8 +6,6 @@ namespace Pawland.Core.Security;
 public static class SecretStoreExtensions
 {
     /// <summary>按 UTF-8 读取字符串凭据。</summary>
-    /// <param name="store">凭据存储。</param>
-    /// <param name="slot">逻辑槽位键。</param>
     /// <returns>明文文本；槽位不存在时返回 <see langword="null"/>。</returns>
     public static string? ReadString(this ISecretStore store, string slot)
     {

@@ -39,13 +39,10 @@ internal sealed class TrayIconHost : IDisposable
         _icon.Clicked += OnIconClicked;
     }
 
-    /// <summary>请求显示或隐藏小猫。</summary>
     public event EventHandler? TogglePetRequested;
 
-    /// <summary>请求打开设置窗口。</summary>
     public event EventHandler? OpenSettingsRequested;
 
-    /// <summary>请求退出应用。</summary>
     public event EventHandler? ExitRequested;
 
     /// <summary>把图标登记到通知区域。</summary>

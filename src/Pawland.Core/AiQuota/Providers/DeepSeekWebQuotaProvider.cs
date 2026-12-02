@@ -18,7 +18,6 @@ namespace Pawland.Core.AiQuota.Providers;
 /// </remarks>
 public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
 {
-    /// <summary>站点根地址。</summary>
     public const string SiteUrl = "https://platform.deepseek.com";
 
     /// <summary>用量页地址，出现在引导文案里。</summary>
@@ -27,7 +26,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     /// <summary>Edge 的远程调试开关页面。</summary>
     public const string RemoteDebuggingPage = "edge://inspect/#remote-debugging";
 
-    /// <summary>账户余额接口路径。</summary>
     public const string SummaryApiPath = "/api/v0/users/get_user_summary";
 
     /// <summary>按 API Key 统计请求与 Token 数的接口路径。</summary>
@@ -43,7 +41,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     public const string TokenScript =
         "(() => { const token = localStorage.getItem('userToken'); return typeof token === 'string' ? token : ''; })()";
 
-    /// <summary>凭据长度上限，避免把异常内容塞进凭据存储。</summary>
+    /// <summary>凭据长度上限，避免把异常内容写入凭据存储。</summary>
     private const int MaxTokenLength = 4096;
 
     /// <summary>窗口数量上限，避免接口异常膨胀时把卡片撑爆。</summary>
@@ -54,7 +52,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
 
-    /// <summary>构造 DeepSeek 额度源。</summary>
     /// <param name="secretStore">凭据存储，会话写入 <see cref="SecretSlots.DeepSeekWebSession"/>。</param>
     /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
     public DeepSeekWebQuotaProvider(ISecretStore secretStore, HttpClient httpClient)
@@ -67,7 +64,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>判断接口是否明确拒绝凭据（联调确认的错误码 40002 / Missing Token）。</summary>
-    /// <param name="json">接口响应正文。</param>
     /// <returns>凭据被拒绝时为 <see langword="true"/>。</returns>
     public static bool IsSessionRejected(string? json)
     {
@@ -97,7 +93,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     public string DisplayName => "DeepSeek";
 
     /// <summary>判断地址是否为 DeepSeek 用量页。</summary>
-    /// <param name="uri">页面地址。</param>
     /// <returns>命中 <c>platform.deepseek.com/usage</c> 时为 <see langword="true"/>。</returns>
     public static bool IsUsagePage(Uri uri)
         => uri is not null
@@ -401,7 +396,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>写入凭据槽位；写入失败不影响本次采集。</summary>
-    /// <param name="token">页面凭据。</param>
     private void WriteToken(string token)
     {
         try
@@ -466,7 +460,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         AppendWalletGroup(bizData, "bonus_wallets", "赠送余额", windows);
     }
 
-    /// <summary>读取一组钱包余额。</summary>
     /// <param name="bizData">业务数据。</param>
     /// <param name="field">钱包数组字段名。</param>
     /// <param name="label">窗口标签。</param>
@@ -501,10 +494,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>读取累计消费金额接口字段。</summary>
-    /// <param name="bizData">业务数据。</param>
-    /// <param name="label">窗口标签。</param>
-    /// <param name="windows">目标窗口列表。</param>
     private static void AppendCostTotals(JsonElement bizData, string label, List<QuotaWindow> windows)
     {
         if (!AiQuotaText.TryGetProperty(bizData, "total_costs", out JsonElement totals)
@@ -698,20 +687,16 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>按接口字段名给出展示单位，未知字段不带单位。</summary>
-    /// <param name="name">接口字段名。</param>
     private static string UnitForCounter(string name)
         => string.Equals(name, "REQUEST", StringComparison.OrdinalIgnoreCase)
             ? "次"
             : name.Contains("TOKEN", StringComparison.OrdinalIgnoreCase) ? "Tokens" : string.Empty;
 
     /// <summary>只接受有限数值，避免把 NaN / Infinity 写进快照。</summary>
-    /// <param name="value">候选数值。</param>
     private static double? ReadFiniteNumber(double? value)
         => value is double number && double.IsFinite(number) ? number : null;
 
     /// <summary>加入窗口，超过上限后不再追加。</summary>
-    /// <param name="windows">目标列表。</param>
-    /// <param name="window">待加入的窗口。</param>
     private static void AddWindow(List<QuotaWindow> windows, QuotaWindow window)
     {
         if (windows.Count < MaxWindowCount)
@@ -720,8 +705,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>创建初始快照。</summary>
-    /// <param name="fetchedAt">快照时刻。</param>
     private static AiQuotaSnapshot NewSnapshot(DateTimeOffset fetchedAt) => new()
     {
         Provider = AiQuotaProviderKind.DeepSeekWeb,
@@ -730,8 +713,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     };
 
     /// <summary>生成浏览器不可用时的中文引导。</summary>
-    /// <param name="context">采集上下文。</param>
-    /// <param name="now">当前时刻。</param>
     private static AiQuotaSnapshot Guidance(AiQuotaFetchContext context, DateTimeOffset now)
     {
         string reason = context.CdpUnavailableReason.Length > 0
@@ -744,14 +725,10 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>构造失败快照。</summary>
-    /// <param name="now">快照时刻。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Failure(DateTimeOffset now, string message)
         => Fail(NewSnapshot(now), message);
 
     /// <summary>把快照标记为失败。</summary>
-    /// <param name="snapshot">目标快照。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
     {
         snapshot.Succeeded = false;
@@ -761,7 +738,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>把异常翻译成中文原因。</summary>
-    /// <param name="exception">捕获到的异常。</param>
     private static string DescribeFailure(Exception exception) => exception switch
     {
         CdpProtocolException => "与浏览器的调试连接已中断，请确认浏览器仍在运行后重试。",

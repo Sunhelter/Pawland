@@ -2,7 +2,7 @@ namespace Pawland.Core.Settings;
 
 /// <summary>
 /// 天气胶囊的配置（ADR-0007）。只保存数据源、定位与刷新这类非敏感元信息，
-/// 和风天气的 API Key 走 <see cref="Pawland.Core.Security.ISecretStore"/>。
+/// 和风天气的 API Key 经由 <see cref="Pawland.Core.Security.ISecretStore"/>。
 /// </summary>
 /// <remarks>
 /// 手动模式下经纬度必须同时有效，否则 <see cref="Normalize"/> 会把定位方式退回
@@ -83,12 +83,10 @@ public sealed class WeatherSettings
     }
 
     /// <summary>纬度为有限数且落在 [-90, 90]。</summary>
-    /// <param name="value">待校验的纬度。</param>
     private static bool IsValidLatitude(double? value)
         => value is double latitude && double.IsFinite(latitude) && latitude is >= -90.0 and <= 90.0;
 
     /// <summary>经度为有限数且落在 [-180, 180]。</summary>
-    /// <param name="value">待校验的经度。</param>
     private static bool IsValidLongitude(double? value)
         => value is double longitude && double.IsFinite(longitude) && longitude is >= -180.0 and <= 180.0;
 }

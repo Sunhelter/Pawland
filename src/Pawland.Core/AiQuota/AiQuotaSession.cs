@@ -25,7 +25,6 @@ internal sealed class WebSessionPayload
     /// <summary>采集时页面的来源地址，便于失效后给出准确的重新登录入口。</summary>
     public string BaseUrl { get; set; } = string.Empty;
 
-    /// <summary>会话保存时刻。</summary>
     public DateTimeOffset SavedAt { get; set; }
 }
 
@@ -45,7 +44,6 @@ internal sealed partial class AiQuotaJsonContext : JsonSerializerContext
 /// <summary>网页会话的读写封装，统一处理「读不到 / 内容损坏」两种失败。</summary>
 internal static class AiQuotaSession
 {
-    /// <summary>读取一个槽位里的会话。</summary>
     /// <param name="store">凭据存储。</param>
     /// <param name="slot">槽位名，取自 <see cref="SecretSlots"/>。</param>
     /// <returns>会话载荷；槽位不存在、密文解不开或内容不是合法 JSON 时为 <see langword="null"/>。</returns>
@@ -80,9 +78,6 @@ internal static class AiQuotaSession
     }
 
     /// <summary>保存会话；内容与已存内容完全一致时跳过写入，避免每次刷新都触碰 DPAPI。</summary>
-    /// <param name="store">凭据存储。</param>
-    /// <param name="slot">槽位名。</param>
-    /// <param name="payload">会话载荷。</param>
     /// <returns>确实写入时为 <see langword="true"/>。</returns>
     internal static bool Save(ISecretStore store, string slot, WebSessionPayload payload)
     {
@@ -112,8 +107,6 @@ internal static class AiQuotaSession
     }
 
     /// <summary>删除会话槽位，用于用户主动断开。</summary>
-    /// <param name="store">凭据存储。</param>
-    /// <param name="slot">槽位名。</param>
     internal static void Clear(ISecretStore store, string slot)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -225,8 +218,6 @@ public static class AiQuotaSessionMetadata
     };
 
     /// <summary>判断纯令牌槽位里是否有内容，读取失败一律按没有处理。</summary>
-    /// <param name="store">凭据存储。</param>
-    /// <param name="slot">槽位名。</param>
     private static bool ReadTokenExists(ISecretStore store, string slot)
     {
         try

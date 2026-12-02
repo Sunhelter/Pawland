@@ -18,7 +18,6 @@ public static class WindowHost
     /// 应在窗口首次显示前调用（WPF 中是 <c>SourceInitialized</c>），否则任务栏上的旧图标不一定立即消失：
     /// 已显示窗口的任务栏归属由外壳缓存，改样式后需等外壳下次刷新。
     /// </remarks>
-    /// <param name="handle">目标窗口句柄。</param>
     /// <returns>读取样式与写回样式都成功时返回 <see langword="true"/>。</returns>
     public static bool TryApplyNonActivatingToolWindow(IntPtr handle)
     {
@@ -85,12 +84,12 @@ public static class WindowHost
     /// <summary>
     /// 把窗口移动到指定屏幕物理像素位置：只改位置，尺寸、Z 序与激活状态都不动。
     /// </summary>
+    /// <param name="handle">目标窗口句柄。</param>
+    /// <param name="position">窗口左上角（物理像素），非有限值会被忽略。</param>
     /// <remarks>
     /// 拖拽跟随与弹簧吸附都是纯位移，用物理像素直接定位可以避开 WPF 的 DIP 换算与多屏缩放误差；
     /// 全程不传尺寸参数（配合 <c>SWP_NOSIZE</c>），符合 AGENTS.md 「禁止每帧修改系统窗口尺寸」。
     /// </remarks>
-    /// <param name="handle">目标窗口句柄。</param>
-    /// <param name="position">窗口左上角（物理像素），非有限值会被忽略。</param>
     /// <returns>系统调用成功时返回 <see langword="true"/>。</returns>
     public static bool TryMoveTo(IntPtr handle, PixelPoint position)
     {
@@ -133,7 +132,6 @@ public static class WindowHost
     }
 
     /// <summary>读取扩展样式；句柄无效时返回 <see langword="null"/>。</summary>
-    /// <param name="handle">目标窗口句柄。</param>
     private static int? ReadExtendedStyle(IntPtr handle) => ReadStyle(handle, WindowingInterop.GWL_EXSTYLE);
 
     /// <summary>读取指定索引上的样式位；句柄无效时返回 <see langword="null"/>。</summary>
@@ -153,8 +151,6 @@ public static class WindowHost
     }
 
     /// <summary>写回扩展样式；返回 <see langword="false"/> 表示写入被系统拒绝。</summary>
-    /// <param name="handle">目标窗口句柄。</param>
-    /// <param name="exStyle">新的扩展样式。</param>
     private static bool WriteExtendedStyle(IntPtr handle, int exStyle)
     {
         Marshal.SetLastPInvokeError(0);

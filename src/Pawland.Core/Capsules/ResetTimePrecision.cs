@@ -9,13 +9,11 @@ public enum ResetTimePrecision
     /// <summary>没有重置信息，倒计时与时刻都不可用。</summary>
     Unknown = 0,
 
-    /// <summary>只精确到天。</summary>
     Day = 1,
 
     /// <summary>精确到小时。</summary>
     Hour = 2,
 
-    /// <summary>精确到分钟。</summary>
     Minute = 3,
 
     /// <summary>精确到秒，可当作准确时刻使用。</summary>

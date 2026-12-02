@@ -76,7 +76,7 @@ internal static class WindowMaterial
     /// <summary>
     /// 监听 <c>WM_SETTINGCHANGE</c>，把 DWM 的深色模式开关同步到当前系统设置。
     /// 只在 <c>lParam</c> 指向 <c>ImmersiveColorSet</c>（深浅色/主题色变化）时刷新：
-    /// 环境变量、区域设置等无关广播也会走这条消息，没必要每次都查注册表并调 DWM。
+    /// 环境变量、区域设置等无关广播同样会进入这条消息，没必要每次都查注册表并调 DWM。
     /// </summary>
     private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {

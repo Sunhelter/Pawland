@@ -57,7 +57,6 @@ internal static class ProviderIcons
         ".144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z";
 
     /// <summary>取来源对应的图标路径数据。</summary>
-    /// <param name="kind">额度来源。</param>
     /// <returns>24×24 视图框下的 SVG <c>Path</c> 数据。</returns>
     public static string Of(AiQuotaProviderKind kind) => kind switch
     {

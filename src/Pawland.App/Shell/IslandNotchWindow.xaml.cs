@@ -20,7 +20,6 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
     private readonly CapsulePointerBridge _pointer;
     private IslandDockEdge _dockEdge = IslandDockEdge.Top;
 
-    /// <summary>创建物理刘海附着窗口。</summary>
     public IslandNotchWindow()
     {
         InitializeComponent();

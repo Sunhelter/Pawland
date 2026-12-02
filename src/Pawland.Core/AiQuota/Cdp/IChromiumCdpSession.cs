@@ -17,7 +17,4 @@ public interface IChromiumCdpSession
 }
 
 /// <summary>默认的会话实现，只承载三个标识字段。</summary>
-/// <param name="SessionId">会话标识。</param>
-/// <param name="TargetId">目标标识。</param>
-/// <param name="Url">目标地址。</param>
 public sealed record ChromiumCdpSession(string SessionId, string TargetId, string Url) : IChromiumCdpSession;

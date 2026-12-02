@@ -29,7 +29,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     /// <summary>额度页面地址，取会话时的页面匹配依据。</summary>
     public const string RemotePageUrl = "https://antigravity.google.com/remote";
 
-    /// <summary>额度汇总接口地址。</summary>
     public const string QuotaApiUrl =
         "https://aicode.clients6.google.com/$rpc/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/GetUserQuotaSummary";
 
@@ -79,7 +78,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     public string DisplayName => "Antigravity";
 
     /// <summary>判断地址是否为 Antigravity 的 remote 页面（含会话子路径）。</summary>
-    /// <param name="uri">页面地址。</param>
     /// <returns>命中 <c>antigravity.google.com/remote</c> 及其子路径时为 <see langword="true"/>。</returns>
     public static bool IsRemotePage(Uri uri)
     {
@@ -131,7 +129,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
 
     /// <summary>拼 <c>Cookie</c> 请求头，只保留 Google 主域下的条目。</summary>
     /// <param name="cookies">浏览器返回的 Cookie。</param>
-    /// <returns>可直接放进请求头的文本。</returns>
     public static string BuildCookieHeader(IReadOnlyList<ChromiumCookie> cookies)
     {
         ArgumentNullException.ThrowIfNull(cookies);
@@ -221,9 +218,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
             " SAPISID3PHASH ", token);
     }
 
-    /// <summary>解析额度汇总响应。</summary>
-    /// <param name="json">响应正文。</param>
-    /// <param name="fetchedAt">快照时刻。</param>
     /// <returns>快照；结构不符或没有任何额度行时返回失败快照。</returns>
     public static AiQuotaSnapshot ParseQuotaSummary(string? json, DateTimeOffset fetchedAt)
     {
@@ -338,9 +332,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     public void Disconnect() => AiQuotaSession.Clear(_secretStore, SecretSlots.AntigravityWebSession);
 
     /// <summary>用 DPAPI 会话请求额度接口。</summary>
-    /// <param name="session">已保存的会话。</param>
-    /// <param name="now">快照时刻。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>快照与「会话是否失效」标记；失效时会清空凭据槽位。</returns>
     private async Task<(AiQuotaSnapshot Snapshot, bool Expired)> FetchWithSessionAsync(
         WebSessionPayload session,
@@ -412,9 +403,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>显式连接路径：连一次浏览器取 Cookie 存进 DPAPI，然后立刻请求一次额度。</summary>
-    /// <param name="context">采集上下文。</param>
-    /// <param name="now">当前时刻。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>采集结果；没有可用页面或读不到登录 Cookie 时为 <see langword="null"/>。</returns>
     private async Task<AiQuotaSnapshot?> CaptureSessionAsync(
         AiQuotaFetchContext context,
@@ -480,10 +468,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>把一组的额度行转成窗口。</summary>
-    /// <param name="entries">额度行数组。</param>
-    /// <param name="groupName">分组名。</param>
-    /// <param name="windows">目标窗口列表。</param>
-    /// <param name="fetchedAt">快照时刻。</param>
     private static void AppendWindows(
         JsonElement entries,
         string groupName,
@@ -578,8 +562,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>在响应里定位分组数组。</summary>
-    /// <param name="root">响应根元素。</param>
-    /// <param name="groups">分组数组。</param>
     /// <returns>找到时为 <see langword="true"/>。</returns>
     /// <remarks>联调得到的形态是 <c>[[[null, [groups...], "说明"]]]</c>：逐层取首项，兼容多包一层的情况。</remarks>
     private static bool TryFindGroups(JsonElement root, out JsonElement groups)
@@ -633,8 +615,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         or HttpStatusCode.PermanentRedirect;
 
     /// <summary>生成操作引导。</summary>
-    /// <param name="context">采集上下文。</param>
-    /// <param name="now">当前时刻。</param>
     private static AiQuotaSnapshot Guidance(AiQuotaFetchContext context, DateTimeOffset now)
     {
         string prefix = context.Cdp is null && context.CdpUnavailableReason.Length > 0
@@ -649,8 +629,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>构造失败快照。</summary>
-    /// <param name="now">快照时刻。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Failure(DateTimeOffset now, string message) => Fail(
         new AiQuotaSnapshot
         {
@@ -661,8 +639,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         message);
 
     /// <summary>把快照标记为失败。</summary>
-    /// <param name="snapshot">目标快照。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
     {
         snapshot.Succeeded = false;
@@ -672,7 +648,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>把异常翻译成可直接展示的中文原因。</summary>
-    /// <param name="exception">捕获到的异常。</param>
     private static string DescribeFailure(Exception exception) => exception switch
     {
         CdpProtocolException => "与浏览器的调试连接已中断，请确认浏览器仍在运行后重试。",

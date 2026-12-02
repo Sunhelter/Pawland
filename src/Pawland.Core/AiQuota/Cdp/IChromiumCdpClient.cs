@@ -11,12 +11,9 @@ namespace Pawland.Core.AiQuota.Cdp;
 public interface IChromiumCdpClient : IAsyncDisposable
 {
     /// <summary>建立到浏览器调试端点的 WebSocket 连接并启动帧接收循环。</summary>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>连接完成的任务。</returns>
     Task ConnectAsync(CancellationToken cancellationToken = default);
 
     /// <summary>列出浏览器当前的所有调试目标。</summary>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>目标列表；浏览器没有目标时为空集合。</returns>
     Task<IReadOnlyList<ChromiumTargetInfo>> GetTargetsAsync(CancellationToken cancellationToken = default);
 
@@ -27,9 +24,6 @@ public interface IChromiumCdpClient : IAsyncDisposable
     Task<IChromiumCdpSession> AttachToTargetAsync(string targetId, CancellationToken cancellationToken = default);
 
     /// <summary>断开一个会话，不关闭标签页。</summary>
-    /// <param name="session">待断开的会话。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>断开完成的任务。</returns>
     Task DetachFromTargetAsync(IChromiumCdpSession session, CancellationToken cancellationToken = default);
 
     /// <summary>读取指定地址范围内的 Cookie（<c>Network.getCookies</c>）。</summary>

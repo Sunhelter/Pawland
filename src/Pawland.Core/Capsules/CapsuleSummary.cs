@@ -13,10 +13,8 @@ namespace Pawland.Core.Capsules;
 /// </remarks>
 public static class CapsuleSummary
 {
-    /// <summary>温度占位符。</summary>
     public const string TemperaturePlaceholder = "--°";
 
-    /// <summary>百分比占位符。</summary>
     public const string PercentPlaceholder = "--%";
 
     /// <summary>AI 槽位没有数据时的占位符。</summary>
@@ -81,13 +79,11 @@ public static class CapsuleSummary
         => FormatTemperature(snapshot?.TemperatureCelsius);
 
     /// <summary>判断某个来源是否以余额（而不是额度百分比）为主指标。</summary>
-    /// <param name="kind">额度来源。</param>
     /// <returns>WorkBuddy 积分与 DeepSeek 账户余额返回 <see langword="true"/>。</returns>
     public static bool IsBalanceProvider(AiQuotaProviderKind kind)
         => kind is AiQuotaProviderKind.WorkBuddy or AiQuotaProviderKind.DeepSeekWeb;
 
     /// <summary>取来源的简短展示名，用于卡片标题与提示。</summary>
-    /// <param name="kind">额度来源。</param>
     /// <returns>紧凑的名称；未定义的来源返回「AI 额度」。</returns>
     public static string DisplayNameOf(AiQuotaProviderKind kind) => kind switch
     {
@@ -100,7 +96,6 @@ public static class CapsuleSummary
     };
 
     /// <summary>取圆环中心使用的平台标识（两个字母以内）。</summary>
-    /// <param name="kind">额度来源。</param>
     /// <returns>形如 <c>G</c>、<c>WB</c> 的短标识。</returns>
     public static string MonogramOf(AiQuotaProviderKind kind) => kind switch
     {
@@ -210,7 +205,6 @@ public static class CapsuleSummary
     }
 
     /// <summary>取第一个带数值额度的窗口，余额类来源用它做主指标。</summary>
-    /// <param name="snapshot">来源快照。</param>
     /// <returns>第一个带有限数值额度的窗口；没有时返回 <see langword="null"/>。</returns>
     private static QuotaWindow? FirstAmountWindow(AiQuotaSnapshot snapshot)
     {

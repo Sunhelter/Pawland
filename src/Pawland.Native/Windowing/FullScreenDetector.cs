@@ -59,7 +59,6 @@ public static class FullScreenDetector
     };
 
     /// <summary>判断窗口类名是否属于桌面外壳（桌面、桌面工作层、任务栏）。</summary>
-    /// <param name="className">窗口类名。</param>
     /// <returns>属于外壳窗口时返回 <see langword="true"/>。</returns>
     public static bool IsShellSurface(string? className)
         => !string.IsNullOrEmpty(className) && ShellSurfaceClasses.Contains(className);
@@ -125,8 +124,6 @@ public static class FullScreenDetector
     }
 
     /// <summary>采集指定窗口的判定快照。句柄无效或系统查询失败时返回 <see langword="false"/>。</summary>
-    /// <param name="window">窗口句柄。</param>
-    /// <param name="probe">采集结果。</param>
     /// <returns>成功采集时返回 <see langword="true"/>。</returns>
     public static bool TryProbe(IntPtr window, out FullScreenProbe probe)
     {
@@ -214,7 +211,6 @@ public static class FullScreenDetector
     }
 
     /// <summary>读取窗口类名；失败时返回 <see langword="null"/>。</summary>
-    /// <param name="window">窗口句柄。</param>
     private static unsafe string? ReadClassName(IntPtr window)
     {
         char* buffer = stackalloc char[MaxClassNameLength];

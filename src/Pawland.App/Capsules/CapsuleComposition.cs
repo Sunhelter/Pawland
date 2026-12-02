@@ -24,10 +24,8 @@ namespace Pawland.App.Capsules;
 /// </remarks>
 internal sealed class CapsuleComposition : IDisposable
 {
-    /// <summary>天气快照缓存文件名。</summary>
     private const string WeatherCacheFileName = "weather.json";
 
-    /// <summary>AI 额度快照缓存文件名。</summary>
     private const string AiQuotaCacheFileName = "ai-quota.json";
 
     /// <summary>和风天气月度请求计数文件名。</summary>
@@ -58,7 +56,6 @@ internal sealed class CapsuleComposition : IDisposable
         Diagnostics = new ErrorLog(PawlandPaths.ErrorLogFile, settings.Diagnostics.MinimumLevel);
     }
 
-    /// <summary>凭据存储，任何 Token / Cookie / Key 都只写在这里。</summary>
     public ISecretStore Secrets { get; }
 
     /// <summary>城市搜索与自动定位。</summary>
@@ -67,10 +64,8 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>Chromium 端口定位器，Phase 2C 设置页的「测试连接」直接复用。</summary>
     public ChromiumBrowserLocator BrowserLocator { get; }
 
-    /// <summary>额度采集用的端点解析器。</summary>
     public NativeChromiumEndpointResolver EndpointResolver { get; }
 
-    /// <summary>统一日志：异常按 Error 记，单源采集失败按 Warning 记。</summary>
     public ErrorLog Diagnostics { get; }
 
     /// <summary>共享的 HTTP 客户端，随应用退出统一释放。</summary>
@@ -102,8 +97,6 @@ internal sealed class CapsuleComposition : IDisposable
         return new WeatherCapsuleService(_settings.Island.Weather, CreateWeatherProvider(), cache, Geocoding);
     }
 
-    /// <summary>创建额度服务，注册全部五个 Web 来源（ADR-0007）。</summary>
-    /// <returns>新的额度服务实例。</returns>
     public AiQuotaCapsuleService CreateAiQuotaService()
     {
         var cache = new JsonFileCache<AiQuotaCacheState>(

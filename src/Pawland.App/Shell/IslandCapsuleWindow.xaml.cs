@@ -17,7 +17,6 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
 {
     private readonly CapsulePointerBridge _pointer;
 
-    /// <summary>创建悬浮胶囊窗口。</summary>
     public IslandCapsuleWindow()
     {
         InitializeComponent();

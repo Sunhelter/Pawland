@@ -35,7 +35,6 @@ public static class MonitorQuery
     public static PixelRect PrimaryMonitorArea => Primary.Monitor;
 
     /// <summary>取屏幕点所在显示器（点落在显示器之间的空隙时取最近的一台）。</summary>
-    /// <param name="point">屏幕物理坐标。</param>
     /// <returns>该显示器的几何与 DPI；查询失败时为空矩形 + 96 DPI。</returns>
     public static MonitorInfo FromPoint(PixelPoint point)
     {
@@ -63,7 +62,6 @@ public static class MonitorQuery
     /// 取窗口所在显示器的 DPI。优先 <c>GetDpiForWindow</c>，失败时按监视器取，
     /// 仍然失败则回落到 96（100% 缩放）。
     /// </summary>
-    /// <param name="handle">窗口句柄。</param>
     /// <returns>有效 DPI。</returns>
     public static uint DpiForWindow(IntPtr handle)
     {

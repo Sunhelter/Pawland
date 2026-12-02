@@ -4,7 +4,7 @@ namespace Pawland.Core.Settings;
 
 /// <summary>
 /// AI 额度胶囊的配置（ADR-0007）。只保存浏览器选择与各 Web 源的开关，
-/// 网页会话与 API Key 一律走 <see cref="Pawland.Core.Security.ISecretStore"/>，不落这里。
+/// 网页会话与 API Key 一律经由 <see cref="Pawland.Core.Security.ISecretStore"/>，不落这里。
 /// </summary>
 public sealed class AiQuotaSettings
 {
@@ -85,7 +85,6 @@ public sealed class AiQuotaSettings
     public AiQuotaProviderKind FixedCarouselProvider { get; set; } = AiQuotaProviderKind.GeminiWeb;
 
     /// <summary>判断某个来源在当前配置下是否启用。</summary>
-    /// <param name="kind">来源标识。</param>
     /// <returns>已启用时为 <see langword="true"/>；未定义的来源恒为 <see langword="false"/>。</returns>
     public bool IsProviderEnabled(AiQuotaProviderKind kind) => kind switch
     {
@@ -98,8 +97,6 @@ public sealed class AiQuotaSettings
     };
 
     /// <summary>启用或停用某个来源，供设置页的独立开关使用。</summary>
-    /// <param name="kind">来源标识。</param>
-    /// <param name="enabled">目标状态。</param>
     /// <returns>确实改动了配置时为 <see langword="true"/>；未定义的来源返回 <see langword="false"/>。</returns>
     public bool SetProviderEnabled(AiQuotaProviderKind kind, bool enabled)
     {

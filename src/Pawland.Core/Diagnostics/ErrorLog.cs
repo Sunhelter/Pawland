@@ -15,7 +15,6 @@ public sealed class ErrorLog
     private readonly RotatingLogFile _writer;
     private int _minimumLevel;
 
-    /// <summary>构造日志写入器。</summary>
     /// <param name="filePath">目标日志文件的完整路径。</param>
     /// <param name="minimumLevel">最低记录级别，默认只记错误。</param>
     /// <param name="maxBytes">单文件大小上限（字节）。</param>
@@ -60,10 +59,6 @@ public sealed class ErrorLog
     }
 
     /// <summary>记录一条文字说明；低于最低级别时直接丢弃。</summary>
-    /// <param name="timestamp">发生时刻。</param>
-    /// <param name="level">级别。</param>
-    /// <param name="scope">出处作用域。</param>
-    /// <param name="message">说明文本。</param>
     public void Write(DateTimeOffset timestamp, LogLevel level, string scope, string message)
     {
         if (!IsEnabled(level))
@@ -75,10 +70,6 @@ public sealed class ErrorLog
     }
 
     /// <summary>把一条记录格式化成单行文本。</summary>
-    /// <param name="timestamp">发生时刻。</param>
-    /// <param name="level">级别。</param>
-    /// <param name="scope">出处作用域。</param>
-    /// <param name="message">说明文本。</param>
     public static string FormatEntry(DateTimeOffset timestamp, LogLevel level, string scope, string message)
         => string.Concat(
             RotatingLogFile.FormatTimestamp(timestamp),

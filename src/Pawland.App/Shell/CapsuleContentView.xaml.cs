@@ -15,7 +15,6 @@ namespace Pawland.App.Shell;
 /// </remarks>
 internal sealed partial class CapsuleContentView : UserControl
 {
-    /// <summary>创建内容层。</summary>
     public CapsuleContentView() => InitializeComponent();
 
     /// <summary>按槽位开关显隐天气与 AI 槽位。</summary>
@@ -30,7 +29,6 @@ internal sealed partial class CapsuleContentView : UserControl
         AiDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>刷新槽位内容。</summary>
     /// <param name="weather">天气快照，可以为 <see langword="null"/>。</param>
     /// <param name="aiQuota">当前轮播到的额度快照，可以为 <see langword="null"/>。</param>
     public void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota)
@@ -73,7 +71,6 @@ internal sealed partial class CapsuleContentView : UserControl
             QuotaTonePalette.TextBrushKey(QuotaUsage.FromRemaining(remaining)));
     }
 
-    /// <summary>切换磁吸预览外观。</summary>
     /// <param name="isGhost">为 <see langword="true"/> 时进入预览态。</param>
     public void SetGhost(bool isGhost)
     {
@@ -82,7 +79,6 @@ internal sealed partial class CapsuleContentView : UserControl
     }
 
     /// <summary>生成天气槽位的悬停提示：城市、描述与数据时间。</summary>
-    /// <param name="weather">天气快照。</param>
     private static string BuildWeatherTooltip(WeatherSnapshot? weather)
     {
         if (weather is null)

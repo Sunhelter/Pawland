@@ -66,7 +66,6 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
     /// <summary>连接传输层并启动读取任务。</summary>
     /// <param name="webSocketUri">浏览器级调试地址。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>启动完成的任务。</returns>
     public async Task StartAsync(Uri webSocketUri, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(webSocketUri);
@@ -177,7 +176,7 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
 
         await _transport.DisposeAsync().ConfigureAwait(false);
 
-        // 发送锁刻意不在这里释放：并发的发送调用可能刚走到 finally 的 Release，
+        // 发送锁刻意不在这里释放：并发的发送调用可能刚执行到 finally 中的 Release，
         // 提前 Dispose 会让它抛 ObjectDisposedException。SemaphoreSlim 不使用
         // AvailableWaitHandle 时不持有需要释放的非托管资源，交给 GC 即可。
         _shutdown.Dispose();
@@ -212,7 +211,6 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
     }
 
     /// <summary>持续读取传输层消息并分发。</summary>
-    /// <param name="cancellationToken">关闭信号。</param>
     private async Task PumpAsync(CancellationToken cancellationToken)
     {
         try
@@ -244,7 +242,6 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
     }
 
     /// <summary>处理一条消息：匹配响应，忽略事件通知。</summary>
-    /// <param name="message">消息文本。</param>
     /// <returns>通道仍可继续读取时为 <see langword="true"/>。</returns>
     private bool TryHandleMessage(string message)
     {
@@ -327,7 +324,6 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
     }
 
     /// <summary>让所有在途指令以同一异常失败，并清空等待表。</summary>
-    /// <param name="exception">失败原因。</param>
     private void FailAll(Exception exception)
     {
         foreach (KeyValuePair<long, PendingCommand> entry in _pending)
@@ -348,7 +344,7 @@ public sealed class CdpJsonRpcChannel : IAsyncDisposable
         }
         catch (ObjectDisposedException)
         {
-            // 释放流程已走过，忽略。
+            // 释放流程已经执行过，忽略。
         }
     }
 

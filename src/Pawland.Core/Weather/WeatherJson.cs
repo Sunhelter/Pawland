@@ -35,16 +35,10 @@ internal static class WeatherJson
             && double.IsFinite(value);
     }
 
-    /// <summary>读取一个可选的数值字段。</summary>
-    /// <param name="parent">父对象。</param>
-    /// <param name="propertyName">字段名。</param>
     /// <returns>有限数值；缺失或不可解析时为 <see langword="null"/>。</returns>
     internal static double? ReadNumberOrNull(JsonElement parent, string propertyName)
         => TryReadNumber(parent, propertyName, out double value) ? value : null;
 
-    /// <summary>读取一个字符串字段。</summary>
-    /// <param name="parent">父对象。</param>
-    /// <param name="propertyName">字段名。</param>
     /// <returns>字段文本；缺失、为 <c>null</c> 或类型不符时返回空串。</returns>
     internal static string ReadString(JsonElement parent, string propertyName)
     {
@@ -62,10 +56,6 @@ internal static class WeatherJson
     internal static double? ClampPercent(double? value)
         => value is double percent && double.IsFinite(percent) ? Math.Clamp(percent, 0.0, 100.0) : null;
 
-    /// <summary>读取日预报数组里同一下标的值。</summary>
-    /// <param name="daily">日预报对象。</param>
-    /// <param name="propertyName">数组字段名。</param>
-    /// <param name="index">数组下标。</param>
     /// <returns>该下标上的有限数值；不可用时为 <see langword="null"/>。</returns>
     internal static double? ReadDailyValue(JsonElement daily, string propertyName, int index)
     {

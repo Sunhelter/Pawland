@@ -83,10 +83,6 @@ internal static class NotchGeometry
     }
 
     /// <summary>把「贴上边」坐标系里的点映射到实际停靠边。</summary>
-    /// <param name="point">局部坐标。</param>
-    /// <param name="width">窗口宽度。</param>
-    /// <param name="height">窗口高度。</param>
-    /// <param name="edge">停靠边。</param>
     private static Point Map(Point point, double width, double height, IslandDockEdge edge) => edge switch
     {
         // 局部宽度等于窗口高度，局部 u 沿左边缘向下。

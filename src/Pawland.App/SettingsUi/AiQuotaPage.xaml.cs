@@ -297,7 +297,6 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>按所选浏览器给出远程调试页地址。</summary>
-    /// <param name="browser">浏览器类型。</param>
     private static string BuildDebugPageText(ChromiumBrowserKind browser)
         => string.Concat("调试页：", NormalizeDebugPage(browser));
 
@@ -309,7 +308,6 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     };
 
     /// <summary>用默认浏览器打开一个 https 页面；失败只返回 <see langword="false"/>，不抛异常。</summary>
-    /// <param name="url">目标页面。</param>
     private static bool TryOpenInBrowser(string url)
     {
         try

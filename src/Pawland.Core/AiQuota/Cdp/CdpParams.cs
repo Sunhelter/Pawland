@@ -11,8 +11,6 @@ namespace Pawland.Core.AiQuota.Cdp;
 internal static class CdpParams
 {
     /// <summary>构造 <c>Target.attachToTarget</c> 的参数。</summary>
-    /// <param name="targetId">目标标识。</param>
-    /// <returns>参数 JSON 文本。</returns>
     internal static string AttachToTarget(string targetId) => Build(writer =>
     {
         writer.WriteString("targetId", targetId);
@@ -20,8 +18,6 @@ internal static class CdpParams
     });
 
     /// <summary>构造 <c>Target.detachFromTarget</c> 的参数。</summary>
-    /// <param name="sessionId">会话标识。</param>
-    /// <returns>参数 JSON 文本。</returns>
     internal static string DetachFromTarget(string sessionId) => Build(writer =>
     {
         writer.WriteString("sessionId", sessionId);
@@ -29,7 +25,6 @@ internal static class CdpParams
 
     /// <summary>构造 <c>Network.getCookies</c> 的参数。</summary>
     /// <param name="urls">限定地址；为空时不写 <c>urls</c>，表示读取会话内全部 Cookie。</param>
-    /// <returns>参数 JSON 文本。</returns>
     internal static string GetCookies(IReadOnlyList<string>? urls) => Build(writer =>
     {
         if (urls is null || urls.Count == 0)
@@ -48,7 +43,6 @@ internal static class CdpParams
 
     /// <summary>构造只读、按值返回、等待 Promise 的 <c>Runtime.evaluate</c> 参数。</summary>
     /// <param name="expression">页面脚本表达式。</param>
-    /// <returns>参数 JSON 文本。</returns>
     internal static string Evaluate(string expression) => Build(writer =>
     {
         writer.WriteString("expression", expression);

@@ -176,6 +176,5 @@ internal static class WeatherIcons
     }
 
     /// <summary>圆头横条，用于雾与风这类线性元素的圆角收尾。</summary>
-    /// <param name="rect">条带矩形。</param>
     private static RectangleGeometry Bar(Rect rect) => new RectangleGeometry(rect, 0.95, 0.95);
 }

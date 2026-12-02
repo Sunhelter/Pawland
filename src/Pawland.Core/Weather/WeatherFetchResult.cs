@@ -13,7 +13,6 @@ public sealed class WeatherFetchResult
         ErrorMessage = errorMessage;
     }
 
-    /// <summary>是否拉取成功。</summary>
     public bool Succeeded { get; }
 
     /// <summary>成功时的快照；失败时为 <see langword="null"/>。</summary>
@@ -34,9 +33,7 @@ public sealed class WeatherFetchResult
         or WeatherFailureKind.QuotaExceeded
         or WeatherFailureKind.Paused;
 
-    /// <summary>构造一个成功结果。</summary>
     /// <param name="snapshot">本次拉取到的快照。</param>
-    /// <returns>成功结果。</returns>
     public static WeatherFetchResult Success(WeatherSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -46,7 +43,6 @@ public sealed class WeatherFetchResult
     /// <summary>构造一个失败结果。</summary>
     /// <param name="failureKind">失败归类，不能是 <see cref="WeatherFailureKind.None"/>。</param>
     /// <param name="errorMessage">中文失败原因。</param>
-    /// <returns>失败结果。</returns>
     public static WeatherFetchResult Failure(WeatherFailureKind failureKind, string errorMessage)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(errorMessage);

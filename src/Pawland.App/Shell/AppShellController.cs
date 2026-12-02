@@ -129,7 +129,6 @@ internal sealed class AppShellController : IDisposable
     /// <summary>小猫可见状态变化（含关闭小猫后的解耦），供托盘菜单文案同步。</summary>
     public event EventHandler? PetVisibilityChanged;
 
-    /// <summary>小猫当前是否可见。</summary>
     public bool IsPetVisible => _settings.Pet.Visible && _pet is not null;
 
     /// <summary>
@@ -169,7 +168,6 @@ internal sealed class AppShellController : IDisposable
     }
 
     /// <summary>托盘「显示/隐藏小猫」：关闭时停渲染并释放猫窗，已吸附的岛按 ADR-0002 留在屏幕上。</summary>
-    /// <param name="visible">目标可见状态。</param>
     public void SetPetVisible(bool visible)
     {
         if (_settings.Pet.Visible == visible)
@@ -626,7 +624,7 @@ internal sealed class AppShellController : IDisposable
         FinishIslandDrag(e.Pointer);
     }
 
-    /// <summary>岛态按下后沿背离停靠边的方向拖出阈值才脱岛成猫；自由模式直接跟着走。</summary>
+    /// <summary>岛态按下后沿背离停靠边的方向拖出阈值才脱岛成猫；自由模式下直接跟随指针。</summary>
     /// <param name="pointer">当前指针（物理像素）。</param>
     private bool ShouldDetachToPet(PixelPoint pointer)
     {
@@ -754,7 +752,7 @@ internal sealed class AppShellController : IDisposable
 
         if (evaluation.FormsIsland)
         {
-            // 命中后统一走停靠几何：四边都能成岛，左右边也按停靠规则居中。
+            // 命中后统一按停靠几何计算：四边都能成岛，左右边也按停靠规则居中。
             _dockEdge = MapEdge(evaluation.Edge);
             _positionMode = IslandPositionMode.Docked;
             _islandPosition = ComputeDockedPosition(_dockEdge, evaluation.Position);
@@ -1107,7 +1105,7 @@ internal sealed class AppShellController : IDisposable
             return;
         }
 
-        // 岛体拖拽没有走状态机：回到按下时的落点。
+        // 岛体拖拽不经过状态机：回到按下时的落点。
         _islandPosition = _islandDragOrigin;
         _capsule.MoveTo(_islandPosition);
         RefreshIslandVisibility();
@@ -1207,7 +1205,6 @@ internal sealed class AppShellController : IDisposable
     }
 
     /// <summary>主屏工作区右下角的默认落点，留一点边距避免贴死任务栏。</summary>
-    /// <param name="size">窗口物理尺寸。</param>
     private static PixelPoint DefaultFreePosition(PixelSize size)
     {
         PixelRect workArea = MonitorQuery.PrimaryWorkArea;
@@ -1245,7 +1242,7 @@ internal sealed class AppShellController : IDisposable
 
     private void MarkPositionDirty() => _settingsDirty = true;
 
-    /// <summary>当前拖拽来源，决定指针事件该走哪条路径。</summary>
+    /// <summary>当前拖拽来源，决定指针事件交给哪条路径处理。</summary>
     private enum DragMode
     {
         /// <summary>没有进行中的拖拽。</summary>

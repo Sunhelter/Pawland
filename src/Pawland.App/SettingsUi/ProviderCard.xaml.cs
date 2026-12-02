@@ -30,7 +30,6 @@ internal sealed partial class ProviderCard : UserControl
     private bool _refreshing;
     private bool _expanded = true;
 
-    /// <param name="kind">来源标识。</param>
     /// <param name="title">界面展示的官方名称。</param>
     /// <param name="session">设置会话，提供配置、凭据与单源刷新入口。</param>
     public ProviderCard(AiQuotaProviderKind kind, string title, SettingsSession session)
@@ -172,7 +171,6 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     /// <summary>百分比窗口：标签（含分组）+ 横向进度条 + 已用比例与倒计时。</summary>
-    /// <param name="window">额度窗口。</param>
     private static Grid BuildProgressRow(QuotaWindow window)
     {
         var grid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
@@ -225,7 +223,6 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     /// <summary>数值窗口：标签 + 余额 / 积分，用于余额类来源的时段用量。</summary>
-    /// <param name="window">额度窗口。</param>
     private static Grid BuildValueRow(QuotaWindow window)
     {
         var grid = new Grid { Margin = new Thickness(0, 0, 0, 4) };
@@ -258,7 +255,6 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     /// <summary>窗口标签带上分组名，避免同一来源下多个模型组的窗口互相混淆。</summary>
-    /// <param name="window">额度窗口。</param>
     private static string BuildWindowLabel(QuotaWindow window)
     {
         string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;

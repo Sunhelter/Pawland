@@ -92,7 +92,6 @@ public sealed class TrayIcon : IDisposable
         TryRegister();
     }
 
-    /// <summary>更新悬停提示文本。</summary>
     public void UpdateToolTip(string toolTip)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

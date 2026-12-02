@@ -11,7 +11,6 @@ namespace Pawland.App.SettingsUi;
 /// </remarks>
 internal sealed partial class PetPage : UserControl, ISettingsPage
 {
-    /// <summary>创建只读的规划项页面。</summary>
     public PetPage() => InitializeComponent();
 
     /// <inheritdoc />

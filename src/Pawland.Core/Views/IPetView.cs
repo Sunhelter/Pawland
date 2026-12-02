@@ -19,6 +19,5 @@ public interface IPetView
     /// 当前姿态下的轮廓包围盒集合，相对画布左上角，单位 DIP。
     /// 允许返回空集合（例如姿态为完全透明时），宿主据此把整窗判为穿透。
     /// </summary>
-    /// <returns>轮廓包围盒集合。</returns>
     IReadOnlyList<PixelRect> GetOutlineBounds();
 }

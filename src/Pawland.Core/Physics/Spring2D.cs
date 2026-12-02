@@ -10,8 +10,6 @@ namespace Pawland.Core.Physics;
 /// </remarks>
 public sealed class Spring2D
 {
-    /// <param name="horizontal">水平轴弹簧。</param>
-    /// <param name="vertical">垂直轴弹簧。</param>
     public Spring2D(Spring horizontal, Spring vertical)
     {
         ArgumentNullException.ThrowIfNull(horizontal);
@@ -37,10 +35,8 @@ public sealed class Spring2D
     {
     }
 
-    /// <summary>水平轴弹簧。</summary>
     public Spring Horizontal { get; }
 
-    /// <summary>垂直轴弹簧。</summary>
     public Spring Vertical { get; }
 
     /// <summary>两轴都已收敛。</summary>
@@ -49,7 +45,6 @@ public sealed class Spring2D
     /// <summary>当前位移。</summary>
     public (double X, double Y) Position => (Horizontal.Position, Vertical.Position);
 
-    /// <summary>设置两轴目标。</summary>
     /// <param name="x">水平目标（物理像素）。</param>
     /// <param name="y">垂直目标（物理像素）。</param>
     public void SetTarget(double x, double y)

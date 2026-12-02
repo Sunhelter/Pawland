@@ -76,7 +76,6 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
         }
     }
 
-    /// <summary>构造实况与当日预报的请求地址。</summary>
     /// <param name="location">目标位置，时区随位置一起传入。</param>
     private static Uri BuildUri(WeatherLocation location)
     {

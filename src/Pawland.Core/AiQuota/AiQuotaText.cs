@@ -15,7 +15,7 @@ namespace Pawland.Core.AiQuota;
 /// </remarks>
 internal static partial class AiQuotaText
 {
-    /// <summary>重置文案的保留长度，避免把整段页面文字塞进快照。</summary>
+    /// <summary>重置文案的保留长度，避免把整段页面文字写入快照。</summary>
     private const int MaxResetTextLength = 80;
 
     /// <summary>倒计时可接受的最大跨度，超过说明解析到了无关数字。</summary>
@@ -99,7 +99,6 @@ internal static partial class AiQuotaText
             : null;
     }
 
-    /// <summary>读取一行文本里的百分比数字。</summary>
     /// <param name="line">待解析的文本，可以为 <see langword="null"/>。</param>
     /// <returns>解析到的百分比；没有百分比或不是有限数时为 <see langword="null"/>。</returns>
     internal static double? TryReadPercent(string? line)
@@ -154,7 +153,6 @@ internal static partial class AiQuotaText
     /// <summary>
     /// 把「可能是 0 到 1 比例、也可能是 0 到 100 百分比」的数值归一成百分比。
     /// </summary>
-    /// <param name="value">原始数值。</param>
     /// <returns>0 到 100 的百分比；入参非有限数时为 <see langword="null"/>。</returns>
     /// <remarks>
     /// 官方结构里两种写法都出现过：<c>0.82</c> 与 <c>82</c>。小于等于 1 且大于 0 的取值
@@ -386,9 +384,6 @@ internal static partial class AiQuotaText
         }
     }
 
-    /// <summary>读取正则分组里的整数。</summary>
-    /// <param name="match">匹配结果。</param>
-    /// <param name="groupName">分组名。</param>
     private static int ReadGroup(Match match, string groupName)
         => int.TryParse(match.Groups[groupName].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
             ? value
@@ -450,8 +445,6 @@ internal static partial class AiQuotaText
     }
 
     /// <summary>把时长按给定精度向下取整，避免把「6 天 4 小时」展示成带秒的倒计时。</summary>
-    /// <param name="value">原始时长。</param>
-    /// <param name="precision">目标精度。</param>
     /// <returns>对齐到该精度单位的时长。</returns>
     internal static TimeSpan AlignDown(TimeSpan value, ResetTimePrecision precision) => precision switch
     {
@@ -463,8 +456,6 @@ internal static partial class AiQuotaText
     };
 
     /// <summary>取两个精度里更细的一个。</summary>
-    /// <param name="left">精度一。</param>
-    /// <param name="right">精度二。</param>
     private static ResetTimePrecision Finer(ResetTimePrecision left, ResetTimePrecision right)
         => (int)left >= (int)right ? left : right;
 
@@ -496,8 +487,6 @@ internal static partial class AiQuotaText
     }
 
     /// <summary>去掉文本里的时长片段，用于判断一行除了倒计时之外是否还带额度标签。</summary>
-    /// <param name="text">待处理的文本。</param>
-    /// <returns>移除时长后的文本。</returns>
     internal static string RemoveDurations(string? text)
         => string.IsNullOrEmpty(text) ? string.Empty : DurationPattern().Replace(text, " ");
 
@@ -566,9 +555,6 @@ internal static partial class AiQuotaText
     }
 
     /// <summary>按字段名忽略大小写地读取属性，兼容站点接口的大小写差异。</summary>
-    /// <param name="parent">父对象。</param>
-    /// <param name="name">字段名。</param>
-    /// <param name="value">读到的值。</param>
     /// <returns>对象里存在该字段时为 <see langword="true"/>。</returns>
     internal static bool TryGetProperty(JsonElement parent, string name, out JsonElement value)
     {
@@ -712,7 +698,6 @@ internal static partial class AiQuotaText
     }
 
     /// <summary>把秒或毫秒时间戳换算成时刻。</summary>
-    /// <param name="value">时间戳数值。</param>
     /// <returns>换算后的时刻；数值不在合理区间时为 <see langword="null"/>。</returns>
     private static DateTimeOffset? TryFromUnixTimestamp(long value)
     {

@@ -16,11 +16,10 @@ public interface IAiQuotaProvider
     /// <summary>来源标识，与配置开关一一对应。</summary>
     AiQuotaProviderKind Kind { get; }
 
-    /// <summary>界面上展示的来源名称。</summary>
     string DisplayName { get; }
 
     /// <summary>
-    /// 该来源是否需要浏览器的远程调试连接；只走 HTTP 接口的来源可覆写为 <see langword="false"/>，
+    /// 该来源是否需要浏览器的远程调试连接；只使用 HTTP 接口的来源可覆写为 <see langword="false"/>，
     /// 让调度层在全部启用源都不需要浏览器时跳过连接。
     /// </summary>
     bool RequiresBrowser => true;
@@ -35,15 +34,11 @@ public interface IAiQuotaProvider
     /// </remarks>
     bool BrowserOnly => false;
 
-    /// <summary>采集一次额度。</summary>
     /// <param name="context">采集上下文。</param>
     /// <param name="cancellationToken">取消令牌；取消时应向外抛出，其余异常都应转换成失败快照。</param>
-    /// <returns>本次采集到的快照。</returns>
     Task<AiQuotaSnapshot> FetchAsync(AiQuotaFetchContext context, CancellationToken cancellationToken);
 
     /// <summary>建立并保存会话（可选）。</summary>
-    /// <param name="context">采集上下文。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>连接结果；默认实现等同于采集一次，采集成功即视为会话已保存。</returns>
     Task<AiQuotaSnapshot> ConnectAsync(AiQuotaFetchContext context, CancellationToken cancellationToken)
         => FetchAsync(context, cancellationToken);

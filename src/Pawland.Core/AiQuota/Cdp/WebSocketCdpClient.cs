@@ -219,7 +219,7 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
                 return ChromiumEvaluationResult.Success(rawValue.GetRawText());
             }
 
-            // 返回 undefined 时拿不到 value，用描述兜底，避免把「没内容」误判成「空对象」。
+            // 返回 undefined 时拿不到 value，改用描述文本，避免把「没内容」误判成「空对象」。
             string description = ReadString(value, "description");
             return ChromiumEvaluationResult.Success(
                 description.Length == 0 ? null : "\"" + JsonEncodedText.Encode(description).ToString() + "\"");
@@ -240,10 +240,6 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
         await _channel.DisposeAsync().ConfigureAwait(false);
     }
 
-    /// <summary>读取数组字段。</summary>
-    /// <param name="parent">父对象。</param>
-    /// <param name="propertyName">字段名。</param>
-    /// <param name="array">读到的数组。</param>
     private static bool TryGetArray(JsonElement parent, string propertyName, out JsonElement array)
     {
         array = default;
@@ -260,8 +256,6 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
     }
 
     /// <summary>读取字符串字段，缺失或类型不符时返回空串。</summary>
-    /// <param name="parent">父对象。</param>
-    /// <param name="propertyName">字段名。</param>
     private static string ReadString(JsonElement parent, string propertyName)
     {
         if (parent.ValueKind != JsonValueKind.Object
@@ -275,8 +269,6 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
     }
 
     /// <summary>读取布尔字段，缺失或类型不符时为 <see langword="false"/>。</summary>
-    /// <param name="parent">父对象。</param>
-    /// <param name="propertyName">字段名。</param>
     private static bool ReadBoolean(JsonElement parent, string propertyName)
         => parent.ValueKind == JsonValueKind.Object
             && parent.TryGetProperty(propertyName, out JsonElement element)

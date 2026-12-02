@@ -17,7 +17,6 @@ namespace Pawland.App.Shell;
 /// </remarks>
 internal sealed class DualRingGauge : FrameworkElement
 {
-    /// <summary>刻度动画时长。</summary>
     private static readonly Duration AnimationDuration = new(TimeSpan.FromMilliseconds(420));
 
     /// <summary>两环之间的间距（与线宽同量级，保证视觉可分）。</summary>
@@ -37,14 +36,12 @@ internal sealed class DualRingGauge : FrameworkElement
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender, OnInnerPercentChanged));
 
-    /// <summary>是否绘制外环。</summary>
     public static readonly DependencyProperty HasOuterProperty = DependencyProperty.Register(
         nameof(HasOuter),
         typeof(bool),
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
 
-    /// <summary>是否绘制内环。</summary>
     public static readonly DependencyProperty HasInnerProperty = DependencyProperty.Register(
         nameof(HasInner),
         typeof(bool),
@@ -72,7 +69,7 @@ internal sealed class DualRingGauge : FrameworkElement
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
 
-    /// <summary>资源字典缺失时的兜底色值（取浅色档位），只在异常路径用到。</summary>
+    /// <summary>资源字典缺失时的回退色值（取浅色档位），只在异常路径用到。</summary>
     private static readonly Brush SuccessFallback = Freeze(new SolidColorBrush(Color.FromRgb(0x10, 0x7C, 0x10)));
 
     private static readonly Brush CautionFallback = Freeze(new SolidColorBrush(Color.FromRgb(0xEA, 0xB3, 0x08)));
@@ -161,8 +158,6 @@ internal sealed class DualRingGauge : FrameworkElement
     }
 
     /// <summary>按档位取填充画刷：优先取资源字典里的语义色，缺失时退到浅色档位。</summary>
-    /// <param name="tone">额度档位。</param>
-    /// <returns>绿 / 黄 / 红画刷。</returns>
     private Brush ResolveFill(QuotaUsageTone tone)
     {
         if (TryFindResource(QuotaTonePalette.FillBrushKey(tone)) is Brush brush)
@@ -180,7 +175,6 @@ internal sealed class DualRingGauge : FrameworkElement
 
     /// <summary>轨道取填充色的低透明度版本，视觉上与设计稿的 18%–22% 描边一致。</summary>
     /// <param name="fill">该环的填充画刷。</param>
-    /// <returns>同色系的浅色轨道画刷。</returns>
     private static Brush ResolveTrack(Brush fill)
     {
         if (fill is SolidColorBrush solid)
@@ -253,9 +247,6 @@ internal sealed class DualRingGauge : FrameworkElement
     }
 
     /// <summary>取圆上某个角度（0 度为 3 点方向、顺时针增大）上的点。</summary>
-    /// <param name="center">圆心。</param>
-    /// <param name="radius">半径。</param>
-    /// <param name="degrees">角度。</param>
     private static Point PointOnCircle(Point center, double radius, double degrees)
     {
         double radians = degrees * Math.PI / 180.0;

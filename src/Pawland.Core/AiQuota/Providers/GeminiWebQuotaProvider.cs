@@ -65,13 +65,11 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     /// <summary>5 小时窗口的额度池标识。</summary>
     public const string FiveHourPool = "GXU_FIVE_HOURLY";
 
-    /// <summary>周窗口的额度池标识。</summary>
     public const string WeeklyPool = "GXU_WEEKLY";
 
     /// <summary>5 小时窗口的展示标签。</summary>
     public const string FiveHourLabel = "5 小时";
 
-    /// <summary>周窗口的展示标签。</summary>
     public const string WeeklyLabel = "本周";
 
     /// <summary>允许同源重定向的最大跳数。</summary>
@@ -120,7 +118,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
 
-    /// <summary>构造 Gemini 额度源。</summary>
     /// <param name="secretStore">凭据存储，会话写入 <see cref="SecretSlots.GeminiSession"/>。</param>
     /// <param name="httpClient">
     /// 注入的 HTTP 客户端，本类不负责释放。该客户端必须关闭自动重定向
@@ -154,7 +151,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         };
 
     /// <summary>判断地址是否为 Gemini 用量页（含 <c>/u/&lt;数字&gt;/usage</c> 多账号形态）。</summary>
-    /// <param name="uri">页面地址。</param>
     /// <returns>命中时为 <see langword="true"/>。</returns>
     public static bool IsUsagePage(Uri uri)
     {
@@ -257,7 +253,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         return builder.ToString();
     }
 
-    /// <summary>构造 GraphQL 查询地址。</summary>
     /// <param name="email">登录邮箱，作为 <c>authuser</c>；为空时不带该参数。</param>
     /// <returns>完整查询地址。</returns>
     public static Uri BuildGraphQlUri(string? email)
@@ -308,7 +303,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             : text;
     }
 
-    /// <summary>解析 GraphQL 响应。</summary>
     /// <param name="body">响应正文（可带 <c>)]}'</c> 前缀）。</param>
     /// <param name="statusCode">HTTP 状态码。</param>
     /// <param name="email">会话里保存的登录邮箱，用于生成脱敏账号标识。</param>
@@ -477,9 +471,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     public void Disconnect() => AiQuotaSession.Clear(_secretStore, SecretSlots.GeminiSession);
 
     /// <summary>用 DPAPI 会话请求 GraphQL 接口。</summary>
-    /// <param name="session">已保存的会话。</param>
-    /// <param name="now">快照时刻。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>快照与「会话是否已失效」标记；失效时会顺手清空凭据槽位。</returns>
     private async Task<(AiQuotaSnapshot Snapshot, bool Expired)> FetchWithSessionAsync(
         WebSessionPayload session,
@@ -556,9 +547,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     /// <summary>
     /// 显式连接路径：连一次浏览器，从已打开的用量页读取邮箱与限定域 Cookie，写入 DPAPI 后立刻拉一次额度。
     /// </summary>
-    /// <param name="context">采集上下文。</param>
-    /// <param name="now">当前时刻。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>采集结果；没有可用页面或读不到登录 Cookie 时为 <see langword="null"/>，交给引导文案。</returns>
     private async Task<AiQuotaSnapshot?> CaptureSessionAsync(
         AiQuotaFetchContext context,
@@ -630,7 +618,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>读取页面上的登录邮箱。</summary>
     /// <param name="client">CDP 客户端。</param>
     /// <param name="session">已附加的页面会话。</param>
     /// <param name="cancellationToken">取消令牌。</param>
@@ -779,7 +766,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>在额度池对象里找它的池标识。</summary>
-    /// <param name="pool">额度池对象。</param>
     /// <returns><see cref="FiveHourPool"/> / <see cref="WeeklyPool"/>；识别不到时为空串。</returns>
     private static string FindPoolId(JsonElement pool)
     {
@@ -795,8 +781,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>递归枚举对象里的字符串值（限深 3 层），用于兼容字段名的细微差异。</summary>
-    /// <param name="element">起始元素。</param>
-    /// <param name="depth">当前深度。</param>
     private static IEnumerable<string> EnumerateStrings(JsonElement element, int depth)
     {
         if (depth > 3)
@@ -864,8 +848,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>取出响应项里的 <c>getUsageInfo</c> 对象。</summary>
-    /// <param name="item">响应项。</param>
-    /// <param name="usageInfo">用量信息对象。</param>
     /// <returns>找到时为 <see langword="true"/>。</returns>
     private static bool TryFindUsageInfo(JsonElement item, out JsonElement usageInfo)
     {
@@ -886,7 +868,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>按订阅档位给出套餐名。</summary>
-    /// <param name="usageInfo">用量信息对象。</param>
     /// <returns>套餐名；档位未知时为空串（不猜测）。</returns>
     private static string ResolvePlanName(JsonElement usageInfo)
     {
@@ -900,7 +881,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>把响应根元素展开成可遍历的项：数组逐项返回，对象当作唯一一项。</summary>
-    /// <param name="root">响应根元素。</param>
     private static IEnumerable<JsonElement> EnumerateItems(JsonElement root)
     {
         if (root.ValueKind == JsonValueKind.Array)
@@ -931,8 +911,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         or HttpStatusCode.PermanentRedirect;
 
     /// <summary>生成「怎么让采集跑起来」的中文引导。</summary>
-    /// <param name="context">采集上下文。</param>
-    /// <param name="now">当前时刻。</param>
     private static AiQuotaSnapshot Guidance(AiQuotaFetchContext context, DateTimeOffset now)
     {
         string prefix = context.Cdp is null && context.CdpUnavailableReason.Length > 0
@@ -946,7 +924,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         return Failure(now, prefix + hint);
     }
 
-    /// <summary>创建初始快照。</summary>
     /// <param name="fetchedAt">快照时刻。</param>
     /// <param name="email">登录邮箱，用于脱敏账号标识。</param>
     private static AiQuotaSnapshot NewSnapshot(DateTimeOffset fetchedAt, string? email) => new()
@@ -958,14 +935,10 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     };
 
     /// <summary>构造失败快照。</summary>
-    /// <param name="now">快照时刻。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Failure(DateTimeOffset now, string message)
         => Fail(NewSnapshot(now, null), message);
 
     /// <summary>把快照标记为失败。</summary>
-    /// <param name="snapshot">目标快照。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
     {
         snapshot.Succeeded = false;
@@ -975,7 +948,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>把异常翻译成可直接展示的中文原因。</summary>
-    /// <param name="exception">捕获到的异常。</param>
     private static string DescribeFailure(Exception exception) => exception switch
     {
         CdpProtocolException => "与浏览器的调试连接已中断，请确认浏览器仍在运行后重试。",

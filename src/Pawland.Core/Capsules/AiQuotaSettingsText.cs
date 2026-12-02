@@ -34,8 +34,6 @@ public static class AiQuotaSettingsText
     /// <returns>「已配置（DPAPI 本地加密）」或「未配置」。</returns>
     public static string FormatApiKeyState(bool configured) => configured ? ApiKeyConfigured : ApiKeyMissing;
 
-    /// <summary>格式化网页会话的可见状态。</summary>
-    /// <param name="state">会话状态。</param>
     /// <returns>「未连接」/「已连接」/「已连接 · 保存于 2026-12-02 14:05」。</returns>
     public static string FormatSessionState(AiQuotaSessionState state)
     {
@@ -87,8 +85,6 @@ public static class AiQuotaSettingsText
         return string.Join(" · ", parts);
     }
 
-    /// <summary>格式化单个额度窗口的数值。</summary>
-    /// <param name="window">额度窗口。</param>
     /// <returns>
     /// 百分比类形如 <c>78%</c>（已用比例，与进度条填充、三档语义色同一口径），
     /// 数额类形如 <c>¥24.5</c>；没有可用数值时为 <c>--</c>。
@@ -122,7 +118,6 @@ public static class AiQuotaSettingsText
     }
 
     /// <summary>判断某个窗口是否应以横向进度条展示（只有百分比类窗口有进度可言）。</summary>
-    /// <param name="window">额度窗口。</param>
     /// <returns>剩余比例为有限数时为 <see langword="true"/>。</returns>
     public static bool IsProgressWindow(QuotaWindow window)
     {
@@ -132,7 +127,6 @@ public static class AiQuotaSettingsText
     }
 
     /// <summary>把已用比例裁到进度条可用的区间。</summary>
-    /// <param name="window">额度窗口。</param>
     /// <returns>0 到 100 的填充值；没有百分比时为 0。</returns>
     public static double ProgressValue(QuotaWindow window)
     {
@@ -168,7 +162,6 @@ public static class AiQuotaSettingsText
             $"显示 {snapshot.FetchedAt.ToLocalTime():HH:mm} 的缓存数据");
     }
 
-    /// <summary>格式化快照的采集时间。</summary>
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
     /// <returns>形如 <c>更新于 14:05</c>；没有采集时间时为空串。</returns>
     public static string FormatSnapshotTime(AiQuotaSnapshot? snapshot)

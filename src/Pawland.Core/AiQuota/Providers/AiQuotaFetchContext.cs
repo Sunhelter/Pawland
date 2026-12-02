@@ -30,7 +30,6 @@ public sealed class AiQuotaFetchContext
     private Task<IChromiumCdpClient?>? _cdpTask;
     private string _cdpUnavailableReason;
 
-    /// <summary>构造采集上下文。</summary>
     /// <param name="settings">AI 额度配置。</param>
     /// <param name="cdp">已连接的 CDP 客户端；浏览器不可用时为 <see langword="null"/>。</param>
     /// <param name="cdpUnavailableReason">浏览器不可用的中文原因；可用时为空串。</param>
@@ -63,7 +62,7 @@ public sealed class AiQuotaFetchContext
 
     /// <summary>
     /// 本次采集是否允许建立 CDP 连接。为 <see langword="false"/> 时
-    /// <see cref="GetCdpAsync"/> 恒返回 <see langword="null"/>，来源只能走已保存会话的纯 HTTP 路径。
+    /// <see cref="GetCdpAsync"/> 恒返回 <see langword="null"/>，来源只能使用已保存会话的纯 HTTP 路径。
     /// </summary>
     public bool AllowInteractiveBrowserConnect { get; }
 
@@ -85,13 +84,11 @@ public sealed class AiQuotaFetchContext
         }
     }
 
-    /// <summary>当前时刻。</summary>
     public DateTimeOffset Now => _clock();
 
     /// <summary>
     /// 按需取得浏览器连接：优先返回构造时传入的客户端，否则执行一次惰性连接工厂。
     /// </summary>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>
     /// 已连接的客户端；不允许交互式连接、用户未开启浏览器采集、端口不可用或连接失败时
     /// 为 <see langword="null"/>。
@@ -131,7 +128,6 @@ public sealed class AiQuotaFetchContext
     }
 
     /// <summary>记录一次连接失败的中文原因，供来源生成操作引导。</summary>
-    /// <param name="reason">失败原因。</param>
     internal void ReportCdpUnavailable(string reason)
     {
         lock (_gate)

@@ -82,10 +82,8 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <summary>刷新开始与结束时触发，供刷新按钮展示「刷新中」状态。</summary>
     public event EventHandler? RefreshStateChanged;
 
-    /// <summary>当前天气服务。</summary>
     public WeatherCapsuleService Weather => _weather;
 
-    /// <summary>当前额度服务。</summary>
     public AiQuotaCapsuleService Quota => _quota;
 
     /// <summary>收起态当前轮播到的来源；没有可用来源时为 <see langword="null"/>。</summary>
@@ -128,10 +126,9 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>应用级错误日志：被吞掉的异常在这里留痕，外壳与调度器共用同一份。</summary>
+    /// <summary>应用级日志：被捕获后不再上抛的异常在这里留痕，外壳与调度器共用同一份。</summary>
     public ErrorLog Diagnostics => _composition.Diagnostics;
 
-    /// <summary>是否有刷新正在进行。</summary>
     public bool IsRefreshing => Volatile.Read(ref _inFlight) > 0;
 
     /// <summary>是否处于轮询会话中（岛体可见且未被全屏遮挡）。</summary>
@@ -257,7 +254,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// 手动刷新全部已开启的胶囊，忽略刷新间隔。供卡片上的刷新按钮使用。
     /// </summary>
     /// <remarks>
-    /// 这是用户显式动作，允许每个来源在本轮最多建立一次 CDP 连接；后台错峰轮询走
+    /// 这是用户显式动作，允许每个来源在本轮最多建立一次 CDP 连接；后台错峰轮询调用
     /// <see cref="RunAiQuotaLoopAsync"/>，那条路径恒为纯 HTTP，不会弹浏览器授权。
     /// </remarks>
     /// <returns>刷新任务；两个胶囊都关闭时立即完成。</returns>
@@ -288,7 +285,6 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// 手动刷新天气，忽略刷新间隔。供设置页天气分组的「立即刷新」入口使用。
     /// </summary>
     /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
-    /// <returns>刷新任务。</returns>
     public async Task RefreshWeatherNowAsync(CancellationToken cancellationToken = default)
     {
         if (_disposed || cancellationToken.IsCancellationRequested)
@@ -306,7 +302,6 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// </summary>
     /// <param name="kind">要刷新的来源。</param>
     /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途连接。</param>
-    /// <returns>刷新任务。</returns>
     public async Task RefreshProviderAsync(AiQuotaProviderKind kind, CancellationToken cancellationToken = default)
     {
         if (_disposed || cancellationToken.IsCancellationRequested)
@@ -448,7 +443,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // 后台线程上的未捕获异常会结束进程，这里必须兜住。
+            // 后台线程上的未捕获异常会结束进程，因此统一在这里收敛。
             Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "weather/loop", ex);
         }
     }
@@ -515,7 +510,6 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// 后台路径：服务层创建的采集上下文关闭交互式浏览器连接，来源只能读已保存的会话，
     /// 因此这里无论刷新多少个来源都不会触发浏览器的远程调试授权弹窗。
     /// </remarks>
-    /// <param name="token">取消令牌。</param>
     private async Task RefreshStaggeredAsync(CancellationToken token)
     {
         try
@@ -684,7 +678,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>轮播间隔，非法值由配置层裁剪后这里再兜一次底。</summary>
+    /// <summary>轮播间隔，非法值由配置层裁剪，这里再做一次区间限制。</summary>
     private TimeSpan CarouselInterval => TimeSpan.FromSeconds(Math.Clamp(
         _settings.Island.AiQuota.CarouselIntervalSeconds,
         AiQuotaSettings.MinCarouselIntervalSeconds,

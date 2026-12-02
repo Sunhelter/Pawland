@@ -46,15 +46,10 @@ public enum WindowCornerPreference
 public static unsafe class DwmWindow
 {
     /// <summary>设置系统背景材质：Mica 用于设置窗口，Acrylic 用于灵动岛与 Flyout。</summary>
-    /// <param name="handle">目标窗口句柄。</param>
-    /// <param name="backdrop">背景材质。</param>
     /// <returns>属性设置生效时返回 <see langword="true"/>；系统不支持时返回 <see langword="false"/>。</returns>
     public static bool TrySetBackdrop(IntPtr handle, SystemBackdropType backdrop)
         => TrySetIntAttribute(handle, WindowingInterop.DWMWA_SYSTEMBACKDROP_TYPE, (int)backdrop);
 
-    /// <summary>设置窗口圆角偏好。</summary>
-    /// <param name="handle">目标窗口句柄。</param>
-    /// <param name="preference">圆角偏好。</param>
     /// <returns>属性设置生效时返回 <see langword="true"/>；系统不支持时返回 <see langword="false"/>。</returns>
     public static bool TrySetCornerPreference(IntPtr handle, WindowCornerPreference preference)
         => TrySetIntAttribute(handle, WindowingInterop.DWMWA_WINDOW_CORNER_PREFERENCE, (int)preference);

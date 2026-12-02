@@ -20,7 +20,7 @@ public sealed class Spring
     /// <summary>默认固定积分步长，约 240 Hz。</summary>
     public const double DefaultSubstepSeconds = 1.0 / 240.0;
 
-    /// <summary>单帧最多推进的时间，超出部分直接丢弃：宁可少走一点，也不让弹簧瞬移。</summary>
+    /// <summary>单帧最多推进的时间，超出部分直接丢弃：宁可少推进一点，也不让弹簧瞬移。</summary>
     public const double MaxFrameSeconds = 0.25;
 
     /// <summary>默认刚度，单位 1/s²。</summary>

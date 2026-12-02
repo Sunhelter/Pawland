@@ -22,7 +22,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     /// <summary>默认站点根地址。</summary>
     public const string DefaultSiteUrl = "https://www.workbuddy.cn";
 
-    /// <summary>积分汇总接口路径。</summary>
     public const string SummaryApiPath = "/billing/meter/get-user-resource-summary";
 
     /// <summary>用量页地址，出现在引导文案里。</summary>
@@ -31,7 +30,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     /// <summary>Edge 的远程调试开关页面。</summary>
     public const string RemoteDebuggingPage = "edge://inspect/#remote-debugging";
 
-    /// <summary>额度单位。</summary>
     public const string CreditUnit = "积分";
 
     /// <summary>在已登录页面内调用同源汇总接口的只读脚本。</summary>
@@ -51,7 +49,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
 
-    /// <summary>构造 WorkBuddy 额度源。</summary>
     /// <param name="secretStore">凭据存储，会话写入 <see cref="SecretSlots.WorkBuddySession"/>。</param>
     /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
     public WorkBuddyQuotaProvider(ISecretStore secretStore, HttpClient httpClient)
@@ -70,7 +67,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     public string DisplayName => "WorkBuddy";
 
     /// <summary>判断地址是否为 WorkBuddy / CodeBuddy 的用量相关页面。</summary>
-    /// <param name="uri">页面地址。</param>
     /// <returns>命中 <c>workbuddy.cn/profile/plans-usage</c> 或 <c>codebuddy.cn</c> 下任意页面时为 <see langword="true"/>。</returns>
     public static bool IsUsagePage(Uri uri)
     {
@@ -91,7 +87,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
             && uri.AbsolutePath.StartsWith("/profile/plans-usage", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>解析积分汇总接口的响应。</summary>
     /// <param name="json">响应正文，可以为 <see langword="null"/>。</param>
     /// <param name="fetchedAt">快照时刻。</param>
     /// <returns>快照；没有可解析的积分明细时返回失败快照。</returns>
@@ -215,10 +210,7 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     public void Disconnect() => AiQuotaSession.Clear(_secretStore, SecretSlots.WorkBuddySession);
 
     /// <summary>用缓存会话请求积分汇总接口。</summary>
-    /// <param name="session">缓存的会话。</param>
-    /// <param name="now">当前时刻。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>快照与「会话是否已失效」标记；快照为 <see langword="null"/> 表示需要走 CDP 路径。</returns>
+    /// <returns>快照与「会话是否已失效」标记；快照为 <see langword="null"/> 表示需要改用 CDP 路径。</returns>
     private async Task<(AiQuotaSnapshot? Snapshot, bool SessionExpired)> FetchWithSessionAsync(
         WebSessionPayload session,
         DateTimeOffset now,
@@ -329,7 +321,7 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     /// <param name="session">已附加的会话。</param>
     /// <param name="now">当前时刻。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>快照；接口不可用或返回非 2xx 时为 <see langword="null"/>，交给页面文本兜底。</returns>
+    /// <returns>快照；接口不可用或返回非 2xx 时为 <see langword="null"/>，由页面文案给出提示。</returns>
     private static async Task<AiQuotaSnapshot?> FetchSummaryInsidePageAsync(
         IChromiumCdpClient client,
         IChromiumCdpSession session,
@@ -425,8 +417,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>生成「怎么让采集跑起来」的中文引导。</summary>
-    /// <param name="context">采集上下文。</param>
-    /// <param name="now">当前时刻。</param>
     private static AiQuotaSnapshot Guidance(AiQuotaFetchContext context, DateTimeOffset now)
     {
         string prefix = context.Cdp is null
@@ -446,8 +436,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
             || string.Equals(host, "www." + domain, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>构造失败快照。</summary>
-    /// <param name="now">快照时刻。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Failure(DateTimeOffset now, string message) => Fail(
         new AiQuotaSnapshot
         {
@@ -458,8 +446,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         message);
 
     /// <summary>把快照标记为失败。</summary>
-    /// <param name="snapshot">目标快照。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
     {
         snapshot.Succeeded = false;
@@ -469,7 +455,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>把异常翻译成可直接展示的中文原因。</summary>
-    /// <param name="exception">捕获到的异常。</param>
     private static string DescribeFailure(Exception exception) => exception switch
     {
         CdpProtocolException => "与浏览器的调试连接已中断，请确认浏览器仍在运行后重试。",

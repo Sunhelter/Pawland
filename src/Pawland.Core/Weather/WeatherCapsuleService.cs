@@ -5,7 +5,7 @@ namespace Pawland.Core.Weather;
 
 /// <summary>
 /// 天气胶囊的统一调度服务（ADR-0007）：按配置解析位置、调用所选数据源、控制刷新节奏，
-/// 并在失败时用磁盘缓存兜底。
+/// 并在失败时回退到磁盘缓存。
 /// </summary>
 /// <remarks>
 /// <para>刷新由「是否到期」判定驱动，定时器留在宿主层（ADR-0007 要求用 <c>PeriodicTimer</c> 在后台跑），
@@ -138,7 +138,6 @@ public sealed class WeatherCapsuleService
     }
 
     /// <summary>判断此刻是否应该发起刷新。</summary>
-    /// <param name="now">当前时刻。</param>
     /// <returns>从未尝试过、已过刷新间隔或已过退避时刻时为 <see langword="true"/>。</returns>
     public bool IsRefreshDue(DateTimeOffset now)
     {
@@ -295,7 +294,6 @@ public sealed class WeatherCapsuleService
     }
 
     /// <summary>刷新主体：解析位置、拉取数据、更新状态、写缓存。</summary>
-    /// <param name="cancellationToken">取消令牌。</param>
     private async Task<WeatherSnapshot> RefreshCoreAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = _clock();
@@ -347,7 +345,6 @@ public sealed class WeatherCapsuleService
     /// 按配置解析目标位置：手动模式下坐标有效就直接用；自动模式先复用有效期内的定位结果，
     /// 需要重新定位而定位失败时，依次回退到上次定位与已配置的手动坐标。
     /// </summary>
-    /// <param name="cancellationToken">取消令牌。</param>
     private async Task<WeatherLocation?> ResolveLocationAsync(CancellationToken cancellationToken)
     {
         WeatherLocation? manual = TryCreateManualLocation();
@@ -397,8 +394,6 @@ public sealed class WeatherCapsuleService
             : null;
 
     /// <summary>记录一次失败并返回可展示的快照：有有效数据就标注过期，没有就给出只含错误原因的空快照。</summary>
-    /// <param name="now">本次尝试时刻。</param>
-    /// <param name="message">中文失败原因。</param>
     private WeatherSnapshot HandleFailure(DateTimeOffset now, string message)
     {
         lock (_gate)
@@ -432,7 +427,7 @@ public sealed class WeatherCapsuleService
         }
     }
 
-    /// <summary>写缓存，磁盘错误只影响下次启动的兜底，不影响本次刷新结果。</summary>
+    /// <summary>写缓存，磁盘错误只影响下次启动的缓存回退，不影响本次刷新结果。</summary>
     /// <param name="snapshot">刚拉取成功的快照。</param>
     private void TrySaveCache(WeatherSnapshot snapshot)
     {
@@ -447,7 +442,6 @@ public sealed class WeatherCapsuleService
     }
 
     /// <summary>不加锁的到期判定，供已持锁的调用方使用。</summary>
-    /// <param name="now">当前时刻。</param>
     private bool IsRefreshDueCore(DateTimeOffset now)
     {
         if (_lastAttemptAt is null)

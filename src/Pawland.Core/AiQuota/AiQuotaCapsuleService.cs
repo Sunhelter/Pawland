@@ -25,10 +25,9 @@ public sealed class AiQuotaCapsuleService
     /// <summary>全部来源都失败时，退避间隔的上限。</summary>
     public static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(60);
 
-    /// <summary>单个来源的采集超时。</summary>
     public static readonly TimeSpan DefaultSourceTimeout = TimeSpan.FromSeconds(30);
 
-    /// <summary>连接浏览器调试端口的超时上限；握手卡住时不该拖住整轮刷新。</summary>
+    /// <summary>连接浏览器调试端口的超时上限；握手超时不应拖住整轮刷新。</summary>
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>用户关闭浏览器采集时返回的统一原因。</summary>
@@ -55,11 +54,10 @@ public sealed class AiQuotaCapsuleService
     private int _consecutiveFailures;
     private int _staggeredCursor;
 
-    /// <summary>构造额度调度服务。</summary>
     /// <param name="settings">AI 额度配置，读取时实时取值，设置界面改完立即生效。</param>
     /// <param name="providers">已注册的来源实现；同一来源重复注册时只保留第一个。</param>
     /// <param name="cache">快照缓存，路径由组合根决定。</param>
-    /// <param name="endpointResolver">浏览器调试端点解析器；传 <see langword="null"/> 时所有来源都走缓存会话或引导文案。</param>
+    /// <param name="endpointResolver">浏览器调试端点解析器；传 <see langword="null"/> 时所有来源都只用缓存会话或引导文案。</param>
     /// <param name="cdpClientFactory">CDP 客户端工厂，默认创建 <see cref="WebSocketCdpClient"/>。</param>
     /// <param name="clock">取当前时间的委托，便于测试。</param>
     /// <param name="sourceTimeout">单源超时，默认 30 秒。</param>
@@ -91,7 +89,7 @@ public sealed class AiQuotaCapsuleService
         _clock = clock ?? (() => DateTimeOffset.Now);
         _sourceTimeout = timeout;
 
-        // 连接最多占单源预算的一半：握手卡住时先拿到「连接超时」的原因，
+        // 连接最多占单源预算的一半：握手超时后先得到「连接超时」的原因，
         // 来源还有余量回退到缓存会话，而不是整轮都报采集超时。
         TimeSpan connectBudget = TimeSpan.FromTicks(Math.Min(timeout.Ticks / 2, ConnectTimeout.Ticks));
         _connectTimeout = connectBudget > TimeSpan.Zero ? connectBudget : timeout;
@@ -149,7 +147,6 @@ public sealed class AiQuotaCapsuleService
     }
 
     /// <summary>判断某个来源在当前配置下是否启用。</summary>
-    /// <param name="kind">额度来源。</param>
     /// <returns>启用时为 <see langword="true"/>。</returns>
     public bool IsEnabled(AiQuotaProviderKind kind) => _settings.IsProviderEnabled(kind);
 
@@ -181,8 +178,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>判断此刻是否应该发起刷新。</summary>
-    /// <param name="now">当前时刻。</param>
     /// <returns>从未尝试过、已过刷新间隔或已过退避时刻时为 <see langword="true"/>。</returns>
     public bool IsRefreshDue(DateTimeOffset now)
     {
@@ -205,7 +200,6 @@ public sealed class AiQuotaCapsuleService
     }
 
     /// <summary>判断此刻是否应推进一次错峰轮询。</summary>
-    /// <param name="now">当前时刻。</param>
     /// <returns>从未推进过或已过错峰间隔时为 <see langword="true"/>。</returns>
     public bool IsStaggeredDue(DateTimeOffset now)
     {
@@ -219,7 +213,7 @@ public sealed class AiQuotaCapsuleService
     /// <param name="force">为 <see langword="true"/> 时忽略刷新间隔，供手动刷新使用。</param>
     /// <param name="allowInteractiveBrowserConnect">
     /// 是否允许本轮建立 CDP 连接。默认 <see langword="false"/>（纯 HTTP），只有用户显式触发的
-    /// 手动刷新才由调用方置 <see langword="true"/>；后台循环应走 <see cref="RefreshNextAsync"/>。
+    /// 手动刷新才由调用方置 <see langword="true"/>；后台循环应调用 <see cref="RefreshNextAsync"/>。
     /// </param>
     /// <param name="cancellationToken">取消令牌；调用方主动取消时只影响自己，不打断仍在等待的其他调用方。</param>
     /// <returns>已启用来源的快照列表，按注册顺序排列。</returns>
@@ -236,7 +230,6 @@ public sealed class AiQuotaCapsuleService
     /// <summary>
     /// 后台错峰轮询：每次调度只刷新队列中的下一个已启用来源，轮转游标在并发下也只推进一次。
     /// </summary>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>本次刷新来源的快照；没有已启用来源时为空列表。</returns>
     /// <remarks>
     /// 本方法恒为纯 HTTP：采集上下文关闭交互式浏览器连接，来源一旦需要 CDP 就只能回退到
@@ -252,11 +245,11 @@ public sealed class AiQuotaCapsuleService
     /// <summary>单源手动刷新，不影响其他来源的缓存与错误状态。</summary>
     /// <param name="kind">要刷新的来源。</param>
     /// <param name="force">保留参数以兼容手动刷新入口；单源刷新始终执行。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
     /// <param name="allowInteractiveBrowserConnect">
     /// 是否允许这次刷新建立 CDP 连接。默认 <see langword="false"/>；用户点「从浏览器连接 / 刷新」
     /// 的入口须显式置 <see langword="true"/>。
     /// </param>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>该来源的快照；来源未启用或标识非法时为空列表。</returns>
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshProviderAsync(
         AiQuotaProviderKind kind,
@@ -421,8 +414,6 @@ public sealed class AiQuotaCapsuleService
     }
 
     /// <summary>刷新主体：按范围选来源、连接浏览器、并发采集、合并结果、写缓存。</summary>
-    /// <param name="scope">刷新范围。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
     private async Task<IReadOnlyList<AiQuotaSnapshot>> RefreshCoreAsync(
         RefreshScope scope,
         CancellationToken cancellationToken)
@@ -524,7 +515,6 @@ public sealed class AiQuotaCapsuleService
     }
 
     /// <summary>解析端点并连接浏览器；任何失败都只记录原因，不影响缓存会话与页面引导两条路径。</summary>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>连接好的客户端（不可用时为 <see langword="null"/>）与中文原因。</returns>
     private async Task<(IChromiumCdpClient? Client, string Reason)> TryConnectAsync(
         CancellationToken cancellationToken)
@@ -705,9 +695,8 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>把成功快照写入缓存；磁盘错误只影响下次启动的兜底，不影响本次结果。</summary>
+    /// <summary>把成功快照写入缓存；磁盘错误只影响下次启动的缓存回退，不影响本次结果。</summary>
     /// <param name="fresh">本轮成功的快照。</param>
-    /// <param name="now">本轮时刻。</param>
     private void TrySaveCache(List<AiQuotaSnapshot> fresh, DateTimeOffset now)
     {
         if (fresh.Count == 0)
@@ -751,7 +740,6 @@ public sealed class AiQuotaCapsuleService
         => BuildCurrentSnapshotList(SelectEnabledProviders());
 
     /// <summary>按给定顺序取出这些来源的当前快照。</summary>
-    /// <param name="providers">来源列表。</param>
     private List<AiQuotaSnapshot> BuildCurrentSnapshotList(List<IAiQuotaProvider> providers)
     {
         var list = new List<AiQuotaSnapshot>(providers.Count);
@@ -845,7 +833,6 @@ public sealed class AiQuotaCapsuleService
     }
 
     /// <summary>不加锁的到期判定，供已持锁的调用方使用。</summary>
-    /// <param name="now">当前时刻。</param>
     private bool IsRefreshDueCore(DateTimeOffset now)
     {
         if (_lastAttemptAt is null)
@@ -901,9 +888,6 @@ public sealed class AiQuotaCapsuleService
     };
 
     /// <summary>构造带中文原因的失败快照。</summary>
-    /// <param name="provider">来源实现。</param>
-    /// <param name="now">快照时刻。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot CreateFailure(IAiQuotaProvider provider, DateTimeOffset now, string message) => new()
     {
         Provider = provider.Kind,
@@ -914,8 +898,6 @@ public sealed class AiQuotaCapsuleService
     };
 
     /// <summary>把来源抛出的异常翻译成中文原因。</summary>
-    /// <param name="provider">来源实现。</param>
-    /// <param name="exception">捕获到的异常。</param>
     private static string BuildFailureMessage(IAiQuotaProvider provider, Exception exception) => exception switch
     {
         CdpProtocolException => $"{provider.DisplayName} 的浏览器调试连接已断开，请确认浏览器仍在运行。",
@@ -944,7 +926,6 @@ public sealed class AiQuotaCapsuleService
     }
 
     /// <summary>按来源去重，保留第一次注册的实现。</summary>
-    /// <param name="providers">注册的来源。</param>
     private static List<IAiQuotaProvider> Deduplicate(IEnumerable<IAiQuotaProvider> providers)
     {
         var seen = new HashSet<AiQuotaProviderKind>();
@@ -989,7 +970,6 @@ public sealed class AiQuotaCapsuleService
     /// <summary>一次在途刷新的共享状态：解耦单个调用方的取消令牌与底层共享请求。</summary>
     private sealed class PendingRefresh(RefreshScope scope)
     {
-        /// <summary>本次刷新的范围。</summary>
         public RefreshScope Scope { get; } = scope;
 
         /// <summary>所有等待方共享的完成信号。</summary>

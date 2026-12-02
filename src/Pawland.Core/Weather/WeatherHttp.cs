@@ -57,7 +57,6 @@ internal static class WeatherHttp
     }
 
     /// <summary>把非成功状态码映射成失败归类。</summary>
-    /// <param name="response">服务端响应。</param>
     private static HttpOutcome FromStatus(HttpResponseMessage response)
     {
         int status = (int)response.StatusCode;
