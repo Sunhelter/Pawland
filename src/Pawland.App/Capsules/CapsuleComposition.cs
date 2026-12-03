@@ -53,8 +53,9 @@ internal sealed class CapsuleComposition : IDisposable
             Timeout = NetworkTimeout,
         };
 
-        // Gemini 与 Antigravity 的请求都带 Cookie：必须关掉自动重定向，由来源自己决定是否跟随。
-        _apiHttpClient = GeminiWebQuotaProvider.CreateHttpClient(
+        // WorkBuddy、Gemini、Antigravity 都自己往请求头里写 Cookie：必须关掉 Cookie 容器与自动重定向，
+        // 否则容器可能混入同名 Cookie / 覆盖整条头（表现为接口 401），跳转也可能把凭据带到别的站点。
+        _apiHttpClient = QuotaHttpClientFactory.CreateCookieClient(
             NetworkTimeout,
             inner => new LoggingHttpMessageHandler(Diagnostics, inner));
 
@@ -127,7 +128,7 @@ internal sealed class CapsuleComposition : IDisposable
     private IAiQuotaProvider[] CreateAiQuotaProviders() =>
     [
         new GeminiWebQuotaProvider(Secrets, _apiHttpClient),
-        new WorkBuddyQuotaProvider(Secrets, _httpClient, Diagnostics),
+        new WorkBuddyQuotaProvider(Secrets, _apiHttpClient, Diagnostics),
         new OpenCodeGoQuotaProvider(Secrets, _httpClient),
         new AntigravityWebQuotaProvider(Secrets, _apiHttpClient),
         new DeepSeekWebQuotaProvider(Secrets, _httpClient),

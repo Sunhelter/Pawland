@@ -183,3 +183,12 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
     - **「断开会话 / 清空 Key」= 删除账号**：先清空凭据（网页会话或 API Key），再关闭该来源的启用标记、清掉备注别名，并丢弃它在内存与磁盘缓存里的额度快照，卡片随即从列表移除；没有账号时回到空状态。
     - 灵动岛的取用口径不变：仍只展示已启用来源，被暂停的账号不参与轮播，也不参与收起态聚合。
   - **来源展示名与顺序共用一份**：`AiQuotaSettingsText.ProviderName` 提供展示名、`ProviderDisplayOrder` 提供排列顺序，账号卡片、「添加账号」的服务下拉框与灵动岛「固定来源」下拉框都从这两个成员取值，不再各自硬编码。卡片标题在有备注时按 `来源名 · 备注` 拼接。
+
+- 2026-12-03：修复 WorkBuddy 后台纯 HTTP 刷新 401，统一带 Cookie 请求的处理器配置：
+  - **问题**：页内 `fetch` 能拿到额度，后台纯 HTTP 刷新恒 401。三个叠加原因：组合根的共享 `HttpClient` 用的是默认 `HttpClientHandler`（`UseCookies = true`、`AllowAutoRedirect = true`），`CookieContainer` 与手工写的 `Cookie` 头抢同一个请求头；`StringContent` 会给 `Content-Type` 追加 `; charset=utf-8`，与网页版 fetch 不一致；裸 `HttpClient` 没有 `User-Agent`。此外 `CdpPageFinder` 拼 Cookie 头时按名称去重、只留路径最长的一条，网页版限定在 `/billing` 的会话 Cookie 与站点根的同名 Cookie 只剩一条，容易读到旧值。
+  - **`QuotaHttpClientFactory` 成为带凭据请求的唯一入口**：`UseCookies = false`（手工 Cookie 头不与容器共存）与 `AllowAutoRedirect = false`（凭据不被自动带去其他站点）固定写死；Gemini、Antigravity、WorkBuddy 共用同一个实例，`GeminiWebQuotaProvider.CreateHttpClient` 转调该工厂，行为不变。WorkBuddy 遇到 3xx 直接中止并提示「已中止请求」，不跟随、不重试。
+  - **Cookie 筛选与排序按 RFC 6265 §5.4**：`CdpPageFinder.SelectForRequest` 先按域与路径筛选并丢弃已过期条目，再按路径长度降序排列；同名不同路径（如 `/billing` 与 `/`）、不同域的条目全部保留并依次发送，只有 `(Name, Domain, Path)` 完全一致才去重；路径相同时精确主机匹配排在通配父域前，再按域与名称定序，结果与 CDP 返回顺序无关。
+  - **`ChromiumCookie` 带上 `Expires`**：解析 `Network.getCookies` 的 `expires` 字段（浮点秒或字符串两种形态都认），`expires <= 0` 视为会话 Cookie 不过期，已过期的条目在解析阶段就丢弃，不再拿旧会话去打接口。
+  - **请求特征对齐网页版**：空 `ByteArrayContent` 配精确的 `Content-Type: application/json`（保留 `Content-Length: 0`，不追加 charset），补上浏览器 `User-Agent` 与 `Accept: application/json, text/plain, */*`；`X-Client-Platform`、`Origin`、`Referer` 保持原样。
+  - **诊断日志（Debug）**：请求日志记最终写入 `Cookie` 头的条目摘要「名称@域路径:值长度」与非 2xx 响应的状态码、脱敏错误码（只取 `code` / `errorCode` / `errno` 一类的短标识，不落 `msg` 正文）；Cookie 值、令牌与 API Key 一律不落盘。
+  - **单次连接可验证**：采集后回读凭据槽位确认会话真的可读（`AiQuotaSession.Save` 在内容未变时也会返回 `false`，不能据此判断失败），写入失败记 Error；随后用这份 Cookie 立刻走一次纯 HTTP 刷新作为自检，成功即返回并在日志标 `result=http`，失败则退回页内 `fetch` 并标 `result=page-fetch`，401/403 这种「页内能过、HTTP 过不去」的组合固定记 Error，避免凭据落盘失败或无效时完全无感。

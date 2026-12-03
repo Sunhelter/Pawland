@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Pawland.Core.AiQuota.Cdp;
@@ -165,6 +166,7 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
             return [];
         }
 
+        DateTimeOffset now = DateTimeOffset.UtcNow;
         var list = new List<ChromiumCookie>(cookies.GetArrayLength());
         foreach (JsonElement item in cookies.EnumerateArray())
         {
@@ -179,13 +181,22 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
                 continue;
             }
 
-            list.Add(new ChromiumCookie(
+            var cookie = new ChromiumCookie(
                 name,
                 ReadString(item, "value"),
                 ReadString(item, "domain"),
                 ReadString(item, "path"),
                 ReadBoolean(item, "secure"),
-                ReadBoolean(item, "httpOnly")));
+                ReadBoolean(item, "httpOnly"),
+                ReadNumber(item, "expires", ChromiumCookie.SessionCookieExpires));
+
+            // 浏览器不会发送已过期的 Cookie；带着旧会话去打接口只会拿到 401。
+            if (cookie.IsExpiredAt(now))
+            {
+                continue;
+            }
+
+            list.Add(cookie);
         }
 
         return list;
@@ -285,4 +296,29 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
         => parent.ValueKind == JsonValueKind.Object
             && parent.TryGetProperty(propertyName, out JsonElement element)
             && element.ValueKind == JsonValueKind.True;
+
+    /// <summary>读取数值字段，缺失或类型不符时返回默认值。</summary>
+    /// <remarks>CDP 的 <c>expires</c> 是浮点秒，个别实现会给字符串，两种都认。</remarks>
+    private static double ReadNumber(JsonElement parent, string propertyName, double fallback)
+    {
+        if (parent.ValueKind != JsonValueKind.Object
+            || !parent.TryGetProperty(propertyName, out JsonElement element))
+        {
+            return fallback;
+        }
+
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out double number))
+        {
+            return number;
+        }
+
+        return element.ValueKind == JsonValueKind.String
+            && double.TryParse(
+                element.GetString(),
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out double parsed)
+            ? parsed
+            : fallback;
+    }
 }

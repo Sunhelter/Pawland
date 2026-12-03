@@ -76,7 +76,14 @@ internal sealed class FakeClock
 /// <param name="Method">HTTP 方法。</param>
 /// <param name="Uri">完整地址。</param>
 /// <param name="Headers">请求头快照，键忽略大小写。</param>
-internal sealed record RecordedRequest(HttpMethod Method, Uri Uri, IReadOnlyDictionary<string, string> Headers)
+/// <param name="ContentType">内容头的 <c>Content-Type</c> 原样文本；没有内容时为 <see langword="null"/>。</param>
+/// <param name="ContentLength">内容长度；长度未知（分块）时为 <see langword="null"/>。</param>
+internal sealed record RecordedRequest(
+    HttpMethod Method,
+    Uri Uri,
+    IReadOnlyDictionary<string, string> Headers,
+    string? ContentType = null,
+    long? ContentLength = null)
 {
     /// <summary>取某个请求头的值；不存在时返回 <see langword="null"/>。</summary>
     /// <param name="name">请求头名。</param>
@@ -112,7 +119,12 @@ internal sealed class RecordingHttpMessageHandler : HttpMessageHandler
             header => string.Join(',', header.Value),
             StringComparer.OrdinalIgnoreCase);
 
-        var recorded = new RecordedRequest(request.Method, request.RequestUri!, headers);
+        var recorded = new RecordedRequest(
+            request.Method,
+            request.RequestUri!,
+            headers,
+            request.Content?.Headers.ContentType?.ToString(),
+            request.Content?.Headers.ContentLength);
         _requests.Add(recorded);
 
         HttpResponseMessage response = _responder(recorded);
@@ -174,6 +186,36 @@ internal sealed class InMemorySecretStore : ISecretStore
         SecretSlots.EnsureValid(slot, nameof(slot));
         ArgumentNullException.ThrowIfNull(value);
         _values[slot] = value.ToArray();
+    }
+
+    /// <inheritdoc />
+    public bool Delete(string slot)
+    {
+        SecretSlots.EnsureValid(slot, nameof(slot));
+        return _values.Remove(slot);
+    }
+}
+
+/// <summary>写入一律失败的凭据存储，用来验证「凭据落盘失败」时必须留下可诊断的痕迹。</summary>
+internal sealed class WriteFailingSecretStore : ISecretStore
+{
+    private readonly Dictionary<string, byte[]> _values = new(StringComparer.Ordinal);
+
+    /// <summary>是否被尝试写过。</summary>
+    public bool WriteAttempted { get; private set; }
+
+    /// <inheritdoc />
+    public byte[]? Read(string slot)
+    {
+        SecretSlots.EnsureValid(slot, nameof(slot));
+        return _values.TryGetValue(slot, out byte[]? value) ? value.ToArray() : null;
+    }
+
+    /// <inheritdoc />
+    public void Write(string slot, byte[] value)
+    {
+        WriteAttempted = true;
+        throw new IOException("凭据目录不可写。");
     }
 
     /// <inheritdoc />

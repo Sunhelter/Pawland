@@ -136,7 +136,8 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     public string DisplayName => "Gemini";
 
     /// <summary>
-    /// 创建不跟随重定向的 HTTP 客户端，供本来源专用。
+    /// 创建不跟随重定向、也不经 <see cref="System.Net.CookieContainer"/> 处理 Cookie 的 HTTP 客户端，
+    /// 供所有手工写 <c>Cookie</c> 头的额度来源共用（Gemini、Antigravity、WorkBuddy）。
     /// </summary>
     /// <param name="timeout">出站超时，传 <see langword="null"/> 时用默认 30 秒。</param>
     /// <param name="decorate">可选：在原生处理器外再套一层（例如调试日志），传 <see langword="null"/> 时不套。</param>
@@ -145,14 +146,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     public static HttpClient CreateHttpClient(
         TimeSpan? timeout = null,
         Func<HttpMessageHandler, HttpMessageHandler>? decorate = null)
-    {
-        HttpMessageHandler handler = new HttpClientHandler { AllowAutoRedirect = false };
-
-        return new HttpClient(decorate is null ? handler : decorate(handler))
-        {
-            Timeout = timeout ?? TimeSpan.FromSeconds(30),
-        };
-    }
+        => QuotaHttpClientFactory.CreateCookieClient(timeout, decorate);
 
     /// <summary>判断地址是否为 Gemini 用量页（含 <c>/u/&lt;数字&gt;/usage</c> 多账号形态）。</summary>
     /// <returns>命中时为 <see langword="true"/>。</returns>
