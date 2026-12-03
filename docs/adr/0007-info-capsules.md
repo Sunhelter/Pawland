@@ -220,3 +220,10 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - **根因**：页面把令牌存在 `localStorage.userToken`，但值的形态是 `{"value":"<令牌>","__version":"0"}`（带包装的 JSON），不是裸字符串。原实现把整段当 Bearer 发出去，服务端回 `{"code":40003,"msg":"Authorization Failed"}`；`IsSessionRejected` 只认 `40002` 与 `Missing Token`，于是这次拒绝被当成「接口暂时不可用」，走的是瞬时失败分支，凭据不落盘。
   - **修复**：新增 `ParseTokenValue`，只认裸令牌与 `value` 包装两种形态，其他结构按读不到处理（不猜），读取时先解包再写入凭据槽位；`IsSessionRejected` 增加 `40003` 与 `Authorization Failed`，让「令牌无效」落到会话失效分支（只报原因、不清槽）。
   - **测试**：包装解包、裸令牌与非法结构、包装令牌下发出的 `Authorization` 为裸令牌、`40003` 判定与「失效后凭据仍在」。
+
+- 2026-12-03：诊断日志按容量与期限自动清理，替代此前「旧文件由用户自行删除」的口径：
+  - **保留策略**（`RetentionPolicy`）：容量上限默认 `20 MB`、自动清理期限默认 `30 天`，单位分别为 `KB / MB / GB` 与 `天 / 月 / 年`，落在 `settings.json` 的 `diagnostics` 分组；清理以 `DailyLogFile.Normalize(now)` 换算后的本机日期为基准，期限走 `DateOnly.AddDays / AddMonths / AddYears`。
+  - **只认 `yyyyMMdd.log`**：文件名必须是 8 位有效日期的本地日期 + `.log`，目录内的其他文件与子目录一律不动；`IOException` / `UnauthorizedAccessException` 静默跳过，单个被占用的文件不影响其余清理。
+  - **期限与容量两道闸**：先删除早于截止日期的历史文件；再统计匹配文件总字节数，超出上限时按日期从旧到新逐个删除，仅剩当日文件时停止（保护正在写入的现场，也避免删除后又写回的死循环）。
+  - **触发时机**：构造 `Log` 时清理一次（启动即可收敛）；日常写入只在跨天或累计写入达到 `64 KB` 阈值时清理，不做每次 `Append` 的全目录枚举；设置页改策略时立即清理一次，并提供「立即清理」删除全部按天日志文件（返回文件数与释放字节数）。
+  - **配置口径**：`DiagnosticsSettings.MinimumLevel` 之外新增容量与期限字段，非法枚举、非正数与超大值在 `Normalize` 中钳位，旧版 `settings.json` 缺字段时按默认值生效；单条 `512` 字符上限、单行折叠与脱敏规则保持不变。

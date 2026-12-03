@@ -238,23 +238,57 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <section class="flex flex-col gap-2">
           <h2 class="text-[14px] font-semibold text-[#1B1B1B] px-0.5">数据与日志</h2>
           <div class="rounded-[8px] bg-white/95 border border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.03)] divide-y divide-black/[0.05]">
-            <div class="px-4 py-3.5 flex flex-col gap-1">
-              <span class="text-[14px] font-medium text-[#1B1B1B]">配置文件</span>
-              <span class="font-mono text-[12px] text-[#5F5F5F] break-all">C:\Users\user01\AppData\Roaming\Pawland\settings.json</span>
+            <div class="px-4 py-3.5 flex items-center justify-between gap-4">
+              <div class="flex flex-col gap-1 min-w-0">
+                <span class="text-[14px] font-medium text-[#1B1B1B]">文件位置</span>
+                <span class="font-mono text-[12px] text-[#5F5F5F] break-all">C:\Users\user01\AppData\Roaming\Pawland\</span>
+              </div>
+              <button type="button" class="shrink-0 h-8 px-3.5 rounded-[5px] bg-[#FBFBFB] hover:bg-[#F5F5F5] border border-black/[0.08] border-b-black/[0.15] text-[#1B1B1B] text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors">
+                打开
+              </button>
+            </div>
+            <div class="px-4 py-3.5 flex items-center justify-between gap-4">
+              <label for="log-level-select" class="text-[14px] font-medium text-[#1B1B1B]">日志级别</label>
+              <select id="log-level-select" class="h-8 py-0 leading-normal pl-3 pr-8 rounded-[5px] bg-[#FBFBFB] hover:bg-[#F5F5F5] border border-black/[0.08] border-b-black/[0.15] text-[#1B1B1B] text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.02)] focus:outline-none focus:ring-2 focus:ring-light-primary/30">
+                <option value="debug" selected>调试</option>
+                <option value="info">信息</option>
+                <option value="warn">警告</option>
+                <option value="error">错误</option>
+              </select>
             </div>
             <div class="px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
               <div class="flex flex-col gap-0.5">
-                <span class="text-[14px] font-medium text-[#1B1B1B]">目录</span>
-                <span class="text-[12px] text-[#5F5F5F]">调试采集失败时，可先看日志目录里的 quota-errors.log。</span>
+                <label for="log-max-size-input" class="text-[14px] font-medium text-[#1B1B1B]">容量上限</label>
+                <span class="text-[12px] text-[#5F5F5F]">日志目录总大小超出上限时自动清理最旧文件</span>
               </div>
               <div class="shrink-0 flex items-center gap-2">
-                <button type="button" class="h-8 px-3.5 rounded-[5px] bg-[#FBFBFB] hover:bg-[#F5F5F5] border border-black/[0.08] border-b-black/[0.15] text-[#1B1B1B] text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors">
-                  打开数据目录
-                </button>
-                <button type="button" class="h-8 px-3.5 rounded-[5px] bg-[#FBFBFB] hover:bg-[#F5F5F5] border border-black/[0.08] border-b-black/[0.15] text-[#1B1B1B] text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors">
-                  打开错误日志目录
-                </button>
+                <input id="log-max-size-input" type="number" min="1" value="20" class="w-20 h-8 px-2.5 rounded-[5px] border border-black/[0.08] border-b-black/[0.18] bg-[#FBFBFB] font-mono text-[13px] text-[#1B1B1B] tabular-nums text-center focus:outline-none focus:border-b-2 focus:border-b-light-primary">
+                <div class="shrink-0 flex items-center gap-1 bg-black/[0.04] p-1 rounded-[6px]" role="radiogroup" aria-label="容量上限单位">
+                  <button type="button" role="radio" aria-checked="false" onclick="this.parentElement.querySelectorAll(&#39;button&#39;).forEach(b=&gt;{b.setAttribute(&#39;aria-checked&#39;,&#39;false&#39;);b.className=&#39;px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] font-mono text-[12px]&#39;;}); this.setAttribute(&#39;aria-checked&#39;,&#39;true&#39;); this.className=&#39;px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] font-mono text-[12px] font-medium&#39;;" class="px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] font-mono text-[12px]">KB</button>
+                  <button type="button" role="radio" aria-checked="true" onclick="this.parentElement.querySelectorAll(&#39;button&#39;).forEach(b=&gt;{b.setAttribute(&#39;aria-checked&#39;,&#39;false&#39;);b.className=&#39;px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] font-mono text-[12px]&#39;;}); this.setAttribute(&#39;aria-checked&#39;,&#39;true&#39;); this.className=&#39;px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] font-mono text-[12px] font-medium&#39;;" class="px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] font-mono text-[12px] font-medium">MB</button>
+                  <button type="button" role="radio" aria-checked="false" onclick="this.parentElement.querySelectorAll(&#39;button&#39;).forEach(b=&gt;{b.setAttribute(&#39;aria-checked&#39;,&#39;false&#39;);b.className=&#39;px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] font-mono text-[12px]&#39;;}); this.setAttribute(&#39;aria-checked&#39;,&#39;true&#39;); this.className=&#39;px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] font-mono text-[12px] font-medium&#39;;" class="px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] font-mono text-[12px]">GB</button>
+                </div>
               </div>
+            </div>
+            <div class="px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
+              <div class="flex flex-col gap-0.5">
+                <label for="log-retention-input" class="text-[14px] font-medium text-[#1B1B1B]">自动清理</label>
+                <span class="text-[12px] text-[#5F5F5F]">自动删除超过保留期限的历史日志文件</span>
+              </div>
+              <div class="shrink-0 flex items-center gap-2">
+                <input id="log-retention-input" type="number" min="1" value="30" class="w-20 h-8 px-2.5 rounded-[5px] border border-black/[0.08] border-b-black/[0.18] bg-[#FBFBFB] font-mono text-[13px] text-[#1B1B1B] tabular-nums text-center focus:outline-none focus:border-b-2 focus:border-b-light-primary">
+                <div class="shrink-0 flex items-center gap-1 bg-black/[0.04] p-1 rounded-[6px]" role="radiogroup" aria-label="自动清理时间单位">
+                  <button type="button" role="radio" aria-checked="true" onclick="this.parentElement.querySelectorAll(&#39;button&#39;).forEach(b=&gt;{b.setAttribute(&#39;aria-checked&#39;,&#39;false&#39;);b.className=&#39;px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px]&#39;;}); this.setAttribute(&#39;aria-checked&#39;,&#39;true&#39;); this.className=&#39;px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-[12px] font-medium&#39;;" class="px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-[12px] font-medium">天</button>
+                  <button type="button" role="radio" aria-checked="false" onclick="this.parentElement.querySelectorAll(&#39;button&#39;).forEach(b=&gt;{b.setAttribute(&#39;aria-checked&#39;,&#39;false&#39;);b.className=&#39;px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px]&#39;;}); this.setAttribute(&#39;aria-checked&#39;,&#39;true&#39;); this.className=&#39;px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-[12px] font-medium&#39;;" class="px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px]">月</button>
+                  <button type="button" role="radio" aria-checked="false" onclick="this.parentElement.querySelectorAll(&#39;button&#39;).forEach(b=&gt;{b.setAttribute(&#39;aria-checked&#39;,&#39;false&#39;);b.className=&#39;px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px]&#39;;}); this.setAttribute(&#39;aria-checked&#39;,&#39;true&#39;); this.className=&#39;px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-[12px] font-medium&#39;;" class="px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px]">年</button>
+                </div>
+              </div>
+            </div>
+            <div class="px-4 py-3.5 flex items-center justify-between gap-4">
+              <span class="text-[14px] font-medium text-[#1B1B1B]">手动清理</span>
+              <button type="button" class="shrink-0 h-8 px-3.5 rounded-[5px] bg-[#FBFBFB] hover:bg-[#F5F5F5] border border-black/[0.08] border-b-black/[0.15] text-[#1B1B1B] text-[13px] font-medium shadow-[0_1px_1px_rgba(0,0,0,0.02)] transition-colors">
+                立即清理
+              </button>
             </div>
           </div>
         </section>

@@ -45,7 +45,12 @@ internal sealed class CapsuleComposition : IDisposable
 
         _settings = settings;
         Secrets = new DpapiSecretStore(PawlandPaths.CredentialsDirectory);
-        Diagnostics = new Log(PawlandPaths.LogsDirectory, settings.Diagnostics.MinimumLevel);
+
+        // 级别与保留策略都取自配置：构造即按策略清理一次日志目录，超期或超量的历史文件当场处理。
+        Diagnostics = new Log(
+            PawlandPaths.LogsDirectory,
+            settings.Diagnostics.MinimumLevel,
+            settings.Diagnostics.ToRetentionPolicy());
 
         // 两个客户端都套一层调试日志：Debug 级别下每次请求记一条，凭据与查询串不落盘。
         _httpClient = new HttpClient(new LoggingHttpMessageHandler(Diagnostics, new HttpClientHandler()))

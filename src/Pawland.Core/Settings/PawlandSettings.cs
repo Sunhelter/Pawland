@@ -56,5 +56,6 @@ public sealed class PawlandSettings
         }
 
         Island.Normalize();
+        Diagnostics.Normalize();
     }
 }

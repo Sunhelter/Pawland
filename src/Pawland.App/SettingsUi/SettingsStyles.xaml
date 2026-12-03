@@ -92,6 +92,53 @@
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
     </Style>
 
+    <!--
+        数字输入框外框：与按钮、下拉、分段选择器统一高 34。
+        填充、描边与圆角取 Fluent 语义资源，深浅色与高 DPI 跟随系统（ADR-0006）。
+    -->
+    <Style x:Key="SettingsNumberBoxShellStyle" TargetType="Border">
+        <Setter Property="Width" Value="84" />
+        <Setter Property="Height" Value="34" />
+        <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!--
+        数字框右侧的步进按钮：16×15 的透明小格，悬停给轻量填充，箭头用次级文字色。
+        按住可连续步进，因此用 RepeatButton 而不是 Button。
+    -->
+    <Style x:Key="SettingsNumberStepperStyle" TargetType="RepeatButton">
+        <Setter Property="Width" Value="16" />
+        <Setter Property="Height" Value="15" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RepeatButton">
+                    <Border x:Name="Fill"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="2">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- 状态徽章：用于「随 Phase 4 提供」这类短标签 -->
     <Style x:Key="SettingsPillStyle" TargetType="Border">
         <Setter Property="Padding" Value="10,4" />
