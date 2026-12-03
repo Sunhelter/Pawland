@@ -200,7 +200,7 @@ public sealed class WorkBuddyQuotaProviderTests
     }
 
     [Fact]
-    public async Task Fetch_WithoutSessionOrBrowser_ReturnsPageGuidance()
+    public async Task Fetch_WithoutSessionOrBrowser_ReportsDebugPortAndMissingPage()
     {
         var provider = new WorkBuddyQuotaProvider(
             new InMemorySecretStore(),
@@ -211,8 +211,8 @@ public sealed class WorkBuddyQuotaProviderTests
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("plans-usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Contains("edge://inspect", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("未开启远程调试", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("没有读到 WorkBuddy 页面会话", snapshot.ErrorMessage!, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public sealed class WorkBuddyQuotaProviderTests
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("plans-usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("没有读到 WorkBuddy 页面会话", snapshot.ErrorMessage!, StringComparison.Ordinal);
         Assert.Equal(0, client.AttachCount);
     }
 }

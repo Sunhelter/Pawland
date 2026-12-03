@@ -2,8 +2,8 @@ using Pawland.Core.Diagnostics;
 
 namespace Pawland.Tests;
 
-/// <summary>日志的级别过滤、单行格式、轮转与写失败兜底。</summary>
-public sealed class ErrorLogTests : IDisposable
+/// <summary>日志的级别过滤、单行格式、按天分文件与写失败兜底。</summary>
+public sealed class LogTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 3, 3, 12, 0, TimeSpan.FromHours(8));
 
@@ -30,7 +30,7 @@ public sealed class ErrorLogTests : IDisposable
     [Fact]
     public void FormatEntry_IsSingleLineAndKeepsLevelAndScope()
     {
-        string line = ErrorLog.FormatEntry(Now, LogLevel.Warning, "settings/save", "磁盘已满\r\n请清理空间");
+        string line = Log.FormatEntry(Now, LogLevel.Warning, "settings/save", "磁盘已满\r\n请清理空间");
 
         Assert.DoesNotContain("\r", line, StringComparison.Ordinal);
         Assert.DoesNotContain("\n", line, StringComparison.Ordinal);
@@ -43,14 +43,14 @@ public sealed class ErrorLogTests : IDisposable
     [Fact]
     public void Write_BelowMinimumLevel_IsDropped()
     {
-        string path = Path.Combine(_directory, "pawland-errors.log");
-        var log = new ErrorLog(path, LogLevel.Warning);
+        var log = new Log(_directory, LogLevel.Warning);
 
         log.Write(Now, LogLevel.Debug, "scope", "调试细节");
         log.Write(Now, LogLevel.Information, "scope", "信息");
         log.Write(Now, LogLevel.Warning, "scope", "单源采集失败");
         log.Write(Now, LogLevel.Error, "scope", new IOException("抛了"));
 
+        string path = Path.Combine(_directory, "20261203.log");
         string[] lines = File.ReadAllLines(path);
         Assert.Equal(2, lines.Length);
         Assert.Contains("[Warning]", lines[0], StringComparison.Ordinal);
@@ -61,31 +61,34 @@ public sealed class ErrorLogTests : IDisposable
     [Fact]
     public void MinimumLevel_CanBeRaisedAtRuntime()
     {
-        string path = Path.Combine(_directory, "pawland-errors.log");
-        var log = new ErrorLog(path, LogLevel.Error);
+        var log = new Log(_directory, LogLevel.Error);
 
         log.Write(Now, LogLevel.Warning, "scope", "先被丢掉");
         log.MinimumLevel = LogLevel.Debug;
         log.Write(Now, LogLevel.Debug, "scope", "放宽后写入");
 
-        string content = File.ReadAllText(path);
+        string content = File.ReadAllText(Path.Combine(_directory, "20261203.log"));
         Assert.DoesNotContain("先被丢掉", content, StringComparison.Ordinal);
         Assert.Contains("[Debug]", content, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void Write_RotatesOnceFileReachesLimit()
+    public void Write_ArchivesOneFilePerDay()
     {
-        string path = Path.Combine(_directory, "pawland-errors.log");
-        // 上限压到比单条记录还小：第二次写入前必须先把已有文件轮转走。
-        var log = new ErrorLog(path, LogLevel.Debug, maxBytes: 32);
+        var log = new Log(_directory, LogLevel.Debug);
+        DateTimeOffset nextDay = Now.AddDays(1);
 
-        log.Write(Now, LogLevel.Error, "scope", "第一条");
-        log.Write(Now.AddSeconds(1), LogLevel.Error, "scope", "第二条");
+        log.Write(Now, LogLevel.Warning, "scope", "第一天的记录");
+        log.Write(nextDay, LogLevel.Warning, "scope", "第二天的记录");
 
-        Assert.True(File.Exists(log.BackupFilePath));
-        Assert.Contains("第二条", File.ReadAllText(path), StringComparison.Ordinal);
-        Assert.Contains("第一条", File.ReadAllText(log.BackupFilePath), StringComparison.Ordinal);
+        string first = Path.Combine(_directory, "20261203.log");
+        string second = Path.Combine(_directory, "20261204.log");
+
+        Assert.True(File.Exists(first));
+        Assert.True(File.Exists(second));
+        Assert.Contains("第一天的记录", File.ReadAllText(first), StringComparison.Ordinal);
+        Assert.DoesNotContain("第二天的记录", File.ReadAllText(first), StringComparison.Ordinal);
+        Assert.Contains("第二天的记录", File.ReadAllText(second), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -95,7 +98,7 @@ public sealed class ErrorLogTests : IDisposable
         string blocker = Path.Combine(_directory, "blocked");
         File.WriteAllText(blocker, "x");
 
-        var log = new ErrorLog(Path.Combine(blocker, "pawland-errors.log"));
+        var log = new Log(Path.Combine(blocker, "logs"));
 
         log.Write(Now, LogLevel.Error, "settings/save", new IOException("磁盘错误"));
     }

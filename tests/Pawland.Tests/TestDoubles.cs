@@ -378,11 +378,14 @@ internal sealed class StubChromiumEndpointResolver : IChromiumEndpointResolver
     }
 }
 
-/// <summary>可编排的 CDP 客户端桩，只实现四个只读操作。</summary>
+/// <summary>可编排的 CDP 客户端桩，实现采集所需的只读操作与补开页面的入口。</summary>
 internal sealed class FakeCdpClient : IChromiumCdpClient
 {
     /// <summary>浏览器返回的目标列表。</summary>
     public List<ChromiumTargetInfo> Targets { get; } = [];
+
+    /// <summary>通过 <see cref="OpenPageAsync"/> 打开过的地址。</summary>
+    public List<string> OpenedUrls { get; } = [];
 
     /// <summary>浏览器返回的 Cookie。</summary>
     public List<ChromiumCookie> Cookies { get; } = [];
@@ -430,6 +433,14 @@ internal sealed class FakeCdpClient : IChromiumCdpClient
     /// <inheritdoc />
     public Task<IReadOnlyList<ChromiumTargetInfo>> GetTargetsAsync(CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<ChromiumTargetInfo>>(Targets);
+
+    /// <inheritdoc />
+    public Task<bool> OpenPageAsync(string url, CancellationToken cancellationToken = default)
+    {
+        OpenedUrls.Add(url);
+        Targets.Add(new ChromiumTargetInfo($"opened-{Targets.Count}", "page", url, "Opened"));
+        return Task.FromResult(true);
+    }
 
     /// <inheritdoc />
     public Task<IChromiumCdpSession> AttachToTargetAsync(string targetId, CancellationToken cancellationToken = default)

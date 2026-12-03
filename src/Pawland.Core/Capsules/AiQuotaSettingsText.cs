@@ -29,6 +29,33 @@ public static class AiQuotaSettingsText
     /// <summary>额度数值缺失时的占位符。</summary>
     public const string ValuePlaceholder = "--";
 
+    /// <summary>
+    /// 各来源在设置页里的展示名，与「添加账号」弹窗的服务下拉框、灵动岛「固定来源」下拉框同一套。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>形如 <c>Gemini</c>、<c>OpenCode Go</c>、<c>DeepSeek</c>。</returns>
+    public static string ProviderName(AiQuotaProviderKind kind) => kind switch
+    {
+        AiQuotaProviderKind.GeminiWeb => "Gemini",
+        AiQuotaProviderKind.OpenCodeGo => "OpenCode Go",
+        AiQuotaProviderKind.AntigravityWeb => "Antigravity",
+        AiQuotaProviderKind.WorkBuddy => "WorkBuddy",
+        AiQuotaProviderKind.DeepSeekWeb => "DeepSeek",
+        _ => kind.ToString(),
+    };
+
+    /// <summary>
+    /// 各来源在设置页里的排列顺序，「已接入账号」列表与两个来源下拉框共用这一份。
+    /// </summary>
+    public static IReadOnlyList<AiQuotaProviderKind> ProviderDisplayOrder { get; } =
+    [
+        AiQuotaProviderKind.GeminiWeb,
+        AiQuotaProviderKind.OpenCodeGo,
+        AiQuotaProviderKind.AntigravityWeb,
+        AiQuotaProviderKind.WorkBuddy,
+        AiQuotaProviderKind.DeepSeekWeb,
+    ];
+
     /// <summary>格式化 API Key 的可见状态，永不包含密钥内容。</summary>
     /// <param name="configured">凭据槽位里是否已保存 Key。</param>
     /// <returns>「已配置（DPAPI 本地加密）」或「未配置」。</returns>
@@ -117,6 +144,62 @@ public static class AiQuotaSettingsText
         return countdown.Length == 0 ? value : string.Concat(value, " · ", countdown);
     }
 
+    /// <summary>格式化进度条上方那一行：窗口标签 + 绝对重置时刻。</summary>
+    /// <param name="window">额度窗口。</param>
+    /// <param name="now">当前时刻，用于决定显示时分、周几还是日期。</param>
+    /// <returns>形如 <c>5 小时 · 20:15 重置</c>；没有重置时刻时只有标签。</returns>
+    public static string FormatWindowCaption(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;
+        if (!string.IsNullOrWhiteSpace(window.Group))
+        {
+            label = string.Concat(window.Group, " · ", label);
+        }
+
+        string reset = FormatResetPoint(window, now);
+
+        return reset.Length == 0 ? label : string.Concat(label, " · ", reset);
+    }
+
+    /// <summary>把重置时刻格式化成「当天只给时分，七天内给周几，再远给日期」。</summary>
+    private static string FormatResetPoint(QuotaWindow window, DateTimeOffset now)
+    {
+        if (window.ResetsAt is not DateTimeOffset resetsAt)
+        {
+            return string.Empty;
+        }
+
+        DateTimeOffset local = resetsAt.ToLocalTime();
+        int days = (local.Date - now.ToLocalTime().Date).Days;
+
+        if (days == 0)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{local:HH:mm} 重置");
+        }
+
+        if (days is > 0 and < 7)
+        {
+            return string.Concat(
+                WeekdayText(local.DayOfWeek),
+                string.Create(CultureInfo.InvariantCulture, $" {local:HH:mm} 重置"));
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{local:M月d日 HH:mm} 重置");
+    }
+
+    private static string WeekdayText(DayOfWeek day) => day switch
+    {
+        DayOfWeek.Monday => "周一",
+        DayOfWeek.Tuesday => "周二",
+        DayOfWeek.Wednesday => "周三",
+        DayOfWeek.Thursday => "周四",
+        DayOfWeek.Friday => "周五",
+        DayOfWeek.Saturday => "周六",
+        _ => "周日",
+    };
+
     /// <summary>判断某个窗口是否应以横向进度条展示（只有百分比类窗口有进度可言）。</summary>
     /// <returns>剩余比例为有限数时为 <see langword="true"/>。</returns>
     public static bool IsProgressWindow(QuotaWindow window)
@@ -160,6 +243,24 @@ public static class AiQuotaSettingsText
         return string.Create(
             CultureInfo.InvariantCulture,
             $"显示 {snapshot.FetchedAt.ToLocalTime():HH:mm} 的缓存数据");
+    }
+
+    /// <summary>
+    /// 来源开关被关掉后的状态提示：明确说明已经停止更新，并给上次数据的时刻，
+    /// 避免把旧数据当成刚拉到的新结果。
+    /// </summary>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    /// <returns>形如 <c>已暂停更新，显示 14:05 的数据</c>；从未采集过时为 <c>已暂停更新</c>。</returns>
+    public static string FormatPausedStatus(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot is null || snapshot.FetchedAt == default)
+        {
+            return "已暂停更新，打开开关后重新采集。";
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"已暂停更新，显示 {snapshot.FetchedAt.ToLocalTime():HH:mm} 的数据");
     }
 
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>

@@ -200,7 +200,7 @@ public sealed class DeepSeekWebQuotaProviderTests
     }
 
     [Fact]
-    public async Task FetchAsync_WhenBrowserUnavailable_ReturnsGuidance()
+    public async Task FetchAsync_WhenBrowserUnavailable_ReportsMissingPage()
     {
         var store = new InMemorySecretStore();
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(SummarySample, HttpStatusCode.BadGateway));
@@ -210,7 +210,7 @@ public sealed class DeepSeekWebQuotaProviderTests
         AiQuotaSnapshot snapshot = await provider.FetchAsync(Context(null), TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("platform.deepseek.com/usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("没有读到 DeepSeek 页面会话", snapshot.ErrorMessage!, StringComparison.Ordinal);
         Assert.Equal(0, handler.CallCount);
     }
 

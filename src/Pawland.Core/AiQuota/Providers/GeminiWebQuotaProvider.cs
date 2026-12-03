@@ -59,9 +59,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     public const string QueryVariables =
         """{"g1Request":{"entrypoints":["GEMINI_USAGE_SETTINGS_UPGRADE_BANNER"]},"workspaceRequest":{"recommendationsForSurfaceRequests":[]}}""";
 
-    /// <summary>Edge 的远程调试开关页面，出现在引导文案里。</summary>
-    public const string RemoteDebuggingPage = "edge://inspect/#remote-debugging";
-
     /// <summary>5 小时窗口的额度池标识。</summary>
     public const string FiveHourPool = "GXU_FIVE_HOURLY";
 
@@ -326,7 +323,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             return new(
-                Fail(snapshot, "Gemini 网页会话已失效，请在浏览器中重新打开用量页后点「刷新」重新连接。"),
+                Fail(snapshot, "Gemini 网页会话已失效，请点「刷新」重新连接。"),
                 GeminiSessionState.Expired);
         }
 
@@ -354,7 +351,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         if (payload[0] == '<')
         {
             return new(
-                Fail(snapshot, "Gemini 网页会话已失效，请在浏览器中重新打开用量页后点「刷新」重新连接。"),
+                Fail(snapshot, "Gemini 网页会话已失效，请点「刷新」重新连接。"),
                 GeminiSessionState.Expired);
         }
 
@@ -386,7 +383,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
                     if (code == StatusCodeUnauthenticated)
                     {
                         return new(
-                            Fail(snapshot, "Gemini 网页会话已失效，请在浏览器中重新打开用量页后点「刷新」重新连接。"),
+                            Fail(snapshot, "Gemini 网页会话已失效，请点「刷新」重新连接。"),
                             GeminiSessionState.Expired);
                     }
 
@@ -917,18 +914,14 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         or HttpStatusCode.TemporaryRedirect
         or HttpStatusCode.PermanentRedirect;
 
-    /// <summary>生成「怎么让采集跑起来」的中文引导。</summary>
+    /// <summary>采集页面没读到会话时的简短原因；页面缺失由「添加账号」弹窗自动打开。</summary>
     private static AiQuotaSnapshot Guidance(AiQuotaFetchContext context, DateTimeOffset now)
     {
         string prefix = context.Cdp is null && context.CdpUnavailableReason.Length > 0
             ? context.CdpUnavailableReason + " "
             : string.Empty;
 
-        string hint = context.AllowInteractiveBrowserConnect
-            ? $"请在浏览器中打开 {UsagePageUrl}，并确认已在 {RemoteDebuggingPage} 开启远程调试后点「刷新」。"
-            : $"如需重新连接，请在浏览器中打开 {UsagePageUrl} 后点「刷新」，后台刷新不会连接浏览器。";
-
-        return Failure(now, prefix + hint);
+        return Failure(now, prefix + "没有读到 Gemini 页面会话，请确认浏览器里已登录该账号。");
     }
 
     /// <param name="fetchedAt">快照时刻。</param>

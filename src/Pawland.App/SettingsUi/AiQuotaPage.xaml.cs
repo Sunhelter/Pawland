@@ -1,11 +1,7 @@
-using System.Diagnostics;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using Pawland.Core.AiQuota.Providers;
+using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
-using Pawland.Core.Settings;
-using Pawland.Native.Browser;
 
 namespace Pawland.App.SettingsUi;
 
@@ -13,24 +9,17 @@ namespace Pawland.App.SettingsUi;
 /// 设置窗口的第五个分组：模型用量（ADR-0006、ADR-0007）。
 /// </summary>
 /// <remarks>
-/// <para>顶部是浏览器远程调试的总开关、首选浏览器与只读端口检测；下面是五个来源的独立卡片。
-/// 端口检测直接复用宿主的 <see cref="CapsuleComposition.BrowserLocator"/>，不另建定位器。</para>
-/// <para>卡片各自处理单源刷新与断开会话，本页只负责总开关与浏览器选择的持久化，
-/// 以及导航到本页时整体重绘。</para>
+/// <para>页面只负责总开关、已接入账号列表与添加入口：五个来源默认都没有接入，列表初始为空，
+/// 后台错峰轮询也不会刷新任何来源，直到用户通过「添加账号」启用其中一个。</para>
+/// <para>浏览器远程调试的引导、凭据输入与端口检测都收在 <see cref="AddAccountDialog"/> 里，
+/// 页面上不再重复摆一份，避免同一件事有两个入口。</para>
+/// <para>卡片的开关只管「是否参与更新」，关掉后卡片以过期样式留在列表里；
+/// 只有「断开会话 / 清空 Key」才会清凭据并删掉账号。</para>
 /// </remarks>
 internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 {
-    private static readonly (AiQuotaProviderKind Kind, string Title)[] Sources =
-    [
-        (AiQuotaProviderKind.GeminiWeb, "Gemini Web"),
-        (AiQuotaProviderKind.OpenCodeGo, "OpenCode Go"),
-        (AiQuotaProviderKind.AntigravityWeb, "Antigravity Web"),
-        (AiQuotaProviderKind.WorkBuddy, "WorkBuddy"),
-        (AiQuotaProviderKind.DeepSeekWeb, "DeepSeek Web"),
-    ];
-
     private readonly SettingsSession _session;
-    private readonly List<ProviderCard> _cards = [];
+    private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
 
     private bool _loading = true;
 
@@ -42,16 +31,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         InitializeComponent();
 
         _session = session;
-
-        foreach ((AiQuotaProviderKind kind, string title) in Sources)
-        {
-            var card = new ProviderCard(kind, title, session);
-            _cards.Add(card);
-            ProviderPanel.Children.Add(card);
-        }
-
         _session.Updated += OnSessionUpdated;
-        _session.RefreshStateChanged += OnSessionRefreshStateChanged;
 
         Refresh();
         _loading = false;
@@ -63,38 +43,121 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         bool wasLoading = _loading;
         _loading = true;
 
-        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-
-        BrowserCollectionCheck.IsChecked = quota.BrowserCollectionEnabled;
         AiQuotaCapsuleSwitch.IsChecked = _session.Settings.Island.AiQuotaCapsuleEnabled;
-        SelectBrowserKind(quota.Browser);
-        UserDataDirectoryBox.Text = quota.UserDataDirectory;
-        UserDataDirectoryBox.Visibility = quota.Browser == ChromiumBrowserKind.Custom
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-
-        BrowserDebugPageText.Text = BuildDebugPageText(quota.Browser);
 
         _loading = wasLoading;
 
-        UpdateBrowserState();
-
-        foreach (ProviderCard card in _cards)
-        {
-            card.Refresh();
-        }
+        UpdateVisibility();
+        RebuildCards();
     }
 
     /// <inheritdoc />
     public void Detach()
     {
         _session.Updated -= OnSessionUpdated;
-        _session.RefreshStateChanged -= OnSessionRefreshStateChanged;
 
-        foreach (ProviderCard card in _cards)
+        foreach (ProviderCard card in _cards.Values)
         {
+            card.EnabledChanged -= OnCardEnabledChanged;
+            card.AccountRemoved -= OnCardAccountRemoved;
             card.Detach();
         }
+    }
+
+    /// <summary>总开关关闭时整块配置隐藏，与天气服务页保持同一口径。</summary>
+    private void UpdateVisibility()
+    {
+        UsageConfigGroup.Visibility = _session.Settings.Island.AiQuotaCapsuleEnabled
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 按「账号是否还在」重建列表：凭据存在或配置仍标着启用就保留卡片，
+    /// 开关只决定是否参与更新，不再决定卡片去留。
+    /// </summary>
+    private void RebuildCards()
+    {
+        ProviderPanel.Children.Clear();
+
+        int added = 0;
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        {
+            if (!HasAccount(kind))
+            {
+                continue;
+            }
+
+            ProviderCard card = GetOrCreateCard(kind);
+            card.Refresh();
+            ProviderPanel.Children.Add(card);
+            added++;
+        }
+
+        EmptyStateCard.Visibility = added == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 判断某个来源是否还算「已接入账号」：凭据还在（开关可能只是暂停更新），或配置上仍标着启用。
+    /// 「断开会话」会同时清掉凭据与启用标记，卡片才会真正消失。
+    /// </summary>
+    private bool HasAccount(AiQuotaProviderKind kind)
+    {
+        if (_session.Settings.Island.AiQuota.IsProviderEnabled(kind))
+        {
+            return true;
+        }
+
+        return _session.Composition is { } composition
+            && AiQuotaSessionMetadata.HasCredential(composition.Secrets, kind);
+    }
+
+    private ProviderCard GetOrCreateCard(AiQuotaProviderKind kind)
+    {
+        if (_cards.TryGetValue(kind, out ProviderCard? existing))
+        {
+            return existing;
+        }
+
+        var card = new ProviderCard(kind, AiQuotaSettingsText.ProviderName(kind), _session);
+        card.EnabledChanged += OnCardEnabledChanged;
+        card.AccountRemoved += OnCardAccountRemoved;
+        _cards.Add(kind, card);
+        return card;
+    }
+
+    /// <summary>卡片开关切换：只影响是否参与更新，卡片仍留在列表里，这里同步各卡片的展示。</summary>
+    private void OnCardEnabledChanged(object? sender, EventArgs e)
+    {
+        if (_session.IsClosed)
+        {
+            return;
+        }
+
+        foreach (ProviderCard card in _cards.Values)
+        {
+            card.Refresh();
+        }
+    }
+
+    /// <summary>账号被删除：把卡片从列表与缓存里摘掉，只剩一个空状态时显示空状态。</summary>
+    private void OnCardAccountRemoved(object? sender, EventArgs e)
+    {
+        if (_session.IsClosed)
+        {
+            return;
+        }
+
+        if (sender is ProviderCard card)
+        {
+            card.EnabledChanged -= OnCardEnabledChanged;
+            card.AccountRemoved -= OnCardAccountRemoved;
+            card.Detach();
+            _cards.Remove(card.Kind);
+        }
+
+        RebuildCards();
     }
 
     /// <summary>收起态额度槽位的总开关：关闭后不再轮播，也不再调度后台轮询。</summary>
@@ -106,117 +169,36 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
 
         _session.Settings.Island.AiQuotaCapsuleEnabled = AiQuotaCapsuleSwitch.IsChecked == true;
-        BrowserStatusText.Text = _session.SaveAndApply() ?? BrowserStatusText.Text;
+        _session.SaveAndApply();
+        UpdateVisibility();
     }
 
-    private void OnBrowserCollectionChanged(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// 添加账号：弹窗里选来源、连浏览器或填 Key，确认后才启用该来源并立即刷一次。
+    /// 自动刷新从这一刻开始，之前不会碰任何站点。
+    /// </summary>
+    private void OnAddAccountClick(object sender, RoutedEventArgs e)
     {
-        if (_loading)
+        var dialog = new AddAccountDialog(_session);
+        Window? owner = Window.GetWindow(this);
+
+        if (owner is not null)
+        {
+            dialog.Owner = owner;
+        }
+
+        if (dialog.ShowDialog() != true || dialog.AddedProvider is not AiQuotaProviderKind kind)
         {
             return;
         }
 
-        _session.Settings.Island.AiQuota.BrowserCollectionEnabled = BrowserCollectionCheck.IsChecked == true;
-        string? error = _session.SaveAndApply();
-        UpdateBrowserState();
-        BrowserStatusText.Text = error ?? BrowserStatusText.Text;
-    }
+        Refresh();
 
-    private void OnBrowserKindChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading || BrowserKindBox.SelectedItem is not ComboBoxItem item
-            || item.Tag is not string tag
-            || !Enum.TryParse(tag, out ChromiumBrowserKind kind))
+        if (_cards.TryGetValue(kind, out ProviderCard? card))
         {
-            return;
-        }
-
-        _session.Settings.Island.AiQuota.Browser = kind;
-        UserDataDirectoryBox.Visibility = kind == ChromiumBrowserKind.Custom
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        BrowserDebugPageText.Text = BuildDebugPageText(kind);
-
-        string? error = _session.SaveAndApply();
-        UpdateBrowserState();
-        BrowserStatusText.Text = error ?? BrowserStatusText.Text;
-    }
-
-    private void OnUserDataDirectoryLostFocus(object sender, RoutedEventArgs e)
-    {
-        if (_loading)
-        {
-            return;
-        }
-
-        _session.Settings.Island.AiQuota.UserDataDirectory = UserDataDirectoryBox.Text.Trim();
-        string? error = _session.SaveAndApply();
-        UpdateBrowserState();
-        BrowserStatusText.Text = error ?? BrowserStatusText.Text;
-    }
-
-    private void OnRedetectClick(object sender, RoutedEventArgs e) => UpdateBrowserState();
-
-    private void OnCopyDebugPageClick(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            Clipboard.SetText(NormalizeDebugPage(_session.Settings.Island.AiQuota.Browser));
-            BrowserStatusText.Text = "调试页地址已复制，在浏览器地址栏粘贴打开即可。";
-        }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
-        {
-            BrowserStatusText.Text = "复制失败，请手动选中上面的地址复制。";
+            _ = card.RefreshAsync();
         }
     }
-
-    private void OnOpenUsagePagesClick(object sender, RoutedEventArgs e)
-    {
-        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-        var pages = new List<string>(4);
-
-        if (quota.GeminiWebEnabled)
-        {
-            pages.Add(GeminiWebQuotaProvider.UsagePageUrl);
-        }
-
-        if (quota.WorkBuddyEnabled)
-        {
-            pages.Add(WorkBuddyQuotaProvider.UsagePageUrl);
-        }
-
-        if (quota.AntigravityWebEnabled)
-        {
-            pages.Add(AntigravityWebQuotaProvider.RemotePageUrl);
-        }
-
-        if (quota.DeepSeekWebEnabled)
-        {
-            pages.Add(DeepSeekWebQuotaProvider.UsagePageUrl);
-        }
-
-        if (pages.Count == 0)
-        {
-            BrowserStatusText.Text = "当前没有启用任何需要浏览器的额度来源。";
-            return;
-        }
-
-        int opened = 0;
-        foreach (string page in pages)
-        {
-            if (TryOpenInBrowser(page))
-            {
-                opened++;
-            }
-        }
-
-        BrowserStatusText.Text = opened == pages.Count
-            ? $"已在默认浏览器打开 {opened} 个采集页面，登录后回到这里点对应来源的「从浏览器连接」。"
-            : $"已打开 {opened} / {pages.Count} 个页面，其余请在浏览器中手动打开。";
-    }
-
-    private void OnOpenLogsDirectoryClick(object sender, RoutedEventArgs e)
-        => BrowserStatusText.Text = SettingsSession.TryOpenDirectory(PawlandPaths.LogsDirectory) ?? "已在资源管理器中打开错误日志目录。";
 
     private void OnSessionUpdated(object? sender, EventArgs e)
     {
@@ -225,100 +207,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             return;
         }
 
-        foreach (ProviderCard card in _cards)
+        foreach (ProviderCard card in _cards.Values)
         {
             card.Refresh();
-        }
-    }
-
-    private void OnSessionRefreshStateChanged(object? sender, EventArgs e)
-    {
-        if (_session.IsClosed)
-        {
-            return;
-        }
-
-        UpdateUsagePagesState();
-    }
-
-    /// <summary>同步总开关、端口检测结果与按启用源打开页面按钮的可用状态。</summary>
-    private void UpdateBrowserState()
-    {
-        bool enabled = _session.Settings.Island.AiQuota.BrowserCollectionEnabled;
-        BrowserKindBox.IsEnabled = true;
-        UserDataDirectoryBox.IsEnabled = _session.Settings.Island.AiQuota.Browser == ChromiumBrowserKind.Custom;
-        UpdateUsagePagesState();
-
-        if (!enabled)
-        {
-            BrowserDetectText.Text = "浏览器采集已关闭：不会探测端口，也不会读取任何标签页。";
-            return;
-        }
-
-        if (_session.Composition is not { } composition)
-        {
-            BrowserDetectText.Text = "本次会话未装载浏览器定位器，无法检测端口。";
-            return;
-        }
-
-        ChromiumDiscoveryResult result = composition.BrowserLocator.Locate(
-            _session.Settings.Island.AiQuota.Browser,
-            _session.Settings.Island.AiQuota.UserDataDirectory);
-
-        BrowserDetectText.Text = result.IsFound
-            ? string.Concat(result.Message, " 保持额度页面打开即可采集。")
-            : result.Message;
-    }
-
-    private void UpdateUsagePagesState()
-    {
-        bool anyBrowserSource = _session.Settings.Island.AiQuota.BrowserCollectionEnabled
-            && (_session.Settings.Island.AiQuota.GeminiWebEnabled
-                || _session.Settings.Island.AiQuota.WorkBuddyEnabled
-                || _session.Settings.Island.AiQuota.AntigravityWebEnabled
-                || _session.Settings.Island.AiQuota.DeepSeekWebEnabled);
-
-        OpenUsagePagesButton.IsEnabled = anyBrowserSource;
-    }
-
-    private void SelectBrowserKind(ChromiumBrowserKind kind)
-    {
-        foreach (object item in BrowserKindBox.Items)
-        {
-            if (item is ComboBoxItem combo
-                && combo.Tag is string tag
-                && Enum.TryParse(tag, out ChromiumBrowserKind candidate)
-                && candidate == kind)
-            {
-                BrowserKindBox.SelectedItem = combo;
-                return;
-            }
-        }
-    }
-
-    /// <summary>按所选浏览器给出远程调试页地址。</summary>
-    private static string BuildDebugPageText(ChromiumBrowserKind browser)
-        => string.Concat("调试页：", NormalizeDebugPage(browser));
-
-    private static string NormalizeDebugPage(ChromiumBrowserKind browser) => browser switch
-    {
-        ChromiumBrowserKind.Chrome => "chrome://inspect/#remote-debugging",
-        ChromiumBrowserKind.Custom => "chrome://inspect/#remote-debugging（自定义 Chromium）",
-        _ => "edge://inspect/#remote-debugging",
-    };
-
-    /// <summary>用默认浏览器打开一个 https 页面；失败只返回 <see langword="false"/>，不抛异常。</summary>
-    private static bool TryOpenInBrowser(string url)
-    {
-        try
-        {
-            using Process? process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            return process is not null;
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
-            or PlatformNotSupportedException or IOException)
-        {
-            return false;
         }
     }
 }

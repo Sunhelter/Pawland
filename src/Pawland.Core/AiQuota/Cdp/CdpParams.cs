@@ -17,6 +17,13 @@ internal static class CdpParams
         writer.WriteBoolean("flatten", true);
     });
 
+    /// <summary>构造 <c>Target.createTarget</c> 的参数。</summary>
+    /// <param name="url">新标签页要打开的地址。</param>
+    internal static string CreateTarget(string url) => Build(writer =>
+    {
+        writer.WriteString("url", url);
+    });
+
     /// <summary>构造 <c>Target.detachFromTarget</c> 的参数。</summary>
     internal static string DetachFromTarget(string sessionId) => Build(writer =>
     {

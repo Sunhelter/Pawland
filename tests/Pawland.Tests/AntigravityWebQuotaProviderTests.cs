@@ -193,7 +193,7 @@ public sealed class AntigravityWebQuotaProviderTests
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(
-                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                new AiQuotaSettings(),
                 client,
                 string.Empty,
                 () => Now,
@@ -236,7 +236,7 @@ public sealed class AntigravityWebQuotaProviderTests
     }
 
     [Fact]
-    public async Task Fetch_WithoutSessionInBackground_ReturnsRefreshHintWithoutConnecting()
+    public async Task Fetch_WithoutSessionInBackground_ReportsMissingPageWithoutConnecting()
     {
         var client = new FakeCdpClient();
         client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://antigravity.google.com/remote", "Antigravity"));
@@ -247,7 +247,7 @@ public sealed class AntigravityWebQuotaProviderTests
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(
-                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                new AiQuotaSettings(),
                 client,
                 string.Empty,
                 () => Now,
@@ -255,7 +255,7 @@ public sealed class AntigravityWebQuotaProviderTests
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("不会连接浏览器", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("没有读到 Antigravity 页面会话", snapshot.ErrorMessage!, StringComparison.Ordinal);
         Assert.Equal(0, client.AttachCount);
     }
 
@@ -278,7 +278,7 @@ public sealed class AntigravityWebQuotaProviderTests
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(
-                new AiQuotaSettings { AntigravityWebEnabled = true, BrowserCollectionEnabled = true },
+                new AiQuotaSettings { AntigravityWebEnabled = true },
                 client,
                 string.Empty,
                 () => Now,
@@ -309,7 +309,7 @@ public sealed class AntigravityWebQuotaProviderTests
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(
-                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                new AiQuotaSettings(),
                 client,
                 string.Empty,
                 () => Now,
@@ -322,7 +322,7 @@ public sealed class AntigravityWebQuotaProviderTests
     }
 
     [Fact]
-    public async Task Fetch_WhenRemotePageNotOpen_ReturnsPageGuidance()
+    public async Task Fetch_WhenRemotePageNotOpen_ReportsMissingPage()
     {
         var client = new FakeCdpClient();
         client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://antigravity.google.com/settings", "Settings"));
@@ -333,7 +333,7 @@ public sealed class AntigravityWebQuotaProviderTests
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(
-                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                new AiQuotaSettings(),
                 client,
                 string.Empty,
                 () => Now,
@@ -341,12 +341,12 @@ public sealed class AntigravityWebQuotaProviderTests
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("antigravity.google.com/remote", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("没有读到 Antigravity 页面会话", snapshot.ErrorMessage!, StringComparison.Ordinal);
         Assert.Equal(0, client.AttachCount);
     }
 
     [Fact]
-    public async Task Fetch_WithoutBrowser_ReturnsRemoteDebuggingGuidance()
+    public async Task Fetch_WithoutBrowser_ReportsDebugPortAndMissingPage()
     {
         var provider = new AntigravityWebQuotaProvider(
             new InMemorySecretStore(),
@@ -357,8 +357,8 @@ public sealed class AntigravityWebQuotaProviderTests
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("antigravity.google.com/remote", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Contains("edge://inspect", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("未找到远程调试端口", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("没有读到 Antigravity 页面会话", snapshot.ErrorMessage!, StringComparison.Ordinal);
     }
 
     [Fact]

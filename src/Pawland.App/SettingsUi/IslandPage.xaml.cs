@@ -31,6 +31,8 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
 
         InitializeComponent();
 
+        FillFixedProviderBox();
+
         _session = session;
         _applyTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
@@ -287,6 +289,21 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
                 CarouselModeBox.SelectedItem = combo;
                 return;
             }
+        }
+    }
+
+    /// <summary>按统一的展示名与顺序填充固定来源下拉框；账号卡片与添加账号弹窗用的是同一份文案。</summary>
+    private void FillFixedProviderBox()
+    {
+        FixedProviderBox.Items.Clear();
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        {
+            FixedProviderBox.Items.Add(new ComboBoxItem
+            {
+                Content = AiQuotaSettingsText.ProviderName(kind),
+                Tag = kind.ToString(),
+            });
         }
     }
 

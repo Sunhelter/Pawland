@@ -147,8 +147,12 @@ internal sealed class SettingsSession : IDisposable
         return error;
     }
 
-    /// <summary>用系统文件管理器打开一个目录，失败时返回中文原因。</summary>
+    /// <summary>用文件资源管理器打开一个目录，失败时返回中文原因。</summary>
     /// <returns>打开成功时为 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// 交给 shell 打开目录时 <see cref="Process.Start(ProcessStartInfo)"/> 可能返回 <see langword="null"/>
+    /// （由资源管理器进程接管），这不代表失败，因此只按是否抛异常判定结果。
+    /// </remarks>
     public static string? TryOpenDirectory(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -159,13 +163,13 @@ internal sealed class SettingsSession : IDisposable
         try
         {
             Directory.CreateDirectory(path);
-            using Process? process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            return process is null ? "无法启动文件管理器。" : null;
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+            return null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)
         {
-            return $"打开目录失败：{ex.Message}";
+            return $"打开文件资源管理器失败：{ex.Message}";
         }
     }
 

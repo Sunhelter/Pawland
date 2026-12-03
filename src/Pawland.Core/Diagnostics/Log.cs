@@ -1,34 +1,27 @@
 namespace Pawland.Core.Diagnostics;
 
 /// <summary>
-/// 应用日志：被捕获后不再上抛的异常与可恢复失败统一落盘，按级别过滤。
+/// 通用日志：异常、可恢复失败与诊断信息统一落盘，按级别过滤，每天一个文件。
 /// </summary>
 /// <remarks>
 /// 不写凭据、Cookie 或 API Key；每条严格一行（控制字符与连续空白折叠成单个空格）。
 /// 日志写不进去时静默忽略，不能反过来拖垮主流程。
 /// </remarks>
-public sealed class ErrorLog
+public sealed class Log
 {
-    /// <summary>默认单文件大小上限（256 KB）。</summary>
-    public const long DefaultMaxBytes = RotatingLogFile.DefaultMaxBytes;
-
-    private readonly RotatingLogFile _writer;
+    private readonly DailyLogFile _writer;
     private int _minimumLevel;
 
-    /// <param name="filePath">目标日志文件的完整路径。</param>
+    /// <param name="directoryPath">日志目录；文件名取写入时刻的 <c>yyyyMMdd.log</c>。</param>
     /// <param name="minimumLevel">最低记录级别，默认只记错误。</param>
-    /// <param name="maxBytes">单文件大小上限（字节）。</param>
-    public ErrorLog(string filePath, LogLevel minimumLevel = LogLevel.Error, long maxBytes = DefaultMaxBytes)
+    public Log(string directoryPath, LogLevel minimumLevel = LogLevel.Error)
     {
-        _writer = new RotatingLogFile(filePath, maxBytes);
+        _writer = new DailyLogFile(directoryPath);
         _minimumLevel = (int)minimumLevel;
     }
 
-    public string FilePath => _writer.FilePath;
-
-    public long MaxBytes => _writer.MaxBytes;
-
-    public string BackupFilePath => _writer.BackupFilePath;
+    /// <summary>日志目录；每天的文件按日期命名。</summary>
+    public string DirectoryPath => _writer.DirectoryPath;
 
     /// <summary>最低记录级别；设置页改动后直接赋新值即可生效。</summary>
     public LogLevel MinimumLevel
@@ -40,7 +33,7 @@ public sealed class ErrorLog
     public bool IsEnabled(LogLevel level) => level >= MinimumLevel;
 
     /// <summary>记录一条异常；低于最低级别时直接丢弃。</summary>
-    /// <param name="timestamp">发生时刻。</param>
+    /// <param name="timestamp">发生时刻，同时决定写入哪一天的日志。</param>
     /// <param name="level">级别。</param>
     /// <param name="scope">出处作用域，例如 <c>quota/staggered</c>。</param>
     /// <param name="exception">捕获到的异常。</param>
@@ -59,6 +52,10 @@ public sealed class ErrorLog
     }
 
     /// <summary>记录一条文字说明；低于最低级别时直接丢弃。</summary>
+    /// <param name="timestamp">发生时刻，同时决定写入哪一天的日志。</param>
+    /// <param name="level">级别。</param>
+    /// <param name="scope">出处作用域。</param>
+    /// <param name="message">说明文本。</param>
     public void Write(DateTimeOffset timestamp, LogLevel level, string scope, string message)
     {
         if (!IsEnabled(level))
@@ -66,17 +63,17 @@ public sealed class ErrorLog
             return;
         }
 
-        _writer.Append(FormatEntry(timestamp, level, scope, message));
+        _writer.Append(timestamp, FormatEntry(timestamp, level, scope, message));
     }
 
     /// <summary>把一条记录格式化成单行文本。</summary>
     public static string FormatEntry(DateTimeOffset timestamp, LogLevel level, string scope, string message)
         => string.Concat(
-            RotatingLogFile.FormatTimestamp(timestamp),
+            DailyLogFile.FormatTimestamp(timestamp),
             " [",
             level.ToString(),
             "] [",
-            RotatingLogFile.Sanitize(scope, fallback: "unknown"),
+            DailyLogFile.Sanitize(scope, fallback: "unknown"),
             "] ",
-            RotatingLogFile.Sanitize(message, fallback: "(empty)"));
+            DailyLogFile.Sanitize(message, fallback: "(empty)"));
 }

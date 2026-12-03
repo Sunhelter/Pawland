@@ -7,8 +7,8 @@ namespace Pawland.Core.AiQuota.Cdp;
 /// 「列目标 → 附加 → 读 Cookie / 执行只读脚本 → 断开」这组采集动作。
 /// </summary>
 /// <remarks>
-/// <para>整个类型没有任何写操作入口：不导航、不改页面、不结束进程。断开连接只调用
-/// <c>Target.detachFromTarget</c>，标签页会保持原样。</para>
+/// <para>除 <see cref="OpenPageAsync"/> 会新开一个采集页面标签页外，整个类型没有任何写操作入口：
+/// 不导航已开页面、不改页面、不结束进程。断开连接只调用 <c>Target.detachFromTarget</c>，标签页会保持原样。</para>
 /// <para>所有响应都按字段名容错解析，字段缺失或类型不符时返回空集合或抛出
 /// <see cref="CdpProtocolException"/>，由采集方转换成中文提示。</para>
 /// </remarks>
@@ -102,6 +102,18 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
         }
 
         return infos;
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> OpenPageAsync(string url, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+
+        JsonElement result = await _channel
+            .SendCommandAsync("Target.createTarget", CdpParams.CreateTarget(url), null, cancellationToken)
+            .ConfigureAwait(false);
+
+        return ReadString(result, "targetId").Length > 0;
     }
 
     /// <inheritdoc />

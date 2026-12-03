@@ -5,171 +5,102 @@
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
         分组五：模型用量（ADR-0006、ADR-0007）。对照 docs/design/03-5-settings-model-usage.html：
-        先给总开关，再给浏览器远程调试的引导与状态，最后是五个来源各自的卡片。
-        额度百分比按已用比例着色（绿 / 黄 / 红三档语义色），单源失败只影响自身并退回上次缓存。
+        总开关置顶，关闭时整块配置隐藏（与天气页同一口径）；下面是「已接入账号」列表与添加账号入口。
+        账号默认一个都没有，添加账号时才启用对应来源，后台错峰轮询只刷新已接入的来源。
+        浏览器远程调试的引导与凭据输入都收进「添加账号」弹窗，页面上只留结果与单源操作。
     -->
-    <StackPanel Margin="24,20,24,24">
+    <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="模型用量" />
 
-        <!-- 总开关：收起态是否显示额度或余额 -->
+        <!-- 总开关：关闭时不显示后续配置 -->
         <Border Margin="0,20,0,0" Style="{StaticResource SettingsCardStyle}">
-            <Border Style="{StaticResource SettingsRowStyle}">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+            <StackPanel>
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
 
-                    <StackPanel Margin="0,0,16,0">
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="显示额度或余额" />
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="关闭后收起态不再轮播 AI 额度，也不再调度后台轮询。" />
-                    </StackPanel>
+                        <TextBlock VerticalAlignment="Center"
+                                   Style="{StaticResource SettingsRowTitleStyle}"
+                                   Text="显示额度或余额" />
 
-                    <ToggleButton x:Name="AiQuotaCapsuleSwitch"
-                                  Grid.Column="1"
-                                  Checked="OnCapsuleEnabledChanged"
-                                  Style="{StaticResource SettingsSwitchStyle}"
-                                  Unchecked="OnCapsuleEnabledChanged" />
-                </Grid>
-            </Border>
+                        <ToggleButton x:Name="AiQuotaCapsuleSwitch"
+                                      Grid.Column="1"
+                                      Checked="OnCapsuleEnabledChanged"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      Unchecked="OnCapsuleEnabledChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                <!-- 额度展示风格：设计稿为分段控件，数值对照等展开态第二个版式落地后启用 -->
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="额度展示风格" />
+                            <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                       Text="灵动岛展开态仅显示双环，进度条见下方分项明细" />
+                        </StackPanel>
+
+                        <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Content="双环"
+                                             GroupName="QuotaDisplayStyle"
+                                             IsChecked="True"
+                                             Style="{StaticResource SettingsSegmentStyle}" />
+                                <RadioButton Content="数值"
+                                             GroupName="QuotaDisplayStyle"
+                                             IsEnabled="False"
+                                             Style="{StaticResource SettingsSegmentStyle}"
+                                             ToolTip="随 Phase 4 提供" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+            </StackPanel>
         </Border>
 
-        <!-- 浏览器远程调试 -->
-        <StackPanel Style="{StaticResource SettingsSectionStyle}">
-            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="浏览器远程调试" />
-            <Border Style="{StaticResource SettingsCardStyle}">
-                <StackPanel>
-                    <Border Style="{StaticResource SettingsRowStyle}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Margin="0,0,16,0">
-                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="允许通过浏览器读取额度" />
-                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="关闭时不会探测端口、不会连接浏览器。四个网页源仍可用已保存的会话刷新，首次接入需要在这里开启并手动连一次。" />
-                            </StackPanel>
-
-                            <ToggleButton x:Name="BrowserCollectionCheck"
-                                          Grid.Column="1"
-                                          Checked="OnBrowserCollectionChanged"
-                                          Style="{StaticResource SettingsSwitchStyle}"
-                                          Unchecked="OnBrowserCollectionChanged" />
-                        </Grid>
-                    </Border>
-
-                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
-
-                    <Border Style="{StaticResource SettingsRowStyle}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Margin="0,0,16,0">
-                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="首选浏览器" />
-                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="按所选浏览器寻找 DevToolsActivePort；找不到时会回退到另一个默认安装位置。" />
-                            </StackPanel>
-
-                            <ComboBox x:Name="BrowserKindBox"
-                                      Grid.Column="1"
-                                      Height="34"
-                                      MinWidth="168"
-                                      VerticalAlignment="Center"
-                                      SelectionChanged="OnBrowserKindChanged">
-                                <ComboBoxItem Content="Microsoft Edge" Tag="Edge" />
-                                <ComboBoxItem Content="Google Chrome" Tag="Chrome" />
-                                <ComboBoxItem Content="自定义 Chromium" Tag="Custom" />
-                            </ComboBox>
-                        </Grid>
-                    </Border>
-
-                    <Border Style="{StaticResource SettingsRowStyle}" Padding="16,0">
-                        <TextBox x:Name="UserDataDirectoryBox"
-                                 Height="34"
-                                 VerticalContentAlignment="Center"
-                                 LostFocus="OnUserDataDirectoryLostFocus"
-                                 Visibility="Collapsed" />
-                    </Border>
-
-                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
-
-                    <Border Style="{StaticResource SettingsRowStyle}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Margin="0,0,16,0">
-                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="端口检测" />
-                                <TextBlock x:Name="BrowserDetectText" Style="{StaticResource SettingsRowDescriptionStyle}" />
-                            </StackPanel>
-
-                            <Button Grid.Column="1"
-                                    Height="34"
-                                    Padding="12,3"
-                                    VerticalAlignment="Center"
-                                    Click="OnRedetectClick"
-                                    Content="重新检测" />
-                        </Grid>
-                    </Border>
-
-                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
-
-                    <Border Style="{StaticResource SettingsRowStyle}">
-                        <StackPanel>
-                            <TextBlock FontSize="12"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       TextWrapping="Wrap">
-                                <Run Text="开启步骤：1. 复制调试页地址，在同一个浏览器的地址栏打开并开启远程调试；" />
-                                <LineBreak />
-                                <Run Text="2. 登录对应额度页面并保持标签页打开；3. 回到这里点该来源的「从浏览器连接」，成功后会保存会话，之后后台刷新不再连浏览器。" />
-                            </TextBlock>
-
-                            <TextBlock x:Name="BrowserDebugPageText"
-                                       Margin="0,8,0,0"
-                                       Style="{StaticResource SettingsPathStyle}" />
-
-                            <WrapPanel Margin="0,8,0,0">
-                                <Button Height="34" Margin="0,0,8,0" Padding="12,3" Click="OnCopyDebugPageClick" Content="复制调试页地址" />
-                                <Button x:Name="OpenUsagePagesButton" Height="34" Margin="0,0,8,0" Padding="12,3" Click="OnOpenUsagePagesClick" Content="打开采集页面" />
-                                <Button Height="34" Padding="12,3" Click="OnOpenLogsDirectoryClick" Content="打开错误日志目录" />
-                            </WrapPanel>
-
-                            <TextBlock x:Name="BrowserStatusText" Style="{StaticResource SettingsHintStyle}" />
-                            <TextBlock Style="{StaticResource SettingsHintStyle}"
-                                       Text="Pawland 只读页面与同源接口，不导航、不写入页面，也不会启动或关闭浏览器；后台定时轮询恒为纯 HTTP。" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </Border>
-        </StackPanel>
-
-        <!-- 已接入账号 -->
-        <StackPanel Style="{StaticResource SettingsSectionStyle}">
-            <Grid Margin="2,0,2,8">
+        <!-- 配置区：总开关关闭时整块隐藏 -->
+        <StackPanel x:Name="UsageConfigGroup">
+            <!-- 已接入账号：标题行 + 添加账号入口 -->
+            <Grid Margin="2,20,2,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
+
                 <TextBlock VerticalAlignment="Center"
                            Style="{StaticResource SettingsGroupTitleStyle}"
                            Margin="0"
                            Text="已接入账号" />
-                <TextBlock Grid.Column="1"
-                           VerticalAlignment="Center"
-                           FontSize="12"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Text="五个来源各自独立开关"
-                           Typography.NumeralAlignment="Tabular" />
+
+                <Button x:Name="AddAccountButton"
+                        Grid.Column="1"
+                        Height="34"
+                        Padding="12,3"
+                        VerticalAlignment="Center"
+                        Click="OnAddAccountClick"
+                        Content="添加账号"
+                        Style="{StaticResource AccentButtonStyle}" />
             </Grid>
+
+            <!-- 已接入的来源卡片，按来源固定顺序排列 -->
             <StackPanel x:Name="ProviderPanel" />
+
+            <!-- 空状态：还没有接入任何来源 -->
+            <Border x:Name="EmptyStateCard" Style="{StaticResource SettingsCardStyle}">
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="还没有接入账号" />
+                </Border>
+            </Border>
         </StackPanel>
     </StackPanel>
 </UserControl>

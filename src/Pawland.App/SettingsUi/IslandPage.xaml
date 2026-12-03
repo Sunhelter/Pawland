@@ -341,18 +341,13 @@
                                            Text="仅「固定单源」模式生效；该来源不可用时会自动回退到其他来源。" />
                             </StackPanel>
 
+                            <!-- 选项由代码按 AiQuotaSettingsText.ProviderDisplayOrder 填充，展示名与账号卡片、添加账号弹窗共用一份 -->
                             <ComboBox x:Name="FixedProviderBox"
                                       Grid.Column="1"
                                       Height="34"
                                       MinWidth="160"
                                       VerticalAlignment="Center"
-                                      SelectionChanged="OnFixedProviderChanged">
-                                <ComboBoxItem Content="Gemini Web" Tag="GeminiWeb" />
-                                <ComboBoxItem Content="OpenCode Go" Tag="OpenCodeGo" />
-                                <ComboBoxItem Content="Antigravity Web" Tag="AntigravityWeb" />
-                                <ComboBoxItem Content="WorkBuddy" Tag="WorkBuddy" />
-                                <ComboBoxItem Content="DeepSeek Web" Tag="DeepSeekWeb" />
-                            </ComboBox>
+                                      SelectionChanged="OnFixedProviderChanged" />
                         </Grid>
                     </Border>
 

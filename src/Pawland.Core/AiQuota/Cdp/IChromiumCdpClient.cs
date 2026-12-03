@@ -1,11 +1,11 @@
 namespace Pawland.Core.AiQuota.Cdp;
 
 /// <summary>
-/// 轻量只读 CDP 客户端（ADR-0007）。只暴露采集额度必需的四类操作，
-/// 不提供导航、注入、截图或任意 <c>Runtime.evaluate</c> 之外的写操作入口。
+/// 轻量只读 CDP 客户端（ADR-0007）。只暴露采集额度必需的五类操作：
+/// 列目标、附加、读 Cookie、执行只读脚本，以及缺采集页面时新开一个标签页。
 /// </summary>
 /// <remarks>
-/// <para>约定：所有方法都不会启动或关闭浏览器进程，也不会切换标签页、修改页面状态。</para>
+/// <para>约定：所有方法都不会启动或关闭浏览器进程，也不会切换标签页、改写已开页面的状态。</para>
 /// <para>实现允许在连接断开后抛 <see cref="CdpProtocolException"/>，调用方应按单源失败处理。</para>
 /// </remarks>
 public interface IChromiumCdpClient : IAsyncDisposable
@@ -16,6 +16,15 @@ public interface IChromiumCdpClient : IAsyncDisposable
     /// <summary>列出浏览器当前的所有调试目标。</summary>
     /// <returns>目标列表；浏览器没有目标时为空集合。</returns>
     Task<IReadOnlyList<ChromiumTargetInfo>> GetTargetsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 在调试浏览器里新开一个标签页并打开指定地址（<c>Target.createTarget</c>）。
+    /// </summary>
+    /// <remarks>只用于「添加账号」缺采集页面时补开，不提供导航既有标签页的入口。</remarks>
+    /// <param name="url">要打开的 http/https 地址。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>浏览器返回了目标标识时为 <see langword="true"/>。</returns>
+    Task<bool> OpenPageAsync(string url, CancellationToken cancellationToken = default);
 
     /// <summary>附加到一个目标，采用扁平会话（<c>flatten: true</c>）。</summary>
     /// <param name="targetId">目标标识，取自 <see cref="ChromiumTargetInfo.TargetId"/>。</param>

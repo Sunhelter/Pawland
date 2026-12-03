@@ -1,5 +1,4 @@
 using Pawland.Core.AiQuota;
-using Pawland.Core.AiQuota.Cdp;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
@@ -253,14 +252,10 @@ public sealed class AiQuotaStaggeredPollingTests : IDisposable
     private JsonFileCache<AiQuotaCacheState> CreateCache()
         => new(_cachePath, CapsulesJsonContext.Default.AiQuotaCacheState);
 
-    private AiQuotaCapsuleService CreateService(
-        IChromiumEndpointResolver? resolver = null,
-        Func<Uri, IChromiumCdpClient>? clientFactory = null)
+    private AiQuotaCapsuleService CreateService()
         => new(
             _settings,
             [_gemini, _workBuddy, _openCode, _antigravity, _deepSeek],
             CreateCache(),
-            resolver,
-            clientFactory,
             _clock.Read);
 }

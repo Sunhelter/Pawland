@@ -91,9 +91,9 @@ public sealed class SettingsPanelTextTests
             AiQuotaSettingsText.FormatSnapshotStatus(new AiQuotaSnapshot { Succeeded = false }));
 
         Assert.Equal(
-            "浏览器采集未开启。",
+            "未找到远程调试端口。",
             AiQuotaSettingsText.FormatSnapshotStatus(
-                new AiQuotaSnapshot { Succeeded = false, ErrorMessage = "浏览器采集未开启。" }));
+                new AiQuotaSnapshot { Succeeded = false, ErrorMessage = "未找到远程调试端口。" }));
 
         Assert.Equal(
             string.Empty,

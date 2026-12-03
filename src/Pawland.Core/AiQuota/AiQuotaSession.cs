@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Security;
 
 namespace Pawland.Core.AiQuota;
@@ -78,8 +79,16 @@ internal static class AiQuotaSession
     }
 
     /// <summary>保存会话；内容与已存内容完全一致时跳过写入，避免每次刷新都触碰 DPAPI。</summary>
+    /// <param name="store">凭据存储。</param>
+    /// <param name="slot">槽位名。</param>
+    /// <param name="payload">要保存的会话载荷。</param>
+    /// <param name="diagnostics">日志；写入失败时记一条 Error，便于区分「内容未变」与「写不进去」。</param>
     /// <returns>确实写入时为 <see langword="true"/>。</returns>
-    internal static bool Save(ISecretStore store, string slot, WebSessionPayload payload)
+    internal static bool Save(
+        ISecretStore store,
+        string slot,
+        WebSessionPayload payload,
+        Log? diagnostics = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(payload);
@@ -102,6 +111,7 @@ internal static class AiQuotaSession
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             // 凭据写不进去只影响下次刷新能否静默进行，本次结果照常返回。
+            diagnostics?.Write(DateTimeOffset.Now, LogLevel.Error, "quota/credential/save", ex);
             return false;
         }
     }
@@ -204,6 +214,25 @@ public static class AiQuotaSessionMetadata
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// 判断某个来源当前是否还留有凭据（网页会话或 API Key），供设置页判断「已接入账号」是否还存在。
+    /// </summary>
+    /// <param name="store">凭据存储。</param>
+    /// <param name="provider">AI 额度来源。</param>
+    /// <returns>凭据槽位里有内容时为 <see langword="true"/>。</returns>
+    public static bool HasCredential(ISecretStore store, Capsules.AiQuotaProviderKind provider)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+
+        // OpenCode Go 只存一个 API Key，没有会话载荷可读。
+        if (provider == Capsules.AiQuotaProviderKind.OpenCodeGo)
+        {
+            return ReadTokenExists(store, SecretSlots.OpenCodeGoApiKey);
+        }
+
+        return ReadState(store, provider).HasSession;
     }
 
     /// <summary>取来源对应的网页会话槽位；不用网页会话的来源返回 <see langword="null"/>。</summary>

@@ -14,7 +14,7 @@ public static class PawlandPaths
     /// <summary>快照缓存的存放目录名。</summary>
     public const string CacheFolderName = "cache";
 
-    /// <summary>运行错误日志的存放目录名。</summary>
+    /// <summary>运行日志的存放目录名。</summary>
     public const string LogsFolderName = "logs";
 
     /// <summary>`%APPDATA%\Pawland`。</summary>
@@ -31,12 +31,6 @@ public static class PawlandPaths
     /// <summary>`%APPDATA%\Pawland\cache`，存放天气与 AI 额度快照的离线缓存（ADR-0007）。</summary>
     public static string CacheDirectory => Path.Combine(SettingsDirectory, CacheFolderName);
 
-    /// <summary>`%APPDATA%\Pawland\logs`，存放脱敏后的诊断错误日志。</summary>
+    /// <summary>`%APPDATA%\Pawland\logs`，存放脱敏后的诊断日志，每天一个 <c>yyyyMMdd.log</c>。</summary>
     public static string LogsDirectory => Path.Combine(SettingsDirectory, LogsFolderName);
-
-    /// <summary>统一日志文件名：异常与可恢复失败都记在这里。</summary>
-    public const string ErrorLogFileName = "pawland-errors.log";
-
-    /// <summary>`%APPDATA%\Pawland\logs\pawland-errors.log`。</summary>
-    public static string ErrorLogFile => Path.Combine(LogsDirectory, ErrorLogFileName);
 }

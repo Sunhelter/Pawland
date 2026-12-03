@@ -45,7 +45,7 @@ internal sealed class CapsuleComposition : IDisposable
 
         _settings = settings;
         Secrets = new DpapiSecretStore(PawlandPaths.CredentialsDirectory);
-        Diagnostics = new ErrorLog(PawlandPaths.ErrorLogFile, settings.Diagnostics.MinimumLevel);
+        Diagnostics = new Log(PawlandPaths.LogsDirectory, settings.Diagnostics.MinimumLevel);
 
         // 两个客户端都套一层调试日志：Debug 级别下每次请求记一条，凭据与查询串不落盘。
         _httpClient = new HttpClient(new LoggingHttpMessageHandler(Diagnostics, new HttpClientHandler()))
@@ -77,7 +77,7 @@ internal sealed class CapsuleComposition : IDisposable
 
     public NativeChromiumEndpointResolver EndpointResolver { get; }
 
-    public ErrorLog Diagnostics { get; }
+    public Log Diagnostics { get; }
 
     /// <summary>共享的 HTTP 客户端，随应用退出统一释放。</summary>
     public HttpClient HttpClient => _httpClient;
@@ -114,17 +114,24 @@ internal sealed class CapsuleComposition : IDisposable
             Path.Combine(PawlandPaths.CacheDirectory, AiQuotaCacheFileName),
             CapsulesJsonContext.Default.AiQuotaCacheState);
 
-        IAiQuotaProvider[] providers =
-        [
-            new GeminiWebQuotaProvider(Secrets, _apiHttpClient),
-            new WorkBuddyQuotaProvider(Secrets, _httpClient),
-            new OpenCodeGoQuotaProvider(Secrets, _httpClient),
-            new AntigravityWebQuotaProvider(Secrets, _apiHttpClient),
-            new DeepSeekWebQuotaProvider(Secrets, _httpClient),
-        ];
-
-        return new AiQuotaCapsuleService(_settings.Island.AiQuota, providers, cache, EndpointResolver);
+        return new AiQuotaCapsuleService(_settings.Island.AiQuota, CreateAiQuotaProviders(), cache);
     }
+
+    /// <summary>
+    /// 创建「添加账号」专用的一次性连接器：只有它会探测调试端口并连浏览器，
+    /// 额度刷新本身一律走已保存的会话（ADR-0007）。
+    /// </summary>
+    public AiQuotaSessionConnector CreateSessionConnector()
+        => new(_settings.Island.AiQuota, CreateAiQuotaProviders(), EndpointResolver, diagnostics: Diagnostics);
+
+    private IAiQuotaProvider[] CreateAiQuotaProviders() =>
+    [
+        new GeminiWebQuotaProvider(Secrets, _apiHttpClient),
+        new WorkBuddyQuotaProvider(Secrets, _httpClient, Diagnostics),
+        new OpenCodeGoQuotaProvider(Secrets, _httpClient),
+        new AntigravityWebQuotaProvider(Secrets, _apiHttpClient),
+        new DeepSeekWebQuotaProvider(Secrets, _httpClient),
+    ];
 
     /// <inheritdoc />
     public void Dispose()

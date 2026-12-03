@@ -104,6 +104,26 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <summary>已启用来源的当前快照，按来源注册顺序排列。</summary>
     public IReadOnlyList<AiQuotaSnapshot> CurrentSnapshots => _quota.CurrentSnapshots;
 
+    /// <summary>
+    /// 取某个来源的当前快照，不论开关状态。设置页在开关关闭后仍按过期样式展示上次数据。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>该来源的快照；从未采集过时为 <see langword="null"/>。</returns>
+    public AiQuotaSnapshot? FindSnapshot(AiQuotaProviderKind kind) => _quota.FindSnapshot(kind);
+
+    /// <summary>丢弃某个来源的本地额度数据，用于设置页「断开会话」后移除该账号。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    public void ForgetProvider(AiQuotaProviderKind kind)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _quota.Forget(kind);
+        PublishUpdated();
+    }
+
     /// <summary>收起态 AI 槽位当前展示的快照；没有可用来源时为 <see langword="null"/>。</summary>
     public AiQuotaSnapshot? CurrentAiSnapshot
     {
@@ -127,7 +147,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>应用级日志：被捕获后不再上抛的异常在这里留痕，外壳与调度器共用同一份。</summary>
-    public ErrorLog Diagnostics => _composition.Diagnostics;
+    public Log Diagnostics => _composition.Diagnostics;
 
     public bool IsRefreshing => Volatile.Read(ref _inFlight) > 0;
 
@@ -315,11 +335,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         try
         {
             IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
-                .RefreshProviderAsync(
-                    kind,
-                    force: true,
-                    allowInteractiveBrowserConnect: true,
-                    linked.Token)
+                .RefreshProviderAsync(kind, force: true, linked.Token)
                 .ConfigureAwait(false);
 
             LogFailedSnapshots(snapshots, "quota/manual-single");
@@ -547,9 +563,9 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         try
         {
-            // 手动刷新是显式动作：允许来源各连一次浏览器，与后台轮询的纯 HTTP 路径分开。
+            // 刷新一律纯 HTTP，只读已保存的会话；连接浏览器只在「添加账号」弹窗里发生。
             IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
-                .RefreshAsync(force, allowInteractiveBrowserConnect: true, token)
+                .RefreshAsync(force, token)
                 .ConfigureAwait(false);
 
             LogFailedSnapshots(snapshots, "quota/manual-all");

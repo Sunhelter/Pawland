@@ -124,7 +124,7 @@
     <Style x:Key="SettingsProgressStyle" TargetType="ProgressBar">
         <Setter Property="Minimum" Value="0" />
         <Setter Property="Maximum" Value="100" />
-        <Setter Property="Height" Value="6" />
+        <Setter Property="Height" Value="8" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="Background" Value="{DynamicResource ControlFillColorDefaultBrush}" />
         <Setter Property="Template">
@@ -133,11 +133,11 @@
                     <Grid>
                         <Border x:Name="PART_Track"
                                 Background="{TemplateBinding Background}"
-                                CornerRadius="3" />
+                                CornerRadius="4" />
                         <Border x:Name="PART_Indicator"
                                 HorizontalAlignment="Left"
                                 Background="{TemplateBinding Foreground}"
-                                CornerRadius="3" />
+                                CornerRadius="4" />
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>

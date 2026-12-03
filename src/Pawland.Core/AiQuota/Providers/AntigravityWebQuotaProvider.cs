@@ -44,9 +44,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     /// <summary>多账号下的身份索引，单账号为 0。</summary>
     public const int AuthUserIndex = 0;
 
-    /// <summary>Edge 的远程调试开关页面，出现在引导文案里。</summary>
-    public const string RemoteDebuggingPage = "edge://inspect/#remote-debugging";
-
     /// <summary>连接时读取 Cookie 的范围。</summary>
     private static readonly string[] CookieScopeUrls = ["https://antigravity.google.com/"];
 
@@ -342,7 +339,7 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         if (sapisid.Length == 0)
         {
             AiQuotaSession.Clear(_secretStore, SecretSlots.AntigravityWebSession);
-            return (Failure(now, "Antigravity 会话缺少 SAPISID，请点「刷新」重新从浏览器读取。"), true);
+            return (Failure(now, "Antigravity 会话缺少 SAPISID，请点「刷新」重新连接。"), true);
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, QuotaApiUrl);
@@ -377,7 +374,7 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
                 return (
                     Failure(
                         now,
-                        $"Antigravity 网页会话已失效（HTTP {(int)response.StatusCode}），请在浏览器中重新打开页面后点「刷新」重新连接。"),
+                        $"Antigravity 网页会话已失效（HTTP {(int)response.StatusCode}），请点「刷新」重新连接。"),
                     true);
             }
 
@@ -614,18 +611,14 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         or HttpStatusCode.TemporaryRedirect
         or HttpStatusCode.PermanentRedirect;
 
-    /// <summary>生成操作引导。</summary>
+    /// <summary>采集页面没读到会话时的简短原因；页面缺失由「添加账号」弹窗自动打开。</summary>
     private static AiQuotaSnapshot Guidance(AiQuotaFetchContext context, DateTimeOffset now)
     {
         string prefix = context.Cdp is null && context.CdpUnavailableReason.Length > 0
             ? context.CdpUnavailableReason + " "
             : string.Empty;
 
-        string hint = context.AllowInteractiveBrowserConnect
-            ? $"请在浏览器中打开 {RemotePageUrl}，并确认已在 {RemoteDebuggingPage} 开启远程调试后点「刷新」。"
-            : $"如需重新连接，请在浏览器中打开 {RemotePageUrl} 后点「刷新」，后台刷新不会连接浏览器。";
-
-        return Failure(now, prefix + hint);
+        return Failure(now, prefix + "没有读到 Antigravity 页面会话，请确认浏览器里已登录该账号。");
     }
 
     /// <summary>构造失败快照。</summary>

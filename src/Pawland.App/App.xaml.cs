@@ -1,10 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using Pawland.App.Capsules;
 using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
 using Pawland.App.Tray;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 
 namespace Pawland.App;
@@ -42,6 +44,11 @@ public partial class App : Application
         _capsuleComposition = new CapsuleComposition(_settings);
         _capsuleCoordinator = new CapsuleCoordinator(_settings, _capsuleComposition, Dispatcher);
 
+        // 界面线程、后台任务与进程级兜底异常都落日志，避免出现「VS 里有异常、日志里没有」。
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+
         _tray = new TrayIconHost(Path.Combine(AppContext.BaseDirectory, "Assets", "pawland.ico"));
         _tray.TogglePetRequested += OnTogglePetRequested;
         _tray.OpenSettingsRequested += OnOpenSettingsRequested;
@@ -69,6 +76,26 @@ public partial class App : Application
     }
 
     private void OnTogglePetRequested(object? sender, EventArgs e) => _shell?.SetPetVisible(!(_shell?.IsPetVisible ?? false));
+
+    /// <summary>界面线程上未处理的异常：先落日志，再交给默认处理（进程随后退出）。</summary>
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+        => _capsuleComposition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "app/dispatcher", e.Exception);
+
+    /// <summary>未被观察的任务异常：记录后标记为已观察，避免影响进程。</summary>
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        _capsuleComposition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "app/task", e.Exception);
+        e.SetObserved();
+    }
+
+    /// <summary>进程级兜底异常：只尽力写一条日志。</summary>
+    private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception exception)
+        {
+            _capsuleComposition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "app/domain", exception);
+        }
+    }
 
     private void OnPetVisibilityChanged(object? sender, EventArgs e)
     {

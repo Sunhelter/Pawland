@@ -14,11 +14,11 @@ namespace Pawland.App.Capsules;
 /// </remarks>
 internal sealed class LoggingHttpMessageHandler : DelegatingHandler
 {
-    private readonly ErrorLog _log;
+    private readonly Log _log;
 
     /// <param name="log">目标日志。</param>
     /// <param name="innerHandler">真正发请求的处理器，随本类一起释放。</param>
-    public LoggingHttpMessageHandler(ErrorLog log, HttpMessageHandler innerHandler)
+    public LoggingHttpMessageHandler(Log log, HttpMessageHandler innerHandler)
         : base(innerHandler)
     {
         ArgumentNullException.ThrowIfNull(log);

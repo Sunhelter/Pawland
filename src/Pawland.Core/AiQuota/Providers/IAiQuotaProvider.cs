@@ -28,8 +28,8 @@ public interface IAiQuotaProvider
     /// 是否只有「连接浏览器读页面」这一条采集路径（没有可缓存的会话或同源接口）。
     /// </summary>
     /// <remarks>
-    /// 为 <see langword="true"/> 的来源不会进入后台错峰队列，也不会在用户关闭浏览器采集时被刷新：
-    /// 它只在用户显式触发刷新（<c>allowInteractiveBrowserConnect: true</c>）时参与一次，
+    /// 为 <see langword="true"/> 的来源不会进入后台错峰队列：
+    /// 它只在「添加账号」弹窗连接浏览器时参与一次，
     /// 平时界面上展示上一次成功的快照并标注更新时间。这样定时刷新不可能弹出远程调试授权。
     /// </remarks>
     bool BrowserOnly => false;

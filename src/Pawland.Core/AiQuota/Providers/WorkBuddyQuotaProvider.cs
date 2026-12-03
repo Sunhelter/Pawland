@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Pawland.Core.AiQuota.Cdp;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Security;
 
 namespace Pawland.Core.AiQuota.Providers;
@@ -24,40 +25,60 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
     public const string SummaryApiPath = "/billing/meter/get-user-resource-summary";
 
-    /// <summary>用量页地址，出现在引导文案里。</summary>
+    /// <summary>用量页地址，供「添加账号」自动打开页面与连接器匹配调试目标。</summary>
     public const string UsagePageUrl = "https://www.workbuddy.cn/profile/plans-usage#usage-detail";
-
-    /// <summary>Edge 的远程调试开关页面。</summary>
-    public const string RemoteDebuggingPage = "edge://inspect/#remote-debugging";
 
     public const string CreditUnit = "积分";
 
     /// <summary>在已登录页面内调用同源汇总接口的只读脚本。</summary>
+    /// <remarks>
+    /// 请求头照抄网页版：Cookie、Origin、Referer、UA 由浏览器按当前页面自动带上，
+    /// 这里只补网页版固定会带的 <c>X-Client-Platform</c>，不手工拼任何会话字段。
+    /// 网页版这个请求没有请求体（<c>Content-Length: 0</c>），所以这里也不传 body。
+    /// </remarks>
     public const string UsageFetchScript =
         "(async () => { const response = await fetch('" + SummaryApiPath + "', { method: 'POST',"
-        + " credentials: 'include', headers: { 'content-type': 'application/json' }, body: '{}' });"
+        + " credentials: 'include',"
+        + " headers: { 'content-type': 'application/json', 'X-Client-Platform': 'web' } });"
         + " const text = await response.text();"
         + " return { status: response.status, body: text }; })()";
 
-    /// <summary>读取 Cookie 时限定的地址范围。</summary>
-    private static readonly string[] CookieScopeUrls =
+    /// <summary>
+    /// 读取 Cookie 的地址范围：额度接口挂在 <c>/billing</c> 下，
+    /// 网页版把会话 Cookie 的 Path 限定到 <c>/billing</c>，只按站点根取会漏掉它们。
+    /// </summary>
+    /// <param name="siteHost">当前页面主机名。</param>
+    private static string[] CookieScopeUrls(string siteHost) =>
     [
+        $"https://{siteHost}/",
+        $"https://{siteHost}/billing/",
         "https://www.workbuddy.cn/",
+        "https://www.workbuddy.cn/billing/",
         "https://www.codebuddy.cn/",
+        "https://www.codebuddy.cn/billing/",
     ];
+
+    /// <summary>网页版调用额度接口时固定带的客户端平台标识。</summary>
+    private const string ClientPlatformHeader = "web";
+
+    /// <summary>用量页在站点内的路径，用于纯 HTTP 刷新时构造与浏览器一致的 <c>Referer</c>。</summary>
+    private const string UsagePagePath = "/profile/plans-usage";
 
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
+    private readonly Log? _diagnostics;
 
     /// <param name="secretStore">凭据存储，会话写入 <see cref="SecretSlots.WorkBuddySession"/>。</param>
     /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
-    public WorkBuddyQuotaProvider(ISecretStore secretStore, HttpClient httpClient)
+    /// <param name="diagnostics">日志；为 <see langword="null"/> 时只把原因交给调用方。</param>
+    public WorkBuddyQuotaProvider(ISecretStore secretStore, HttpClient httpClient, Log? diagnostics = null)
     {
         ArgumentNullException.ThrowIfNull(secretStore);
         ArgumentNullException.ThrowIfNull(httpClient);
 
         _secretStore = secretStore;
         _httpClient = httpClient;
+        _diagnostics = diagnostics;
     }
 
     /// <inheritdoc />
@@ -158,6 +179,12 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
         DateTimeOffset now = context.Now;
 
+        WriteLog(
+            now,
+            LogLevel.Debug,
+            "quota/WorkBuddy/start",
+            $"allowInteractive={context.AllowInteractiveBrowserConnect}");
+
         try
         {
             WebSessionPayload? session = AiQuotaSession.Load(_secretStore, SecretSlots.WorkBuddySession);
@@ -191,7 +218,7 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
             {
                 // 续期失败时清掉失效 Cookie，避免每轮都拿着旧会话打无效请求。
                 AiQuotaSession.Clear(_secretStore, SecretSlots.WorkBuddySession);
-                return Failure(now, "WorkBuddy 网页会话已失效，请在浏览器中重新打开用量页后再连接。");
+                return Failure(now, "WorkBuddy 网页会话已失效，请点「刷新」重新连接。");
             }
 
             return sessionFailure ?? Guidance(context, now);
@@ -202,6 +229,7 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            WriteLog(now, LogLevel.Error, "quota/WorkBuddy/fetch", ex);
             return Failure(now, DescribeFailure(ex));
         }
     }
@@ -219,7 +247,25 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         using var request = new HttpRequestMessage(HttpMethod.Post, ResolveSummaryApiUri(session.BaseUrl));
         request.Headers.TryAddWithoutValidation("Cookie", session.CookieHeader);
         request.Headers.TryAddWithoutValidation("Accept", "application/json");
-        request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+        request.Headers.TryAddWithoutValidation("X-Client-Platform", ClientPlatformHeader);
+
+        // 网页版是同源请求，浏览器会自动带 Origin / Referer；纯 HTTP 刷新补上同样的值，
+        // 主机与页面路径都来自保存会话时的 CDP 页面地址，不另造域名。
+        if (Uri.TryCreate(session.BaseUrl, UriKind.Absolute, out Uri? siteUri))
+        {
+            string origin = $"{siteUri.Scheme}://{siteUri.Authority}";
+            request.Headers.TryAddWithoutValidation("Origin", origin);
+            request.Headers.TryAddWithoutValidation("Referer", origin + UsagePagePath);
+        }
+
+        // 网页版这个请求没有请求体，照抄空 body，避免网关按 Content-Length 判定请求形态。
+        request.Content = new StringContent(string.Empty, Encoding.UTF8, "application/json");
+
+        WriteLog(
+            now,
+            LogLevel.Debug,
+            "quota/WorkBuddy/http-request",
+            $"cookieLength={session.CookieHeader.Length}");
 
         HttpResponseMessage response;
         try
@@ -235,15 +281,24 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         {
             if (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             {
+                WriteLog(now, LogLevel.Error, "quota/WorkBuddy/http", $"会话请求返回 HTTP {(int)response.StatusCode}。");
                 return (null, true);
             }
 
             if (!response.IsSuccessStatusCode)
             {
+                WriteLog(now, LogLevel.Error, "quota/WorkBuddy/http", $"会话请求返回 HTTP {(int)response.StatusCode}。");
                 return (Failure(now, $"WorkBuddy 额度接口返回 HTTP {(int)response.StatusCode}，请稍后重试。"), false);
             }
 
             string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+
+            WriteLog(
+                now,
+                LogLevel.Debug,
+                "quota/WorkBuddy/http-result",
+                $"status={(int)response.StatusCode} bodyLength={body.Length}");
+
             AiQuotaSnapshot snapshot = ParseResourceSummary(body, now);
             if (snapshot.Succeeded && session.AccountLabel.Length > 0)
             {
@@ -258,7 +313,7 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     /// <param name="client">CDP 客户端。</param>
     /// <param name="now">当前时刻。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>采集结果；没有匹配页面时返回 <see langword="null"/>。</returns>
+    /// <returns>采集结果；没有匹配页面时返回 <see langword="null"/>，页面在但读不到会话或接口失败时返回带原因的失败快照。</returns>
     private async Task<AiQuotaSnapshot?> FetchFromBrowserAsync(
         IChromiumCdpClient client,
         DateTimeOffset now,
@@ -280,35 +335,61 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
         try
         {
-            IReadOnlyList<ChromiumCookie> cookies = await client
-                .GetCookiesAsync(session, CookieScopeUrls, cancellationToken)
-                .ConfigureAwait(false);
-
             string siteHost = target.TryGetUri(out Uri? pageUri) && pageUri is not null
                 ? pageUri.Host
                 : "www.workbuddy.cn";
-            string cookieHeader = CdpPageFinder.BuildCookieHeader(cookies, siteHost, suffixMatch: true);
 
-            AiQuotaSnapshot? snapshot = await FetchSummaryInsidePageAsync(client, session, now, cancellationToken)
+            IReadOnlyList<ChromiumCookie> cookies = await client
+                .GetCookiesAsync(session, CookieScopeUrls(siteHost), cancellationToken)
                 .ConfigureAwait(false);
 
-            if (snapshot is null)
+            string cookieHeader = CdpPageFinder.BuildCookieHeader(
+                cookies,
+                siteHost,
+                suffixMatch: true,
+                requestPath: SummaryApiPath);
+
+            // 只记 Cookie 名、路径与值长度，不记值：排查时能确认同名 Cookie 选了哪一条。
+            if (_diagnostics?.IsEnabled(LogLevel.Debug) == true)
             {
-                return Failure(now, "未能从 WorkBuddy 页面调用积分接口，请刷新页面后重试。");
+                string detail = string.Join(
+                    "; ",
+                    cookies.Select(cookie => $"{cookie.Name}@{cookie.Path}:{cookie.Value.Length}"));
+
+                WriteLog(now, LogLevel.Debug, "quota/WorkBuddy/cookies", $"host={siteHost} {detail}");
             }
 
-            if (cookieHeader.Length > 0)
+            if (cookieHeader.Length == 0)
             {
-                AiQuotaSession.Save(_secretStore, SecretSlots.WorkBuddySession, new WebSessionPayload
+                WriteLog(
+                    now,
+                    LogLevel.Error,
+                    "quota/WorkBuddy/session",
+                    $"没有从 {siteHost} 读到登录 Cookie（CDP 返回 {cookies.Count} 条）。");
+                return Failure(now, "没有从 WorkBuddy 页面读到登录 Cookie，请确认浏览器里已登录该账号。");
+            }
+
+            // 先落会话再查额度：接口偶发失败也把凭据留下，下次刷新不用重新连浏览器。
+            bool saved = AiQuotaSession.Save(
+                _secretStore,
+                SecretSlots.WorkBuddySession,
+                new WebSessionPayload
                 {
                     CookieHeader = cookieHeader,
-                    AccountLabel = snapshot.AccountLabel,
+                    AccountLabel = string.Empty,
                     BaseUrl = $"https://{siteHost}",
                     SavedAt = now,
-                });
-            }
+                },
+                _diagnostics);
 
-            return snapshot;
+            WriteLog(
+                now,
+                LogLevel.Debug,
+                "quota/WorkBuddy/save",
+                $"saved={saved} cookieLength={cookieHeader.Length}");
+
+            return await FetchSummaryInsidePageAsync(client, session, now, cancellationToken)
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -321,8 +402,8 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     /// <param name="session">已附加的会话。</param>
     /// <param name="now">当前时刻。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>快照；接口不可用或返回非 2xx 时为 <see langword="null"/>，由页面文案给出提示。</returns>
-    private static async Task<AiQuotaSnapshot?> FetchSummaryInsidePageAsync(
+    /// <returns>快照；脚本执行失败、接口非 2xx 或数据不可解析时返回带具体原因的失败快照。</returns>
+    private async Task<AiQuotaSnapshot> FetchSummaryInsidePageAsync(
         IChromiumCdpClient client,
         IChromiumCdpSession session,
         DateTimeOffset now,
@@ -334,7 +415,12 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
         if (!evaluation.Succeeded || string.IsNullOrWhiteSpace(evaluation.ValueJson))
         {
-            return null;
+            WriteLog(
+                now,
+                LogLevel.Error,
+                "quota/WorkBuddy/page-script",
+                evaluation.ExceptionText ?? "页面脚本没有返回值。");
+            return Failure(now, "在 WorkBuddy 页面里调用积分接口失败，请刷新页面后重试。");
         }
 
         try
@@ -343,10 +429,15 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("status", out JsonElement statusElement)
-                || !statusElement.TryGetInt32(out int status)
-                || status is < 200 or >= 300)
+                || !statusElement.TryGetInt32(out int status))
             {
-                return null;
+                return Failure(now, "WorkBuddy 页面没有返回积分接口的响应和状态码。");
+            }
+
+            if (status is < 200 or >= 300)
+            {
+                WriteLog(now, LogLevel.Error, "quota/WorkBuddy/page-http", $"网页内积分接口返回 HTTP {status}。");
+                return Failure(now, $"WorkBuddy 积分接口返回 HTTP {status}，请确认浏览器里已登录该账号。");
             }
 
             string body = root.TryGetProperty("body", out JsonElement bodyElement)
@@ -354,14 +445,30 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
                 ? bodyElement.GetString() ?? string.Empty
                 : string.Empty;
 
-            AiQuotaSnapshot snapshot = ParseResourceSummary(body, now);
-            return snapshot.Succeeded ? snapshot : null;
+            AiQuotaSnapshot parsed = ParseResourceSummary(body, now);
+
+            WriteLog(
+                now,
+                LogLevel.Debug,
+                "quota/WorkBuddy/page-result",
+                $"status={status} bodyLength={body.Length} succeeded={parsed.Succeeded}");
+
+            return parsed;
         }
-        catch (JsonException)
+        catch (JsonException ex)
         {
-            return null;
+            WriteLog(now, LogLevel.Error, "quota/WorkBuddy/parse", ex);
+            return Failure(now, "WorkBuddy 积分接口返回的数据无法解析。");
         }
     }
+
+    /// <summary>写一条日志；未注入日志时静默跳过。</summary>
+    private void WriteLog(DateTimeOffset timestamp, LogLevel level, string scope, string message)
+        => _diagnostics?.Write(timestamp, level, scope, message);
+
+    /// <summary>写一条带堆栈的日志。</summary>
+    private void WriteLog(DateTimeOffset timestamp, LogLevel level, string scope, Exception exception)
+        => _diagnostics?.Write(timestamp, level, scope, exception);
 
     /// <summary>根据会话来源决定汇总接口地址，CodeBuddy 用户请求自己的域名。</summary>
     /// <param name="baseUrl">会话保存时的站点根地址。</param>
@@ -416,16 +523,14 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>生成「怎么让采集跑起来」的中文引导。</summary>
+    /// <summary>采集页面没读到会话时的简短原因；页面缺失由「添加账号」弹窗自动打开。</summary>
     private static AiQuotaSnapshot Guidance(AiQuotaFetchContext context, DateTimeOffset now)
     {
-        string prefix = context.Cdp is null
-            ? context.CdpUnavailableReason + (context.CdpUnavailableReason.Length > 0 ? " " : string.Empty)
-            : "未找到已登录的 WorkBuddy 页面。";
+        string prefix = context.Cdp is null && context.CdpUnavailableReason.Length > 0
+            ? context.CdpUnavailableReason + " "
+            : string.Empty;
 
-        return Failure(
-            now,
-            $"{prefix}请在浏览器中打开 {UsagePageUrl} 并在 {RemoteDebuggingPage} 开启远程调试后重试。");
+        return Failure(now, prefix + "没有读到 WorkBuddy 页面会话，请确认浏览器里已登录该账号。");
     }
 
     /// <summary>判断主机名是否属于某个站点（允许 <c>www.</c> 前缀）。</summary>

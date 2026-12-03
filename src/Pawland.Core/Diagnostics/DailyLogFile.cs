@@ -4,61 +4,51 @@ using System.Text;
 namespace Pawland.Core.Diagnostics;
 
 /// <summary>
-/// 单文件轮转日志的底层写入器：建目录、追加、超限轮转，失败静默。
+/// 按天分文件的日志写入器：目录下每天一个 <c>yyyyMMdd.log</c>，追加写入，磁盘异常静默。
 /// </summary>
 /// <remarks>
-/// <para>额度日志与应用错误日志只是格式不同，落盘行为完全一致，统一由这个类处理，
-/// 避免两套轮转与清洗逻辑各自演化。</para>
+/// <para>不再按大小轮转：文件名本身就带日期，跨天自然分文件，旧日期文件原样保留，由用户自行清理。</para>
 /// <para>每条严格占一行：控制字符与连续空白折叠成单个空格，超长内容截断。</para>
 /// </remarks>
-internal sealed class RotatingLogFile
+internal sealed class DailyLogFile
 {
-    /// <summary>默认单文件大小上限（256 KB）。</summary>
-    internal const long DefaultMaxBytes = 256 * 1024;
-
     /// <summary>单条日志的最大字符数。</summary>
     private const int MaxMessageLength = 512;
 
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     private readonly Lock _gate = new();
-    private readonly string _filePath;
-    private readonly long _maxBytes;
+    private readonly string _directory;
 
-    /// <param name="filePath">目标日志文件的完整路径。</param>
-    /// <param name="maxBytes">单文件大小上限（字节），必须大于 0。</param>
-    /// <exception cref="ArgumentException"><paramref name="filePath"/> 为空。</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxBytes"/> 小于等于 0。</exception>
-    internal RotatingLogFile(string filePath, long maxBytes)
+    /// <param name="directory">日志目录；文件按写入时刻的本地日期命名。</param>
+    /// <exception cref="ArgumentException"><paramref name="directory"/> 为空。</exception>
+    internal DailyLogFile(string directory)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
-
-        _filePath = filePath;
-        _maxBytes = maxBytes;
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        _directory = directory;
     }
 
-    internal string FilePath => _filePath;
+    internal string DirectoryPath => _directory;
 
-    internal long MaxBytes => _maxBytes;
-
-    internal string BackupFilePath => _filePath + ".1.log";
+    /// <summary>取某个时刻对应的日志文件路径。</summary>
+    /// <param name="timestamp">写入时刻，按本地日期归档。</param>
+    /// <returns>形如 <c>logs\20261203.log</c> 的完整路径。</returns>
+    internal string FilePathFor(DateTimeOffset timestamp)
+        => Path.Combine(
+            _directory,
+            string.Concat(
+                timestamp.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture),
+                ".log"));
 
     // 磁盘异常静默忽略：记日志失败不能反过来影响主流程。
-    internal void Append(string line)
+    internal void Append(DateTimeOffset timestamp, string line)
     {
         lock (_gate)
         {
             try
             {
-                string? directory = Path.GetDirectoryName(_filePath);
-                if (!string.IsNullOrEmpty(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-
-                RotateIfNeeded();
-                File.AppendAllText(_filePath, line + Environment.NewLine, Utf8NoBom);
+                Directory.CreateDirectory(_directory);
+                File.AppendAllText(FilePathFor(timestamp), line + Environment.NewLine, Utf8NoBom);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -105,19 +95,4 @@ internal sealed class RotatingLogFile
 
     internal static string FormatTimestamp(DateTimeOffset timestamp)
         => timestamp.ToString("O", CultureInfo.InvariantCulture);
-
-    private void RotateIfNeeded()
-    {
-        if (!File.Exists(_filePath))
-        {
-            return;
-        }
-
-        if (new FileInfo(_filePath).Length < _maxBytes)
-        {
-            return;
-        }
-
-        File.Move(_filePath, BackupFilePath, overwrite: true);
-    }
 }

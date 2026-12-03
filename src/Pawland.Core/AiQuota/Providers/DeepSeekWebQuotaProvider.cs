@@ -20,11 +20,8 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
 {
     public const string SiteUrl = "https://platform.deepseek.com";
 
-    /// <summary>用量页地址，出现在引导文案里。</summary>
+    /// <summary>用量页地址，供「添加账号」自动打开页面与连接器匹配调试目标。</summary>
     public const string UsagePageUrl = "https://platform.deepseek.com/usage";
-
-    /// <summary>Edge 的远程调试开关页面。</summary>
-    public const string RemoteDebuggingPage = "edge://inspect/#remote-debugging";
 
     public const string SummaryApiPath = "/api/v0/users/get_user_summary";
 
@@ -227,7 +224,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
                         if (liveRejected)
                         {
                             ClearToken();
-                            return Failure(now, "DeepSeek 网页会话已失效，请重新登录用量页后刷新。");
+                            return Failure(now, "DeepSeek 网页会话已失效，请点「刷新」重新连接。");
                         }
 
                         // 新凭据本身有效，只是这次接口瞬时失败：不写也不删缓存。
@@ -239,7 +236,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
             if (cachedRejected)
             {
                 ClearToken();
-                return Failure(now, "DeepSeek 网页会话已失效，请重新登录用量页后刷新。");
+                return Failure(now, "DeepSeek 网页会话已失效，请点「刷新」重新连接。");
             }
 
             return hadToken
@@ -712,16 +709,14 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         FetchedAt = fetchedAt,
     };
 
-    /// <summary>生成浏览器不可用时的中文引导。</summary>
+    /// <summary>浏览器不可用或没读到页面时的简短原因；页面缺失由「添加账号」弹窗自动打开。</summary>
     private static AiQuotaSnapshot Guidance(AiQuotaFetchContext context, DateTimeOffset now)
     {
         string reason = context.CdpUnavailableReason.Length > 0
             ? context.CdpUnavailableReason
-            : "未连接到浏览器。";
+            : "没有读到 DeepSeek 页面会话，请确认浏览器里已登录该账号。";
 
-        return Failure(
-            now,
-            $"{reason}请在浏览器中打开 {UsagePageUrl}，确认已登录并在 {RemoteDebuggingPage} 开启远程调试后重试。");
+        return Failure(now, reason);
     }
 
     /// <summary>构造失败快照。</summary>

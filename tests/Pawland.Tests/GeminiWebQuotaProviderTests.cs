@@ -309,7 +309,7 @@ public sealed class GeminiWebQuotaProviderTests
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(
-                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                new AiQuotaSettings(),
                 client,
                 string.Empty,
                 () => Now,
@@ -325,7 +325,7 @@ public sealed class GeminiWebQuotaProviderTests
     }
 
     [Fact]
-    public async Task Fetch_WithoutSessionInBackground_ReturnsRefreshHintWithoutConnecting()
+    public async Task Fetch_WithoutSessionInBackground_ReportsMissingPageWithoutConnecting()
     {
         var client = new FakeCdpClient();
         client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://gemini.google.com/usage", "Gemini"));
@@ -336,7 +336,7 @@ public sealed class GeminiWebQuotaProviderTests
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(
-                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                new AiQuotaSettings(),
                 client,
                 string.Empty,
                 () => Now,
@@ -344,8 +344,7 @@ public sealed class GeminiWebQuotaProviderTests
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("不会连接浏览器", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Contains("gemini.google.com/usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("没有读到 Gemini 页面会话", snapshot.ErrorMessage!, StringComparison.Ordinal);
         Assert.Equal(0, client.AttachCount);
     }
 
@@ -365,7 +364,7 @@ public sealed class GeminiWebQuotaProviderTests
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(
-                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                new AiQuotaSettings(),
                 client,
                 string.Empty,
                 () => Now,
@@ -399,7 +398,7 @@ public sealed class GeminiWebQuotaProviderTests
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(
-                new AiQuotaSettings { BrowserCollectionEnabled = true },
+                new AiQuotaSettings(),
                 client,
                 string.Empty,
                 () => Now,
