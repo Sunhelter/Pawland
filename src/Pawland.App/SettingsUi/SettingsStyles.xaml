@@ -3,7 +3,8 @@
     <!--
         设置窗口的排版与控件样式（ADR-0006）。只使用 .NET 10 WPF Fluent 2 原生语义资源：
         颜色、描边与圆角全部跟随系统深浅色与强调色，不写死深浅色值，也不引入第三方 UI 库。
-        间距按 4px / 8px 网格：页面外边距 24、分组间距 20、分组标题到卡片 8、分组内卡片 6。
+        间距按 4px / 8px 网格：页面外边距 32、分组间距 20、分组标题到卡片 8、分组内卡片 6。
+        按钮、下拉、输入框与分段选择器统一高 34（开关固定 40×20，不随此行规则）。
     -->
 
     <!-- 卡片：设置项的分组容器。内边距交给每一行（16,14），行与行之间用 1px 分割线 -->
@@ -184,12 +185,18 @@
         </Setter>
     </Style>
 
-    <!-- 分段选择器里的单个选项：选中项用卡片底色浮起 -->
+    <!--
+        分段选择器里的单个选项：选中项用卡片底色浮起。
+        外边距 2 与外框内边距 2 叠加，选中块四周各留 4，相邻两块之间也留 4，悬停底色不会连成一片。
+        不套系统焦点虚线框（那圈点线会贴在选中块边缘），选中块本身就是焦点与状态的提示。
+    -->
     <Style x:Key="SettingsSegmentStyle" TargetType="RadioButton">
         <Setter Property="Padding" Value="10,3" />
+        <Setter Property="Margin" Value="2" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
         <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
@@ -201,7 +208,7 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter TargetName="Fill" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Fill" Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
@@ -217,8 +224,12 @@
         </Setter>
     </Style>
 
-    <!-- 分段选择器的外框 -->
+    <!--
+        分段选择器的外框：整体高度与按钮、下拉、输入框统一 34。
+        内边距 2 只负责贴边距离，选中块自己再带 2 的外边距，两者叠加成 4。
+    -->
     <Style x:Key="SettingsSegmentHostStyle" TargetType="Border">
+        <Setter Property="Height" Value="34" />
         <Setter Property="Padding" Value="2" />
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />

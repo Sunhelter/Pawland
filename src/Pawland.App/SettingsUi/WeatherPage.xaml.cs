@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
@@ -24,13 +25,25 @@ namespace Pawland.App.SettingsUi;
 /// </remarks>
 internal sealed partial class WeatherPage : UserControl, ISettingsPage
 {
+    /// <summary>手动刷新后的冷却时长（秒）：冷却期内按钮置灰并显示剩余时间。</summary>
+    private const int RefreshCooldownSeconds = 60;
+
     private readonly SettingsSession _session;
     private readonly List<CityChoice> _candidates = [];
     private readonly DispatcherTimer _applyTimer;
+    private readonly DispatcherTimer _refreshCooldownTimer;
 
     private bool _loading = true;
     private bool _searching;
     private bool _refreshing;
+    private bool _manualCityPending;
+    private int _refreshCooldownRemaining;
+
+    /// <summary>本次会话按出口 IP 取到的城市；为空表示还没取到或取失败。</summary>
+    private string? _detectedCity;
+
+    /// <summary>按出口 IP 定位已经失败过：界面改提示手动选择城市，不再显示「按出口 IP 自动定位」。</summary>
+    private bool _detectedCityFailed;
 
     /// <param name="session">设置会话，提供配置、凭据、地理编码与天气服务。</param>
     public WeatherPage(SettingsSession session)
@@ -39,17 +52,29 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         InitializeComponent();
 
+        BuildIntervalOptions();
+
         _session = session;
         _applyTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromMilliseconds(320),
         };
         _applyTimer.Tick += OnApplyTimerTick;
+
+        _refreshCooldownTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(1),
+        };
+        _refreshCooldownTimer.Tick += OnRefreshCooldownTick;
+
         _session.RefreshStateChanged += OnRefreshStateChanged;
 
         Refresh();
         _loading = false;
         UpdateDependentState();
+
+        // 天气开着且为自动定位时，按出口 IP 取一次城市名填进「当前定位城市」。
+        _ = RefreshDetectedCityAsync();
     }
 
     /// <inheritdoc />
@@ -63,6 +88,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         OpenMeteoOption.IsChecked = weather.Provider == WeatherProviderKind.OpenMeteo;
         QWeatherOption.IsChecked = weather.Provider == WeatherProviderKind.QWeather;
 
+        // 每次进页面都按配置重算定位方式，未落地的手动选择不再保留。
+        _manualCityPending = false;
         AutoLocationOption.IsChecked = weather.LocationMode == WeatherLocationMode.Auto;
         ManualLocationOption.IsChecked = weather.LocationMode == WeatherLocationMode.Manual;
 
@@ -71,14 +98,13 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             HostBox.Text = weather.QWeatherHost;
         }
 
-        IntervalSlider.Value = Math.Clamp(
-            weather.RefreshIntervalMinutes,
-            WeatherSettings.MinRefreshIntervalMinutes,
-            WeatherSettings.MaxRefreshIntervalMinutes);
+        SelectInterval(weather.RefreshIntervalMinutes);
 
-        IntervalText.Text = string.Create(
-            CultureInfo.InvariantCulture,
-            $"{(int)Math.Round(IntervalSlider.Value)} 分钟");
+        // 手动定位下把已选城市回填到输入框，否则面板里看不到当前用的是哪个城市。
+        if (weather.LocationMode == WeatherLocationMode.Manual && !string.IsNullOrWhiteSpace(weather.CityName))
+        {
+            CitySearchBox.Text = weather.CityName;
+        }
 
         SelectedCityText.Text = BuildSelectedCityText(weather);
         QWeatherKeyBox.Clear();
@@ -93,6 +119,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     {
         _applyTimer.Stop();
         _applyTimer.Tick -= OnApplyTimerTick;
+        _refreshCooldownTimer.Stop();
+        _refreshCooldownTimer.Tick -= OnRefreshCooldownTick;
         _session.RefreshStateChanged -= OnRefreshStateChanged;
 
         // 关闭窗口时清空输入：Key 不允许停留在任何控件或后续代码路径里。
@@ -122,17 +150,20 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         if (mode == WeatherLocationMode.Manual && (weather.Latitude is null || weather.Longitude is null))
         {
-            StatusText.Text = "手动定位需要先搜索并选择一个城市，否则会退回自动定位。";
-            _loading = true;
-            AutoLocationOption.IsChecked = true;
-            _loading = false;
+            // 还没有坐标：先展开手动选择面板让用户挑城市，选中后才真正切到手动定位。
+            // 配置此时仍是自动定位，选中城市时再一并写入经纬度。
+            _manualCityPending = true;
             UpdateDependentState();
             return;
         }
 
+        _manualCityPending = false;
         weather.LocationMode = mode;
         UpdateDependentState();
         Apply();
+
+        // 切回自动定位时补一次城市查询，已有结果会直接复用。
+        _ = RefreshDetectedCityAsync();
     }
 
     private void OnHostTextChanged(object sender, TextChangedEventArgs e)
@@ -164,18 +195,15 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         Apply();
     }
 
-    private void OnIntervalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void OnIntervalChanged(object sender, SelectionChangedEventArgs e)
     {
-        // XAML 载入期间也会触发一次：此时会话尚未注入，忽略后由 Refresh 填齐文案。
-        if (_loading)
+        // XAML 载入与 Refresh 回填都会触发一次：此时会话尚未注入，忽略即可。
+        if (_loading || IntervalBox.SelectedItem is not ComboBoxItem { Tag: int minutes })
         {
             return;
         }
 
-        IntervalText.Text = string.Create(
-            CultureInfo.InvariantCulture,
-            $"{(int)Math.Round(e.NewValue)} 分钟");
-        _session.Settings.Island.Weather.RefreshIntervalMinutes = (int)Math.Round(e.NewValue);
+        _session.Settings.Island.Weather.RefreshIntervalMinutes = minutes;
         ScheduleApply();
     }
 
@@ -209,6 +237,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         WeatherSettings weather = _session.Settings.Island.Weather;
+        _manualCityPending = false;
         weather.LocationMode = WeatherLocationMode.Manual;
         weather.CityName = choice.Location.Name;
         weather.Latitude = choice.Location.Latitude;
@@ -256,7 +285,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         UpdateKeyStatus();
-        StatusText.Text = "API Key 已加密保存，下一次刷新生效。";
+        SetStatus("API Key 已加密保存，下一次刷新生效。");
     }
 
     private void OnClearKeyClick(object sender, RoutedEventArgs e)
@@ -279,7 +308,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         QWeatherKeyBox.Clear();
         UpdateKeyStatus();
-        StatusText.Text = "已清除和风天气 API Key。";
+        SetStatus("已清除和风天气 API Key。");
     }
 
     private async void OnRefreshNowClick(object sender, RoutedEventArgs e)
@@ -290,8 +319,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         _refreshing = true;
-        RefreshNowButton.IsEnabled = false;
-        RefreshNowButton.Content = "刷新中…";
+        StartRefreshCooldown();
 
         try
         {
@@ -305,7 +333,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         {
             if (!_session.IsClosed)
             {
-                StatusText.Text = $"刷新失败：{ex.Message}";
+                SetStatus($"刷新失败：{ex.Message}");
             }
         }
         finally
@@ -314,8 +342,6 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
             if (!_session.IsClosed)
             {
-                RefreshNowButton.IsEnabled = true;
-                RefreshNowButton.Content = "立即刷新";
                 UpdateCacheStatus();
             }
         }
@@ -407,7 +433,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         UpdateCacheStatus();
     }
 
-    /// <summary>同步依赖数据源与定位方式的控件状态与提示。</summary>
+    /// <summary>同步依赖数据源与定位方式的可见性：和风天气子区、城市两种模式互斥显示。</summary>
     private void UpdateDependentState()
     {
         WeatherSettings weather = _session.Settings.Island.Weather;
@@ -417,23 +443,23 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-        ManualCityPanel.Visibility = weather.LocationMode == WeatherLocationMode.Manual
-            ? Visibility.Visible
-            : Visibility.Collapsed;
+        // Host 与 Key 只在和风天气下出现：Open-Meteo 不需要任何凭据。
+        QWeatherConfigRows.Visibility = qweather ? Visibility.Visible : Visibility.Collapsed;
 
-        ProviderHint.Text = qweather
-            ? "和风天气需要专属 Host 与 API Key；任一项缺失都会回退为 Open-Meteo。"
-            : "Open-Meteo 免 Key、全球可用，是默认数据源。";
+        AutoCityRow.Visibility = IsManualCityActive(weather) ? Visibility.Collapsed : Visibility.Visible;
+        ManualCityRow.Visibility = IsManualCityActive(weather) ? Visibility.Visible : Visibility.Collapsed;
 
-        FallbackNotice.Visibility = IsFallingBack() ? Visibility.Visible : Visibility.Collapsed;
-
-        // 两个输入框始终可编辑：允许用户先填 Host 与 Key，再切到和风天气，省一次来回切换。
+        FallbackRow.Visibility = qweather && IsFallingBack() ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateHostStatus();
         UpdateKeyStatus();
         UpdateCacheStatus();
         SelectedCityText.Text = BuildSelectedCityText(weather);
     }
+
+    /// <summary>手动选择面板是否展开：已设为手动定位，或刚点了手动选择但还没挑城市。</summary>
+    private bool IsManualCityActive(WeatherSettings weather)
+        => _manualCityPending || weather.LocationMode == WeatherLocationMode.Manual;
 
     private bool IsFallingBack()
     {
@@ -465,7 +491,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         if (snapshot is null)
         {
-            CacheStatusText.Text = "还没有取到天气数据，点「立即刷新」拉一次。";
+            CacheStatusText.Text = "还没有取到天气数据，点「立即刷新」取一次。";
             return;
         }
 
@@ -483,6 +509,151 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         CacheStatusText.Text = string.Concat(city, " · ", temperature, " ", condition, suffix);
     }
 
+    /// <summary>
+    /// 天气开启且为自动定位时，按出口 IP 取一次城市名。
+    /// 取不到就把城市标签换成「自动定位失败，请手动选择城市」，并记一条 Warning。
+    /// </summary>
+    /// <remarks>本步只取城市，不解析坐标，也不发起天气请求。</remarks>
+    private async Task RefreshDetectedCityAsync()
+    {
+        if (_detectedCity is not null
+            || !_session.Settings.Island.WeatherCapsuleEnabled
+            || _session.Settings.Island.Weather.LocationMode != WeatherLocationMode.Auto
+            || _session.Composition is not { } composition)
+        {
+            return;
+        }
+
+        try
+        {
+            IpCityResult? result = await composition.IpCity.LookupAsync(_session.Token);
+
+            if (_session.IsClosed)
+            {
+                return;
+            }
+
+            if (result is null || string.IsNullOrWhiteSpace(result.City))
+            {
+                composition.Diagnostics.Write(
+                    DateTimeOffset.Now,
+                    LogLevel.Warning,
+                    "weather/ip-city",
+                    "自动定位失败：接口没有返回城市，界面提示手动选择城市。");
+
+                _detectedCityFailed = true;
+                SelectedCityText.Text = BuildSelectedCityText(_session.Settings.Island.Weather);
+                return;
+            }
+
+            composition.Diagnostics.Write(
+                DateTimeOffset.Now,
+                LogLevel.Information,
+                "weather/ip-city",
+                string.Concat("自动定位成功：", result.City, "（", result.Ip, "）"));
+
+            _detectedCityFailed = false;
+            _detectedCity = result.City;
+            SelectedCityText.Text = BuildSelectedCityText(_session.Settings.Island.Weather);
+        }
+        catch (OperationCanceledException)
+        {
+            // 窗口关闭时的正常取消。
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (_session.IsClosed)
+            {
+                return;
+            }
+
+            composition.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "weather/ip-city", ex);
+            _detectedCityFailed = true;
+            SelectedCityText.Text = BuildSelectedCityText(_session.Settings.Island.Weather);
+        }
+    }
+
+    /// <summary>按 <see cref="WeatherSettings.RefreshIntervalOptions"/> 填下拉档位，避免界面与核心口径各写一份。</summary>
+    private void BuildIntervalOptions()
+    {
+        foreach (int minutes in WeatherSettings.RefreshIntervalOptions)
+        {
+            IntervalBox.Items.Add(new ComboBoxItem
+            {
+                Content = string.Create(CultureInfo.InvariantCulture, $"{minutes} 分钟"),
+                Tag = minutes,
+            });
+        }
+    }
+
+    /// <summary>选中与当前配置最接近的档位；配置已由 <see cref="WeatherSettings"/> 收敛，正常是精确命中。</summary>
+    private void SelectInterval(int minutes)
+    {
+        ComboBoxItem? matched = null;
+        long nearest = long.MaxValue;
+
+        foreach (object item in IntervalBox.Items)
+        {
+            if (item is not ComboBoxItem { Tag: int option })
+            {
+                continue;
+            }
+
+            long distance = Math.Abs((long)minutes - option);
+            if (distance < nearest)
+            {
+                nearest = distance;
+                matched = (ComboBoxItem)item;
+            }
+        }
+
+        IntervalBox.SelectedItem = matched;
+    }
+
+    /// <summary>统一的状态提示：空消息直接收起，避免页面上留一段空白行距。</summary>
+    private void SetStatus(string? message)
+    {
+        StatusText.Text = message ?? string.Empty;
+        StatusText.Visibility = StatusText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>手动刷新的冷却：按钮立即置灰并逐秒显示剩余时间，到点自动恢复。</summary>
+    private void StartRefreshCooldown()
+    {
+        _refreshCooldownRemaining = RefreshCooldownSeconds;
+        RefreshNowButton.IsEnabled = false;
+        UpdateRefreshCooldownText();
+
+        _refreshCooldownTimer.Stop();
+        _refreshCooldownTimer.Start();
+    }
+
+    private void OnRefreshCooldownTick(object? sender, EventArgs e)
+    {
+        _refreshCooldownRemaining--;
+
+        if (_refreshCooldownRemaining > 0)
+        {
+            UpdateRefreshCooldownText();
+            return;
+        }
+
+        _refreshCooldownTimer.Stop();
+
+        if (_session.IsClosed)
+        {
+            return;
+        }
+
+        RefreshNowButton.Content = "立即刷新";
+        RefreshNowButton.IsEnabled = true;
+    }
+
+    private void UpdateRefreshCooldownText()
+        => RefreshNowButton.Content = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{_refreshCooldownRemaining} 秒后可刷新");
+
     private void ScheduleApply()
     {
         _applyTimer.Stop();
@@ -492,7 +663,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     private void Apply()
     {
         _applyTimer.Stop();
-        StatusText.Text = _session.SaveAndApply() ?? string.Empty;
+        SetStatus(_session.SaveAndApply());
         UpdateDependentState();
     }
 
@@ -506,6 +677,9 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         _session.Settings.Island.WeatherCapsuleEnabled = WeatherCapsuleSwitch.IsChecked == true;
         Apply();
+
+        // 打开天气后立刻按出口 IP 取城市；关闭时方法内部直接返回。
+        _ = RefreshDetectedCityAsync();
     }
 
     private void OnOpenMeteoAttributionClick(object sender, RoutedEventArgs e)
@@ -528,8 +702,19 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
     }
 
-    private static string BuildSelectedCityText(WeatherSettings weather)
+    /// <summary>自动定位下显示按 IP 取到的城市或失败提示，手动定位下显示城市与坐标。</summary>
+    private string BuildSelectedCityText(WeatherSettings weather)
     {
+        if (weather.LocationMode == WeatherLocationMode.Auto)
+        {
+            if (!string.IsNullOrEmpty(_detectedCity))
+            {
+                return _detectedCity;
+            }
+
+            return _detectedCityFailed ? "自动定位失败，请手动选择城市" : "按出口 IP 自动定位";
+        }
+
         if (weather.Latitude is not double latitude || weather.Longitude is not double longitude)
         {
             return "按出口 IP 自动定位";

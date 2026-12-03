@@ -78,6 +78,7 @@
 
                             <ComboBox x:Name="BrowserKindBox"
                                       Grid.Column="1"
+                                      Height="34"
                                       MinWidth="168"
                                       VerticalAlignment="Center"
                                       SelectionChanged="OnBrowserKindChanged">
@@ -90,7 +91,7 @@
 
                     <Border Style="{StaticResource SettingsRowStyle}" Padding="16,0">
                         <TextBox x:Name="UserDataDirectoryBox"
-                                 Height="32"
+                                 Height="34"
                                  VerticalContentAlignment="Center"
                                  LostFocus="OnUserDataDirectoryLostFocus"
                                  Visibility="Collapsed" />
@@ -111,6 +112,7 @@
                             </StackPanel>
 
                             <Button Grid.Column="1"
+                                    Height="34"
                                     Padding="12,3"
                                     VerticalAlignment="Center"
                                     Click="OnRedetectClick"
@@ -135,9 +137,9 @@
                                        Style="{StaticResource SettingsPathStyle}" />
 
                             <WrapPanel Margin="0,8,0,0">
-                                <Button Margin="0,0,8,0" Padding="12,3" Click="OnCopyDebugPageClick" Content="复制调试页地址" />
-                                <Button x:Name="OpenUsagePagesButton" Margin="0,0,8,0" Padding="12,3" Click="OnOpenUsagePagesClick" Content="打开采集页面" />
-                                <Button Padding="12,3" Click="OnOpenLogsDirectoryClick" Content="打开错误日志目录" />
+                                <Button Height="34" Margin="0,0,8,0" Padding="12,3" Click="OnCopyDebugPageClick" Content="复制调试页地址" />
+                                <Button x:Name="OpenUsagePagesButton" Height="34" Margin="0,0,8,0" Padding="12,3" Click="OnOpenUsagePagesClick" Content="打开采集页面" />
+                                <Button Height="34" Padding="12,3" Click="OnOpenLogsDirectoryClick" Content="打开错误日志目录" />
                             </WrapPanel>
 
                             <TextBlock x:Name="BrowserStatusText" Style="{StaticResource SettingsHintStyle}" />

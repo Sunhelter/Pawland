@@ -142,13 +142,20 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     /// 创建不跟随重定向的 HTTP 客户端，供本来源专用。
     /// </summary>
     /// <param name="timeout">出站超时，传 <see langword="null"/> 时用默认 30 秒。</param>
+    /// <param name="decorate">可选：在原生处理器外再套一层（例如调试日志），传 <see langword="null"/> 时不套。</param>
     /// <returns>调用方负责释放的客户端。</returns>
     /// <remarks>重定向由 <see cref="IsAllowedGraphQlUri"/> 逐跳校验，不能让底层处理器自动跟随。</remarks>
-    public static HttpClient CreateHttpClient(TimeSpan? timeout = null)
-        => new(new HttpClientHandler { AllowAutoRedirect = false })
+    public static HttpClient CreateHttpClient(
+        TimeSpan? timeout = null,
+        Func<HttpMessageHandler, HttpMessageHandler>? decorate = null)
+    {
+        HttpMessageHandler handler = new HttpClientHandler { AllowAutoRedirect = false };
+
+        return new HttpClient(decorate is null ? handler : decorate(handler))
         {
             Timeout = timeout ?? TimeSpan.FromSeconds(30),
         };
+    }
 
     /// <summary>判断地址是否为 Gemini 用量页（含 <c>/u/&lt;数字&gt;/usage</c> 多账号形态）。</summary>
     /// <returns>命中时为 <see langword="true"/>。</returns>

@@ -203,7 +203,9 @@ typography:
 3. **原生设置窗口（Mica Settings Window）**：
    - 桌面端采用 `220px` 左侧导航栏 + 流式内容区（内容最大宽度 `760px`），窗口最小宽度 `640px`；窄屏或紧凑模式下折叠为顶部标签栏。
    - **分组内部（Intra-group）**：常规设置项在同一分组容器内以 `1px` 细横线垂直分割；当同一分组内包含多个独立卡片（如支持拖动排序的模块卡片）时，**分组内卡片间距**为 `6px`（仅用于分组内独立卡片之间，不应用于分组之间）。
-   - **分组之间（Inter-group）**：不同设置分组之间的垂直间距为 `20px`，分组标题与卡片之间为 `8px`，页面外边距 `24px`。
+   - **分组之间（Inter-group）**：不同设置分组之间的垂直间距为 `20px`，分组标题与卡片之间为 `8px`，页面外边距 `32px`。
+   - **控件高度（Control Height）**：按钮、下拉框（ComboBox）、输入框（TextBox / PasswordBox）与分段选择器（Segmented）统一 `34px` 高，同一行内的控件顶边与底边对齐；开关（ToggleSwitch）固定 `40×20`，不参与这条规则。`34px` 由每个控件显式声明：`.NET 10` WPF 原生 Fluent 主题只提供完整的隐式类型样式，没有可继承的具名基样式（`AccentButtonStyle` 除外），在应用级再声明同名隐式样式会覆盖掉原生模板，因此不设全局默认值。
+   - **内容区铺满（Content Fill）**：设置页内容区随窗口宽度铺满，上限 `768px`；卡片底板必须横向拉伸到内容区宽度，不允许按内容自然宽度收缩。
 
 ```yaml
 spacing:
@@ -213,7 +215,7 @@ spacing:
   gutter-lg: 16px
   gutter-xl: 24px
   section: 32px
-  page-margin: 24px
+  page-margin: 32px
 ```
 
 ## Elevation &amp; Depth

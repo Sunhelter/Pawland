@@ -81,7 +81,7 @@ public sealed class CapsuleSettingsTests : IDisposable
                     Longitude = 114.0683,
                     TimeZone = "Asia/Shanghai",
                     QWeatherHost = "abc123.qweatherapi.com",
-                    RefreshIntervalMinutes = 45,
+                    RefreshIntervalMinutes = 30,
                 },
                 AiQuota = new AiQuotaSettings
                 {
@@ -106,7 +106,7 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.Equal(114.0683, actual.Island.Weather.Longitude!.Value, 6);
         Assert.Equal("Asia/Shanghai", actual.Island.Weather.TimeZone);
         Assert.Equal("abc123.qweatherapi.com", actual.Island.Weather.QWeatherHost);
-        Assert.Equal(45, actual.Island.Weather.RefreshIntervalMinutes);
+        Assert.Equal(30, actual.Island.Weather.RefreshIntervalMinutes);
 
         Assert.Equal(ChromiumBrowserKind.Chrome, actual.Island.AiQuota.Browser);
         Assert.Equal(@"D:\ChromeProfile", actual.Island.AiQuota.UserDataDirectory);

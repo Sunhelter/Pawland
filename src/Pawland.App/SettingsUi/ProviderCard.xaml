@@ -92,15 +92,17 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <PasswordBox x:Name="ApiKeyBox" Height="30" VerticalContentAlignment="Center" />
+                                <PasswordBox x:Name="ApiKeyBox" Height="34" VerticalContentAlignment="Center" />
                                 <Button Grid.Column="1"
+                                        Height="34"
                                         Margin="8,0,0,0"
-                                        Padding="12,2"
+                                        Padding="12,3"
                                         Click="OnClearKeyClick"
                                         Content="清除 Key" />
                                 <Button Grid.Column="2"
+                                        Height="34"
                                         Margin="8,0,0,0"
-                                        Padding="12,2"
+                                        Padding="12,3"
                                         Click="OnSaveKeyClick"
                                         Content="保存 Key"
                                         Style="{StaticResource AccentButtonStyle}" />
@@ -120,7 +122,8 @@
                             </StackPanel>
                             <Button x:Name="DisconnectButton"
                                     Grid.Column="1"
-                                    Padding="12,2"
+                                    Height="34"
+                                    Padding="12,3"
                                     VerticalAlignment="Center"
                                     Click="OnDisconnectClick"
                                     Content="断开会话" />
@@ -147,6 +150,7 @@
 
                             <Button x:Name="ActionButton"
                                     Grid.Column="1"
+                                    Height="34"
                                     MinWidth="104"
                                     Padding="12,3"
                                     VerticalAlignment="Center"

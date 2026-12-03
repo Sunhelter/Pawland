@@ -100,10 +100,21 @@
                       Grid.Column="1"
                       HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollBarVisibility="Auto">
-            <ContentControl x:Name="ContentHost"
-                            MaxWidth="768"
-                            HorizontalAlignment="Left"
-                            HorizontalContentAlignment="Stretch" />
+            <!--
+                星号列限宽 768 后再交给内容：ContentControl 用 Stretch 才能拿到视口宽度，
+                卡片底板才会铺满；限宽交给列，避免窗口拉宽后内容整体居中。
+            -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" MaxWidth="768" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ContentControl x:Name="ContentHost"
+                                Grid.Column="0"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch" />
+            </Grid>
         </ScrollViewer>
     </Grid>
 </Window>

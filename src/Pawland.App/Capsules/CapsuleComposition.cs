@@ -45,21 +45,32 @@ internal sealed class CapsuleComposition : IDisposable
 
         _settings = settings;
         Secrets = new DpapiSecretStore(PawlandPaths.CredentialsDirectory);
-        _httpClient = new HttpClient { Timeout = NetworkTimeout };
+        Diagnostics = new ErrorLog(PawlandPaths.ErrorLogFile, settings.Diagnostics.MinimumLevel);
+
+        // 两个客户端都套一层调试日志：Debug 级别下每次请求记一条，凭据与查询串不落盘。
+        _httpClient = new HttpClient(new LoggingHttpMessageHandler(Diagnostics, new HttpClientHandler()))
+        {
+            Timeout = NetworkTimeout,
+        };
 
         // Gemini 与 Antigravity 的请求都带 Cookie：必须关掉自动重定向，由来源自己决定是否跟随。
-        _apiHttpClient = GeminiWebQuotaProvider.CreateHttpClient(NetworkTimeout);
+        _apiHttpClient = GeminiWebQuotaProvider.CreateHttpClient(
+            NetworkTimeout,
+            inner => new LoggingHttpMessageHandler(Diagnostics, inner));
 
         Geocoding = new OpenMeteoGeocodingService(_httpClient);
+        IpCity = new ItdogIpCityLookup(_httpClient);
         BrowserLocator = new ChromiumBrowserLocator();
         EndpointResolver = new NativeChromiumEndpointResolver(settings.Island.AiQuota, BrowserLocator);
-        Diagnostics = new ErrorLog(PawlandPaths.ErrorLogFile, settings.Diagnostics.MinimumLevel);
     }
 
     public ISecretStore Secrets { get; }
 
     /// <summary>城市搜索与自动定位。</summary>
     public OpenMeteoGeocodingService Geocoding { get; }
+
+    /// <summary>按出口 IP 取城市；只取城市名，坐标与天气匹配留待后续接入。</summary>
+    public IIpCityLookup IpCity { get; }
 
     /// <summary>Chromium 端口定位器，Phase 2C 设置页的「测试连接」直接复用。</summary>
     public ChromiumBrowserLocator BrowserLocator { get; }
