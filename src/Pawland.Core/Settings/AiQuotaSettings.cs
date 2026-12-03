@@ -42,6 +42,15 @@ public sealed class AiQuotaSettings
     /// <summary>账号备注别名的最大字符数。</summary>
     public const int MaxAccountLabelLength = 24;
 
+    /// <summary>油猴脚本本地回环桥接服务的默认端口（ADR-0008）。</summary>
+    public const int DefaultBridgePort = 19820;
+
+    /// <summary>桥接端口下限：避开需要管理员权限的 1024 以下端口。</summary>
+    public const int MinBridgePort = 1024;
+
+    /// <summary>桥接端口上限。</summary>
+    public const int MaxBridgePort = 65535;
+
     /// <summary>优先连接的 Chromium 浏览器，默认 Edge。</summary>
     public ChromiumBrowserKind Browser { get; set; } = ChromiumBrowserKind.Edge;
 
@@ -88,6 +97,13 @@ public sealed class AiQuotaSettings
 
     /// <summary><see cref="AiQuotaCarouselMode.Fixed"/> 模式下的固定来源；不可用时由轮播状态机回退。</summary>
     public AiQuotaProviderKind FixedCarouselProvider { get; set; } = AiQuotaProviderKind.GeminiWeb;
+
+    /// <summary>
+    /// 油猴脚本本地回环桥接服务的监听端口（ADR-0008），落在
+    /// [<see cref="MinBridgePort"/>, <see cref="MaxBridgePort"/>]。服务恒绑定 <c>127.0.0.1</c>。
+    /// </summary>
+    /// <remarks>旧版 <c>settings.json</c> 没有这个字段，取默认值即可保持向后兼容。</remarks>
+    public int BridgePort { get; set; } = DefaultBridgePort;
 
     /// <summary>判断某个来源在当前配置下是否启用。</summary>
     /// <returns>已启用时为 <see langword="true"/>；未定义的来源恒为 <see langword="false"/>。</returns>
@@ -215,5 +231,11 @@ public sealed class AiQuotaSettings
             CarouselIntervalSeconds,
             MinCarouselIntervalSeconds,
             MaxCarouselIntervalSeconds);
+
+        // 手改配置可能把端口写成 0、80 或 70000 这类绑不上或需要管理员权限的值：一律回退默认端口。
+        if (BridgePort is < MinBridgePort or > MaxBridgePort)
+        {
+            BridgePort = DefaultBridgePort;
+        }
     }
 }
