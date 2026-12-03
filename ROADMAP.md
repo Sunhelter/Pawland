@@ -39,7 +39,7 @@
 **目标**：将 Phase 2 合入后遗留的闭环与演进项拆为独立小 PR 逐项收敛。
 
 - [ ] **IP 自动定位 → 坐标与天气闭环**：基于已落地的 `ItdogIpCityLookup` 出口 IP 城市名，接通 Open-Meteo / 和风城市地理编码与自动刷新闭环（含匹配失败回退与缓存）
-- [ ] **AI 额度会话续期与去 CDP 化**：解决 Google 账号（Gemini / Antigravity）因 `SIDTS` 轮换导致的纯 HTTP 刷新失效问题；经 ADR 拍板新方案（油猴脚本 + 本地通信 vs 内嵌 WebView2 按需续期 + `HttpClient` 拉取）后，统一接入与续期链路并顺带弃用现有 CDP 方案
+- [ ] **AI 额度油猴脚本桥接与去 CDP 化（ADR-0008）**：在独立 `script/` 目录发布油猴脚本（仅匹配 4 个 AI 站点 + 本地配对页，浏览器内原位拉取并推送给 `127.0.0.1` 桥接服务，根治 Google `SIDTS` 过期且零 Cookie 导出）；按三步小 PR 推进：① Core 本地回环桥接与解析接入 → ② `script/` 油猴脚本与 App 宿主联调并发布 GreasyFork → ③ 设置页引导安装/一键配对改造并彻底清理 CDP 代码
 - [ ] **灵动岛收起态视觉定型与细节打磨**：敲定收起态最终形态（维持当前「平台图标 + 百分比」或按 ADR-0006 切换为 22px 双环）并统一文档与实现口径；补齐高 DPI 与多场景边界交互打磨
 
 ## Phase 3：小猫本体实现（v0.3.0）
@@ -65,7 +65,5 @@
 
 ## 已知问题
 
-- **Google 账号会话频繁失效（Gemini / Antigravity）**：连接成功十几分钟到半小时后，纯 HTTP 刷新失效（Gemini 返回 `code 7` 无权限，Antigravity 返回 HTTP 401 `SESSION_COOKIE_INVALID`）。原因是 `SIDTS` 等轮换 Cookie 只有浏览器持有最新值，纯 HTTP 拿不到；CDP 连接需要用户手动允许，无法后台续期。计划在 Phase 2.5 经 ADR 拍板后统一解决并顺带弃用 CDP：
-  - **油猴脚本 + 本地通信**：由用户脚本在浏览器内续期并把会话交给应用。
-  - **内嵌 WebView2 按需续期 + HttpClient 轻量化拉取**：需要续期时在 WebView2 内刷新登录态，日常仍用 `HttpClient` 拉取。
+- **Google 账号会话频繁失效（Gemini / Antigravity）**：连接成功十几分钟到半小时后，纯 HTTP 刷新失效（Gemini 返回 `code 7` 无权限，Antigravity 返回 HTTP 401 `SESSION_COOKIE_INVALID`）。原因是 `SIDTS` 等轮换 Cookie 只有浏览器持有最新值，纯 HTTP 拿不到；CDP 连接需要用户手动允许，无法后台续期。**已敲定方案（ADR-0008）**：改用油猴脚本原位采集 + `127.0.0.1` 本地桥接，跑通后顺带弃用 CDP。
 - **每个来源只能保存一个账号**：服务与凭据一一对应，同一服务无法同时保存多个账号（多账号改造见 Phase 4）。

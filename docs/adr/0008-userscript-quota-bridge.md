@@ -1,0 +1,87 @@
+# ADR-0008：AI 额度采用油猴脚本 + 本地回环桥接并逐步弃用 CDP
+
+- 状态：已接受
+- 日期：2026-12-03
+- 关联：[ADR-0007](./0007-info-capsules.md)（信息胶囊架构）
+
+## 背景
+
+Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新」跑通了 5 个 AI 额度源（见 ADR-0007），但在真实长期使用中暴露出两个结构性痛点：
+
+1. **Google 账号会话高频失效（Gemini / Antigravity）**：连接成功约 15–30 分钟后，纯 HTTP 刷新持续返回无权限（Gemini GraphQL `code 7`）或 `401 SESSION_COOKIE_INVALID`（Antigravity）。根因是 `SIDTS` / `__Secure-1PSIDTS` 等短期轮换 Cookie 仅由浏览器实时维护，外部 `HttpClient` 无法后台续期；而 CDP 每次附着都需要用户手动同意调试授权弹窗，不能用于静默续期。
+2. **CDP 接入与维护门槛高**：用户需要以远程调试端口启动 Edge/Chrome，且各站点（WorkBuddy、Google）对 `User-Agent`、Cookie 路径与浏览器指纹越来越敏感，持续维护多套外部复放链路收益偏低。
+
+因此需要一种**零远程调试门槛、无短期 Cookie 失效问题、跨浏览器通用且尽量轻量化**的新采集机制，并在跑通后顺带弃用现有 CDP 方案。
+
+## 决策
+
+针对需要网页登录态的 4 个额度源（**Gemini Web**、**Antigravity Web**、**WorkBuddy**、**DeepSeek Web**），采用 **「油猴用户脚本原位采集 + 本地回环 HTTP 桥接」** 替代 CDP；**OpenCode Go** 继续保留个人 API Key（DPAPI）+ `.NET HttpClient` 直连，不依赖油猴脚本。
+
+### 1. 为什么在浏览器内直接拉取快照，而不是由油猴导出 Cookie
+
+- `document.cookie` 无法读取 `HttpOnly` Cookie（Google `SID` / `__Secure-1PSID` / `SIDTS` 与 WorkBuddy 会话 Cookie 均为 `HttpOnly`）。
+- `GM_cookie` 仅在 Tampermonkey Beta 等特定版本可用，正式版 Tampermonkey 与 Violentmonkey 均不通用；即便导出，Google 的 `SIDTS` 仍会在十余分钟后过期。
+- 改为**浏览器内由用户脚本直接请求各站点的只读额度接口**（同源 `fetch` 或扩展后台 `GM_xmlhttpRequest`）：
+  - 浏览器自动附带最新 `HttpOnly` Cookie、实时轮换的 `SIDTS` 与真实 `User-Agent`。
+  - **任何 Cookie、会话令牌都不会离开浏览器**，彻底避免在 IPC 与磁盘间搬运网页凭据。
+  - **兼容所有主流浏览器与脚本管理器**（Edge / Chrome / Brave / Firefox + Tampermonkey 正式版 / Violentmonkey / ScriptCat）。
+- 脚本只搬运原始只读接口响应（JSON 文本 + 状态码），**全部字段解析复用 `Pawland.Core` 既有纯函数解析器**（`GeminiWebQuotaProvider.ParseGraphQlResponse`、`AntigravityWebQuotaProvider.ParseQuotaSummary`、`WorkBuddyQuotaProvider.ParseResourceSummary`、`DeepSeekWebQuotaProvider.ParseSnapshot`），不在 JS 与 C# 维护两套解析逻辑。
+
+### 2. 仓库目录与发布方式（`script/`）
+
+- 在仓库根目录新建独立目录 `script/`（与 `website/` 同级，不加入 `Pawland.sln`，不受 `Directory.Build.props` 影响）：
+  - `script/pawland-quota-bridge.user.js`：油猴脚本源码（面向 GreasyFork 发布，声明规范的元数据与 `@updateURL` / `@downloadURL`）。
+  - `script/README.md`：安装说明、权限与隐私说明、GreasyFork 发布指引。
+- **最小权限原则**：
+  - `@match` 仅限 4 个目标站点及本地配对页：
+    - `https://gemini.google.com/*`
+    - `https://antigravity.google.com/*`
+    - `https://www.workbuddy.cn/*`
+    - `https://*.codebuddy.cn/*`
+    - `https://platform.deepseek.com/*`
+    - `http://127.0.0.1:19820/pair*`
+  - `@connect` 仅限：`127.0.0.1`、`gemini.google.com`、`aicode.clients6.google.com`、`www.workbuddy.cn`、`platform.deepseek.com`。
+  - `@grant` 仅限：`GM_xmlhttpRequest`、`GM_getValue`、`GM_setValue`、`GM_deleteValue`、`GM_registerMenuCommand`（不申请 `GM_cookie`）。
+- **触发与节流策略**：
+  - 打开任意一个已匹配的 AI 页面时，延迟 1.5 秒自动同步当前站点，并利用 `GM_xmlhttpRequest` 顺带尝试刷新其余可用站点（在 `*.google.com` 上可直接读取非 `HttpOnly` 的 `SAPISID` 计算 `SAPISIDHASH` 刷新 Antigravity，同时刷新 Gemini 与 WorkBuddy；DeepSeek 在打开 `platform.deepseek.com` 时刷新）。
+  - 通过 `GM_getValue` / `GM_setValue` 记录各源最近同步时间戳，实现多标签页去重与冷却节流（默认单源 60 秒冷却、页面常驻可见时 10 分钟定时同步），避免高频打接口。
+  - 油猴扩展菜单提供「立即同步全部额度」「查看连接状态」「配置本地端口 / 清除配对」。
+
+### 3. 本地回环桥接协议与安全边界（`Pawland.Core/AiQuota/Bridge/`）
+
+- **轻量回环服务**：在 `Pawland.Core` 基于 `TcpListener` 绑定 `IPAddress.Loopback`（`127.0.0.1`）实现最小 HTTP/1.1 服务端：
+  - 零 `netsh http add urlacl` 与管理员权限依赖，且可直接被 `Pawland.Tests` 跨平台真实环回测试覆盖。
+  - 默认端口 `19820`（允许在 `AiQuotaSettings` 中配置端口；端口冲突时记录 `Warning` 日志并向设置页暴露明确状态，不阻塞应用启动）。
+- **安全鉴权**：
+  - **持久桥接令牌（`BridgeToken`）**：256-bit 随机 Base64Url 令牌，经 `ISecretStore`（DPAPI，槽位 `SecretSlots.UserscriptBridgeToken`）加密保存，不入 `settings.json` 与日志；校验 `X-Pawland-Token` 时使用 `CryptographicOperations.FixedTimeEquals`。
+  - **一键一次性配对**：
+    1. 用户在设置页点击「一键配对脚本」，Pawland 在内存生成 128-bit 一次性配对码 `code`（有效期 120 秒、单次使用即作废，重发起覆盖旧码），并在默认浏览器打开 `http://127.0.0.1:<port>/pair?code=<code>`。
+    2. `GET /pair` 返回自包含中文引导页（未安装脚本时提供 GreasyFork 安装入口，已安装时油猴脚本自动读取 `code`）。
+    3. 脚本通过 `GM_xmlhttpRequest` 调用 `POST /v1/bridge/pair` 提交 `code`，校验通过后获得持久 `token` 并存入 `GM_setValue`，页面提示「配对成功」。
+    4. 设置页支持随时「重置配对令牌」，立即吊销旧令牌。
+  - **拒绝跨站网页调用与资源滥用**：
+    - 不返回 `Access-Control-Allow-Origin: *`（`GM_xmlhttpRequest` 在扩展后台运行，不受页面 CORS 限制，普通网页则被浏览器同源策略拦截）。
+    - 单次请求体硬上限 `256 KiB`（超出返回 `413`），连接读写与请求头解析均设短超时（如 5 秒），防止慢连接占满线程。
+- **端点清单**：
+  - `GET /v1/bridge/health`：无需鉴权，仅返回 `{"app":"pawland","protocol":1,"paired":true|false}`（不含令牌、账号与额度数据）。
+  - `GET /pair`：返回中文配对与安装引导页（`Cache-Control: no-store`）。
+  - `POST /v1/bridge/pair`：用一次性 `code` 交换持久 `token`（失败返回 `401`）。
+  - `POST /v1/bridge/ingest`：要求有效 `X-Pawland-Token`，接收单源原始响应 JSON（支持单接口 `body` 与 DeepSeek 三接口 `summaryBody` / `amountBody` / `costBody`，以及可选 `statusCode`、`accountHint`、`scriptVersion`、`fetchedAt`），经 `UserscriptQuotaIngestor` 解析并调用 `AiQuotaCapsuleService.IngestSnapshot` 写缓存与触发实时刷新；单源 HTTP 401/403 提示用户在浏览器中重新登录该站点以恢复同步。
+
+### 4. 分阶段迁移与 CDP 退场
+
+为控制单次 PR 体量并保持随时可回滚，按 3 个独立 PR 推进：
+
+1. **PR 1（Core 层：本地回环桥接与解析接入）**：实现 `QuotaBridgeServer`、配对状态机、`UserscriptQuotaIngestor`、`AiQuotaCapsuleService.IngestSnapshot`、`SecretSlots.UserscriptBridgeToken`、`AiQuotaSettings.BridgePort` 与完整环回单元测试。
+2. **PR 2（`script/` 油猴脚本 + App 宿主接入）**：落地 `script/pawland-quota-bridge.user.js` 与 `script/README.md`，在 `Pawland.App` 宿主装配启动/释放桥接服务并接通灵动岛实时刷新；真机实测通过并发布至 GreasyFork。
+3. **PR 3（设置页引导改造 + 彻底清理 CDP）**：设置页「模型用量」改为油猴脚本安装引导、一键配对与连接状态展示（保留 OpenCode Go API Key）；确认 5 源真机稳定后，统一移除废弃的 CDP 代码（`Pawland.Core/AiQuota/Cdp/*`、`AiQuotaSessionConnector`、`Pawland.Native/Browser/*` 与相关设置项/单测）。
+
+## 备选方案与取舍
+
+- **内嵌 WebView2 按需续期 + `HttpClient` 拉取**：虽然完全脱离外部浏览器，但需在应用内维护独立的 Google/各平台登录态与 WebView2 运行时体积/内存开销，且 Google 在嵌入式 WebView 下的登录风控更严格；用户日常已在浏览器登录各平台，油猴脚本零额外登录成本且内存开销近乎为零。
+- **全站 `@match https://*/*` 后台静默定时刷新**：即使未打开任何 AI 页面也能按时轮询，但权限范围过宽、不利于 GreasyFork 审核与用户信任；采用仅匹配 4 个目标站点 + 跨源顺带刷新，在权限最小化与刷新及时性间取得更佳平衡（页面关闭时灵动岛展示带时间戳的缓存）。
+
+## 后果
+
+- **优点**：彻底根治 Google 账号 15–30 分钟 `SIDTS` 过期问题；不再需要远程调试启动参数与浏览器授权弹窗；跨浏览器通用；凭据不离开浏览器；复用全部既有 Core 解析器与缓存模型。
+- **代价**：用户需安装油猴扩展与 Pawland 脚本，且当浏览器完全关闭或长时间未访问任何目标站点时，网页源不会自动更新（展示上次缓存并标明时间；随时打开任一目标页或点击同步即可更新）。
