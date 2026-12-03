@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Pawland.Core.Forms;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 
 namespace Pawland.Tests;
@@ -43,6 +44,19 @@ public sealed class JsonSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void Save_FirstWrite_DoesNotThrowFileNotFoundBeforeLanding()
+    {
+        // 用户清空 %APPDATA%\Pawland 后首次启动会走这条路径：不能先抛一次 FileNotFoundException。
+        var store = new JsonSettingsStore(_settingsPath);
+
+        IReadOnlyList<Exception> thrown = FirstChanceWatcher.Capture<FileNotFoundException>(
+            () => store.Save(PawlandSettings.CreateDefault()));
+
+        Assert.Empty(thrown);
+        Assert.Equal(PawlandSettings.CurrentVersion, store.Load().Version);
+    }
+
+    [Fact]
     public void Load_WhenFileMissing_ReturnsDefaultsWithoutCreatingFiles()
     {
         var store = new JsonSettingsStore(_settingsPath);
@@ -74,6 +88,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
                 X = 1784.0,
                 Y = 0.0,
             },
+            Diagnostics = new DiagnosticsSettings { MinimumLevel = LogLevel.Warning },
         };
 
         store.Save(expected);
@@ -91,6 +106,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Equal(expected.Island.Pinned, actual.Island.Pinned);
         Assert.Equal(expected.Island.X, actual.Island.X);
         Assert.Equal(expected.Island.Y, actual.Island.Y);
+        Assert.Equal(expected.Diagnostics.MinimumLevel, actual.Diagnostics.MinimumLevel);
     }
 
     [Fact]

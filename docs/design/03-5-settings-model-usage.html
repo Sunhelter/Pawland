@@ -257,22 +257,22 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             </div>
 
             <div id="usage-providers-list" class="flex flex-col gap-1.5">
-            <!-- 1. Gemini Web（默认展开） -->
+            <!-- 1. Gemini（默认展开） -->
             <div draggable="true" class="sortable-usage rounded-[8px] bg-white/95 border border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden transition-shadow">
               <div class="flex items-center justify-between gap-4 px-4 py-3.5">
                 <div class="flex items-center gap-3 min-w-0">
                   <span class="drag-handle material-symbols-outlined text-[18px] text-[#8A8A8A] hover:text-[#1B1B1B] cursor-grab active:cursor-grabbing shrink-0 select-none" aria-hidden="true" title="拖动排序">drag_indicator</span>
                   <svg viewBox="0 0 24 24" class="w-5 h-5 text-light-primary shrink-0" fill="currentColor" aria-hidden="true"><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"></path></svg>
                   <div class="flex flex-col gap-0.5 min-w-0">
-                    <span class="text-[14px] font-medium text-[#1B1B1B]">Gemini Web</span>
+                    <span class="text-[14px] font-medium text-[#1B1B1B]">Gemini</span>
                     <span class="text-[12px] text-[#5F5F5F]">5 小时 64% · 每周 92%</span>
                   </div>
                 </div>
                 <div class="shrink-0 flex items-center gap-2.5">
-                  <button type="button" role="switch" aria-checked="true" aria-label="启用 Gemini Web" onclick="const on=this.getAttribute(&#39;aria-checked&#39;)!==&#39;true&#39;; this.setAttribute(&#39;aria-checked&#39;, on); this.className=on?&#39;relative inline-flex items-center w-10 h-5 rounded-full bg-light-primary&#39;:&#39;relative inline-flex items-center w-10 h-5 rounded-full border border-black/[0.28] bg-[#FBFBFB]&#39;; this.firstElementChild.className=on?&#39;inline-block w-3.5 h-3.5 rounded-full bg-white translate-x-[22px]&#39;:&#39;inline-block w-3 h-3 rounded-full bg-[#5F5F5F] translate-x-1&#39;;" class="relative inline-flex items-center w-10 h-5 rounded-full bg-light-primary">
+                  <button type="button" role="switch" aria-checked="true" aria-label="启用 Gemini" onclick="const on=this.getAttribute(&#39;aria-checked&#39;)!==&#39;true&#39;; this.setAttribute(&#39;aria-checked&#39;, on); this.className=on?&#39;relative inline-flex items-center w-10 h-5 rounded-full bg-light-primary&#39;:&#39;relative inline-flex items-center w-10 h-5 rounded-full border border-black/[0.28] bg-[#FBFBFB]&#39;; this.firstElementChild.className=on?&#39;inline-block w-3.5 h-3.5 rounded-full bg-white translate-x-[22px]&#39;:&#39;inline-block w-3 h-3 rounded-full bg-[#5F5F5F] translate-x-1&#39;;" class="relative inline-flex items-center w-10 h-5 rounded-full bg-light-primary">
                     <span class="inline-block w-3.5 h-3.5 rounded-full bg-white translate-x-[22px]"></span>
                   </button>
-                  <button type="button" aria-expanded="true" aria-controls="usage-gemini-panel" onclick="const p=document.getElementById(&#39;usage-gemini-panel&#39;); const open=!p.classList.toggle(&#39;hidden&#39;); this.setAttribute(&#39;aria-expanded&#39;, open); this.querySelector(&#39;.material-symbols-outlined&#39;).textContent=open?&#39;keyboard_arrow_up&#39;:&#39;keyboard_arrow_down&#39;;" class="w-8 h-8 rounded-[5px] hover:bg-black/[0.04] flex items-center justify-center text-[#5F5F5F] transition-colors" aria-label="展开 Gemini Web 用量明细">
+                  <button type="button" aria-expanded="true" aria-controls="usage-gemini-panel" onclick="const p=document.getElementById(&#39;usage-gemini-panel&#39;); const open=!p.classList.toggle(&#39;hidden&#39;); this.setAttribute(&#39;aria-expanded&#39;, open); this.querySelector(&#39;.material-symbols-outlined&#39;).textContent=open?&#39;keyboard_arrow_up&#39;:&#39;keyboard_arrow_down&#39;;" class="w-8 h-8 rounded-[5px] hover:bg-black/[0.04] flex items-center justify-center text-[#5F5F5F] transition-colors" aria-label="展开 Gemini 用量明细">
                     <span class="material-symbols-outlined text-[18px]" aria-hidden="true">keyboard_arrow_up</span>
                   </button>
                 </div>
@@ -358,22 +358,22 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               </div>
             </div>
 
-            <!-- 3. Antigravity Web -->
+            <!-- 3. Antigravity -->
             <div draggable="true" class="sortable-usage rounded-[8px] bg-white/95 border border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden transition-shadow">
               <div class="flex items-center justify-between gap-4 px-4 py-3.5">
                 <div class="flex items-center gap-3 min-w-0">
                   <span class="drag-handle material-symbols-outlined text-[18px] text-[#8A8A8A] hover:text-[#1B1B1B] cursor-grab active:cursor-grabbing shrink-0 select-none" aria-hidden="true" title="拖动排序">drag_indicator</span>
                   <svg viewBox="0 0 24 24" class="w-5 h-5 text-light-primary shrink-0" fill="currentColor" aria-hidden="true"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"></path></svg>
                   <div class="flex flex-col gap-0.5 min-w-0">
-                    <span class="text-[14px] font-medium text-[#1B1B1B]">Antigravity Web</span>
+                    <span class="text-[14px] font-medium text-[#1B1B1B]">Antigravity</span>
                     <span class="text-[12px] text-[#5F5F5F]">5 小时 76% · 每周 85%</span>
                   </div>
                 </div>
                 <div class="shrink-0 flex items-center gap-2.5">
-                  <button type="button" role="switch" aria-checked="true" aria-label="启用 Antigravity Web" onclick="const on=this.getAttribute(&#39;aria-checked&#39;)!==&#39;true&#39;; this.setAttribute(&#39;aria-checked&#39;, on); this.className=on?&#39;relative inline-flex items-center w-10 h-5 rounded-full bg-light-primary&#39;:&#39;relative inline-flex items-center w-10 h-5 rounded-full border border-black/[0.28] bg-[#FBFBFB]&#39;; this.firstElementChild.className=on?&#39;inline-block w-3.5 h-3.5 rounded-full bg-white translate-x-[22px]&#39;:&#39;inline-block w-3 h-3 rounded-full bg-[#5F5F5F] translate-x-1&#39;;" class="relative inline-flex items-center w-10 h-5 rounded-full bg-light-primary">
+                  <button type="button" role="switch" aria-checked="true" aria-label="启用 Antigravity" onclick="const on=this.getAttribute(&#39;aria-checked&#39;)!==&#39;true&#39;; this.setAttribute(&#39;aria-checked&#39;, on); this.className=on?&#39;relative inline-flex items-center w-10 h-5 rounded-full bg-light-primary&#39;:&#39;relative inline-flex items-center w-10 h-5 rounded-full border border-black/[0.28] bg-[#FBFBFB]&#39;; this.firstElementChild.className=on?&#39;inline-block w-3.5 h-3.5 rounded-full bg-white translate-x-[22px]&#39;:&#39;inline-block w-3 h-3 rounded-full bg-[#5F5F5F] translate-x-1&#39;;" class="relative inline-flex items-center w-10 h-5 rounded-full bg-light-primary">
                     <span class="inline-block w-3.5 h-3.5 rounded-full bg-white translate-x-[22px]"></span>
                   </button>
-                  <button type="button" aria-expanded="false" aria-controls="usage-antigravity-panel" onclick="const p=document.getElementById(&#39;usage-antigravity-panel&#39;); const open=!p.classList.toggle(&#39;hidden&#39;); this.setAttribute(&#39;aria-expanded&#39;, open); this.querySelector(&#39;.material-symbols-outlined&#39;).textContent=open?&#39;keyboard_arrow_up&#39;:&#39;keyboard_arrow_down&#39;;" class="w-8 h-8 rounded-[5px] hover:bg-black/[0.04] flex items-center justify-center text-[#5F5F5F] transition-colors" aria-label="展开 Antigravity Web 用量明细">
+                  <button type="button" aria-expanded="false" aria-controls="usage-antigravity-panel" onclick="const p=document.getElementById(&#39;usage-antigravity-panel&#39;); const open=!p.classList.toggle(&#39;hidden&#39;); this.setAttribute(&#39;aria-expanded&#39;, open); this.querySelector(&#39;.material-symbols-outlined&#39;).textContent=open?&#39;keyboard_arrow_up&#39;:&#39;keyboard_arrow_down&#39;;" class="w-8 h-8 rounded-[5px] hover:bg-black/[0.04] flex items-center justify-center text-[#5F5F5F] transition-colors" aria-label="展开 Antigravity 用量明细">
                     <span class="material-symbols-outlined text-[18px]" aria-hidden="true">keyboard_arrow_down</span>
                   </button>
                 </div>
@@ -590,7 +590,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                   打开错误日志目录
                 </button>
               </div>
-              <p class="text-[11px] text-[#5F5F5F]">Pawland 只读页面与同源接口，不导航、不写入页面，也不会启动或关闭浏览器；后台定时轮询恒为纯 HTTP。</p>
+              <p class="text-[11px] text-[#5F5F5F]">Pawland 只读页面与同源接口，不写入页面、不关闭标签页；后台定时轮询恒为纯 HTTP。</p>
             </div>
           </div>
 
@@ -656,7 +656,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         const provider = document.getElementById('add-provider-select').value;
         const alias = document.getElementById('add-account-alias').value.trim();
         const isKey = provider === 'opencode';
-        const names = { gemini: 'Gemini Web', opencode: 'OpenCode Go', antigravity: 'Antigravity Web', workbuddy: 'WorkBuddy', deepseek: 'DeepSeek' };
+        const names = { gemini: 'Gemini', opencode: 'OpenCode Go', antigravity: 'Antigravity', workbuddy: 'WorkBuddy', deepseek: 'DeepSeek' };
         const summaries = {
           gemini: '5 小时 100% · 每周 100%',
           opencode: 'DPAPI Key · 已连接',

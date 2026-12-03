@@ -14,17 +14,14 @@ public interface ICdpTransport : IAsyncDisposable
     /// <summary>连接到调试端点。</summary>
     /// <param name="webSocketUri">浏览器级调试地址，必须是本机回环上的 <c>ws</c> 地址。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>连接完成的任务。</returns>
     Task ConnectAsync(Uri webSocketUri, CancellationToken cancellationToken = default);
 
     /// <summary>发送一条完整的文本消息。</summary>
     /// <param name="payload">已序列化的 JSON 文本。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>发送完成的任务。</returns>
     Task SendAsync(string payload, CancellationToken cancellationToken = default);
 
     /// <summary>接收下一条完整的文本消息，自动拼接分片帧。</summary>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>消息文本；连接被对端关闭时为 <see langword="null"/>。</returns>
     Task<string?> ReceiveAsync(CancellationToken cancellationToken = default);
 }

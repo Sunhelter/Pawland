@@ -50,16 +50,20 @@ public sealed class CapsuleSettingsTests : IDisposable
     }
 
     [Fact]
-    public void CreateDefault_AiQuotaPrefersEdgeAndTwoSources()
+    public void CreateDefault_AiQuotaPrefersEdgeAndNoSources()
     {
         PawlandSettings settings = PawlandSettings.CreateDefault();
 
         AiQuotaSettings quota = settings.Island.AiQuota;
         Assert.Equal(ChromiumBrowserKind.Edge, quota.Browser);
-        Assert.True(quota.GeminiWebEnabled);
-        Assert.True(quota.WorkBuddyEnabled);
+
+        // 没有接入任何账号：设置页「已接入账号」初始为空，添加账号后才开始刷新。
+        Assert.False(quota.GeminiWebEnabled);
+        Assert.False(quota.WorkBuddyEnabled);
         Assert.False(quota.OpenCodeGoEnabled);
         Assert.False(quota.AntigravityWebEnabled);
+        Assert.False(quota.DeepSeekWebEnabled);
+        Assert.Empty(quota.AccountLabels);
         Assert.Equal(AiQuotaSettings.DefaultRefreshIntervalMinutes, quota.RefreshIntervalMinutes);
         Assert.Equal(string.Empty, quota.UserDataDirectory);
     }
@@ -81,7 +85,7 @@ public sealed class CapsuleSettingsTests : IDisposable
                     Longitude = 114.0683,
                     TimeZone = "Asia/Shanghai",
                     QWeatherHost = "abc123.qweatherapi.com",
-                    RefreshIntervalMinutes = 45,
+                    RefreshIntervalMinutes = 30,
                 },
                 AiQuota = new AiQuotaSettings
                 {
@@ -106,7 +110,7 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.Equal(114.0683, actual.Island.Weather.Longitude!.Value, 6);
         Assert.Equal("Asia/Shanghai", actual.Island.Weather.TimeZone);
         Assert.Equal("abc123.qweatherapi.com", actual.Island.Weather.QWeatherHost);
-        Assert.Equal(45, actual.Island.Weather.RefreshIntervalMinutes);
+        Assert.Equal(30, actual.Island.Weather.RefreshIntervalMinutes);
 
         Assert.Equal(ChromiumBrowserKind.Chrome, actual.Island.AiQuota.Browser);
         Assert.Equal(@"D:\ChromeProfile", actual.Island.AiQuota.UserDataDirectory);

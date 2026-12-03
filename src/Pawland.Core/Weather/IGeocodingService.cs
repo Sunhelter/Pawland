@@ -13,7 +13,6 @@ public interface IGeocodingService
     Task<IReadOnlyList<WeatherLocation>> SearchAsync(string query, CancellationToken cancellationToken = default);
 
     /// <summary>按当前出口 IP 粗略定位。</summary>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>定位到的位置；失败或数据不可用时返回 <see langword="null"/>。</returns>
     Task<WeatherLocation?> LocateAsync(CancellationToken cancellationToken = default);
 }

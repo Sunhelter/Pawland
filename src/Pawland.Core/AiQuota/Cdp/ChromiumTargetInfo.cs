@@ -9,7 +9,6 @@ namespace Pawland.Core.AiQuota.Cdp;
 /// <param name="Title">目标标题；拿不到时为空串。</param>
 public sealed record ChromiumTargetInfo(string TargetId, string Type, string Url, string Title)
 {
-    /// <summary>是否为一个可导航的页面目标。</summary>
     public bool IsPage => string.Equals(Type, "page", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>把目标地址解析成 <see cref="Uri"/>。</summary>

@@ -1,66 +1,57 @@
-using System.Diagnostics;
-using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
-using Pawland.Core.AiQuota.Providers;
-using Pawland.Core.Settings;
-using Pawland.Native.Browser;
 using Pawland.Native.Windowing;
 
 namespace Pawland.App;
 
 /// <summary>
-/// 设置窗口：Windows 11 原生 Mica 材质 + Fluent 2 排版（ADR-0006）。
+/// 设置窗口：Windows 11 原生 Mica 材质 + Fluent 2 左侧导航与右侧卡片（ADR-0006）。
 /// </summary>
 /// <remarks>
-/// <para>本期补上「AI 额度采集」的浏览器采集开关与开启指引；毛色、天气城市等其余分组留在 Phase 2C。</para>
-/// <para>浏览器采集默认关闭，未开启时本窗口只做端口文件探测（只读文件），不会连接浏览器。</para>
+/// <para>五个分组各自是一个 <see cref="ISettingsPage"/>：页面只读写共享的 <see cref="SettingsSession"/>，
+/// 不自己建 HTTP 客户端、凭据存储或浏览器定位器。</para>
+/// <para>关闭窗口时统一解绑事件、清空密码框并取消在途请求，避免晚到的搜索结果或刷新结果写进已销毁的界面。</para>
 /// <para>Mica 与沉浸深色在 <see cref="OnSourceInitialized"/> 里通过 DWM 应用，
 /// 系统不支持时由系统回退为实色背景，这里不写兼容层。</para>
 /// </remarks>
-public partial class SettingsWindow : Window
+internal sealed partial class SettingsWindow : Window
 {
-    private readonly PawlandSettings? _settings;
-    private readonly ISettingsStore? _store;
-    private readonly Action? _onSettingsApplied;
-    private readonly ChromiumBrowserLocator _locator = new();
+    private readonly SettingsSession _session;
+    private readonly List<ISettingsPage> _pages = [];
 
-    private bool _loading = true;
-
-    /// <param name="settings">当前生效的配置，用于展示小猫与托盘行为。</param>
-    /// <param name="settingsFilePath">配置文件路径，用于告诉用户配置存在哪里。</param>
-    /// <param name="settingsStore">配置存储；为 <see langword="null"/> 时开关只在本会话生效。</param>
-    /// <param name="onSettingsApplied">保存后通知宿主重新应用配置的回调。</param>
-    public SettingsWindow(
-        PawlandSettings? settings = null,
-        string? settingsFilePath = null,
-        ISettingsStore? settingsStore = null,
-        Action? onSettingsApplied = null)
+    /// <param name="session">设置会话：配置、存储、胶囊组合根与调度器的共享上下文。</param>
+    public SettingsWindow(SettingsSession session)
     {
+        ArgumentNullException.ThrowIfNull(session);
+
         InitializeComponent();
 
-        _settings = settings;
-        _store = settingsStore;
-        _onSettingsApplied = onSettingsApplied;
+        _session = session;
 
-        UpdatePetState(settings?.Pet.Visible ?? true);
-        VersionText.Text = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1";
+        NavVersionText.Text = $"桌面伴侣 · v{Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1"}";
 
-        ConfigPathText.Text = string.IsNullOrEmpty(settingsFilePath)
-            ? "本次会话未启用配置存储。"
-            : settingsFilePath;
+        var entries = new List<NavEntry>
+        {
+            AddPage("通用设置", NavIcons.General, new GeneralPage(session)),
+            AddPage("陪伴外观", NavIcons.Pet, new PetPage()),
+            AddPage("灵动岛", NavIcons.Island, new IslandPage(session)),
+            AddPage("天气服务", NavIcons.Weather, new WeatherPage(session)),
+            AddPage("模型用量", NavIcons.AiQuota, new AiQuotaPage(session)),
+        };
 
-        bool enabled = settings?.Island.AiQuota.BrowserCollectionEnabled ?? false;
-        BrowserCollectionCheck.IsChecked = enabled;
-        BrowserDebugPageText.Text = BuildDebugPageText();
-        UpdateBrowserCollectionState();
-        _loading = false;
+        NavList.ItemsSource = entries;
+        NavList.SelectedIndex = 0;
+
+        Closed += OnWindowClosed;
     }
 
-    /// <summary>同步「小猫」一行的状态文案，托盘切换可见性后由组合根调用。</summary>
+    /// <summary>同步小猫一行的状态文案，托盘切换可见性后由组合根调用。</summary>
     /// <param name="visible">小猫当前是否显示。</param>
-    public void UpdatePetState(bool visible) => PetStateText.Text = visible ? "显示中" : "已隐藏";
+    public void UpdatePetState(bool visible) => _session.NotifyPetVisibility(visible);
 
     /// <inheritdoc />
     protected override void OnSourceInitialized(EventArgs e)
@@ -70,151 +61,84 @@ public partial class SettingsWindow : Window
         WindowMaterial.ApplyBackdrop(this, SystemBackdropType.MainWindow);
     }
 
-    private void OnBrowserCollectionChanged(object sender, RoutedEventArgs e)
+    private NavEntry AddPage(string title, Geometry icon, ISettingsPage page)
     {
-        if (_loading || _settings is null)
+        _pages.Add(page);
+        return new NavEntry(title, icon, page);
+    }
+
+    private void OnNavSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (NavList.SelectedItem is not NavEntry entry)
         {
             return;
         }
 
-        _settings.Island.AiQuota.BrowserCollectionEnabled = BrowserCollectionCheck.IsChecked == true;
-        SaveSettings();
-        UpdateBrowserCollectionState();
-        _onSettingsApplied?.Invoke();
+        entry.Page.Refresh();
+        ContentHost.Content = entry.Page;
+        ContentScroll.ScrollToTop();
     }
 
-    private void OnRedetectClick(object sender, RoutedEventArgs e) => UpdateBrowserCollectionState();
-
-    private void OnCopyDebugPageClick(object sender, RoutedEventArgs e)
+    private void OnWindowClosed(object? sender, EventArgs e)
     {
-        try
+        // 先解绑页面（清空密码框、停掉滑块延时应用），再让会话取消在途请求。
+        foreach (ISettingsPage page in _pages)
         {
-            Clipboard.SetText(NormalizeDebugPage(_settings?.Island.AiQuota.Browser ?? ChromiumBrowserKind.Edge));
+            page.Detach();
         }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
-        {
-            BrowserDetectText.Text = "复制失败，请手动选中上面的地址复制。";
-        }
+
+        _session.Dispose();
     }
 
-    private void OnOpenUsagePagesClick(object sender, RoutedEventArgs e)
-    {
-        if (_settings is null)
-        {
-            return;
-        }
+    /// <summary>左侧导航的一项：标题、矢量图标与对应的分组页。</summary>
+    /// <param name="Title">导航文案。</param>
+    /// <param name="Icon">24×24 视图框下的线性描边图标路径。</param>
+    /// <param name="Page">分组页实例。</param>
+    private sealed record NavEntry(string Title, Geometry Icon, ISettingsPage Page);
+}
 
-        AiQuotaSettings quota = _settings.Island.AiQuota;
-        var pages = new List<string>(4);
+/// <summary>
+/// 设置窗口左侧导航的矢量图标（24×24 视图框，线性描边，显示尺寸 18）。
+/// 对照设计稿 <c>03-1-settings-general.html</c> 的 5 个图标语义（<c>tune</c> / <c>pets</c> /
+/// <c>dock_to_bottom</c> / <c>partly_cloudy_day</c> / <c>monitoring</c>），
+/// 用内联 <see cref="Geometry"/> 而不是图标字体，避免依赖系统字体版本，也能随主题自动换色。
+/// </summary>
+internal static class NavIcons
+{
+    /// <summary>通用设置（tune）：三条带圆环滑块的水平调节线。</summary>
+    public static readonly Geometry General = Geometry.Parse(
+        "M 3.5 6 H 12.9 M 17.1 6 H 20.5 " +
+        "M 15 3.9 A 2.1 2.1 0 1 0 15 8.1 A 2.1 2.1 0 1 0 15 3.9 Z " +
+        "M 3.5 12 H 6.9 M 11.1 12 H 20.5 " +
+        "M 9 9.9 A 2.1 2.1 0 1 0 9 14.1 A 2.1 2.1 0 1 0 9 9.9 Z " +
+        "M 3.5 18 H 12.9 M 17.1 18 H 20.5 " +
+        "M 15 15.9 A 2.1 2.1 0 1 0 15 20.1 A 2.1 2.1 0 1 0 15 15.9 Z");
 
-        if (quota.GeminiWebEnabled)
-        {
-            pages.Add(GeminiWebQuotaProvider.UsagePageUrl);
-        }
+    /// <summary>陪伴外观（pets）：四趾肉垫与主掌垫的线性爪印。</summary>
+    public static readonly Geometry Pet = Geometry.Parse(
+        "M 4.8 9 A 1.7 2.2 0 1 0 4.8 13.4 A 1.7 2.2 0 1 0 4.8 9 Z " +
+        "M 9.2 4.5 A 1.8 2.3 0 1 0 9.2 9.1 A 1.8 2.3 0 1 0 9.2 4.5 Z " +
+        "M 14.8 4.5 A 1.8 2.3 0 1 0 14.8 9.1 A 1.8 2.3 0 1 0 14.8 4.5 Z " +
+        "M 19.2 9 A 1.7 2.2 0 1 0 19.2 13.4 A 1.7 2.2 0 1 0 19.2 9 Z " +
+        "M 12 11.4 C 9.3 11.4 6.6 14.1 6.6 16.9 C 6.6 18.7 8.0 19.8 9.7 19.8 " +
+        "C 10.6 19.8 11.3 19.3 12 19.3 C 12.7 19.3 13.4 19.8 14.3 19.8 " +
+        "C 16.0 19.8 17.4 18.7 17.4 16.9 C 17.4 14.1 14.7 11.4 12 11.4 Z");
 
-        if (quota.WorkBuddyEnabled)
-        {
-            pages.Add(WorkBuddyQuotaProvider.UsagePageUrl);
-        }
+    /// <summary>灵动岛（dock_to_bottom）：圆角屏幕框与停靠栏分隔线。</summary>
+    public static readonly Geometry Island = Geometry.Parse(
+        "M 6 4 H 18 A 2.5 2.5 0 0 1 20.5 6.5 V 17.5 A 2.5 2.5 0 0 1 18 20 " +
+        "H 6 A 2.5 2.5 0 0 1 3.5 17.5 V 6.5 A 2.5 2.5 0 0 1 6 4 Z " +
+        "M 3.5 15.2 H 20.5");
 
-        if (quota.AntigravityWebEnabled)
-        {
-            pages.Add(AntigravityWebQuotaProvider.RemotePageUrl);
-        }
+    /// <summary>天气服务（partly_cloudy_day）：云后太阳与多云轮廓。</summary>
+    public static readonly Geometry Weather = Geometry.Parse(
+        "M 15.5 3.2 V 4.5 M 19.8 5.2 L 18.8 6.1 M 21.3 9.2 H 20.0 M 11.5 5.2 L 12.4 6.1 " +
+        "M 12.6 9.8 A 3.1 3.1 0 1 1 18.3 10.9 " +
+        "M 7.5 19.2 H 16.4 A 3.1 3.1 0 0 0 16.6 13.0 A 4.4 4.4 0 0 0 8.2 12.0 A 3.4 3.4 0 0 0 7.5 19.2 Z");
 
-        if (quota.DeepSeekWebEnabled)
-        {
-            pages.Add(DeepSeekWebQuotaProvider.UsagePageUrl);
-        }
-
-        if (pages.Count == 0)
-        {
-            BrowserDetectText.Text = "没有启用任何需要浏览器的额度来源。";
-            return;
-        }
-
-        int opened = 0;
-        foreach (string page in pages)
-        {
-            if (TryOpenInBrowser(page))
-            {
-                opened++;
-            }
-        }
-
-        BrowserDetectText.Text = opened == pages.Count
-            ? $"已在默认浏览器打开 {opened} 个采集页面，登录后回到 Pawland 刷新即可。"
-            : $"已打开 {opened} / {pages.Count} 个页面，其余请在浏览器中手动打开。";
-    }
-
-    /// <summary>刷新开关说明与只读探测结果。</summary>
-    private void UpdateBrowserCollectionState()
-    {
-        bool enabled = BrowserCollectionCheck.IsChecked == true;
-        OpenUsagePagesButton.IsEnabled = enabled;
-
-        if (_settings is null)
-        {
-            BrowserDetectText.Text = "本次会话未加载配置，无法检测浏览器状态。";
-            return;
-        }
-
-        if (!enabled)
-        {
-            BrowserDetectText.Text = "浏览器采集已关闭：不会连接浏览器，也不会读取任何标签页。";
-            return;
-        }
-
-        ChromiumDiscoveryResult result = _locator.Locate(
-            _settings.Island.AiQuota.Browser,
-            _settings.Island.AiQuota.UserDataDirectory);
-
-        BrowserDetectText.Text = result.IsFound
-            ? string.Concat(result.Message, " 保持额度页面打开即可采集。")
-            : result.Message;
-    }
-
-    private string BuildDebugPageText() =>
-        $"调试页：{NormalizeDebugPage(_settings?.Island.AiQuota.Browser ?? ChromiumBrowserKind.Edge)}";
-
-    /// <summary>按所选浏览器给出远程调试页地址。</summary>
-    /// <param name="browser">浏览器类型。</param>
-    private static string NormalizeDebugPage(ChromiumBrowserKind browser) => browser switch
-    {
-        ChromiumBrowserKind.Chrome => "chrome://inspect/#remote-debugging",
-        ChromiumBrowserKind.Custom => "chrome://inspect/#remote-debugging（自定义 Chromium）",
-        _ => "edge://inspect/#remote-debugging",
-    };
-
-    /// <summary>用默认浏览器打开一个 https 页面；失败只返回 <see langword="false"/>，不抛异常。</summary>
-    /// <param name="url">目标页面。</param>
-    private static bool TryOpenInBrowser(string url)
-    {
-        try
-        {
-            using Process? process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            return process is not null;
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
-        {
-            return false;
-        }
-    }
-
-    private void SaveSettings()
-    {
-        if (_store is null || _settings is null)
-        {
-            return;
-        }
-
-        try
-        {
-            _store.Save(_settings);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            BrowserDetectText.Text = $"保存配置失败：{ex.Message}";
-        }
-    }
+    /// <summary>模型用量（monitoring）：上升趋势折线与底部四根柱条。</summary>
+    public static readonly Geometry AiQuota = Geometry.Parse(
+        "M 4 12.2 L 9.2 7.4 L 13.6 10.8 L 19.8 4.8 " +
+        "M 16.6 4.8 H 19.8 V 8.0 " +
+        "M 5.2 19.5 V 15.0 M 10.2 19.5 V 12.2 M 15.2 19.5 V 14.0 M 19.6 19.5 V 11.2");
 }

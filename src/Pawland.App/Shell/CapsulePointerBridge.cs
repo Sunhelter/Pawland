@@ -32,25 +32,20 @@ internal sealed class CapsulePointerBridge
         _window.MouseLeave += OnMouseLeave;
     }
 
-    /// <summary>指针按下。</summary>
     public event EventHandler<ShellPointerEventArgs>? Pressed;
 
-    /// <summary>拖拽中移动。</summary>
     public event EventHandler<ShellPointerEventArgs>? Moved;
 
     /// <summary>指针释放（含捕获意外丢失）。</summary>
     public event EventHandler<ShellPointerEventArgs>? Released;
 
-    /// <summary>指针移入。</summary>
     public event EventHandler? Entered;
 
-    /// <summary>指针移出。</summary>
     public event EventHandler? Left;
 
     /// <summary>静默结束拖拽状态，不上报释放事件。</summary>
     public void EndDragSilently() => _isDragging = false;
 
-    /// <summary>取消拖拽并释放捕获。</summary>
     public void CancelDrag()
     {
         _isDragging = false;
@@ -101,7 +96,7 @@ internal sealed class CapsulePointerBridge
 
     private void OnLostMouseCapture(object sender, MouseEventArgs e)
     {
-        // 捕获被抢走（例如热键弹窗）时按释放处理，避免拖拽状态卡住。
+        // 鼠标捕获被其他窗口抢占（例如热键弹窗）时按释放处理，避免拖拽状态未复位。
         if (!_isDragging)
         {
             return;

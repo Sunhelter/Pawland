@@ -6,14 +6,11 @@ namespace Pawland.Core.AiQuota.Cdp;
 /// <remarks>采集方一律按「本次来源失败」处理并给出中文提示，不向上抛未捕获异常。</remarks>
 public class CdpProtocolException : Exception
 {
-    /// <summary>构造协议错误。</summary>
-    /// <param name="message">中文错误说明。</param>
     public CdpProtocolException(string message)
         : base(message)
     {
     }
 
-    /// <summary>构造带内部异常原因的协议错误。</summary>
     /// <param name="message">中文错误说明。</param>
     /// <param name="innerException">触发本次错误的底层异常。</param>
     public CdpProtocolException(string message, Exception innerException)
@@ -28,7 +25,6 @@ public class CdpProtocolException : Exception
 /// </summary>
 public sealed class CdpCommandException : CdpProtocolException
 {
-    /// <summary>构造指令错误。</summary>
     /// <param name="method">出错的 CDP 方法名，例如 <c>Runtime.evaluate</c>。</param>
     /// <param name="code">浏览器给出的错误码。</param>
     /// <param name="message">浏览器给出的错误描述。</param>

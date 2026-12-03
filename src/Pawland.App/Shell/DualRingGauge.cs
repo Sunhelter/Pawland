@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using Pawland.Core.Capsules;
 
 namespace Pawland.App.Shell;
 
@@ -11,44 +12,36 @@ namespace Pawland.App.Shell;
 /// <para>用 <see cref="DrawingContext"/> 画两段圆弧而不是堆进度条，卡片高度才能压在 440px 以内。
 /// 数值变化用有限时长的 <see cref="DoubleAnimation"/> 驱动，动画结束后不再有帧回调，
 /// 符合 AGENTS.md「静止零功耗」。</para>
-/// <para>内环颜色按剩余比例走绿 / 琥珀 / 红语义色，外环由调用方传入系统强调色画刷。</para>
+/// <para>两环都按<b>已用比例</b>着色：已用 &lt; 80% 绿、80%–99% 黄、≥ 100% 红，
+/// 与设置页的横向进度条共用 <see cref="QuotaUsage"/> 的口径，且不跟随系统强调色。</para>
 /// </remarks>
 internal sealed class DualRingGauge : FrameworkElement
 {
-    /// <summary>刻度动画时长。</summary>
     private static readonly Duration AnimationDuration = new(TimeSpan.FromMilliseconds(420));
-
-    /// <summary>低于该剩余比例视为告急（红）。</summary>
-    private const double CriticalThreshold = 20.0;
-
-    /// <summary>低于该剩余比例视为注意（琥珀）。</summary>
-    private const double CautionThreshold = 50.0;
 
     /// <summary>两环之间的间距（与线宽同量级，保证视觉可分）。</summary>
     private const double RingGapRatio = 0.55;
 
-    /// <summary>外环剩余百分比（0 到 100）。</summary>
+    /// <summary>外环已用百分比（0 到 100）。</summary>
     public static readonly DependencyProperty OuterPercentProperty = DependencyProperty.Register(
         nameof(OuterPercent),
         typeof(double),
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender, OnOuterPercentChanged));
 
-    /// <summary>内环剩余百分比（0 到 100）。</summary>
+    /// <summary>内环已用百分比（0 到 100）。</summary>
     public static readonly DependencyProperty InnerPercentProperty = DependencyProperty.Register(
         nameof(InnerPercent),
         typeof(double),
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender, OnInnerPercentChanged));
 
-    /// <summary>是否绘制外环。</summary>
     public static readonly DependencyProperty HasOuterProperty = DependencyProperty.Register(
         nameof(HasOuter),
         typeof(bool),
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
 
-    /// <summary>是否绘制内环。</summary>
     public static readonly DependencyProperty HasInnerProperty = DependencyProperty.Register(
         nameof(HasInner),
         typeof(bool),
@@ -61,22 +54,6 @@ internal sealed class DualRingGauge : FrameworkElement
         typeof(double),
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(5.0, FrameworkPropertyMetadataOptions.AffectsRender));
-
-    /// <summary>外环画刷，默认继承系统强调色。</summary>
-    public static readonly DependencyProperty OuterBrushProperty = DependencyProperty.Register(
-        nameof(OuterBrush),
-        typeof(Brush),
-        typeof(DualRingGauge),
-        new FrameworkPropertyMetadata(Brushes.DodgerBlue, FrameworkPropertyMetadataOptions.AffectsRender));
-
-    /// <summary>轨道画刷。</summary>
-    public static readonly DependencyProperty TrackBrushProperty = DependencyProperty.Register(
-        nameof(TrackBrush),
-        typeof(Brush),
-        typeof(DualRingGauge),
-        new FrameworkPropertyMetadata(
-            new SolidColorBrush(Color.FromArgb(46, 128, 128, 128)),
-            FrameworkPropertyMetadataOptions.AffectsRender));
 
     /// <summary>动画中的外环数值；<see cref="OnRender"/> 只读它。</summary>
     private static readonly DependencyProperty OuterDisplayProperty = DependencyProperty.Register(
@@ -92,21 +69,21 @@ internal sealed class DualRingGauge : FrameworkElement
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
 
-    /// <summary>绿 / 琥珀 / 红语义色，深浅色主题下都保持可读。</summary>
-    private static readonly Brush SuccessBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x10, 0x89, 0x3E)));
+    /// <summary>资源字典缺失时的回退色值（取浅色档位），只在异常路径用到。</summary>
+    private static readonly Brush SuccessFallback = Freeze(new SolidColorBrush(Color.FromRgb(0x10, 0x7C, 0x10)));
 
-    private static readonly Brush CautionBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xC1, 0x8A, 0x00)));
+    private static readonly Brush CautionFallback = Freeze(new SolidColorBrush(Color.FromRgb(0xEA, 0xB3, 0x08)));
 
-    private static readonly Brush CriticalBrush = Freeze(new SolidColorBrush(Color.FromRgb(0xC4, 0x2B, 0x1C)));
+    private static readonly Brush CriticalFallback = Freeze(new SolidColorBrush(Color.FromRgb(0xBA, 0x1A, 0x1A)));
 
-    /// <summary>外环剩余百分比（0 到 100）。</summary>
+    /// <summary>外环已用百分比（0 到 100）。</summary>
     public double OuterPercent
     {
         get => (double)GetValue(OuterPercentProperty);
         set => SetValue(OuterPercentProperty, value);
     }
 
-    /// <summary>内环剩余百分比（0 到 100）。</summary>
+    /// <summary>内环已用百分比（0 到 100）。</summary>
     public double InnerPercent
     {
         get => (double)GetValue(InnerPercentProperty);
@@ -132,20 +109,6 @@ internal sealed class DualRingGauge : FrameworkElement
     {
         get => (double)GetValue(RingThicknessProperty);
         set => SetValue(RingThicknessProperty, value);
-    }
-
-    /// <summary>外环画刷。</summary>
-    public Brush OuterBrush
-    {
-        get => (Brush)GetValue(OuterBrushProperty);
-        set => SetValue(OuterBrushProperty, value);
-    }
-
-    /// <summary>轨道画刷。</summary>
-    public Brush TrackBrush
-    {
-        get => (Brush)GetValue(TrackBrushProperty);
-        set => SetValue(TrackBrushProperty, value);
     }
 
     private double OuterDisplay
@@ -175,13 +138,12 @@ internal sealed class DualRingGauge : FrameworkElement
         }
 
         var center = new Point(ActualWidth / 2.0, ActualHeight / 2.0);
-        var trackPen = new Pen(TrackBrush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        FreezeIfPossible(trackPen);
 
         if (HasOuter)
         {
-            drawingContext.DrawEllipse(null, trackPen, center, outerRadius, outerRadius);
-            DrawArc(drawingContext, center, outerRadius, OuterDisplay, OuterBrush, thickness);
+            Brush outerBrush = ResolveFill(QuotaUsage.FromUsed(OuterPercent));
+            drawingContext.DrawEllipse(null, BuildTrackPen(ResolveTrack(outerBrush), thickness), center, outerRadius, outerRadius);
+            DrawArc(drawingContext, center, outerRadius, OuterDisplay, outerBrush, thickness);
         }
 
         double innerRadius = outerRadius - thickness - (thickness * RingGapRatio);
@@ -190,25 +152,53 @@ internal sealed class DualRingGauge : FrameworkElement
             return;
         }
 
-        drawingContext.DrawEllipse(null, trackPen, center, innerRadius, innerRadius);
-        DrawArc(drawingContext, center, innerRadius, InnerDisplay, ToneBrush(InnerPercent), thickness * 0.85);
+        Brush innerBrush = ResolveFill(QuotaUsage.FromUsed(InnerPercent));
+        drawingContext.DrawEllipse(null, BuildTrackPen(ResolveTrack(innerBrush), thickness), center, innerRadius, innerRadius);
+        DrawArc(drawingContext, center, innerRadius, InnerDisplay, innerBrush, thickness * 0.85);
     }
 
-    /// <summary>按剩余比例取语义色。</summary>
-    /// <param name="percent">剩余百分比。</param>
-    /// <returns>绿 / 琥珀 / 红三档语义色。</returns>
-    internal static Brush ToneBrush(double percent) => percent switch
+    /// <summary>按档位取填充画刷：优先取资源字典里的语义色，缺失时退到浅色档位。</summary>
+    private Brush ResolveFill(QuotaUsageTone tone)
     {
-        < CriticalThreshold => CriticalBrush,
-        < CautionThreshold => CautionBrush,
-        _ => SuccessBrush,
-    };
+        if (TryFindResource(QuotaTonePalette.FillBrushKey(tone)) is Brush brush)
+        {
+            return brush;
+        }
+
+        return tone switch
+        {
+            QuotaUsageTone.Caution => CautionFallback,
+            QuotaUsageTone.Critical => CriticalFallback,
+            _ => SuccessFallback,
+        };
+    }
+
+    /// <summary>轨道取填充色的低透明度版本，视觉上与设计稿的 18%–22% 描边一致。</summary>
+    /// <param name="fill">该环的填充画刷。</param>
+    private static Brush ResolveTrack(Brush fill)
+    {
+        if (fill is SolidColorBrush solid)
+        {
+            var track = new SolidColorBrush(Color.FromArgb(46, solid.Color.R, solid.Color.G, solid.Color.B));
+            track.Freeze();
+            return track;
+        }
+
+        return fill;
+    }
+
+    private static Pen BuildTrackPen(Brush brush, double thickness)
+    {
+        var pen = new Pen(brush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        FreezeIfPossible(pen);
+        return pen;
+    }
 
     /// <summary>从 12 点方向顺时针画一段圆弧。</summary>
     /// <param name="drawingContext">绘制上下文。</param>
     /// <param name="center">圆心。</param>
     /// <param name="radius">半径。</param>
-    /// <param name="percent">剩余百分比，0 到 100。</param>
+    /// <param name="percent">已用百分比，0 到 100。</param>
     /// <param name="brush">圆弧颜色。</param>
     /// <param name="thickness">线宽。</param>
     private static void DrawArc(
@@ -257,9 +247,6 @@ internal sealed class DualRingGauge : FrameworkElement
     }
 
     /// <summary>取圆上某个角度（0 度为 3 点方向、顺时针增大）上的点。</summary>
-    /// <param name="center">圆心。</param>
-    /// <param name="radius">半径。</param>
-    /// <param name="degrees">角度。</param>
     private static Point PointOnCircle(Point center, double radius, double degrees)
     {
         double radians = degrees * Math.PI / 180.0;

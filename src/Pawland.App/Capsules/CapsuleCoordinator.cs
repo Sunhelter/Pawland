@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows.Threading;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
 
@@ -81,10 +82,8 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <summary>刷新开始与结束时触发，供刷新按钮展示「刷新中」状态。</summary>
     public event EventHandler? RefreshStateChanged;
 
-    /// <summary>当前天气服务。</summary>
     public WeatherCapsuleService Weather => _weather;
 
-    /// <summary>当前额度服务。</summary>
     public AiQuotaCapsuleService Quota => _quota;
 
     /// <summary>收起态当前轮播到的来源；没有可用来源时为 <see langword="null"/>。</summary>
@@ -104,6 +103,26 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     /// <summary>已启用来源的当前快照，按来源注册顺序排列。</summary>
     public IReadOnlyList<AiQuotaSnapshot> CurrentSnapshots => _quota.CurrentSnapshots;
+
+    /// <summary>
+    /// 取某个来源的当前快照，不论开关状态。设置页在开关关闭后仍按过期样式展示上次数据。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>该来源的快照；从未采集过时为 <see langword="null"/>。</returns>
+    public AiQuotaSnapshot? FindSnapshot(AiQuotaProviderKind kind) => _quota.FindSnapshot(kind);
+
+    /// <summary>丢弃某个来源的本地额度数据，用于设置页「断开会话」后移除该账号。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    public void ForgetProvider(AiQuotaProviderKind kind)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _quota.Forget(kind);
+        PublishUpdated();
+    }
 
     /// <summary>收起态 AI 槽位当前展示的快照；没有可用来源时为 <see langword="null"/>。</summary>
     public AiQuotaSnapshot? CurrentAiSnapshot
@@ -127,7 +146,9 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>是否有刷新正在进行。</summary>
+    /// <summary>应用级日志：被捕获后不再上抛的异常在这里留痕，外壳与调度器共用同一份。</summary>
+    public Log Diagnostics => _composition.Diagnostics;
+
     public bool IsRefreshing => Volatile.Read(ref _inFlight) > 0;
 
     /// <summary>是否处于轮询会话中（岛体可见且未被全屏遮挡）。</summary>
@@ -209,7 +230,10 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>配置变化后重新应用：天气数据源变化时重建服务，并重启轮询与轮播计时。</summary>
+    /// <summary>
+    /// 配置变化后重新应用：天气数据源变化时重建服务，补启新打开的胶囊循环，并按新间隔重设轮播计时。
+    /// 已经在跑的循环不会被取消，避免设置页连续调参时不断抛取消异常。
+    /// </summary>
     public void ApplySettings()
     {
         if (_disposed)
@@ -217,42 +241,41 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        bool rebuilt = false;
         string signature = BuildWeatherSignature();
         if (!string.Equals(signature, _weatherSignature, StringComparison.Ordinal))
         {
             _weatherSignature = signature;
             _weather = _composition.CreateWeatherService();
             _weather.RestoreFromCache();
-            rebuilt = true;
         }
 
-        // 开关或间隔都可能变化：先停掉旧会话，再按新配置恢复。
-        bool wasActive = IsActive;
-        SetActive(false);
+        // 这里不再「先停会话再恢复」：两条循环每轮都会重新读开关与间隔，天气服务也是每次刷新时现取，
+        // 取消会话只会白白让在途的 PeriodicTimer 等待抛一批 OperationCanceledException
+        // （调试器里表现为满屏「操作已取消」），还会把已经发出的请求作废。
+        // 需要补的只有两件事：新打开的胶囊要补上循环，轮播计时按新配置重设。
         _carouselTimer.Interval = CarouselInterval;
 
-        if (wasActive)
+        if (IsActive)
         {
-            SetActive(true);
-        }
-        else
-        {
-            UpdateCarouselTimer();
+            CancellationToken token;
+            lock (_gate)
+            {
+                token = _session is { } session ? session.Token : _lifetime.Token;
+            }
+
+            StartLoops(token);
         }
 
-        if (rebuilt)
-        {
-            PublishUpdated();
-        }
+        UpdateCarouselTimer();
+        PublishUpdated();
     }
 
     /// <summary>
     /// 手动刷新全部已开启的胶囊，忽略刷新间隔。供卡片上的刷新按钮使用。
     /// </summary>
     /// <remarks>
-    /// 这是用户显式动作，允许每个来源在本轮最多建立一次 CDP 连接；后台错峰轮询走
-    /// <see cref="RunAiQuotaLoopAsync"/>，那条路径恒为纯 HTTP，不会弹浏览器授权。
+    /// 与后台错峰轮询 <see cref="RunAiQuotaLoopAsync"/> 一样，刷新路径恒为纯 HTTP（复用已保存会话），
+    /// 不会连接浏览器调试端口或触发授权弹窗；连接浏览器仅发生在设置页「添加账号」弹窗内。
     /// </remarks>
     /// <returns>刷新任务；两个胶囊都关闭时立即完成。</returns>
     public Task RefreshAllAsync()
@@ -279,33 +302,43 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>
-    /// 手动刷新单个 AI 来源，用于设置页 Phase 2C 的单源「从浏览器刷新 / 连接」入口。
+    /// 手动刷新天气，忽略刷新间隔。供设置页天气分组的「立即刷新」入口使用。
     /// </summary>
-    /// <param name="kind">要刷新的来源。</param>
-    /// <returns>刷新任务。</returns>
-    public async Task RefreshProviderAsync(AiQuotaProviderKind kind)
+    /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
+    public async Task RefreshWeatherNowAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed)
+        if (_disposed || cancellationToken.IsCancellationRequested)
         {
             return;
         }
 
+        // 链接到生命周期令牌：应用退出与窗口关闭两条路径都能取消在途请求。
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        await RefreshWeatherAsync(force: true, linked.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 手动刷新单个 AI 来源，用于设置页 Phase 2C 的单源「从浏览器刷新 / 连接」入口。
+    /// </summary>
+    /// <param name="kind">要刷新的来源。</param>
+    /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途连接。</param>
+    public async Task RefreshProviderAsync(AiQuotaProviderKind kind, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         BeginRefresh();
-        DateTimeOffset? savedAtBefore = AiQuotaSessionMetadata.TryReadSavedAt(_composition.Secrets, kind);
 
         try
         {
             IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
-                .RefreshProviderAsync(
-                    kind,
-                    force: true,
-                    allowInteractiveBrowserConnect: true,
-                    _lifetime.Token)
+                .RefreshProviderAsync(kind, force: true, linked.Token)
                 .ConfigureAwait(false);
 
-            LogFailedSnapshots(snapshots, "manual-single", savedAtBefore is DateTimeOffset ts
-                ? new Dictionary<AiQuotaProviderKind, DateTimeOffset> { [kind] = ts }
-                : null);
+            LogFailedSnapshots(snapshots, "quota/manual-single");
 
             if (snapshots.Count > 0)
             {
@@ -321,8 +354,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Debug.WriteLine($"单源额度刷新失败：{ex.Message}");
-            _composition.ErrorLog.Append(DateTimeOffset.Now, kind, "manual-single", ex.Message, savedAtBefore);
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, $"quota/manual-single/{kind}", ex);
         }
         finally
         {
@@ -427,8 +459,8 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // 后台线程上的未捕获异常会结束进程，这里必须兜住。
-            Debug.WriteLine($"天气轮询异常：{ex.Message}");
+            // 后台线程上的未捕获异常会结束进程，因此统一在这里收敛。
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "weather/loop", ex);
         }
     }
 
@@ -458,7 +490,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Debug.WriteLine($"AI 额度轮询异常：{ex.Message}");
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "quota/loop", ex);
         }
     }
 
@@ -480,7 +512,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Debug.WriteLine($"天气刷新失败：{ex.Message}");
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "weather/refresh", ex);
         }
         finally
         {
@@ -494,18 +526,15 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// 后台路径：服务层创建的采集上下文关闭交互式浏览器连接，来源只能读已保存的会话，
     /// 因此这里无论刷新多少个来源都不会触发浏览器的远程调试授权弹窗。
     /// </remarks>
-    /// <param name="token">取消令牌。</param>
     private async Task RefreshStaggeredAsync(CancellationToken token)
     {
-        Dictionary<AiQuotaProviderKind, DateTimeOffset> savedAtBefore = CaptureSessionSavedAtMap();
-
         try
         {
             IReadOnlyList<AiQuotaSnapshot> refreshed = await _quota
                 .RefreshNextAsync(token)
                 .ConfigureAwait(false);
 
-            LogFailedSnapshots(refreshed, "staggered", savedAtBefore);
+            LogFailedSnapshots(refreshed, "quota/staggered");
 
             if (refreshed.Count > 0)
             {
@@ -521,8 +550,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Debug.WriteLine($"错峰额度刷新失败：{ex.Message}");
-            _composition.ErrorLog.Append(DateTimeOffset.Now, provider: null, "staggered", ex.Message);
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "quota/staggered", ex);
         }
     }
 
@@ -532,16 +560,15 @@ internal sealed class CapsuleCoordinator : IDisposable
     private async Task RefreshAiQuotaAsync(bool force, CancellationToken token)
     {
         BeginRefresh();
-        Dictionary<AiQuotaProviderKind, DateTimeOffset> savedAtBefore = CaptureSessionSavedAtMap();
 
         try
         {
-            // 手动刷新是显式动作：允许来源各连一次浏览器，与后台轮询的纯 HTTP 路径分开。
+            // 刷新一律纯 HTTP，只读已保存的会话；连接浏览器只在「添加账号」弹窗里发生。
             IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
-                .RefreshAsync(force, allowInteractiveBrowserConnect: true, token)
+                .RefreshAsync(force, token)
                 .ConfigureAwait(false);
 
-            LogFailedSnapshots(snapshots, "manual-all", savedAtBefore);
+            LogFailedSnapshots(snapshots, "quota/manual-all");
 
             lock (_carouselGate)
             {
@@ -554,8 +581,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Debug.WriteLine($"AI 额度刷新失败：{ex.Message}");
-            _composition.ErrorLog.Append(DateTimeOffset.Now, provider: null, "manual-all", ex.Message);
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "quota/manual-all", ex);
         }
         finally
         {
@@ -564,31 +590,8 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>刷新前采样各网页来源的会话保存时刻，避免失效清槽后丢失会话存活时长。</summary>
-    private Dictionary<AiQuotaProviderKind, DateTimeOffset> CaptureSessionSavedAtMap()
-    {
-        var map = new Dictionary<AiQuotaProviderKind, DateTimeOffset>();
-
-        foreach (AiQuotaProviderKind kind in Enum.GetValues<AiQuotaProviderKind>())
-        {
-            DateTimeOffset? savedAt = AiQuotaSessionMetadata.TryReadSavedAt(_composition.Secrets, kind);
-            if (savedAt is DateTimeOffset ts)
-            {
-                map[kind] = ts;
-            }
-        }
-
-        return map;
-    }
-
-    /// <summary>将本轮刷新中失败或带错误摘要的快照写入本地错误日志，便于长期观察会话有效期。</summary>
-    /// <param name="snapshots">本轮返回的快照。</param>
-    /// <param name="trigger">触发路径标识。</param>
-    /// <param name="savedAtBefore">刷新前采样到的会话保存时刻。</param>
-    private void LogFailedSnapshots(
-        IReadOnlyList<AiQuotaSnapshot> snapshots,
-        string trigger,
-        Dictionary<AiQuotaProviderKind, DateTimeOffset>? savedAtBefore)
+    /// <summary>单源采集失败按 Warning 记录，作用域带来源名便于筛选。</summary>
+    private void LogFailedSnapshots(IReadOnlyList<AiQuotaSnapshot> snapshots, string scope)
     {
         DateTimeOffset now = DateTimeOffset.Now;
 
@@ -599,16 +602,11 @@ internal sealed class CapsuleCoordinator : IDisposable
                 continue;
             }
 
-            DateTimeOffset? savedAt = savedAtBefore is not null
-                && savedAtBefore.TryGetValue(snapshot.Provider, out DateTimeOffset ts)
-                ? ts
-                : null;
+            string message = string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
+                ? "未知采集失败"
+                : snapshot.ErrorMessage;
 
-            string message = !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-                ? snapshot.ErrorMessage
-                : "未知采集失败";
-
-            _composition.ErrorLog.Append(now, snapshot.Provider, trigger, message, savedAt);
+            Diagnostics.Write(now, LogLevel.Warning, string.Concat(scope, "/", snapshot.Provider), message);
         }
     }
 
@@ -696,7 +694,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>轮播间隔，非法值由配置层裁剪后这里再兜一次底。</summary>
+    /// <summary>轮播间隔，非法值由配置层裁剪，这里再做一次区间限制。</summary>
     private TimeSpan CarouselInterval => TimeSpan.FromSeconds(Math.Clamp(
         _settings.Island.AiQuota.CarouselIntervalSeconds,
         AiQuotaSettings.MinCarouselIntervalSeconds,

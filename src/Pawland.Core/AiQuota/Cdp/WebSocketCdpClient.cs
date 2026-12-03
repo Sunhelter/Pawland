@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Pawland.Core.AiQuota.Cdp;
@@ -7,8 +8,8 @@ namespace Pawland.Core.AiQuota.Cdp;
 /// 「列目标 → 附加 → 读 Cookie / 执行只读脚本 → 断开」这组采集动作。
 /// </summary>
 /// <remarks>
-/// <para>整个类型没有任何写操作入口：不导航、不改页面、不结束进程。断开连接只调用
-/// <c>Target.detachFromTarget</c>，标签页会保持原样。</para>
+/// <para>除 <see cref="OpenPageAsync"/> 会新开一个采集页面标签页外，整个类型没有任何写操作入口：
+/// 不导航已开页面、不改页面、不结束进程。断开连接只调用 <c>Target.detachFromTarget</c>，标签页会保持原样。</para>
 /// <para>所有响应都按字段名容错解析，字段缺失或类型不符时返回空集合或抛出
 /// <see cref="CdpProtocolException"/>，由采集方转换成中文提示。</para>
 /// </remarks>
@@ -105,6 +106,18 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
     }
 
     /// <inheritdoc />
+    public async Task<bool> OpenPageAsync(string url, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(url);
+
+        JsonElement result = await _channel
+            .SendCommandAsync("Target.createTarget", CdpParams.CreateTarget(url), null, cancellationToken)
+            .ConfigureAwait(false);
+
+        return ReadString(result, "targetId").Length > 0;
+    }
+
+    /// <inheritdoc />
     public async Task<IChromiumCdpSession> AttachToTargetAsync(
         string targetId,
         CancellationToken cancellationToken = default)
@@ -153,6 +166,7 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
             return [];
         }
 
+        DateTimeOffset now = DateTimeOffset.UtcNow;
         var list = new List<ChromiumCookie>(cookies.GetArrayLength());
         foreach (JsonElement item in cookies.EnumerateArray())
         {
@@ -167,13 +181,22 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
                 continue;
             }
 
-            list.Add(new ChromiumCookie(
+            var cookie = new ChromiumCookie(
                 name,
                 ReadString(item, "value"),
                 ReadString(item, "domain"),
                 ReadString(item, "path"),
                 ReadBoolean(item, "secure"),
-                ReadBoolean(item, "httpOnly")));
+                ReadBoolean(item, "httpOnly"),
+                ReadNumber(item, "expires", ChromiumCookie.SessionCookieExpires));
+
+            // 浏览器不会发送已过期的 Cookie；带着旧会话去打接口只会拿到 401。
+            if (cookie.IsExpiredAt(now))
+            {
+                continue;
+            }
+
+            list.Add(cookie);
         }
 
         return list;
@@ -219,7 +242,7 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
                 return ChromiumEvaluationResult.Success(rawValue.GetRawText());
             }
 
-            // 返回 undefined 时拿不到 value，用描述兜底，避免把「没内容」误判成「空对象」。
+            // 返回 undefined 时拿不到 value，改用描述文本，避免把「没内容」误判成「空对象」。
             string description = ReadString(value, "description");
             return ChromiumEvaluationResult.Success(
                 description.Length == 0 ? null : "\"" + JsonEncodedText.Encode(description).ToString() + "\"");
@@ -240,10 +263,6 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
         await _channel.DisposeAsync().ConfigureAwait(false);
     }
 
-    /// <summary>读取数组字段。</summary>
-    /// <param name="parent">父对象。</param>
-    /// <param name="propertyName">字段名。</param>
-    /// <param name="array">读到的数组。</param>
     private static bool TryGetArray(JsonElement parent, string propertyName, out JsonElement array)
     {
         array = default;
@@ -260,8 +279,6 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
     }
 
     /// <summary>读取字符串字段，缺失或类型不符时返回空串。</summary>
-    /// <param name="parent">父对象。</param>
-    /// <param name="propertyName">字段名。</param>
     private static string ReadString(JsonElement parent, string propertyName)
     {
         if (parent.ValueKind != JsonValueKind.Object
@@ -275,10 +292,33 @@ public sealed class WebSocketCdpClient : IChromiumCdpClient
     }
 
     /// <summary>读取布尔字段，缺失或类型不符时为 <see langword="false"/>。</summary>
-    /// <param name="parent">父对象。</param>
-    /// <param name="propertyName">字段名。</param>
     private static bool ReadBoolean(JsonElement parent, string propertyName)
         => parent.ValueKind == JsonValueKind.Object
             && parent.TryGetProperty(propertyName, out JsonElement element)
             && element.ValueKind == JsonValueKind.True;
+
+    /// <summary>读取数值字段，缺失或类型不符时返回默认值。</summary>
+    /// <remarks>CDP 的 <c>expires</c> 是浮点秒，个别实现会给字符串，两种都认。</remarks>
+    private static double ReadNumber(JsonElement parent, string propertyName, double fallback)
+    {
+        if (parent.ValueKind != JsonValueKind.Object
+            || !parent.TryGetProperty(propertyName, out JsonElement element))
+        {
+            return fallback;
+        }
+
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out double number))
+        {
+            return number;
+        }
+
+        return element.ValueKind == JsonValueKind.String
+            && double.TryParse(
+                element.GetString(),
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out double parsed)
+            ? parsed
+            : fallback;
+    }
 }

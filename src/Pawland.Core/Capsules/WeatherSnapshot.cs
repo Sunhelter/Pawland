@@ -8,7 +8,6 @@ namespace Pawland.Core.Capsules;
 /// </summary>
 public sealed class WeatherSnapshot
 {
-    /// <summary>数据来源。</summary>
     public WeatherProviderKind Provider { get; set; } = WeatherProviderKind.OpenMeteo;
 
     /// <summary>城市名，自动定位时为定位服务返回的地名。</summary>
@@ -54,6 +53,5 @@ public sealed class WeatherSnapshot
     public string? ErrorMessage { get; set; }
 
     /// <summary>复制一份快照，用于在不改动缓存原件的前提下标注「过期 + 错误原因」。</summary>
-    /// <returns>字段完全相同的独立实例。</returns>
     public WeatherSnapshot Clone() => (WeatherSnapshot)MemberwiseClone();
 }

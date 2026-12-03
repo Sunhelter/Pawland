@@ -1,0 +1,56 @@
+<UserControl x:Class="Pawland.App.SettingsUi.SettingsNumberBox"
+             x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Height="34"
+             VerticalAlignment="Center"
+             FontFamily="{DynamicResource AppFontFamily}">
+    <!--
+        轻量数字输入框（ADR-0006）：WPF 没有 NumberBox，这里用原生资源拼一个。
+        外框负责填充与描边，内层 TextBox 只留输入与光标（透明底、无描边），
+        右侧是上下步进按钮；校验与落盘由宿主在 Committed 里完成。
+    -->
+    <Border Style="{StaticResource SettingsNumberBoxShellStyle}">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <TextBox x:Name="InnerBox"
+                     MinWidth="0"
+                     Padding="8,0,2,0"
+                     VerticalAlignment="Center"
+                     VerticalContentAlignment="Center"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     FontFamily="{DynamicResource AppMonoFontFamily}"
+                     FontSize="13"
+                     KeyDown="OnInnerKeyDown"
+                     LostFocus="OnInnerLostFocus"
+                     TextAlignment="Center"
+                     Typography.NumeralAlignment="Tabular" />
+
+            <StackPanel Grid.Column="1"
+                        Margin="0,1,1,1"
+                        VerticalAlignment="Center">
+                <RepeatButton Click="OnUpClick"
+                              Style="{StaticResource SettingsNumberStepperStyle}">
+                    <Path Width="6"
+                          Height="3"
+                          Data="M 0 3 L 3 0 L 6 3 Z"
+                          Fill="{DynamicResource TextFillColorSecondaryBrush}"
+                          Stretch="Fill" />
+                </RepeatButton>
+                <RepeatButton Click="OnDownClick"
+                              Style="{StaticResource SettingsNumberStepperStyle}">
+                    <Path Width="6"
+                          Height="3"
+                          Data="M 0 0 L 3 3 L 6 0 Z"
+                          Fill="{DynamicResource TextFillColorSecondaryBrush}"
+                          Stretch="Fill" />
+                </RepeatButton>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

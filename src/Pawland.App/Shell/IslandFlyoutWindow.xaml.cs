@@ -31,7 +31,6 @@ internal sealed partial class IslandFlyoutWindow : Window
     /// </summary>
     private int _transitionId;
 
-    /// <summary>创建展开卡片窗口。</summary>
     public IslandFlyoutWindow()
     {
         InitializeComponent();
@@ -47,7 +46,6 @@ internal sealed partial class IslandFlyoutWindow : Window
     /// <summary>指针移出卡片，用于开始收起计时。</summary>
     public event EventHandler? PointerLeft;
 
-    /// <summary>点击手动刷新。</summary>
     public event EventHandler? RefreshRequested;
 
     /// <summary>窗口原生句柄，未初始化时为 <see cref="IntPtr.Zero"/>。</summary>
@@ -65,7 +63,6 @@ internal sealed partial class IslandFlyoutWindow : Window
     public void EnsureHandleCreated() => _ = new WindowInteropHelper(this).EnsureHandle();
 
     /// <summary>绑定展示模型；每次刷新由协调器传入新的模型实例。</summary>
-    /// <param name="model">展开卡片模型。</param>
     public void SetModel(CapsuleFlyoutModel model) => DataContext = model;
 
     /// <summary>
@@ -87,7 +84,6 @@ internal sealed partial class IslandFlyoutWindow : Window
         PlayEnterAnimation(direction);
     }
 
-    /// <summary>播放淡出并隐藏窗口。</summary>
     public void FadeOutAndHide()
     {
         if (!IsVisible)
@@ -175,7 +171,6 @@ internal sealed partial class IslandFlyoutWindow : Window
     }
 
     /// <summary>把位移恢复到贴着岛的一侧，作为入场起点。</summary>
-    /// <param name="direction">弹出方向。</param>
     private void ResetSlide(FlyoutDirection direction)
     {
         SlideTransform.BeginAnimation(TranslateTransform.XProperty, null);

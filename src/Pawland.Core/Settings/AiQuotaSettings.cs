@@ -4,8 +4,12 @@ namespace Pawland.Core.Settings;
 
 /// <summary>
 /// AI 额度胶囊的配置（ADR-0007）。只保存浏览器选择与各 Web 源的开关，
-/// 网页会话与 API Key 一律走 <see cref="Pawland.Core.Security.ISecretStore"/>，不落这里。
+/// 网页会话与 API Key 一律经由 <see cref="Pawland.Core.Security.ISecretStore"/>，不落这里。
 /// </summary>
+/// <remarks>
+/// 五个来源默认全部未接入：设置页「已接入账号」初始为空，用户添加账号时才启用对应来源，
+/// 后台错峰轮询也只刷新已接入的来源（ADR-0007 变更记录）。
+/// </remarks>
 public sealed class AiQuotaSettings
 {
     /// <summary>刷新间隔下限（分钟）。</summary>
@@ -35,15 +39,8 @@ public sealed class AiQuotaSettings
     /// <summary>默认收起态自定义轮播间隔（秒）。</summary>
     public const int DefaultCarouselIntervalSeconds = 15;
 
-    /// <summary>
-    /// 是否允许通过浏览器远程调试（CDP）读取额度，默认关闭（ADR-0007）。
-    /// </summary>
-    /// <remarks>
-    /// 关闭时不会探测端口、不会连接浏览器，也不会读取任何标签页：五个来源都可用已保存的 DPAPI
-    /// 会话或 API Key 刷新，只有首次接入（还没有会话）时需要用户手动刷新连一次浏览器。
-    /// 开启后也只有用户手动刷新时才会建立连接，后台定时轮询恒为纯 HTTP（ADR-0007 变更记录）。
-    /// </remarks>
-    public bool BrowserCollectionEnabled { get; set; }
+    /// <summary>账号备注别名的最大字符数。</summary>
+    public const int MaxAccountLabelLength = 24;
 
     /// <summary>优先连接的 Chromium 浏览器，默认 Edge。</summary>
     public ChromiumBrowserKind Browser { get; set; } = ChromiumBrowserKind.Edge;
@@ -52,10 +49,12 @@ public sealed class AiQuotaSettings
     public string UserDataDirectory { get; set; } = string.Empty;
 
     /// <summary>是否启用 Gemini Web 额度源。</summary>
-    public bool GeminiWebEnabled { get; set; } = true;
+    /// <remarks>默认关闭：没有接入的账号不参与轮询，添加账号时才打开。</remarks>
+    public bool GeminiWebEnabled { get; set; }
 
     /// <summary>是否启用 WorkBuddy 额度源。</summary>
-    public bool WorkBuddyEnabled { get; set; } = true;
+    /// <remarks>默认关闭：没有接入的账号不参与轮询，添加账号时才打开。</remarks>
+    public bool WorkBuddyEnabled { get; set; }
 
     /// <summary>是否启用 OpenCode Go 额度源。</summary>
     public bool OpenCodeGoEnabled { get; set; }
@@ -65,6 +64,12 @@ public sealed class AiQuotaSettings
 
     /// <summary>是否启用 DeepSeek Web 额度源（CDP，免填 API Key）。</summary>
     public bool DeepSeekWebEnabled { get; set; }
+
+    /// <summary>
+    /// 各来源的备注别名，键为 <see cref="AiQuotaProviderKind"/> 的枚举名，值为用户填的简短备注。
+    /// 只用于界面区分同名账号，不属于敏感信息，因此与开关一起落 <c>settings.json</c>。
+    /// </summary>
+    public Dictionary<string, string> AccountLabels { get; set; } = [];
 
     /// <summary>刷新间隔（分钟），落在 [<see cref="MinRefreshIntervalMinutes"/>, <see cref="MaxRefreshIntervalMinutes"/>]。</summary>
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
@@ -85,7 +90,6 @@ public sealed class AiQuotaSettings
     public AiQuotaProviderKind FixedCarouselProvider { get; set; } = AiQuotaProviderKind.GeminiWeb;
 
     /// <summary>判断某个来源在当前配置下是否启用。</summary>
-    /// <param name="kind">来源标识。</param>
     /// <returns>已启用时为 <see langword="true"/>；未定义的来源恒为 <see langword="false"/>。</returns>
     public bool IsProviderEnabled(AiQuotaProviderKind kind) => kind switch
     {
@@ -96,6 +100,63 @@ public sealed class AiQuotaSettings
         AiQuotaProviderKind.DeepSeekWeb => DeepSeekWebEnabled,
         _ => false,
     };
+
+    /// <summary>启用或停用某个来源，供设置页的独立开关使用。</summary>
+    /// <returns>确实改动了配置时为 <see langword="true"/>；未定义的来源返回 <see langword="false"/>。</returns>
+    public bool SetProviderEnabled(AiQuotaProviderKind kind, bool enabled)
+    {
+        if (IsProviderEnabled(kind) == enabled)
+        {
+            return false;
+        }
+
+        switch (kind)
+        {
+            case AiQuotaProviderKind.GeminiWeb:
+                GeminiWebEnabled = enabled;
+                return true;
+            case AiQuotaProviderKind.WorkBuddy:
+                WorkBuddyEnabled = enabled;
+                return true;
+            case AiQuotaProviderKind.OpenCodeGo:
+                OpenCodeGoEnabled = enabled;
+                return true;
+            case AiQuotaProviderKind.AntigravityWeb:
+                AntigravityWebEnabled = enabled;
+                return true;
+            case AiQuotaProviderKind.DeepSeekWeb:
+                DeepSeekWebEnabled = enabled;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>读取某个来源的备注别名；没有填过时返回空串。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>用户在「添加账号」里填的备注，未填写时为空串。</returns>
+    public string GetAccountLabel(AiQuotaProviderKind kind) => AccountLabels.TryGetValue(kind.ToString(), out string? label)
+        ? label
+        : string.Empty;
+
+    /// <summary>写入或清除某个来源的备注别名。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <param name="label">备注别名；空白表示清除。</param>
+    public void SetAccountLabel(AiQuotaProviderKind kind, string? label)
+    {
+        string key = kind.ToString();
+        string trimmed = label?.Trim() ?? string.Empty;
+
+        if (trimmed.Length == 0)
+        {
+            AccountLabels.Remove(key);
+            return;
+        }
+
+        AccountLabels[key] = trimmed.Length > MaxAccountLabelLength
+            ? trimmed[..MaxAccountLabelLength]
+            : trimmed;
+    }
 
     /// <summary>
     /// 修正反序列化后的非法取值：未定义的枚举退回各自默认值，所有间隔裁剪到合法区间。
@@ -118,6 +179,30 @@ public sealed class AiQuotaSettings
         }
 
         UserDataDirectory = string.IsNullOrWhiteSpace(UserDataDirectory) ? string.Empty : UserDataDirectory.Trim();
+
+        // 备注别名来自手改配置，可能为空、带空白或超长：逐条清洗，空值直接丢弃。
+        if (AccountLabels is null)
+        {
+            AccountLabels = [];
+        }
+        else
+        {
+            foreach (string key in AccountLabels.Keys.ToArray())
+            {
+                string value = AccountLabels[key]?.Trim() ?? string.Empty;
+
+                if (value.Length == 0)
+                {
+                    AccountLabels.Remove(key);
+                    continue;
+                }
+
+                AccountLabels[key] = value.Length > MaxAccountLabelLength
+                    ? value[..MaxAccountLabelLength]
+                    : value;
+            }
+        }
+
         RefreshIntervalMinutes = Math.Clamp(
             RefreshIntervalMinutes,
             MinRefreshIntervalMinutes,

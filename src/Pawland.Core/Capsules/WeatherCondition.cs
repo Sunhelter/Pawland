@@ -9,10 +9,8 @@ public enum WeatherCondition
     /// <summary>无法识别的天气代码。</summary>
     Unknown = 0,
 
-    /// <summary>晴。</summary>
     Clear = 1,
 
-    /// <summary>多云。</summary>
     PartlyCloudy = 2,
 
     /// <summary>阴。</summary>

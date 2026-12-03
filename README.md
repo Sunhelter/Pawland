@@ -50,7 +50,7 @@ Pawland/
 └── docs/                      # 设计文档与架构决策记录（ADR）
 ```
 
-当前处于 Phase 1（灵动岛最小可用骨架）：`Pawland.App` 已启用 `.NET 10` WPF 原生 Fluent 2 主题（跟随系统深浅色与强调色），设置窗口使用原生 Mica，灵动岛收起态胶囊与展开态卡片分别由固定尺寸的原生 Acrylic 窗口承载（`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`、置顶、不抢焦点），胶囊显示等宽数字时间、悬停弹出展开卡片，前台切换自动收起、全屏应用覆盖时自动避让。桌面上的占位小猫跑通了「自由拖拽 ↔ 顶边吸附成岛 ↔ 向下拖离还原」的闭环（弹簧驱动吸附位移，`Esc` 取消，轮廓外点击穿透），托盘「显示/隐藏小猫」与已吸附的岛解耦。信息胶囊与正式小猫视图在后续阶段接入。
+Phase 2 已完成（v0.2.0）：`Pawland.App` 启用 `.NET 10` WPF 原生 Fluent 2 主题（跟随系统深浅色与强调色），设置窗口是原生 Mica 的左侧导航 + 右侧卡片布局，分**常规与外观 / 小猫外观与模型 / 灵动岛与胶囊 / 天气服务 / AI 额度采集**五组，改动即时落盘并驱动灵动岛与后台调度生效。灵动岛收起态支持悬浮胶囊与物理刘海附着两种形态、四边停靠与自由移动、可调距边留白，窗口由固定尺寸的原生 Acrylic 承载（`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`、置顶、不抢焦点），悬停弹出展开卡片，前台切换自动收起、全屏应用覆盖时自动避让。岛态承载天气与 AI 额度两个信息胶囊：天气支持 Open-Meteo（免 Key）与和风天气（专属 Host + DPAPI Key）。额度来源为 Gemini Web / OpenCode Go / Antigravity Web / WorkBuddy / DeepSeek Web 五个，「添加账号」时通过 Chromium 远程调试**一次性**读取已登录页面的会话，之后的后台错峰轮询与手动刷新全部走**纯 HTTP**、不再连接浏览器；单源失败仅降级自身。凭据与网页会话一律经 DPAPI 加密存放，不进入 `settings.json`、缓存或日志。日志按天写入 `%APPDATA%\Pawland\logs\yyyyMMdd.log`，超出容量上限或保留期限的历史文件自动清理，设置页也提供立即清理。桌面小猫仍是占位视图（自由拖拽 ↔ 顶边吸附成岛 ↔ 向下拖离还原可用，弹簧驱动吸附位移，`Esc` 取消，轮廓外点击穿透），正式 2D 矢量小猫在 Phase 3 接入。
 
 文档：托盘实现见 [ADR-0004](./docs/adr/0004-tray-icon.md)，配置持久化见 [ADR-0005](./docs/adr/0005-settings-persistence.md)，形态模型见 [ADR-0002](./docs/adr/0002-pet-forms.md)，视觉规范见 [ADR-0006](./docs/adr/0006-fluent2-ui-design.md)，整体进度见 [ROADMAP.md](./ROADMAP.md)。
 

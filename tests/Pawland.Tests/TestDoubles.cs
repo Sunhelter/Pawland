@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading.Channels;
 using Pawland.Core.AiQuota.Cdp;
@@ -16,6 +17,45 @@ internal static class TestRuntime
 {
     /// <summary>当前测试的取消令牌，传给被测 API 以便测试被中止时能及时退出。</summary>
     public static CancellationToken Token => TestContext.Current.CancellationToken;
+}
+
+/// <summary>
+/// 首次异常捕获器：验证「虽然被 catch 住、但根本不该抛」的异常没有发生。
+/// </summary>
+/// <remarks>只看当前线程：被测代码是同步调用，别的测试线程抛出的同名异常不该算到本次调用头上。</remarks>
+internal static class FirstChanceWatcher
+{
+    /// <summary>执行一段同步代码，返回它在当前线程上抛出的指定类型首次异常。</summary>
+    /// <typeparam name="TException">要观察的异常类型。</typeparam>
+    /// <param name="action">要执行的代码。</param>
+    /// <returns>捕获到的异常列表，正常情况下应为空。</returns>
+    public static IReadOnlyList<Exception> Capture<TException>(Action action)
+        where TException : Exception
+    {
+        int threadId = Environment.CurrentManagedThreadId;
+        var captured = new List<Exception>();
+
+        EventHandler<FirstChanceExceptionEventArgs> handler = (_, e) =>
+        {
+            if (e.Exception is TException && Environment.CurrentManagedThreadId == threadId)
+            {
+                captured.Add(e.Exception);
+            }
+        };
+
+        AppDomain.CurrentDomain.FirstChanceException += handler;
+
+        try
+        {
+            action();
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= handler;
+        }
+
+        return captured;
+    }
 }
 
 /// <summary>可手动推进的时钟，用于刷新间隔、跨月计数与熔断冷却的测试。</summary>
@@ -36,7 +76,16 @@ internal sealed class FakeClock
 /// <param name="Method">HTTP 方法。</param>
 /// <param name="Uri">完整地址。</param>
 /// <param name="Headers">请求头快照，键忽略大小写。</param>
-internal sealed record RecordedRequest(HttpMethod Method, Uri Uri, IReadOnlyDictionary<string, string> Headers)
+/// <param name="ContentType">内容头的 <c>Content-Type</c> 原样文本；没有内容时为 <see langword="null"/>。</param>
+/// <param name="ContentLength">内容长度；长度未知（分块）时为 <see langword="null"/>。</param>
+/// <param name="Body">请求正文；没有内容时为 <see langword="null"/>。</param>
+internal sealed record RecordedRequest(
+    HttpMethod Method,
+    Uri Uri,
+    IReadOnlyDictionary<string, string> Headers,
+    string? ContentType = null,
+    long? ContentLength = null,
+    string? Body = null)
 {
     /// <summary>取某个请求头的值；不存在时返回 <see langword="null"/>。</summary>
     /// <param name="name">请求头名。</param>
@@ -63,21 +112,33 @@ internal sealed class RecordingHttpMessageHandler : HttpMessageHandler
     public int CallCount => _requests.Count;
 
     /// <inheritdoc />
-    protected override Task<HttpResponseMessage> SendAsync(
+    protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
         var headers = request.Headers.ToDictionary(
             header => header.Key,
-            header => string.Join(',', header.Value),
+            header => string.Equals(header.Key, "User-Agent", StringComparison.OrdinalIgnoreCase)
+                ? string.Join(' ', header.Value)
+                : string.Join(',', header.Value),
             StringComparer.OrdinalIgnoreCase);
 
-        var recorded = new RecordedRequest(request.Method, request.RequestUri!, headers);
+        string? body = request.Content is null
+            ? null
+            : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+
+        var recorded = new RecordedRequest(
+            request.Method,
+            request.RequestUri!,
+            headers,
+            request.Content?.Headers.ContentType?.ToString(),
+            request.Content?.Headers.ContentLength,
+            body);
         _requests.Add(recorded);
 
         HttpResponseMessage response = _responder(recorded);
         response.RequestMessage = request;
-        return Task.FromResult(response);
+        return response;
     }
 }
 
@@ -134,6 +195,36 @@ internal sealed class InMemorySecretStore : ISecretStore
         SecretSlots.EnsureValid(slot, nameof(slot));
         ArgumentNullException.ThrowIfNull(value);
         _values[slot] = value.ToArray();
+    }
+
+    /// <inheritdoc />
+    public bool Delete(string slot)
+    {
+        SecretSlots.EnsureValid(slot, nameof(slot));
+        return _values.Remove(slot);
+    }
+}
+
+/// <summary>写入一律失败的凭据存储，用来验证「凭据落盘失败」时必须留下可诊断的痕迹。</summary>
+internal sealed class WriteFailingSecretStore : ISecretStore
+{
+    private readonly Dictionary<string, byte[]> _values = new(StringComparer.Ordinal);
+
+    /// <summary>是否被尝试写过。</summary>
+    public bool WriteAttempted { get; private set; }
+
+    /// <inheritdoc />
+    public byte[]? Read(string slot)
+    {
+        SecretSlots.EnsureValid(slot, nameof(slot));
+        return _values.TryGetValue(slot, out byte[]? value) ? value.ToArray() : null;
+    }
+
+    /// <inheritdoc />
+    public void Write(string slot, byte[] value)
+    {
+        WriteAttempted = true;
+        throw new IOException("凭据目录不可写。");
     }
 
     /// <inheritdoc />
@@ -338,11 +429,14 @@ internal sealed class StubChromiumEndpointResolver : IChromiumEndpointResolver
     }
 }
 
-/// <summary>可编排的 CDP 客户端桩，只实现四个只读操作。</summary>
+/// <summary>可编排的 CDP 客户端桩，实现采集所需的只读操作与补开页面的入口。</summary>
 internal sealed class FakeCdpClient : IChromiumCdpClient
 {
     /// <summary>浏览器返回的目标列表。</summary>
     public List<ChromiumTargetInfo> Targets { get; } = [];
+
+    /// <summary>通过 <see cref="OpenPageAsync"/> 打开过的地址。</summary>
+    public List<string> OpenedUrls { get; } = [];
 
     /// <summary>浏览器返回的 Cookie。</summary>
     public List<ChromiumCookie> Cookies { get; } = [];
@@ -390,6 +484,14 @@ internal sealed class FakeCdpClient : IChromiumCdpClient
     /// <inheritdoc />
     public Task<IReadOnlyList<ChromiumTargetInfo>> GetTargetsAsync(CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<ChromiumTargetInfo>>(Targets);
+
+    /// <inheritdoc />
+    public Task<bool> OpenPageAsync(string url, CancellationToken cancellationToken = default)
+    {
+        OpenedUrls.Add(url);
+        Targets.Add(new ChromiumTargetInfo($"opened-{Targets.Count}", "page", url, "Opened"));
+        return Task.FromResult(true);
+    }
 
     /// <inheritdoc />
     public Task<IChromiumCdpSession> AttachToTargetAsync(string targetId, CancellationToken cancellationToken = default)

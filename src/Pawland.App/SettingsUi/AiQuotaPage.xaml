@@ -1,0 +1,106 @@
+<UserControl x:Class="Pawland.App.SettingsUi.AiQuotaPage"
+             x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{DynamicResource AppFontFamily}">
+    <!--
+        分组五：模型用量（ADR-0006、ADR-0007）。对照 docs/design/03-5-settings-model-usage.html：
+        总开关置顶，关闭时整块配置隐藏（与天气页同一口径）；下面是「已接入账号」列表与添加账号入口。
+        账号默认一个都没有，添加账号时才启用对应来源，后台错峰轮询只刷新已接入的来源。
+        浏览器远程调试的引导与凭据输入都收进「添加账号」弹窗，页面上只留结果与单源操作。
+    -->
+    <StackPanel Margin="32,8,32,32">
+        <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="模型用量" />
+
+        <!-- 总开关：关闭时不显示后续配置 -->
+        <Border Margin="0,20,0,0" Style="{StaticResource SettingsCardStyle}">
+            <StackPanel>
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock VerticalAlignment="Center"
+                                   Style="{StaticResource SettingsRowTitleStyle}"
+                                   Text="显示额度或余额" />
+
+                        <ToggleButton x:Name="AiQuotaCapsuleSwitch"
+                                      Grid.Column="1"
+                                      Checked="OnCapsuleEnabledChanged"
+                                      Style="{StaticResource SettingsSwitchStyle}"
+                                      Unchecked="OnCapsuleEnabledChanged" />
+                    </Grid>
+                </Border>
+
+                <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                <!-- 额度展示风格：设计稿为分段控件，数值对照等展开态第二个版式落地后启用 -->
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="额度展示风格" />
+                            <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                       Text="灵动岛展开态仅显示双环，进度条见下方分项明细" />
+                        </StackPanel>
+
+                        <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton Content="双环"
+                                             GroupName="QuotaDisplayStyle"
+                                             IsChecked="True"
+                                             Style="{StaticResource SettingsSegmentStyle}" />
+                                <RadioButton Content="数值"
+                                             GroupName="QuotaDisplayStyle"
+                                             IsEnabled="False"
+                                             Style="{StaticResource SettingsSegmentStyle}"
+                                             ToolTip="随 Phase 4 提供" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- 配置区：总开关关闭时整块隐藏 -->
+        <StackPanel x:Name="UsageConfigGroup">
+            <!-- 已接入账号：标题行 + 添加账号入口 -->
+            <Grid Margin="2,20,2,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock VerticalAlignment="Center"
+                           Style="{StaticResource SettingsGroupTitleStyle}"
+                           Margin="0"
+                           Text="已接入账号" />
+
+                <Button x:Name="AddAccountButton"
+                        Grid.Column="1"
+                        Height="34"
+                        Padding="12,3"
+                        VerticalAlignment="Center"
+                        Click="OnAddAccountClick"
+                        Content="添加账号"
+                        Style="{StaticResource AccentButtonStyle}" />
+            </Grid>
+
+            <!-- 已接入的来源卡片，按来源固定顺序排列 -->
+            <StackPanel x:Name="ProviderPanel" />
+
+            <!-- 空状态：还没有接入任何来源 -->
+            <Border x:Name="EmptyStateCard" Style="{StaticResource SettingsCardStyle}">
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="还没有接入账号" />
+                </Border>
+            </Border>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

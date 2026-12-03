@@ -92,7 +92,7 @@ public static class WorkAreaGeometry
 
     /// <summary>
     /// 计算贴合工作区顶边的水平居中落点，用于灵动岛收起态胶囊（ADR-0006）。
-    /// 胶囊比工作区还宽时退化为贴左边界，由钳制兜住而不抛异常。
+    /// 胶囊比工作区还宽时退化为贴左边界，由钳制处理而不抛异常。
     /// </summary>
     /// <param name="windowSize">胶囊尺寸（物理像素）。</param>
     /// <param name="workArea">显示器工作区 <c>rcWork</c>。</param>

@@ -17,7 +17,6 @@ public static class QuotaResetFormatter
     /// <summary>倒计时文案的统一后缀。</summary>
     public const string Suffix = "后重置";
 
-    /// <summary>格式化某个额度窗口的重置倒计时。</summary>
     /// <param name="window">额度窗口。</param>
     /// <param name="now">当前时刻，用于把重置时刻换算成剩余时长。</param>
     /// <returns>形如 <c>2 小时 15 分后重置</c> 的文本；没有可用重置信息时为空串。</returns>
@@ -28,7 +27,6 @@ public static class QuotaResetFormatter
         return FormatCountdown(window.ResetCountdown, window.ResetsAt, window.ResetPrecision, now);
     }
 
-    /// <summary>格式化重置倒计时。</summary>
     /// <param name="countdown">快照生成时的剩余时长，可以为 <see langword="null"/>。</param>
     /// <param name="resetsAt">重置时刻，可以为 <see langword="null"/>；有值时优先用它实时换算。</param>
     /// <param name="precision">该重置信息的可信精度。</param>
@@ -81,7 +79,6 @@ public static class QuotaResetFormatter
     }
 
     /// <summary>只精确到天：不足一天时说「不到 1 天」，不展示会被误读为准确值的小时数。</summary>
-    /// <param name="remaining">剩余时长。</param>
     private static string FormatDays(TimeSpan remaining)
     {
         int days = (int)Math.Floor(remaining.TotalDays);
@@ -91,7 +88,6 @@ public static class QuotaResetFormatter
     }
 
     /// <summary>精确到小时：超过一天时带上天数，不足一小时时说「不到 1 小时」。</summary>
-    /// <param name="remaining">剩余时长。</param>
     private static string FormatHours(TimeSpan remaining)
     {
         int days = (int)Math.Floor(remaining.TotalDays);
@@ -108,7 +104,6 @@ public static class QuotaResetFormatter
     }
 
     /// <summary>精确到分钟：按「天 / 小时 / 分」逐级收敛，去掉为 0 的高位单位。</summary>
-    /// <param name="remaining">剩余时长。</param>
     private static string FormatMinutes(TimeSpan remaining)
     {
         int days = (int)Math.Floor(remaining.TotalDays);
@@ -131,7 +126,6 @@ public static class QuotaResetFormatter
     }
 
     /// <summary>精确到秒：只在接口直接给出时间戳时使用。</summary>
-    /// <param name="remaining">剩余时长。</param>
     private static string FormatSeconds(TimeSpan remaining)
     {
         int days = (int)Math.Floor(remaining.TotalDays);

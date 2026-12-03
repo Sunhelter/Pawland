@@ -43,7 +43,6 @@ public static class OutlineHitTest
     /// 把屏幕坐标打包成 <c>WM_NCHITTEST</c> 的 <c>lParam</c> 形式（低 16 位 X、高 16 位 Y），
     /// 便于模拟消息与单元测试。超出 16 位有符号范围的值会被截断。
     /// </summary>
-    /// <param name="point">屏幕物理坐标。</param>
     /// <returns>打包后的 <c>lParam</c>。</returns>
     public static nint PackScreenPoint(PixelPoint point)
     {
@@ -82,7 +81,6 @@ public static class OutlineHitTest
     /// <summary>计算命中结果：轮廓内为 <see cref="HitTestResult.Client"/>，否则穿透。</summary>
     /// <param name="outline">屏幕空间的轮廓包围盒集合。</param>
     /// <param name="point">屏幕物理坐标。</param>
-    /// <returns>命中结果。</returns>
     public static HitTestResult Evaluate(IReadOnlyList<PixelRect> outline, PixelPoint point)
         => Contains(outline, point) ? HitTestResult.Client : HitTestResult.Transparent;
 

@@ -6,11 +6,9 @@ namespace Pawland.Native.Windowing;
 /// <summary>前台窗口切换事件的参数。</summary>
 public sealed class ForegroundWindowEventArgs : EventArgs
 {
-    /// <summary>创建事件参数。</summary>
     /// <param name="handle">新的前台窗口句柄。</param>
     public ForegroundWindowEventArgs(IntPtr handle) => Handle = handle;
 
-    /// <summary>新的前台窗口句柄。</summary>
     public IntPtr Handle { get; }
 }
 
@@ -101,7 +99,7 @@ public sealed class ForegroundWindowWatcher : IDisposable
     }
 
     /// <summary>
-    /// 兜底释放：调用方漏掉 <see cref="Dispose"/> 时，实例被回收后托管 thunk 会随之释放，
+    /// 备用释放路径：调用方漏掉 <see cref="Dispose"/> 时，实例被回收后托管 thunk 会随之释放，
     /// 而系统仍持有 <c>HWINEVENTHOOK</c>，下一次切窗回调就会跳到已释放的地址。
     /// 终结器线程上只做一次 <c>UnhookWinEvent</c>，不碰托管事件。
     /// </summary>
@@ -120,7 +118,6 @@ public sealed class ForegroundWindowWatcher : IDisposable
     }
 
     /// <summary>原生回调：只做句柄校验与事件转发，不在这里查询窗口或碰 UI。</summary>
-    /// <remarks>对外开放到程序集内部，便于单元测试直接验证异常隔离与句柄过滤。</remarks>
     /// <param name="hook">钩子句柄。</param>
     /// <param name="eventType">事件类型。</param>
     /// <param name="hwnd">新的前台窗口。</param>
@@ -128,6 +125,7 @@ public sealed class ForegroundWindowWatcher : IDisposable
     /// <param name="idChild">子元素标识。</param>
     /// <param name="eventThread">产生事件的线程。</param>
     /// <param name="eventTime">事件时间戳。</param>
+    /// <remarks>对外开放到程序集内部，便于单元测试直接验证异常隔离与句柄过滤。</remarks>
     internal void OnWinEvent(
         IntPtr hook,
         uint eventType,

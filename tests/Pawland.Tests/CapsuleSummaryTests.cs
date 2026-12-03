@@ -55,7 +55,7 @@ public sealed class CapsuleSummaryTests
     }
 
     [Fact]
-    public void FormatAiSlot_PercentageProvider_UsesTightestWindow()
+    public void FormatAiSlot_PercentageProvider_ShowsTightestUsedPercent()
     {
         var snapshot = new AiQuotaSnapshot
         {
@@ -69,7 +69,8 @@ public sealed class CapsuleSummaryTests
             ],
         };
 
-        Assert.Equal("28%", CapsuleSummary.FormatAiSlot(snapshot));
+        // 最紧的窗口剩余 28.4%，即已用 71.6%，四舍五入为 72%。
+        Assert.Equal("72%", CapsuleSummary.FormatAiSlot(snapshot));
     }
 
     [Fact]
@@ -118,7 +119,7 @@ public sealed class CapsuleSummaryTests
             Windows = [new QuotaWindow { Label = "滚动 5 小时", RemainingPercent = 76.0 }],
         };
 
-        Assert.Equal("76%", CapsuleSummary.FormatAiSlot(snapshot));
+        Assert.Equal("24%", CapsuleSummary.FormatAiSlot(snapshot));
     }
 
     [Fact]
@@ -137,7 +138,7 @@ public sealed class CapsuleSummaryTests
         string tooltip = CapsuleSummary.FormatAiTooltip(snapshot);
 
         Assert.Contains("Antigravity", tooltip, StringComparison.Ordinal);
-        Assert.Contains("90%", tooltip, StringComparison.Ordinal);
+        Assert.Contains("10%", tooltip, StringComparison.Ordinal);
         Assert.Contains("数据已过期", tooltip, StringComparison.Ordinal);
     }
 

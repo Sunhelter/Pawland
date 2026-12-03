@@ -3,6 +3,7 @@ using System.Net.Http;
 using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
@@ -23,10 +24,8 @@ namespace Pawland.App.Capsules;
 /// </remarks>
 internal sealed class CapsuleComposition : IDisposable
 {
-    /// <summary>天气快照缓存文件名。</summary>
     private const string WeatherCacheFileName = "weather.json";
 
-    /// <summary>AI 额度快照缓存文件名。</summary>
     private const string AiQuotaCacheFileName = "ai-quota.json";
 
     /// <summary>和风天气月度请求计数文件名。</summary>
@@ -46,31 +45,45 @@ internal sealed class CapsuleComposition : IDisposable
 
         _settings = settings;
         Secrets = new DpapiSecretStore(PawlandPaths.CredentialsDirectory);
-        _httpClient = new HttpClient { Timeout = NetworkTimeout };
 
-        // Gemini 与 Antigravity 的请求都带 Cookie：必须关掉自动重定向，由来源自己决定是否跟随。
-        _apiHttpClient = GeminiWebQuotaProvider.CreateHttpClient(NetworkTimeout);
+        // 级别与保留策略都取自配置：构造即按策略清理一次日志目录，超期或超量的历史文件当场处理。
+        Diagnostics = new Log(
+            PawlandPaths.LogsDirectory,
+            settings.Diagnostics.MinimumLevel,
+            settings.Diagnostics.ToRetentionPolicy());
+
+        // 两个客户端都套一层调试日志：Debug 级别下每次请求记一条，凭据与查询串不落盘。
+        _httpClient = new HttpClient(new LoggingHttpMessageHandler(Diagnostics, new HttpClientHandler()))
+        {
+            Timeout = NetworkTimeout,
+        };
+
+        // WorkBuddy、Gemini、Antigravity 都自己往请求头里写 Cookie：必须关掉 Cookie 容器与自动重定向，
+        // 否则容器可能混入同名 Cookie / 覆盖整条头（表现为接口 401），跳转也可能把凭据带到别的站点。
+        _apiHttpClient = QuotaHttpClientFactory.CreateCookieClient(
+            NetworkTimeout,
+            inner => new LoggingHttpMessageHandler(Diagnostics, inner));
 
         Geocoding = new OpenMeteoGeocodingService(_httpClient);
+        IpCity = new ItdogIpCityLookup(_httpClient);
         BrowserLocator = new ChromiumBrowserLocator();
         EndpointResolver = new NativeChromiumEndpointResolver(settings.Island.AiQuota, BrowserLocator);
-        ErrorLog = new QuotaErrorLog(PawlandPaths.QuotaErrorLogFile);
     }
 
-    /// <summary>凭据存储，任何 Token / Cookie / Key 都只写在这里。</summary>
     public ISecretStore Secrets { get; }
 
     /// <summary>城市搜索与自动定位。</summary>
     public OpenMeteoGeocodingService Geocoding { get; }
 
+    /// <summary>按出口 IP 取城市；只取城市名，坐标与天气匹配留待后续接入。</summary>
+    public IIpCityLookup IpCity { get; }
+
     /// <summary>Chromium 端口定位器，Phase 2C 设置页的「测试连接」直接复用。</summary>
     public ChromiumBrowserLocator BrowserLocator { get; }
 
-    /// <summary>额度采集用的端点解析器。</summary>
     public NativeChromiumEndpointResolver EndpointResolver { get; }
 
-    /// <summary>AI 额度采集错误日志（只记录脱敏错误摘要与会话存活时长，不记录凭据）。</summary>
-    public QuotaErrorLog ErrorLog { get; }
+    public Log Diagnostics { get; }
 
     /// <summary>共享的 HTTP 客户端，随应用退出统一释放。</summary>
     public HttpClient HttpClient => _httpClient;
@@ -101,25 +114,30 @@ internal sealed class CapsuleComposition : IDisposable
         return new WeatherCapsuleService(_settings.Island.Weather, CreateWeatherProvider(), cache, Geocoding);
     }
 
-    /// <summary>创建额度服务，注册全部五个 Web 来源（ADR-0007）。</summary>
-    /// <returns>新的额度服务实例。</returns>
     public AiQuotaCapsuleService CreateAiQuotaService()
     {
         var cache = new JsonFileCache<AiQuotaCacheState>(
             Path.Combine(PawlandPaths.CacheDirectory, AiQuotaCacheFileName),
             CapsulesJsonContext.Default.AiQuotaCacheState);
 
-        IAiQuotaProvider[] providers =
-        [
-            new GeminiWebQuotaProvider(Secrets, _apiHttpClient),
-            new WorkBuddyQuotaProvider(Secrets, _httpClient),
-            new OpenCodeGoQuotaProvider(Secrets, _httpClient),
-            new AntigravityWebQuotaProvider(Secrets, _apiHttpClient),
-            new DeepSeekWebQuotaProvider(Secrets, _httpClient),
-        ];
-
-        return new AiQuotaCapsuleService(_settings.Island.AiQuota, providers, cache, EndpointResolver);
+        return new AiQuotaCapsuleService(_settings.Island.AiQuota, CreateAiQuotaProviders(), cache);
     }
+
+    /// <summary>
+    /// 创建「添加账号」专用的一次性连接器：只有它会探测调试端口并连浏览器，
+    /// 额度刷新本身一律走已保存的会话（ADR-0007）。
+    /// </summary>
+    public AiQuotaSessionConnector CreateSessionConnector()
+        => new(_settings.Island.AiQuota, CreateAiQuotaProviders(), EndpointResolver, diagnostics: Diagnostics);
+
+    private IAiQuotaProvider[] CreateAiQuotaProviders() =>
+    [
+        new GeminiWebQuotaProvider(Secrets, _apiHttpClient),
+        new WorkBuddyQuotaProvider(Secrets, _apiHttpClient, Diagnostics),
+        new OpenCodeGoQuotaProvider(Secrets, _httpClient),
+        new AntigravityWebQuotaProvider(Secrets, _apiHttpClient),
+        new DeepSeekWebQuotaProvider(Secrets, _httpClient),
+    ];
 
     /// <inheritdoc />
     public void Dispose()

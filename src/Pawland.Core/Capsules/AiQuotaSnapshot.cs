@@ -8,7 +8,6 @@ public sealed class AiQuotaSnapshot
 {
     private IReadOnlyList<QuotaWindow> _windows = [];
 
-    /// <summary>额度来源。</summary>
     public AiQuotaProviderKind Provider { get; set; }
 
     /// <summary>用于界面展示的来源名称，默认可由采集端填入站点名。</summary>
@@ -20,7 +19,6 @@ public sealed class AiQuotaSnapshot
     /// <summary>账号标识（脱敏后的邮箱或昵称）；未知时为空串。</summary>
     public string AccountLabel { get; set; } = string.Empty;
 
-    /// <summary>快照生成时刻。</summary>
     public DateTimeOffset FetchedAt { get; set; }
 
     /// <summary>该来源下的所有额度窗口；反序列化到 <c>null</c> 时自动退回空集合。</summary>
@@ -30,13 +28,11 @@ public sealed class AiQuotaSnapshot
         set => _windows = value ?? [];
     }
 
-    /// <summary>本次采集是否成功。</summary>
     public bool Succeeded { get; set; } = true;
 
     /// <summary>采集失败的原因摘要；成功时为 <see langword="null"/>。</summary>
     public string? ErrorMessage { get; set; }
 
-    /// <summary>是否直接取自离线缓存。</summary>
     public bool IsStale { get; set; }
 
     /// <summary>取该来源中百分比窗口的最紧剩余比例。</summary>

@@ -13,13 +13,14 @@ namespace Pawland.Core.AiQuota.Providers;
 /// <para>浏览器不可用时 <see cref="GetCdpAsync"/> 返回 <see langword="null"/>，
 /// <see cref="CdpUnavailableReason"/> 给出中文原因；来源应据此回退到缓存会话或给出操作引导，
 /// 而不是抛异常。</para>
-/// <para>后台错峰轮询创建的上下文把 <see cref="AllowInteractiveBrowserConnect"/> 设为
-/// <see langword="false"/>：此时 <see cref="GetCdpAsync"/> 一律返回 <see langword="null"/>，
-/// 连端口探测都不会发生，因此定时刷新不可能触发浏览器的远程调试授权弹窗（ADR-0007 变更记录）。</para>
+/// <para>只有「添加账号」弹窗的 <c>AiQuotaSessionConnector</c> 会把
+/// <see cref="AllowInteractiveBrowserConnect"/> 设为 <see langword="true"/> 并传入已连接的客户端；
+/// 额度刷新创建的上下文一律不能连浏览器，<see cref="GetCdpAsync"/> 直接返回
+/// <see langword="null"/>，因此定时与手动刷新都不可能弹远程调试授权（ADR-0007）。</para>
 /// </remarks>
 public sealed class AiQuotaFetchContext
 {
-    /// <summary>后台静默刷新时给出的统一原因，来源会把它拼进引导文案。</summary>
+    /// <summary>不允许连接浏览器时给出的通用原因，来源会把它拼进引导文案。</summary>
     public const string BackgroundNoBrowserReason =
         "后台静默刷新不会连接浏览器，只使用已保存的会话。";
 
@@ -30,7 +31,6 @@ public sealed class AiQuotaFetchContext
     private Task<IChromiumCdpClient?>? _cdpTask;
     private string _cdpUnavailableReason;
 
-    /// <summary>构造采集上下文。</summary>
     /// <param name="settings">AI 额度配置。</param>
     /// <param name="cdp">已连接的 CDP 客户端；浏览器不可用时为 <see langword="null"/>。</param>
     /// <param name="cdpUnavailableReason">浏览器不可用的中文原因；可用时为空串。</param>
@@ -40,8 +40,8 @@ public sealed class AiQuotaFetchContext
     /// 传 <see langword="null"/> 时只能使用构造时传入的现成连接。
     /// </param>
     /// <param name="allowInteractiveBrowserConnect">
-    /// 是否允许本次采集建立 CDP 连接。只有用户显式触发「连接 / 从浏览器刷新」时才为
-    /// <see langword="true"/>；后台定时刷新必须传 <see langword="false"/>。
+    /// 是否允许本次采集使用浏览器连接。只有「添加账号」的连接器传 <see langword="true"/>，
+    /// 额度刷新一律传 <see langword="false"/>。
     /// </param>
     public AiQuotaFetchContext(
         AiQuotaSettings settings,
@@ -63,7 +63,7 @@ public sealed class AiQuotaFetchContext
 
     /// <summary>
     /// 本次采集是否允许建立 CDP 连接。为 <see langword="false"/> 时
-    /// <see cref="GetCdpAsync"/> 恒返回 <see langword="null"/>，来源只能走已保存会话的纯 HTTP 路径。
+    /// <see cref="GetCdpAsync"/> 恒返回 <see langword="null"/>，来源只能使用已保存会话的纯 HTTP 路径。
     /// </summary>
     public bool AllowInteractiveBrowserConnect { get; }
 
@@ -85,22 +85,24 @@ public sealed class AiQuotaFetchContext
         }
     }
 
-    /// <summary>当前时刻。</summary>
     public DateTimeOffset Now => _clock();
 
     /// <summary>
     /// 按需取得浏览器连接：优先返回构造时传入的客户端，否则执行一次惰性连接工厂。
     /// </summary>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>
-    /// 已连接的客户端；不允许交互式连接、用户未开启浏览器采集、端口不可用或连接失败时
-    /// 为 <see langword="null"/>。
+    /// 已连接的客户端；本次不允许交互式连接、端口不可用或连接失败时为 <see langword="null"/>。
     /// </returns>
     public async Task<IChromiumCdpClient?> GetCdpAsync(CancellationToken cancellationToken)
     {
         if (!AllowInteractiveBrowserConnect)
         {
-            ReportCdpUnavailable(BackgroundNoBrowserReason);
+            // 调用方若已说明原因（例如「连接浏览器请在添加账号里操作」），不要用通用文案盖掉。
+            if (string.IsNullOrEmpty(CdpUnavailableReason))
+            {
+                ReportCdpUnavailable(BackgroundNoBrowserReason);
+            }
+
             return null;
         }
 
@@ -131,7 +133,6 @@ public sealed class AiQuotaFetchContext
     }
 
     /// <summary>记录一次连接失败的中文原因，供来源生成操作引导。</summary>
-    /// <param name="reason">失败原因。</param>
     internal void ReportCdpUnavailable(string reason)
     {
         lock (_gate)

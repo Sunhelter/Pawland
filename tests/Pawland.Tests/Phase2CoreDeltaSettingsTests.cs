@@ -161,8 +161,8 @@ public sealed class Phase2CoreDeltaSettingsTests : IDisposable
     }
 
     [Theory]
-    [InlineData(AiQuotaProviderKind.GeminiWeb, true)]
-    [InlineData(AiQuotaProviderKind.WorkBuddy, true)]
+    [InlineData(AiQuotaProviderKind.GeminiWeb, false)]
+    [InlineData(AiQuotaProviderKind.WorkBuddy, false)]
     [InlineData(AiQuotaProviderKind.OpenCodeGo, false)]
     [InlineData(AiQuotaProviderKind.AntigravityWeb, false)]
     [InlineData(AiQuotaProviderKind.DeepSeekWeb, false)]

@@ -1,10 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Pawland.Core.Storage;
 
 namespace Pawland.Core.Settings;
 
 /// <summary>
-/// 基于 <see cref="System.Text.Json"/> 的配置文件存储。写入走「临时文件 + 原子替换」，
+/// 基于 <see cref="System.Text.Json"/> 的配置文件存储。写入采用「临时文件 + 原子替换」，
 /// 读取失败时隔离损坏文件并回退到备份或默认值（ADR-0005）。
 /// </summary>
 public sealed class JsonSettingsStore : ISettingsStore
@@ -102,16 +103,7 @@ public sealed class JsonSettingsStore : ISettingsStore
                     stream.Flush(flushToDisk: true);
                 }
 
-                try
-                {
-                    // 目标存在时原子替换并顺手写出备份；目标不存在会抛 FileNotFoundException。
-                    File.Replace(tempPath, _filePath, BackupFilePath, ignoreMetadataErrors: true);
-                }
-                catch (FileNotFoundException)
-                {
-                    // 首次写入，或目标被另一个实例抢先删掉：直接落位，overwrite 兜住后者。
-                    File.Move(tempPath, _filePath, overwrite: true);
-                }
+                AtomicFile.Commit(tempPath, _filePath, BackupFilePath);
             }
             finally
             {
@@ -167,7 +159,7 @@ public sealed class JsonSettingsStore : ISettingsStore
         }
     }
 
-    /// <summary>用备份内容补回主文件，让恢复结果活到下次启动；失败只影响兜底，不影响本次读取。</summary>
+    /// <summary>用备份内容补回主文件，让恢复结果活到下次启动；失败只影响这次回写，不影响本次读取。</summary>
     private void RestorePrimaryFromBackup()
     {
         try

@@ -301,8 +301,6 @@ public sealed class QWeatherProvider : IWeatherProvider
         return now + DefaultRateLimitPause;
     }
 
-    /// <summary>读取响应里的业务状态码。</summary>
-    /// <param name="body">响应正文。</param>
     /// <returns>状态码字符串；正文不是合法 JSON 或没有该字段时为 <see langword="null"/>。</returns>
     private static string? ReadCode(string? body)
     {
@@ -326,7 +324,6 @@ public sealed class QWeatherProvider : IWeatherProvider
         }
     }
 
-    /// <summary>解析实况与逐日预报。</summary>
     /// <param name="nowRoot">实况响应根对象。</param>
     /// <param name="dailyRoot">逐日预报响应根对象；没有可用预报时为 <see langword="null"/>。</param>
     /// <param name="location">本次请求的位置，用于补齐城市名。</param>
@@ -388,8 +385,6 @@ public sealed class QWeatherProvider : IWeatherProvider
     }
 
     /// <summary>拼装请求地址，Key 只放请求头。</summary>
-    /// <param name="segment">接口路径片段。</param>
-    /// <param name="location">目标位置。</param>
     private Uri BuildUri(string segment, WeatherLocation location)
     {
         // 和风天气的位置参数是「经度,纬度」，官方建议保留两位小数。
@@ -401,14 +396,12 @@ public sealed class QWeatherProvider : IWeatherProvider
     }
 
     /// <summary>逐日预报的缓存键：同一地点同一天复用，跨天自动失效。</summary>
-    /// <param name="location">目标位置。</param>
     private string BuildDailyCacheKey(WeatherLocation location)
         => string.Create(
             CultureInfo.InvariantCulture,
             $"{location.Latitude:F4},{location.Longitude:F4},{_clock():yyyy-MM-dd}");
 
     /// <summary>取当天缓存的逐日预报正文。</summary>
-    /// <param name="key">缓存键。</param>
     /// <returns>缓存的正文；没有命中时为 <see langword="null"/>。</returns>
     private string? ReadCachedDaily(string key)
     {
@@ -419,8 +412,6 @@ public sealed class QWeatherProvider : IWeatherProvider
     }
 
     /// <summary>缓存当天拿到的逐日预报正文。</summary>
-    /// <param name="key">缓存键。</param>
-    /// <param name="body">响应正文。</param>
     private void StoreDaily(string key, string body)
     {
         lock (_stateGate)
@@ -431,14 +422,12 @@ public sealed class QWeatherProvider : IWeatherProvider
     }
 
     /// <summary>判断预报请求的失败是否能在缺少高低温的情况下继续展示实况。</summary>
-    /// <param name="failureKind">失败归类。</param>
     private static bool CanDegrade(WeatherFailureKind failureKind)
         => failureKind is WeatherFailureKind.Network
             or WeatherFailureKind.Timeout
             or WeatherFailureKind.InvalidResponse;
 
     /// <summary>置位熔断。</summary>
-    /// <param name="until">熔断结束时刻。</param>
     private void Pause(DateTimeOffset until)
     {
         lock (_stateGate)
@@ -465,7 +454,6 @@ public sealed class QWeatherProvider : IWeatherProvider
     }
 
     /// <summary>生成熔断提示文案。</summary>
-    /// <param name="pausedUntil">熔断结束时刻。</param>
     private static string FormatPauseMessage(DateTimeOffset pausedUntil)
         => string.Create(
             CultureInfo.InvariantCulture,

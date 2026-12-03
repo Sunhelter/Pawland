@@ -20,7 +20,6 @@ public sealed class ChromiumDiscoveryResult
         CheckedPaths = checkedPaths;
     }
 
-    /// <summary>探测状态。</summary>
     public ChromiumDiscoveryStatus Status { get; }
 
     /// <summary>找到的调试端点；仅 <see cref="ChromiumDiscoveryStatus.Found"/> 时非空。</summary>
@@ -32,10 +31,8 @@ public sealed class ChromiumDiscoveryResult
     /// <summary>本次实际检查过的 <c>DevToolsActivePort</c> 路径，按优先级排列，便于排查配置问题。</summary>
     public IReadOnlyList<string> CheckedPaths { get; }
 
-    /// <summary>是否已找到可用的调试端点。</summary>
     public bool IsFound => Status == ChromiumDiscoveryStatus.Found;
 
-    /// <summary>构造成功结果。</summary>
     /// <param name="endpoint">命中的调试端点。</param>
     /// <param name="checkedPaths">已检查的候选路径。</param>
     internal static ChromiumDiscoveryResult Found(ChromiumDebugEndpoint endpoint, string[] checkedPaths)
@@ -50,11 +47,10 @@ public sealed class ChromiumDiscoveryResult
         return new ChromiumDiscoveryResult(
             ChromiumDiscoveryStatus.Found,
             endpoint,
-            $"已发现 {browserName} 的远程调试端口 {endpoint.Port}。",
+            $"已发现 {browserName} 的远程调试端口：{endpoint.Port}",
             checkedPaths);
     }
 
-    /// <summary>构造「没有端口文件」结果。</summary>
     /// <param name="message">中文指引。</param>
     /// <param name="checkedPaths">已检查的候选路径。</param>
     internal static ChromiumDiscoveryResult PortFileMissing(string message, string[] checkedPaths)
@@ -62,7 +58,6 @@ public sealed class ChromiumDiscoveryResult
         return new ChromiumDiscoveryResult(ChromiumDiscoveryStatus.PortFileMissing, null, message, checkedPaths);
     }
 
-    /// <summary>构造「端口文件内容无效」结果。</summary>
     /// <param name="message">中文指引。</param>
     /// <param name="checkedPaths">已检查的候选路径。</param>
     internal static ChromiumDiscoveryResult InvalidPortFile(string message, string[] checkedPaths)
@@ -78,7 +73,6 @@ public sealed class ChromiumDiscoveryResult
         return new ChromiumDiscoveryResult(ChromiumDiscoveryStatus.CustomDirectoryUnavailable, null, message, checkedPaths);
     }
 
-    /// <summary>构造「端口文件无法读取」结果。</summary>
     /// <param name="message">中文指引。</param>
     /// <param name="checkedPaths">已检查的候选路径。</param>
     internal static ChromiumDiscoveryResult PortFileUnreadable(string message, string[] checkedPaths)

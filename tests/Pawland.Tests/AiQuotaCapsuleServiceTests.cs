@@ -1,5 +1,4 @@
 using Pawland.Core.AiQuota;
-using Pawland.Core.AiQuota.Cdp;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
@@ -14,11 +13,12 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     private readonly string _directory;
     private readonly string _cachePath;
     private readonly FakeClock _clock = new();
-    // 本组测试覆盖的是「用户已开启浏览器采集」时的调度行为；关闭时的门控在 BrowserCollectionGatingTests 里。
+    // 两个来源显式打开：默认配置是不接入任何账号，调度层不会刷新任何来源。
     private readonly AiQuotaSettings _settings = new()
     {
         RefreshIntervalMinutes = 5,
-        BrowserCollectionEnabled = true,
+        GeminiWebEnabled = true,
+        WorkBuddyEnabled = true,
     };
     private readonly FakeAiQuotaProvider _gemini = new(AiQuotaProviderKind.GeminiWeb, "Gemini");
     private readonly FakeAiQuotaProvider _workBuddy = new(AiQuotaProviderKind.WorkBuddy, "WorkBuddy");
@@ -208,117 +208,16 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Refresh_PassesBrowserUnavailableReasonToProviders()
+    public async Task Refresh_NeverOffersBrowserToProviders()
     {
-        var resolver = new StubChromiumEndpointResolver
-        {
-            Result = ChromiumEndpointResult.Failure("未找到 Microsoft Edge 的远程调试端口文件。"),
-        };
-        AiQuotaCapsuleService service = CreateService(resolver);
+        AiQuotaCapsuleService service = CreateService();
 
-        // 显式刷新才会去连浏览器，才会拿到「端口文件缺失」这类原因。
-        await service.RefreshAsync(allowInteractiveBrowserConnect: true, cancellationToken: TestRuntime.Token);
+        await service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token);
 
+        // 刷新只走已保存的会话：上下文里没有 CDP 客户端，原因也指向「添加账号」。
         Assert.NotNull(_gemini.LastContext);
         Assert.Null(_gemini.LastContext!.Cdp);
-        Assert.Contains("未找到 Microsoft Edge", _gemini.LastContext.CdpUnavailableReason, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task Refresh_WithAvailableEndpoint_ConnectsAndDisposesClient()
-    {
-        var resolver = new StubChromiumEndpointResolver
-        {
-            Result = ChromiumEndpointResult.Found(
-                new Uri("ws://127.0.0.1:9222/devtools/browser/6f8f5a3e-1c2b-4f6a-9d3e-2b1c0a9f8e7d")),
-        };
-        var client = new FakeCdpClient();
-        AiQuotaCapsuleService service = CreateService(resolver, _ => client);
-
-        await service.RefreshAsync(allowInteractiveBrowserConnect: true, cancellationToken: TestRuntime.Token);
-
-        Assert.Equal(1, client.ConnectCount);
-        Assert.Equal(1, client.DisposeCount);
-        Assert.Same(client, _gemini.LastContext!.Cdp);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenClientConnectFails_ReportsReasonAndKeepsOtherSourcesWorking()
-    {
-        var resolver = new StubChromiumEndpointResolver
-        {
-            Result = ChromiumEndpointResult.Found(
-                new Uri("ws://127.0.0.1:9222/devtools/browser/6f8f5a3e-1c2b-4f6a-9d3e-2b1c0a9f8e7d")),
-        };
-        var client = new FakeCdpClient { ConnectFailure = new CdpProtocolException("连接被拒绝。") };
-        AiQuotaCapsuleService service = CreateService(resolver, _ => client);
-
-        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(
-            allowInteractiveBrowserConnect: true,
-            cancellationToken: TestRuntime.Token);
-
-        Assert.Equal(2, snapshots.Count);
-        Assert.All(snapshots, snapshot => Assert.True(snapshot.Succeeded));
-        Assert.Contains("无法连接浏览器的远程调试端口", _gemini.LastContext!.CdpUnavailableReason, StringComparison.Ordinal);
-        Assert.Equal(1, client.DisposeCount);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenOnlyHttpSourcesEnabled_DoesNotTouchBrowser()
-    {
-        _settings.GeminiWebEnabled = false;
-        _settings.WorkBuddyEnabled = false;
-        _settings.OpenCodeGoEnabled = true;
-        _openCode.RequiresBrowser = false;
-
-        var resolver = new StubChromiumEndpointResolver
-        {
-            Result = ChromiumEndpointResult.Found(
-                new Uri("ws://127.0.0.1:9222/devtools/browser/6f8f5a3e-1c2b-4f6a-9d3e-2b1c0a9f8e7d")),
-        };
-        var client = new FakeCdpClient();
-        AiQuotaCapsuleService service = CreateService(resolver, _ => client);
-
-        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        Assert.Single(snapshots);
-        Assert.Equal(0, resolver.ResolveCount);
-        Assert.Equal(0, client.ConnectCount);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenConnectHangs_TimesOutWithoutBlockingSources()
-    {
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var client = new FakeCdpClient { ConnectGate = gate };
-        var resolver = new StubChromiumEndpointResolver
-        {
-            Result = ChromiumEndpointResult.Found(
-                new Uri("ws://127.0.0.1:9222/devtools/browser/6f8f5a3e-1c2b-4f6a-9d3e-2b1c0a9f8e7d")),
-        };
-        // 单源预算给到 2 秒：连接预算取其一半（1 秒）后必然先超时，整轮又不会被并行测试的调度抖动打满。
-        AiQuotaCapsuleService service = CreateService(resolver, _ => client, sourceTimeout: TimeSpan.FromSeconds(2));
-
-        IReadOnlyList<AiQuotaSnapshot> snapshots = await service.RefreshAsync(
-            allowInteractiveBrowserConnect: true,
-            cancellationToken: TestRuntime.Token);
-
-        Assert.All(snapshots, snapshot => Assert.True(snapshot.Succeeded));
-        Assert.Contains("超时", _gemini.LastContext!.CdpUnavailableReason, StringComparison.Ordinal);
-
-        gate.SetResult();
-    }
-
-    [Fact]
-    public async Task Refresh_WhenResolverThrows_IsolatesTheFailure()
-    {
-        var resolver = new StubChromiumEndpointResolver { Throw = new InvalidOperationException("读取端口文件失败。") };
-        AiQuotaCapsuleService service = CreateService(resolver);
-
-        await service.RefreshAsync(allowInteractiveBrowserConnect: true, cancellationToken: TestRuntime.Token);
-
-        Assert.Null(_gemini.LastContext!.Cdp);
-        Assert.Contains("探测浏览器远程调试端口时出错", _gemini.LastContext.CdpUnavailableReason, StringComparison.Ordinal);
+        Assert.Contains("添加账号", _gemini.LastContext.CdpUnavailableReason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -537,20 +436,13 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     private JsonFileCache<AiQuotaCacheState> CreateCache()
         => new(_cachePath, CapsulesJsonContext.Default.AiQuotaCacheState);
 
-    /// <summary>构造服务；默认不带端点解析器，所有来源都走「无浏览器」路径。</summary>
-    /// <param name="resolver">端点解析器。</param>
-    /// <param name="clientFactory">CDP 客户端工厂。</param>
+    /// <summary>构造服务；刷新恒为纯 HTTP，浏览器连接只在「添加账号」弹窗里发生。</summary>
     /// <param name="sourceTimeout">单源超时。</param>
-    private AiQuotaCapsuleService CreateService(
-        IChromiumEndpointResolver? resolver = null,
-        Func<Uri, IChromiumCdpClient>? clientFactory = null,
-        TimeSpan? sourceTimeout = null)
+    private AiQuotaCapsuleService CreateService(TimeSpan? sourceTimeout = null)
         => new(
             _settings,
             [_gemini, _workBuddy, _openCode, _antigravity],
             CreateCache(),
-            resolver,
-            clientFactory,
             _clock.Read,
             sourceTimeout);
 }

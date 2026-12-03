@@ -37,7 +37,6 @@ public readonly record struct SnapOptions
     /// </summary>
     /// <param name="allowedEdges">允许参与判定的边缘。</param>
     /// <param name="dpiScale">DPI 缩放，1.0 表示 96 DPI，必须为大于 0 的有限数。</param>
-    /// <returns>换算后的参数。</returns>
     public static SnapOptions FromDip(SnapEdges allowedEdges, double dpiScale)
     {
         NumericGuard.Positive(dpiScale, nameof(dpiScale));

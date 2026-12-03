@@ -9,10 +9,8 @@ namespace Pawland.App.Shell;
 /// </summary>
 internal interface IIslandCapsuleHost
 {
-    /// <summary>指针在岛上按下。</summary>
     event EventHandler<ShellPointerEventArgs>? PointerPressed;
 
-    /// <summary>拖拽中指针移动。</summary>
     event EventHandler<ShellPointerEventArgs>? PointerMoved;
 
     /// <summary>指针释放（含捕获意外丢失）。</summary>
@@ -49,10 +47,8 @@ internal interface IIslandCapsuleHost
     void ApplyLayout(IslandAppearance appearance, bool weatherEnabled, bool quotaEnabled);
 
     /// <summary>按停靠边刷新轮廓方向（仅附着态有实际效果）。</summary>
-    /// <param name="edge">当前停靠边。</param>
     void ApplyDockEdge(IslandDockEdge edge);
 
-    /// <summary>刷新槽位内容。</summary>
     /// <param name="weather">天气快照，可以为 <see langword="null"/>。</param>
     /// <param name="aiQuota">当前轮播到的额度快照，可以为 <see langword="null"/>。</param>
     void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota);
@@ -65,10 +61,8 @@ internal interface IIslandCapsuleHost
     /// <param name="position">窗口左上角（物理像素）。</param>
     void MoveTo(PixelPoint position);
 
-    /// <summary>隐藏窗口。</summary>
     void Hide();
 
-    /// <summary>切换磁吸预览外观。</summary>
     /// <param name="isGhost">为 <see langword="true"/> 时进入预览态。</param>
     void SetGhost(bool isGhost);
 

@@ -89,7 +89,6 @@ public static class DevToolsActivePortParser
     }
 
     /// <summary>判断是否全为 0-9 的 ASCII 数字且非空（拒绝正负号、空白与全角数字）。</summary>
-    /// <param name="text">待判断的文本。</param>
     private static bool IsAsciiDigits(ReadOnlySpan<char> text)
     {
         if (text.IsEmpty)
@@ -109,7 +108,6 @@ public static class DevToolsActivePortParser
     }
 
     /// <summary>判断是否为 <c>/devtools/browser/&lt;36 位 UUID&gt;</c>。</summary>
-    /// <param name="text">第二行内容。</param>
     private static bool IsBrowserPath(ReadOnlySpan<char> text)
     {
         if (!text.StartsWith(BrowserPathPrefix, StringComparison.Ordinal))

@@ -61,8 +61,6 @@ public sealed class OpenMeteoGeocodingService : IGeocodingService
         return outcome.IsSuccess ? ParseLocation(outcome.Body) : null;
     }
 
-    /// <summary>解析城市搜索结果。</summary>
-    /// <param name="body">响应正文。</param>
     /// <returns>候选位置；没有结果或内容不合法时返回空集合。</returns>
     private static List<WeatherLocation> ParseSearch(string? body)
     {
@@ -110,8 +108,6 @@ public sealed class OpenMeteoGeocodingService : IGeocodingService
         }
     }
 
-    /// <summary>解析 IP 定位结果。</summary>
-    /// <param name="body">响应正文。</param>
     /// <returns>定位到的位置；缺少坐标或内容不合法时返回 <see langword="null"/>。</returns>
     private static WeatherLocation? ParseLocation(string? body)
     {

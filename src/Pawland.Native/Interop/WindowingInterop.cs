@@ -33,13 +33,13 @@ internal static unsafe partial class WindowingInterop
     /// <summary>取离指定屏幕点最近的显示器（跨屏空隙也不返回空句柄）。</summary>
     internal const uint MONITOR_DEFAULTTONEAREST = 2;
 
-    /// <summary>取主显示器，用于句柄为空时的兜底。</summary>
+    /// <summary>取主显示器，用于句柄为空时。</summary>
     internal const uint MONITOR_DEFAULTTOPRIMARY = 1;
 
     /// <summary>按当前实际生效的缩放比例取 DPI，不做虚拟化。</summary>
     internal const int MDT_EFFECTIVE_DPI = 0;
 
-    /// <summary>系统默认 DPI（100% 缩放），取不到真实值时兜底。</summary>
+    /// <summary>系统默认 DPI（100% 缩放），取不到真实值时使用。</summary>
     internal const uint DEFAULT_DPI = 96;
 
     // DWM 窗口属性 ID（dwmapi.h）。

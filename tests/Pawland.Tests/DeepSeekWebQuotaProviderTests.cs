@@ -33,6 +33,9 @@ public sealed class DeepSeekWebQuotaProviderTests
 
     private const string MissingTokenSample = """{"code":40002,"msg":"Missing Token","data":null}""";
 
+    private const string AuthorizationFailedSample =
+        """{"code":40003,"msg":"Authorization Failed","data":null,"toast":{"content":"登录信息已失效，请重新登录"}}""";
+
     private const string AmountNoPeriodSample =
         """{"code":0,"msg":"","data":{"biz_code":0,"biz_msg":"","biz_data":{"series":[{"buckets":[{"usage":{"REQUEST":3}}]}],"function_series":[]}}}""";
 
@@ -183,7 +186,72 @@ public sealed class DeepSeekWebQuotaProviderTests
     }
 
     [Fact]
-    public async Task FetchAsync_WhenSessionRejected_ClearsTokenAndReportsFailure()
+    public void ParseTokenValue_UnwrapsStorageEnvelope()
+    {
+        // 页面实际存的是带包装的 JSON，裸令牌藏在 value 里（2026-12-03 真机日志）。
+        Assert.Equal(
+            "7ImrLdzHQ6EkRbXRk8vYPhMJAqcQPGP24jKCc8UuCynYvHcIpZCfOkEFrMiV9b2z",
+            DeepSeekWebQuotaProvider.ParseTokenValue(
+                """{"value":"7ImrLdzHQ6EkRbXRk8vYPhMJAqcQPGP24jKCc8UuCynYvHcIpZCfOkEFrMiV9b2z","__version":"0"}"""));
+    }
+
+    [Fact]
+    public void ParseTokenValue_KeepsPlainTokenAndRejectsGarbage()
+    {
+        Assert.Equal("plain-token", DeepSeekWebQuotaProvider.ParseTokenValue("  plain-token  "));
+        Assert.Equal(string.Empty, DeepSeekWebQuotaProvider.ParseTokenValue(null));
+        Assert.Equal(string.Empty, DeepSeekWebQuotaProvider.ParseTokenValue("   "));
+        Assert.Equal(string.Empty, DeepSeekWebQuotaProvider.ParseTokenValue("""{"__version":"0"}"""));
+        Assert.Equal(string.Empty, DeepSeekWebQuotaProvider.ParseTokenValue("{not-json"));
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenPageTokenIsEnveloped_SendsBareToken()
+    {
+        var store = new InMemorySecretStore();
+        var handler = CreateHandler();
+        using var http = new HttpClient(handler);
+        var client = new FakeCdpClient
+        {
+            EvaluateHandler = _ => ChromiumEvaluationResult.Success(
+                "\"{\\\"value\\\":\\\"fresh-token\\\",\\\"__version\\\":\\\"0\\\"}\""),
+        };
+        client.Targets.Add(new ChromiumTargetInfo("tab-1", "page", DeepSeekWebQuotaProvider.UsagePageUrl, "DeepSeek 开放平台"));
+        var provider = new DeepSeekWebQuotaProvider(store, http);
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(Context(client), TestRuntime.Token);
+
+        Assert.True(snapshot.Succeeded);
+        Assert.Equal("fresh-token", store.ReadString(SecretSlots.DeepSeekWebSession));
+        Assert.All(handler.Requests, request => Assert.Equal("Bearer fresh-token", request.Header("Authorization")));
+    }
+
+    [Fact]
+    public void IsSessionRejected_RecognizesAuthorizationFailed()
+    {
+        Assert.True(DeepSeekWebQuotaProvider.IsSessionRejected(AuthorizationFailedSample));
+        Assert.True(DeepSeekWebQuotaProvider.IsSessionRejected(MissingTokenSample));
+        Assert.False(DeepSeekWebQuotaProvider.IsSessionRejected("""{"code":0,"msg":""}"""));
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenTokenRejectedWithAuthorizationFailed_KeepsTokenAndReportsReconnect()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.DeepSeekWebSession, "expired-token");
+        var handler = CreateHandler(AuthorizationFailedSample, AuthorizationFailedSample, AuthorizationFailedSample);
+        using var http = new HttpClient(handler);
+        var provider = new DeepSeekWebQuotaProvider(store, http);
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(Context(null), TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Equal("expired-token", store.ReadString(SecretSlots.DeepSeekWebSession));
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenSessionRejected_KeepsTokenAndReportsReconnect()
     {
         var store = new InMemorySecretStore();
         store.WriteString(SecretSlots.DeepSeekWebSession, "expired-token");
@@ -196,11 +264,38 @@ public sealed class DeepSeekWebQuotaProviderTests
 
         Assert.False(snapshot.Succeeded);
         Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Null(store.ReadString(SecretSlots.DeepSeekWebSession));
+        Assert.Contains("重新连接", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("刷新", snapshot.ErrorMessage!, StringComparison.Ordinal);
+
+        // 凭据只在用户主动「断开会话」或重新连接时改动，刷新不能悄悄清掉。
+        Assert.Equal("expired-token", store.ReadString(SecretSlots.DeepSeekWebSession));
     }
 
     [Fact]
-    public async Task FetchAsync_WhenBrowserUnavailable_ReturnsGuidance()
+    public async Task FetchAsync_WhenFreshTokenAlsoRejected_KeepsCachedToken()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.DeepSeekWebSession, "expired-token");
+        var handler = CreateHandler(MissingTokenSample, MissingTokenSample, MissingTokenSample);
+        using var http = new HttpClient(handler);
+        var client = new FakeCdpClient
+        {
+            EvaluateHandler = _ => ChromiumEvaluationResult.Success("\"fresh-token\""),
+        };
+        client.Targets.Add(new ChromiumTargetInfo("tab-1", "page", DeepSeekWebQuotaProvider.UsagePageUrl, "DeepSeek"));
+        var provider = new DeepSeekWebQuotaProvider(store, http);
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(Context(client), TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+
+        // 新凭据也被拒时不覆盖旧值，缓存里仍是原来的凭据，留给用户决定怎么处理。
+        Assert.Equal("expired-token", store.ReadString(SecretSlots.DeepSeekWebSession));
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenBrowserUnavailable_ReportsMissingPage()
     {
         var store = new InMemorySecretStore();
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(SummarySample, HttpStatusCode.BadGateway));
@@ -210,7 +305,7 @@ public sealed class DeepSeekWebQuotaProviderTests
         AiQuotaSnapshot snapshot = await provider.FetchAsync(Context(null), TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("platform.deepseek.com/usage", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("没有读到 DeepSeek 页面会话", snapshot.ErrorMessage!, StringComparison.Ordinal);
         Assert.Equal(0, handler.CallCount);
     }
 
@@ -279,7 +374,7 @@ public sealed class DeepSeekWebQuotaProviderTests
 
         Assert.False(snapshot.Succeeded);
         Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Null(store.ReadString(SecretSlots.DeepSeekWebSession));
+        Assert.Equal(Token, store.ReadString(SecretSlots.DeepSeekWebSession));
     }
 
     [Fact]

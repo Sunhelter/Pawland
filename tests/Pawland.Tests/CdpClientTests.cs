@@ -79,6 +79,52 @@ public sealed class CdpClientTests
     }
 
     [Fact]
+    public async Task GetCookiesAsync_FiltersExpiredAndKeepsSessionCookies()
+    {
+        FakeCdpTransport transport = CreateTransport(method => method switch
+        {
+            "Target.attachToTarget" => "{\"sessionId\":\"session-1\"}",
+            "Network.getCookies" =>
+                "{\"cookies\":["
+                + "{\"name\":\"SID\",\"value\":\"v1\",\"domain\":\".google.com\",\"path\":\"/\",\"secure\":true,"
+                + "\"httpOnly\":true,\"expires\":1000},"
+                + "{\"name\":\"NID\",\"value\":\"v2\",\"domain\":\".google.com\",\"path\":\"/\",\"secure\":true,"
+                + "\"httpOnly\":true,\"expires\":4102444800},"
+                + "{\"name\":\"SIDCC\",\"value\":\"v3\",\"domain\":\".google.com\",\"path\":\"/\",\"secure\":true,"
+                + "\"httpOnly\":true,\"expires\":-1},"
+                + "{\"name\":\"NOEXP\",\"value\":\"v4\",\"domain\":\".google.com\",\"path\":\"/\"}]}",
+            _ => "{}",
+        });
+
+        await using var client = new WebSocketCdpClient(Endpoint, transport);
+        await client.ConnectAsync(TestRuntime.Token);
+
+        IChromiumCdpSession session = await client.AttachToTargetAsync("t1", TestRuntime.Token);
+        IReadOnlyList<ChromiumCookie> cookies = await client.GetCookiesAsync(
+            session,
+            ["https://gemini.google.com/"],
+            TestRuntime.Token);
+
+        // 1970 年就过期的条目直接丢掉；会话 Cookie（expires <= 0）与缺省字段照常保留。
+        Assert.Equal(["NID", "SIDCC", "NOEXP"], cookies.Select(cookie => cookie.Name).ToArray());
+        Assert.False(cookies[0].IsExpiredAt(DateTimeOffset.UtcNow));
+        Assert.True(cookies[1].IsSessionCookie);
+        Assert.True(cookies[2].IsSessionCookie);
+    }
+
+    [Fact]
+    public void ChromiumCookie_ExpiryBoundaries()
+    {
+        DateTimeOffset now = new(2026, 12, 3, 0, 0, 0, TimeSpan.Zero);
+        double nowSeconds = now.ToUnixTimeSeconds();
+
+        Assert.True(new ChromiumCookie("a", "v", ".example.com", "/", true, true, nowSeconds - 60).IsExpiredAt(now));
+        Assert.False(new ChromiumCookie("a", "v", ".example.com", "/", true, true, nowSeconds + 60).IsExpiredAt(now));
+        Assert.False(new ChromiumCookie("a", "v", ".example.com", "/", true, true, 0).IsExpiredAt(now));
+        Assert.False(new ChromiumCookie("a", "v", ".example.com", "/", true, true, -1).IsExpiredAt(now));
+    }
+
+    [Fact]
     public async Task EvaluateAsync_WhenScriptThrows_ReturnsFailureWithDescription()
     {
         FakeCdpTransport transport = CreateTransport(method => method == "Target.attachToTarget"

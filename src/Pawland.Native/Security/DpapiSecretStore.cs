@@ -62,7 +62,6 @@ public sealed class DpapiSecretStore : ISecretStore
     /// <summary>本实例使用的凭据目录（绝对路径）。</summary>
     public string CredentialsDirectory => _directory;
 
-    /// <summary>读取并解密槽位内容。</summary>
     /// <param name="slot">逻辑槽位键，必须是 <see cref="SecretSlots"/> 允许的写法。</param>
     /// <returns>明文副本；文件缺失、为空、超长、被篡改或解密失败时返回 <see langword="null"/>。</returns>
     /// <exception cref="ArgumentException"><paramref name="slot"/> 不合法。</exception>
@@ -157,7 +156,6 @@ public sealed class DpapiSecretStore : ISecretStore
         }
     }
 
-    /// <summary>删除槽位对应的密文文件。</summary>
     /// <param name="slot">逻辑槽位键，必须是 <see cref="SecretSlots"/> 允许的写法。</param>
     /// <returns>确实删除了文件时为 <see langword="true"/>；文件不存在或删除失败时为 <see langword="false"/>。</returns>
     /// <exception cref="ArgumentException"><paramref name="slot"/> 不合法。</exception>
@@ -195,8 +193,6 @@ public sealed class DpapiSecretStore : ISecretStore
     }
 
     /// <summary>先把密文写入同目录临时文件并刷盘，再原子替换目标文件。</summary>
-    /// <param name="path">目标密文路径。</param>
-    /// <param name="ciphertext">已加密内容。</param>
     private static void WriteAtomically(string path, byte[] ciphertext)
     {
         // 临时名带随机后缀：多个实例或进程同时写同一槽位时不会互相覆盖半成品，
@@ -228,7 +224,6 @@ public sealed class DpapiSecretStore : ISecretStore
     }
 
     /// <summary>尽力删除文件，失败不影响主流程。</summary>
-    /// <param name="path">待删除路径。</param>
     private static void TryDeleteFile(string path)
     {
         try
@@ -292,7 +287,6 @@ public sealed class DpapiSecretStore : ISecretStore
     }
 
     /// <summary>调用 DPAPI 解密；任何失败都返回 <see langword="null"/>，由调用方降级处理。</summary>
-    /// <param name="ciphertext">磁盘上的密文。</param>
     private unsafe byte[]? Unprotect(byte[] ciphertext)
     {
         fixed (byte* ciphertextPtr = ciphertext)
@@ -318,7 +312,7 @@ public sealed class DpapiSecretStore : ISecretStore
                 CryptoInterop.CRYPTPROTECT_UI_FORBIDDEN,
                 out DATA_BLOB output))
             {
-                // 跨用户、跨熵或密文被篡改都会走到这里，不需要区分具体错误码。
+                // 跨用户、跨熵或密文被篡改都会进入这个分支，不需要区分具体错误码。
                 return null;
             }
 

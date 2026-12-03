@@ -23,6 +23,8 @@
   <ItemGroup>
     <!-- 托盘图标在运行时由 Shell_NotifyIcon 按文件路径加载，因此复制到输出目录 Assets\pawland.ico（见 ADR-0004）。 -->
     <Content Include="..\..\assets\logo\pawland.ico" Link="Assets\pawland.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 设置窗口左上角的应用标识，编译进程序集即可，不需要复制到输出目录。 -->
+    <Resource Include="..\..\assets\logo\pawland-logo.png" Link="Assets\pawland-logo.png" />
   </ItemGroup>
 
   <ItemGroup>

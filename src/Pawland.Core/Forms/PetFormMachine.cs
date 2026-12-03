@@ -35,7 +35,6 @@ public sealed class PetFormMachine
         DetachThresholdPixels = detachThresholdPixels;
     }
 
-    /// <summary>当前形态。</summary>
     public PetForm Form { get; private set; } = PetForm.Free;
 
     /// <summary>当前窗口左上角（物理像素）。</summary>
@@ -82,7 +81,7 @@ public sealed class PetFormMachine
 
         _drag = new DragSession(Form, Position, pointerPosition);
 
-        // 自由态直接跟手；岛态先按住，等指针向下拖离超过阈值才脱岛，避免轻点就弹走。
+        // 自由态直接跟手；岛态先按住，等指针向下拖离超过阈值才脱岛，避免轻点就离开岛态。
         if (Form == PetForm.Free)
         {
             Form = PetForm.Dragging;

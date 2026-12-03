@@ -14,6 +14,5 @@ public interface ISettingsStore
     PawlandSettings Load();
 
     /// <summary>保存配置，必要时创建目录；写入过程对并发读取不可见。</summary>
-    /// <param name="settings">要保存的配置。</param>
     void Save(PawlandSettings settings);
 }

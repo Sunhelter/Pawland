@@ -40,3 +40,7 @@ Phase 0 收尾需要把「小猫是否显示」这类运行期状态活过进程
   - `Save` 去掉 `File.Exists` 前置判断，直接 `File.Replace`，仅在其抛 `FileNotFoundException` 时回退 `File.Move(overwrite: true)`，消除跨实例判断与替换之间的竞态。
   - 从 `.bak` 恢复成功后回写主文件，使恢复结果活到下次启动，`Load()` 变为幂等。
   - 反序列化补充属性名大小写不敏感；敏感字段扫描测试不再误禁字符串属性，递归去重集合改为跨层共享。
+- 2026-12-03：`Diagnostics` 分组补日志保留配置，字段只增不改，旧文件照常读取：
+  - 新增 `maxSizeValue` / `maxSizeUnit`（默认 `20` / `MB`）与 `retentionValue` / `retentionUnit`（默认 `30` / `Days`），枚举沿用 `UseStringEnumConverter` 按名字落盘，手改时不必记序号。
+  - 缺失字段保留属性初始化器的默认值，不需要提升 `Version`；显式写入的未定义枚举、非正数与极端大值由 `PawlandSettings.Normalize()` 调用 `DiagnosticsSettings.Normalize()` 收敛：枚举退回各自默认值，容量数值钳到 `1 … 1048576`，期限数值按单位分别钳到「天 3650 / 月 1200 / 年 100」。
+  - 换算成字节与截止日期都做二次钳位（`CapacityBytes` 越界前取上限，`GetCutoffDate` 捕获超范围异常后退化为不设期限），配置文件里写什么都不会让清理逻辑删空日志目录。

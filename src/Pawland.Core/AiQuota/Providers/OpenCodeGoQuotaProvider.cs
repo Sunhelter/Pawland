@@ -6,7 +6,7 @@ using Pawland.Core.Security;
 namespace Pawland.Core.AiQuota.Providers;
 
 /// <summary>
-/// OpenCode Go 额度源（ADR-0007）。走 Console 官方只读接口
+/// OpenCode Go 额度源（ADR-0007）。使用 Console 官方只读接口
 /// <c>GET https://opencode.ai/inference/go/v1/usage</c>，用个人 API Key 做 Bearer 认证，
 /// 不再依赖浏览器远程调试。
 /// </summary>
@@ -19,7 +19,6 @@ namespace Pawland.Core.AiQuota.Providers;
 /// </remarks>
 public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
 {
-    /// <summary>Go 额度查询端点。</summary>
     public const string UsageApiUrl = "https://opencode.ai/inference/go/v1/usage";
 
     /// <summary>接口里的三个限制项字段名，顺序即展示顺序。</summary>
@@ -49,7 +48,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public bool RequiresBrowser => false;
 
-    /// <summary>解析额度接口的响应。</summary>
     /// <param name="json">响应正文，可以为 <see langword="null"/>。</param>
     /// <param name="fetchedAt">快照时刻。</param>
     /// <returns>快照；没有任何限制项时返回失败快照，不抛异常。</returns>
@@ -219,8 +217,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>把 403 响应翻译成中文原因，优先使用服务端给出的说明。</summary>
-    /// <param name="response">403 响应。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
     private static async Task<string> DescribeForbiddenAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken)
@@ -234,7 +230,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>从错误响应里取服务端说明。</summary>
-    /// <param name="body">响应正文。</param>
     /// <returns>错误说明；解析不到时为空串。</returns>
     private static string ReadErrorMessage(string? body)
     {
@@ -277,7 +272,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>把接口的限制项名映射成中文标签。</summary>
-    /// <param name="meter">限制项名。</param>
     private static string MapMeterLabel(string meter) => meter switch
     {
         "rolling" => "滚动 5 小时",
@@ -287,8 +281,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     };
 
     /// <summary>构造失败快照。</summary>
-    /// <param name="now">快照时刻。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Failure(DateTimeOffset now, string message) => Fail(
         new AiQuotaSnapshot
         {
@@ -299,8 +291,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         message);
 
     /// <summary>把快照标记为失败。</summary>
-    /// <param name="snapshot">目标快照。</param>
-    /// <param name="message">中文原因。</param>
     private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
     {
         snapshot.Succeeded = false;

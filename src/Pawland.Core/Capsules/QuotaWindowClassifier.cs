@@ -19,12 +19,11 @@ public enum QuotaWindowRole
 /// <summary>
 /// 双环窗口的挑选（ADR-0007）。各站点的窗口标签随界面语言变化（「滚动 5 小时」「每周」
 /// 「Five Hour Limit Remaining」「Weekly Limit Remaining」），这里统一按语义归类，
-/// 认不出来时按接口顺序兜底，保证圆环始终有可展示的窗口。
+/// 认不出来时按接口顺序回退，保证圆环始终有可展示的窗口。
 /// </summary>
 public static class QuotaWindowClassifier
 {
     /// <summary>按标签判断窗口的周期角色。</summary>
-    /// <param name="window">额度窗口。</param>
     /// <returns>识别出的角色；标签为空或无法识别时为 <see cref="QuotaWindowRole.Unknown"/>。</returns>
     public static QuotaWindowRole Classify(QuotaWindow window)
     {
@@ -88,7 +87,7 @@ public static class QuotaWindowClassifier
             }
         }
 
-        // 标签认不出来（或站点只给了窗口没给名字）时按接口顺序兜底：
+        // 标签认不出来（或站点只给了窗口没给名字）时按接口顺序回退：
         // 第一个窗口当外环、第二个当内环，至少让用户看到最近的额度变化。
         foreach (QuotaWindow window in windows)
         {
@@ -117,8 +116,6 @@ public static class QuotaWindowClassifier
             && double.IsFinite(percent);
 
     /// <summary>判断文本是否包含任意一个片段（忽略大小写）。</summary>
-    /// <param name="text">待检查的文本。</param>
-    /// <param name="markers">片段集合。</param>
     private static bool ContainsAny(string text, params string[] markers)
     {
         foreach (string marker in markers)

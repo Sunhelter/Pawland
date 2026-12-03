@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using Pawland.App.Capsules;
 using Pawland.Core.Capsules;
 
 namespace Pawland.App.Shell;
@@ -13,7 +15,6 @@ namespace Pawland.App.Shell;
 /// </remarks>
 internal sealed partial class CapsuleContentView : UserControl
 {
-    /// <summary>创建内容层。</summary>
     public CapsuleContentView() => InitializeComponent();
 
     /// <summary>按槽位开关显隐天气与 AI 槽位。</summary>
@@ -22,25 +23,54 @@ internal sealed partial class CapsuleContentView : UserControl
     public void ApplySlots(bool weatherEnabled, bool quotaEnabled)
     {
         WeatherSlot.Visibility = weatherEnabled ? Visibility.Visible : Visibility.Collapsed;
-        AiQuotaText.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+        AiSlot.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        // 分割线属于「天气 → 额度」的分界，只在两者都出现时才有意义。
+        AiDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>刷新槽位内容。</summary>
     /// <param name="weather">天气快照，可以为 <see langword="null"/>。</param>
     /// <param name="aiQuota">当前轮播到的额度快照，可以为 <see langword="null"/>。</param>
     public void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota)
     {
-        WeatherGlyphText.Text = weather is null
-            ? CapsuleSummary.UnknownGlyph
-            : CapsuleSummary.WeatherGlyph(weather.Condition);
+        WeatherGlyphPath.Data = WeatherIcons.For(weather?.Condition ?? WeatherCondition.Unknown);
         WeatherTemperatureText.Text = CapsuleSummary.FormatWeatherTemperature(weather);
         WeatherSlot.ToolTip = BuildWeatherTooltip(weather);
 
+        // 平台官方图标让「87%」有归属；没有可用来源时收起图标，只留占位数值。
+        if (aiQuota is null)
+        {
+            AiIconPath.Visibility = Visibility.Collapsed;
+            AiQuotaText.Margin = new Thickness(0);
+        }
+        else
+        {
+            AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(aiQuota.Provider));
+            AiIconPath.Visibility = Visibility.Visible;
+            AiQuotaText.Margin = new Thickness(5, 0, 0, 0);
+        }
+
         AiQuotaText.Text = CapsuleSummary.FormatAiSlot(aiQuota);
         AiQuotaText.ToolTip = CapsuleSummary.FormatAiTooltip(aiQuota);
+        AiSlot.ToolTip = AiQuotaText.ToolTip;
+        ApplyQuotaTone(aiQuota);
     }
 
-    /// <summary>切换磁吸预览外观。</summary>
+    /// <summary>按已用比例给额度数值上三档语义色；余额类与缺失数据保持主文本色。</summary>
+    /// <param name="snapshot">当前轮播到的额度快照，可以为 <see langword="null"/>。</param>
+    private void ApplyQuotaTone(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot?.TightestRemainingPercent() is not double remaining)
+        {
+            AiQuotaText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
+            return;
+        }
+
+        AiQuotaText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            QuotaTonePalette.TextBrushKey(QuotaUsage.FromRemaining(remaining)));
+    }
+
     /// <param name="isGhost">为 <see langword="true"/> 时进入预览态。</param>
     public void SetGhost(bool isGhost)
     {
@@ -49,7 +79,6 @@ internal sealed partial class CapsuleContentView : UserControl
     }
 
     /// <summary>生成天气槽位的悬停提示：城市、描述与数据时间。</summary>
-    /// <param name="weather">天气快照。</param>
     private static string BuildWeatherTooltip(WeatherSnapshot? weather)
     {
         if (weather is null)

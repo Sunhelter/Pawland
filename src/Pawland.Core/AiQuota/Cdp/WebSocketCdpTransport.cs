@@ -84,7 +84,7 @@ public sealed class WebSocketCdpTransport : ICdpTransport
 
             if (result.MessageType != WebSocketMessageType.Text)
             {
-                // CDP 只走文本帧；二进制帧与本实现无关，跳过。
+                // CDP 只使用文本帧；二进制帧与本实现无关，跳过。
                 continue;
             }
 

@@ -19,15 +19,12 @@ public sealed class ChromiumEndpointResult
     /// <summary>可直接交给 <see cref="IChromiumCdpClient"/> 连接的地址；失败时为 <see langword="null"/>。</summary>
     public Uri? WebSocketUri { get; }
 
-    /// <summary>是否解析成功。</summary>
     public bool Succeeded => WebSocketUri is not null;
 
     /// <summary>失败原因（中文）；成功时为空串。</summary>
     public string ErrorMessage { get; }
 
-    /// <summary>构造成功结果。</summary>
     /// <param name="webSocketUri">浏览器级调试地址，例如 <c>ws://127.0.0.1:9222/devtools/browser/&lt;UUID&gt;</c>。</param>
-    /// <returns>成功结果。</returns>
     /// <exception cref="ArgumentException"><paramref name="webSocketUri"/> 不是本机回环上的 <c>ws</c> 地址。</exception>
     public static ChromiumEndpointResult Found(Uri webSocketUri)
     {
@@ -45,7 +42,6 @@ public sealed class ChromiumEndpointResult
 
     /// <summary>构造失败结果。</summary>
     /// <param name="errorMessage">中文失败原因，可直接展示给用户。</param>
-    /// <returns>失败结果。</returns>
     public static ChromiumEndpointResult Failure(string errorMessage)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(errorMessage);

@@ -1,5 +1,4 @@
 using Pawland.Core.AiQuota;
-using Pawland.Core.AiQuota.Cdp;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
@@ -7,8 +6,8 @@ using Pawland.Core.Settings;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 后台零 CDP 的回归测试（ADR-0007 变更记录）：定时错峰轮询与非显式刷新一律不探测端口、
-/// 不建立浏览器连接，只有用户显式触发时才允许连一次。
+/// 刷新路径零浏览器（ADR-0007）：全量、单源与后台错峰三条路径都只读已保存的会话或 API Key，
+/// 浏览器连接只发生在「添加账号」弹窗里。
 /// </summary>
 public sealed class BackgroundRefreshNoCdpTests : IDisposable
 {
@@ -16,7 +15,6 @@ public sealed class BackgroundRefreshNoCdpTests : IDisposable
     private readonly FakeClock _clock = new();
     private readonly AiQuotaSettings _settings = new()
     {
-        BrowserCollectionEnabled = true,
         GeminiWebEnabled = true,
         WorkBuddyEnabled = true,
         AntigravityWebEnabled = true,
@@ -52,89 +50,36 @@ public sealed class BackgroundRefreshNoCdpTests : IDisposable
     }
 
     [Fact]
-    public async Task StaggeredRefresh_NeverProbesOrConnects()
-    {
-        var resolver = Found();
-        var client = new FakeCdpClient();
-        AiQuotaCapsuleService service = CreateService(resolver, client);
-
-        await service.RefreshNextAsync(TestRuntime.Token);
-        await service.RefreshNextAsync(TestRuntime.Token);
-
-        // 后台队列整轮跑完也不该探测端口、更不该连浏览器——那正是远程调试授权弹窗的来源。
-        Assert.Equal(0, resolver.ResolveCount);
-        Assert.Equal(0, client.ConnectCount);
-        Assert.Equal(0, client.AttachCount);
-    }
-
-    [Fact]
     public async Task StaggeredRefresh_TellsProviderBrowserIsNotAllowed()
     {
-        var client = new FakeCdpClient();
-        AiQuotaCapsuleService service = CreateService(Found(), client);
+        AiQuotaCapsuleService service = CreateService();
 
         await service.RefreshNextAsync(TestRuntime.Token);
 
         Assert.NotNull(_gemini.LastContext);
         Assert.False(_gemini.LastContext!.AllowInteractiveBrowserConnect);
         Assert.Null(_gemini.LastContext.Cdp);
-        Assert.Contains(
-            AiQuotaFetchContext.BackgroundNoBrowserReason,
-            _gemini.LastContext.CdpUnavailableReason,
-            StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task FullRefresh_WithoutInteractiveConsent_DoesNotConnect()
+    public async Task FullRefresh_NeverOffersBrowserToProviders()
     {
-        var resolver = Found();
-        var client = new FakeCdpClient();
-        AiQuotaCapsuleService service = CreateService(resolver, client);
+        AiQuotaCapsuleService service = CreateService();
 
-        await service.RefreshAsync(
-            force: true,
-            allowInteractiveBrowserConnect: false,
-            TestRuntime.Token);
+        await service.RefreshAsync(force: true, TestRuntime.Token);
 
-        Assert.Equal(0, resolver.ResolveCount);
-        Assert.Equal(0, client.ConnectCount);
+        Assert.Null(_gemini.LastContext!.Cdp);
         Assert.Null(_workBuddy.LastContext!.Cdp);
     }
 
     [Fact]
-    public async Task FullRefresh_WithInteractiveConsent_ConnectsOnceAndReusesIt()
+    public async Task SingleRefresh_NeverOffersBrowserToProvider()
     {
-        var resolver = Found();
-        var client = new FakeCdpClient();
-        AiQuotaCapsuleService service = CreateService(resolver, client);
+        AiQuotaCapsuleService service = CreateService();
 
-        await service.RefreshAsync(
-            force: true,
-            allowInteractiveBrowserConnect: true,
-            TestRuntime.Token);
+        await service.RefreshProviderAsync(AiQuotaProviderKind.AntigravityWeb, force: true, TestRuntime.Token);
 
-        // 同一轮内多个来源复用同一个连接，不能每家各连一次。
-        Assert.Equal(1, resolver.ResolveCount);
-        Assert.Equal(1, client.ConnectCount);
-        Assert.Same(client, _gemini.LastContext!.Cdp);
-        Assert.Same(client, _workBuddy.LastContext!.Cdp);
-    }
-
-    [Fact]
-    public async Task SingleProviderRefresh_AllowsExactlyOneConnect()
-    {
-        var resolver = Found();
-        var client = new FakeCdpClient();
-        AiQuotaCapsuleService service = CreateService(resolver, client);
-
-        await service.RefreshProviderAsync(
-            AiQuotaProviderKind.AntigravityWeb,
-            force: true,
-            allowInteractiveBrowserConnect: true,
-            TestRuntime.Token);
-
-        Assert.Equal(1, client.ConnectCount);
-        Assert.Same(client, _antigravity.LastContext!.Cdp);
+        Assert.Null(_antigravity.LastContext!.Cdp);
     }
 
     [Fact]
@@ -142,7 +87,7 @@ public sealed class BackgroundRefreshNoCdpTests : IDisposable
     {
         // 只有页面数据的来源不进后台队列：逐轮推进也不会轮到它。
         _antigravity.BrowserOnly = true;
-        AiQuotaCapsuleService service = CreateService(Found(), new FakeCdpClient());
+        AiQuotaCapsuleService service = CreateService();
 
         await service.RefreshNextAsync(TestRuntime.Token);
         await service.RefreshNextAsync(TestRuntime.Token);
@@ -154,24 +99,17 @@ public sealed class BackgroundRefreshNoCdpTests : IDisposable
     }
 
     [Fact]
-    public async Task InteractiveRefresh_StillIncludesPageOnlySources()
+    public async Task FullRefresh_SkipsPageOnlySources()
     {
+        // 没有可静默刷新的路径时，全量刷新也不为它连浏览器，只在「添加账号」里由用户手动处理。
         _antigravity.BrowserOnly = true;
-        AiQuotaCapsuleService service = CreateService(Found(), new FakeCdpClient());
+        AiQuotaCapsuleService service = CreateService();
 
-        await service.RefreshAsync(
-            force: true,
-            allowInteractiveBrowserConnect: true,
-            TestRuntime.Token);
+        await service.RefreshAsync(force: true, TestRuntime.Token);
 
-        Assert.Equal(1, _antigravity.CallCount);
+        Assert.Equal(0, _antigravity.CallCount);
+        Assert.Equal(1, _gemini.CallCount);
     }
-
-    private static StubChromiumEndpointResolver Found() => new()
-    {
-        Result = ChromiumEndpointResult.Found(
-            new Uri("ws://127.0.0.1:9222/devtools/browser/6f8f5a3e-1c2b-4f6a-9d3e-2b1c0a9f8e7d")),
-    };
 
     private static AiQuotaSnapshot Success(AiQuotaProviderKind kind, string displayName, double percent) => new()
     {
@@ -181,9 +119,7 @@ public sealed class BackgroundRefreshNoCdpTests : IDisposable
         Windows = [new QuotaWindow { Label = "每周", RemainingPercent = percent }],
     };
 
-    private AiQuotaCapsuleService CreateService(
-        IChromiumEndpointResolver resolver,
-        IChromiumCdpClient client)
+    private AiQuotaCapsuleService CreateService()
     {
         var cache = new JsonFileCache<AiQuotaCacheState>(
             Path.Combine(_directory, "ai-quota.json"),
@@ -193,8 +129,6 @@ public sealed class BackgroundRefreshNoCdpTests : IDisposable
             _settings,
             [_gemini, _workBuddy, _antigravity],
             cache,
-            resolver,
-            _ => client,
             _clock.Read);
     }
 }

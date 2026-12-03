@@ -50,7 +50,7 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   4. **Antigravity Web**（`https://antigravity.google.com/remote`，设置弹窗内 **Models & Usage** 面板）：无独立额度 URL，通过 CDP 匹配 `antigravity.google.com/remote` 页面，读取套餐名（如 `Google AI Pro`）与各模型分组（如 `Gemini Models`、`Claude and GPT models`）下的周/5 小时剩余百分比与刷新倒计时。
 - **统一快照模型与多源聚合**：
   - `AiQuotaSnapshot` 表示单个来源的快照：`Provider`、`DisplayName`、`PlanName`、`AccountLabel`、`FetchedAt`、`Windows`（列表项含可选 `Group`、窗口标签、`RemainingPercent` 或 `RemainingAmount` + `Unit`、`ResetsAt` / `ResetInText`）。
-  - 聚合器并发刷新已启用源并**隔离单源故障**（某一个源未登录、浏览器未开或超时，不影响其余源展示）；收起态胶囊展示所有启用源中百分比窗口的**最紧剩余比例**（等宽数字），展开态 Flyout 按源卡片展示分组进度条、分项明细、重置时间与手动刷新按钮。
+  - 聚合器并发刷新已启用源并**隔离单源故障**（某一个源未登录、浏览器未开或超时，不影响其余源展示）；收起态胶囊展示所有启用源中百分比窗口的**最紧窗口的已用比例**（等宽数字，与双环弧长、三档语义色同一口径；快照内部仍以剩余比例存储），展开态 Flyout 按源卡片展示分组进度条、分项明细、重置时间与手动刷新按钮。
 
 ### 4. UI 与性能边界（遵循 ADR-0006）
 
@@ -161,3 +161,69 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
     - `AiQuotaFetchContext.AllowInteractiveBrowserConnect` 为 `false` 时，`GetCdpAsync` 直接返回 `null` 并给出统一原因「后台静默刷新不会连接浏览器，只使用已保存的会话」，连端口探测都不会发生。
     - `AiQuotaCapsuleService.RefreshNextAsync`（`PeriodicTimer` 错峰轮询的唯一入口）恒以 `false` 创建上下文；`RefreshAsync` / `RefreshProviderAsync` 由调用方显式传 `allowInteractiveBrowserConnect: true`，只有 `CapsuleCoordinator` 的手动刷新与单源刷新入口这样做。在途刷新的去重键也包含该标记，后台与显式请求不会互相复用。
     - 调度层删除「浏览器采集关闭就跳过 `BrowserOnly`」的判定，改为按本轮是否允许交互选择来源：纯 HTTP 轮次跳过只有页面的来源，显式轮次才把它们纳入；`BrowserCollectionEnabled` 仍是最外层开关，关闭时即便显式刷新也拿不到连接，只给出「浏览器采集未开启」的原因。
+
+- 2026-12-03：设置页视觉与交互以 `docs/design/03-5-settings-model-usage.html` 为准，页面与导航统一叫「模型用量」，采集与解析口径不变：
+  - **页面结构**：左侧 Mica 导航五项（通用设置 / 陪伴外观 / 灵动岛 / 天气服务 / 模型用量），本页标题「模型用量」；右侧内容区顶部一张卡片放两个全局项，下面「已接入账号」列表。
+  - **两个全局项**：`显示额度或余额` 开关（控制灵动岛是否展示额度/余额槽位，设计稿默认关闭）；`额度展示风格` 分段控件「双环 / 数值」，默认双环，只影响灵动岛展开态，进度条始终在下方分项明细里。本轮只落地双环，`数值` 对照要等展开态第二个版式，因此分段控件里 `双环` 选中、`数值` 置灰。
+  - **账号卡片**：每张卡包含平台图标、来源名（`Gemini` / `OpenCode Go` / `Antigravity` / `WorkBuddy` / `DeepSeek`，有备注时显示为 `来源名 · 备注`）、一行摘要（如 `5 小时 64% · 每周 92%`、`积分余额 · 1,280 积分`、`网页会话 · 账户余额 ¥ 24.50`）、启用开关、展开箭头；展开后按窗口列横向进度条（轨道 `6 px`、圆角 `4 px`），末尾两个按钮「立即刷新」与「断开会话 / 清空 Key」。
+  - **拖动排序**：卡片可拖动调整显示顺序，顺序决定灵动岛展开态卡片顺序与收起态轮播顺序，排序结果作为非敏感字段随设置落 `settings.json`。排序会牵动灵动岛卡片与收起态轮播的取用顺序，随灵动岛侧改动一起落地；本轮列表按来源固定顺序展示，页面上不摆拖动把手。
+  - **默认不接入任何来源**：五个来源的开关默认全部关闭，「已接入账号」初始为空；后台错峰轮询只刷新已接入的来源，因此首次安装不产生任何站点请求。用户通过「添加账号」启用来源并从那一刻开始自动刷新。卡片开关与「断开会话 / 清空 Key」职责分工见下一条；重新配置走同一个弹窗（重复添加视为覆盖凭据）。
+  - **备注别名存 `accountLabels`**：键为来源枚举名，值为最多 24 字的备注，只用于界面区分同名账号，与开关一起落 `settings.json`，不属于敏感信息。
+  - **添加账号弹窗**：Win11 ContentDialog。`服务` 下拉（Gemini / OpenCode Go / Antigravity / WorkBuddy / DeepSeek）与 `备注` 别名同一行；网页来源走「浏览器远程调试」区：`浏览器` 下拉（Microsoft Edge / Google Chrome）、开启步骤三步文案、`调试页` 地址与「复制调试页地址」「打开日志目录」、只读声明、`端口检测` 与「重新检测」，底部按钮「打开采集页面」与「从浏览器连接并保存」；OpenCode Go 切换到 API Key 密码输入框，标注「经 Windows DPAPI 加密存储，不进入 settings.json」，底部换成「取消」与「保存并添加」。
+  - **删除浏览器采集开关，浏览器连接收进「添加账号」**：`AiQuotaSettings.BrowserCollectionEnabled` 与「浏览器采集未开启」这道门控一并移除（2026-12-02 条目的默认关闭口径随之作废）。新规则是「刷新路径零浏览器」：`AiQuotaCapsuleService` 的全量、单源与后台错峰三条刷新路径都只读已保存的会话或 API Key，上下文里没有 CDP 客户端，也不会探测 `DevToolsActivePort`。
+  - **`AiQuotaSessionConnector` 是唯一的浏览器入口**：只在「添加账号」弹窗里由用户点「从浏览器连接并保存」时调用，探测端点、连一次 CDP、让来源读取页面会话并立刻取一次额度，随后立即断开；成功即落配置并关闭弹窗，失败在弹窗内显示原因、不写入账号。只有「添加账号」弹窗打开、切换浏览器或点「重新检测」时读取端口文件，其余时刻不碰。
+  - **「从浏览器连接并保存」缺页面时自动补开**：CDP 连上后先看调试目标里有没有该来源的采集页面；首次采集因为没有页面失败时，由连接器通过 `Target.createTarget` 在同一个调试浏览器里新开采集页面标签页（不占用、不导航已有标签页），等它出现在目标列表（最多 20 秒，出现后再留 1 秒加载）再采集一次。CDP 是唯一入口：弹窗的「打开采集页面」按钮同样只走 CDP，调试端口检测失败时按钮直接置灰，连不上端口不打开任何页面、也不退回默认浏览器。读不到会话时不再教用户逐步操作，失败文案统一为「没有读到 X 页面会话，请确认浏览器里已登录该账号。」。
+  - **「立即刷新」在凭据失效时弹出「编辑账号」**：卡片的「立即刷新」仍是纯 HTTP；结果失败且原因像是会话/凭据问题（`会话`、`登录`、`Cookie`、`凭据`、`未连接`）时，直接弹出「编辑账号」弹窗——服务锁定，只允许改备注与重新连接，点「从浏览器连接并保存」后写入新凭据并立刻再拉一次，不必回到列表从头添加。
+  - **WorkBuddy 额度接口照抄网页版请求**：`POST /billing/meter/get-user-resource-summary`，空 body（`Content-Length: 0`），并带 `X-Client-Platform: web`；Cookie、`Origin`、`Referer`、UA 由页面请求自动带上，不手工拼会话字段。网页版把 `session` / `session_2` 的 `Path` 限定在 `/billing`，读 Cookie 时必须以 `https://<host>/billing/` 作为范围，只按站点根取会漏掉登录态，表现为 401。
+  - **连接阶段失败一律留痕**：`AiQuotaSessionConnector` 把端口探测失败、连接异常或超时、来源返回的失败原因写进日志（scope `quota/connect/<来源>`，Warning），不只是弹窗提示。WorkBuddy 在页面读到 Cookie 后先把会话写进 DPAPI，再调积分接口；接口失败也保留凭据，并把「没读到 Cookie / 接口 HTTP 状态 / 数据不可解析」分别作为失败原因返回。
+  - **只读声明文案**：弹窗内固定说明「Pawland 只读页面与同源接口，不写入页面、不关闭标签页；后台定时轮询恒为纯 HTTP」。需要补开采集页面时由用户点「从浏览器连接并保存」触发，属于用户显式动作，与 2026-12-02 的零 CDP 后台口径一致。
+  - **命名与文案替换**：导航与页面标题的「AI 额度采集」改为「模型用量」；设置页的来源展示名统一为 `Gemini` / `OpenCode Go` / `Antigravity` / `WorkBuddy` / `DeepSeek`，去掉网页来源的 `Web` 后缀（快照里的 `Provider` 标识不变）；按钮统一为「动词 + 对象」（`立即刷新`、`断开会话`、`清空 Key`、`重新检测`），不用「确定 / 提交」。
+  - **卡片开关与「断开会话」职责互换**：
+    - **卡片开关 = 是否参与更新**：打开时正常参与错峰轮询与手动刷新，并在打开瞬间立刻拉一次；关闭即停止对该来源的一切请求，卡片仍留在「已接入账号」列表里，额度区、摘要、更新时间与图标降到 45% 不透明度，状态行显示「已暂停更新，显示 HH:mm 的数据」，「立即刷新」置灰。列表是否出现卡片改由「凭据还在或配置仍启用」决定，不再由开关决定。
+    - **「断开会话 / 清空 Key」= 删除账号**：先清空凭据（网页会话或 API Key），再关闭该来源的启用标记、清掉备注别名，并丢弃它在内存与磁盘缓存里的额度快照，卡片随即从列表移除；没有账号时回到空状态。
+    - 灵动岛的取用口径不变：仍只展示已启用来源，被暂停的账号不参与轮播，也不参与收起态聚合。
+  - **来源展示名与顺序共用一份**：`AiQuotaSettingsText.ProviderName` 提供展示名、`ProviderDisplayOrder` 提供排列顺序，账号卡片、「添加账号」的服务下拉框与灵动岛「固定来源」下拉框都从这两个成员取值，不再各自硬编码。卡片标题在有备注时按 `来源名 · 备注` 拼接。
+
+- 2026-12-03：修复 WorkBuddy 后台纯 HTTP 刷新 401，统一带 Cookie 请求的处理器配置：
+  - **问题**：页内 `fetch` 能拿到额度，后台纯 HTTP 刷新恒 401。三个叠加原因：组合根的共享 `HttpClient` 用的是默认 `HttpClientHandler`（`UseCookies = true`、`AllowAutoRedirect = true`），`CookieContainer` 与手工写的 `Cookie` 头抢同一个请求头；`StringContent` 会给 `Content-Type` 追加 `; charset=utf-8`，与网页版 fetch 不一致；裸 `HttpClient` 没有 `User-Agent`。此外 `CdpPageFinder` 拼 Cookie 头时按名称去重、只留路径最长的一条，网页版限定在 `/billing` 的会话 Cookie 与站点根的同名 Cookie 只剩一条，容易读到旧值。
+  - **`QuotaHttpClientFactory` 成为带凭据请求的唯一入口**：`UseCookies = false`（手工 Cookie 头不与容器共存）与 `AllowAutoRedirect = false`（凭据不被自动带去其他站点）固定写死；Gemini、Antigravity、WorkBuddy 共用同一个实例，`GeminiWebQuotaProvider.CreateHttpClient` 转调该工厂，行为不变。WorkBuddy 遇到 3xx 直接中止并提示「已中止请求」，不跟随、不重试。
+  - **Cookie 筛选与排序按 RFC 6265 §5.4**：`CdpPageFinder.SelectForRequest` 先按域与路径筛选并丢弃已过期条目，再按路径长度降序排列；同名不同路径（如 `/billing` 与 `/`）、不同域的条目全部保留并依次发送，只有 `(Name, Domain, Path)` 完全一致才去重；路径相同时精确主机匹配排在通配父域前，再按域与名称定序，结果与 CDP 返回顺序无关。
+  - **`ChromiumCookie` 带上 `Expires`**：解析 `Network.getCookies` 的 `expires` 字段（浮点秒或字符串两种形态都认），`expires <= 0` 视为会话 Cookie 不过期，已过期的条目在解析阶段就丢弃，不再拿旧会话去打接口。
+  - **请求特征对齐网页版**：空 `ByteArrayContent` 配精确的 `Content-Type: application/json`（保留 `Content-Length: 0`，不追加 charset），补上浏览器 `User-Agent` 与 `Accept: application/json, text/plain, */*`；`X-Client-Platform`、`Origin`、`Referer` 保持原样。
+  - **诊断日志（Debug）**：请求日志记最终写入 `Cookie` 头的条目摘要「名称@域路径:值长度」与非 2xx 响应的状态码、脱敏错误码（只取 `code` / `errorCode` / `errno` 一类的短标识，不落 `msg` 正文）；Cookie 值、令牌与 API Key 一律不落盘。
+  - **单次连接可验证**：采集后回读凭据槽位确认会话真的可读（`AiQuotaSession.Save` 在内容未变时也会返回 `false`，不能据此判断失败），写入失败记 Error；随后用这份 Cookie 立刻走一次纯 HTTP 刷新作为自检，成功即返回并在日志标 `result=http`，失败则退回页内 `fetch` 并标 `result=page-fetch`，401/403 这种「页内能过、HTTP 过不去」的组合固定记 Error，避免凭据落盘失败或无效时完全无感。
+
+- 2026-12-03：四个网页来源的凭据只在用户动作下变更，不再因 401/403 自动清槽：
+  - **刷新不再清槽**：WorkBuddy / Gemini / Antigravity / DeepSeek 在后台、全量与单源刷新里遇到 HTTP 401/403（含 Gemini 的登录页 HTML 与 GraphQL 状态码 16、Antigravity 缺 `SAPISID`、DeepSeek 任一接口返回 `code = 40002`）时，只返回带失效原因的失败快照，DPAPI 里的会话槽位原样保留。
+  - **清理入口收窄为两个**：设置页卡片上的「断开会话 / 清空 Key」（`Disconnect()` / `AiQuotaSessionMetadata.ClearSession`），以及「添加账号」重新连接时用新会话覆盖写入。后台刷新与失败重试都不再触碰凭据槽位。
+  - **理由**：刷新路径已经零浏览器（同日上一条），401 后即便删掉凭据也无法自动续期，只会把「已接入但需要重连」变成「凭空消失的账号」，连备注与接入状态一起丢掉；保留凭据让失败原因可解释、重试可复现，用户重新连接时自然覆盖。
+  - **文案统一**：`AiQuotaSession.ExpiredHint` 固定为「请在设置页「模型用量」中重新连接该账号」，四个来源的失效提示统一成「<来源> 网页会话已失效，请在设置页「模型用量」中重新连接该账号」；删除「请点『刷新』重新连接」这类与架构不符的引导（普通刷新已不会连浏览器）。DeepSeek 的瞬时失败提示同步改为「若会话已失效，请在设置页…」。
+  - **测试**：四个来源都补了「401/403 后凭据仍在」的断言（WorkBuddy 与 Antigravity 覆盖 401 与 403，Gemini 覆盖 401 与 GraphQL 状态码 16，DeepSeek 覆盖 `40002`、HTTP 401 与「新凭据也被拒」三条路径），并各自断言 `Disconnect()` 仍能清空槽位；提示文案断言不再包含「刷新」。
+
+- 2026-12-03：修复「会话失效但设置页卡片不提示」：
+  - **现象**：Gemini 与 Antigravity 刷新失败（日志分别为 GraphQL 状态码 7 无权限、HTTP 401 会话失效），设置页卡片状态行仍显示「显示 19:05 的缓存数据」，没有任何失效提示，「立即刷新」也不弹「编辑账号」。
+  - **根因**：失败结果经 `AiQuotaCapsuleService.ApplyResults` 合成为「上次成功快照的过期副本」（`CloneSnapshot(..., isStale: true, errorMessage: message)`），而克隆会原样复制 `Succeeded = true`，失效原因只落在 `ErrorMessage`；卡片状态行 `AiQuotaSettingsText.FormatSnapshotStatus` 与 `ProviderCard.NeedsReconnect` 都以 `Succeeded` 为第一判据，于是错误分支永远走不到。启动时 `LoadCache` 也会填充「上次成功」，因此重启后同样看不到原因。
+  - **修复（仅设置页卡片）**：`FormatSnapshotStatus` 在数据过期且带 `ErrorMessage` 时优先给出失效原因，并保留数据时刻，形如「Antigravity 网页会话已失效，请在设置页「模型用量」中重新连接该账号；当前显示 19:05 的数据。」。
+  - **取消刷新失败自动弹窗**：「立即刷新」失败后不再弹「编辑账号」——原来按失败原因关键字决定是否弹窗，导致 Antigravity（消息含「会话」）弹、Gemini（GraphQL 状态码 7 的无权限说明）不弹，行为不一致且打断用户；现在刷新只把原因写在卡片状态行，重新连接统一由用户主动点「添加账号」。此条取代同一天设置页条目里「「立即刷新」在凭据失效时弹出「编辑账号」」的口径。
+  - **未改**：灵动岛展开态（`CapsuleFlyoutModel.BuildSourceStatus`）与收起态摘要（`CapsuleSummary`）仍只显示「缓存数据 / 数据已过期」，本次不动。
+
+- 2026-12-03：定位并修复 WorkBuddy 纯 HTTP 刷新恒 401（根因是 UA 与服务端绑定）：
+  - **排查过程**：页内 `fetch` 200、纯 HTTP 恒 401。先确认 Cookie 无误——CDP 返回 12 条，`codebuddy.cn` 域的 4 条被正确过滤，实际发送的 8 条与浏览器完全一致（含 `session` / `session_2` / `qcloud_from`），把这条头原样粘到 HTTP 工具里也能 200。补 `Accept-Language` / `Sec-Fetch-*` / `sec-ch-ua` / `Priority` 与把 body 从空改成 `{}` 都无效；换成采集页真实 `User-Agent` 后才 200。结论：服务端按登录时的客户端特征校验，写死的 `Chrome/131` 与用户实际的 `Edg/158` 对不上就判未认证。
+  - **UA 随会话保存**：采集时用 `Runtime.evaluate` 读页面的 `navigator.userAgent`，存入 `WebSessionPayload.UserAgent`（DPAPI 内），刷新时用它；只有老会话没有这个字段时才回退常量。`AiQuotaSession.Save` 的内容比较加上 UA，UA 变化会重写槽位。
+  - **请求头回到最小集合**：只发 `Cookie`、`Origin`、`Referer`、`X-Client-Platform`、`User-Agent`、`Content-Type: application/json`；`Accept`、`Accept-Language`、`Sec-Fetch-*`、`sec-ch-ua`、`Priority` 全部去掉——多带这些把请求塑造成脚本流量，对网关判定没有帮助。
+  - **请求体**：`{}`（`Content-Length: 2`），与浏览器实际发出的形态一致；空 body 也不是 401 的原因，但没必要保留差异。
+  - **先验证后落盘**：采集到会话后先做一次纯 HTTP 自检，通过才写 DPAPI；自检 401/403 时返回失败并明确提示，不再出现「添加成功、之后每轮 401」的假成功。页内 `fetch` 这条兜底路径随之删除（它只能让当次出数，无法改善后台刷新）。
+  - **诊断代码已回收**：临时放开日志长度（64K）与写入 Cookie 明文、请求体、响应体的 dump 全部删除，`DailyLogFile` 单条上限恢复 512，「日志不落凭据」的测试断言恢复。
+
+- 2026-12-03：修复 DeepSeek「添加账号」必定失败（页面令牌是带包装的 JSON）：
+  - **现象**：21:43 连接流程正常走到采集，三个接口都返回 HTTP 200，但卡片报「DeepSeek 额度接口暂时不可用，请稍后重试」，且没有保存凭据。
+  - **根因**：页面把令牌存在 `localStorage.userToken`，但值的形态是 `{"value":"<令牌>","__version":"0"}`（带包装的 JSON），不是裸字符串。原实现把整段当 Bearer 发出去，服务端回 `{"code":40003,"msg":"Authorization Failed"}`；`IsSessionRejected` 只认 `40002` 与 `Missing Token`，于是这次拒绝被当成「接口暂时不可用」，走的是瞬时失败分支，凭据不落盘。
+  - **修复**：新增 `ParseTokenValue`，只认裸令牌与 `value` 包装两种形态，其他结构按读不到处理（不猜），读取时先解包再写入凭据槽位；`IsSessionRejected` 增加 `40003` 与 `Authorization Failed`，让「令牌无效」落到会话失效分支（只报原因、不清槽）。
+  - **测试**：包装解包、裸令牌与非法结构、包装令牌下发出的 `Authorization` 为裸令牌、`40003` 判定与「失效后凭据仍在」。
+
+- 2026-12-03：诊断日志按容量与期限自动清理，替代此前「旧文件由用户自行删除」的口径：
+  - **保留策略**（`RetentionPolicy`）：容量上限默认 `20 MB`、自动清理期限默认 `30 天`，单位分别为 `KB / MB / GB` 与 `天 / 月 / 年`，落在 `settings.json` 的 `diagnostics` 分组；清理以 `DailyLogFile.Normalize(now)` 换算后的本机日期为基准，期限走 `DateOnly.AddDays / AddMonths / AddYears`。
+  - **只认 `yyyyMMdd.log`**：文件名必须是 8 位有效日期的本地日期 + `.log`，目录内的其他文件与子目录一律不动；`IOException` / `UnauthorizedAccessException` 静默跳过，单个被占用的文件不影响其余清理。
+  - **期限与容量两道闸**：先删除早于截止日期的历史文件；再统计匹配文件总字节数，超出上限时按日期从旧到新逐个删除，仅剩当日文件时停止（保护正在写入的现场，也避免删除后又写回的死循环）。
+  - **触发时机**：构造 `Log` 时清理一次（启动即可收敛）；日常写入只在跨天或累计写入达到 `64 KB` 阈值时清理，不做每次 `Append` 的全目录枚举；设置页改策略时立即清理一次，并提供「立即清理」删除全部按天日志文件（返回文件数与释放字节数）。
+  - **配置口径**：`DiagnosticsSettings.MinimumLevel` 之外新增容量与期限字段，非法枚举、非正数与超大值在 `Normalize` 中钳位，旧版 `settings.json` 缺字段时按默认值生效；单条 `512` 字符上限、单行折叠与脱敏规则保持不变。

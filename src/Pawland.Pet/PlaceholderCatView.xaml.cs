@@ -29,7 +29,6 @@ public partial class PlaceholderCatView : UserControl, IPetViewHost
     /// <summary>尾巴的轮廓范围（DIP），按描边外沿留出余量。</summary>
     public static readonly PixelRect TailBounds = new(84.0, 56.0, 32.0, 44.0);
 
-    /// <summary>创建占位视图。</summary>
     public PlaceholderCatView()
     {
         InitializeComponent();

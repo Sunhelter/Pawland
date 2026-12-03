@@ -17,7 +17,6 @@ public sealed class AiQuotaCarouselState
     private AiQuotaProviderKind? _current;
     private DateTimeOffset? _switchedAt;
 
-    /// <summary>构造轮播状态机。</summary>
     /// <param name="settings">AI 额度配置，读取时实时取值。</param>
     public AiQuotaCarouselState(AiQuotaSettings settings)
     {
@@ -81,14 +80,13 @@ public sealed class AiQuotaCarouselState
         _switchedAt = null;
     }
 
-    /// <summary>当前配置对应的轮播间隔，非法值由配置层裁剪后这里再兜一次底。</summary>
+    /// <summary>当前配置对应的轮播间隔，非法值由配置层裁剪，这里再做一次区间限制。</summary>
     private TimeSpan Interval => TimeSpan.FromSeconds(Math.Clamp(
         _settings.CarouselIntervalSeconds,
         AiQuotaSettings.MinCarouselIntervalSeconds,
         AiQuotaSettings.MaxCarouselIntervalSeconds));
 
     /// <summary>按快照顺序取「已启用且有快照」的来源，同一来源只保留一次。</summary>
-    /// <param name="snapshots">当前快照列表。</param>
     private List<AiQuotaProviderKind> Eligible(IReadOnlyList<AiQuotaSnapshot> snapshots)
     {
         var eligible = new List<AiQuotaProviderKind>(snapshots.Count);

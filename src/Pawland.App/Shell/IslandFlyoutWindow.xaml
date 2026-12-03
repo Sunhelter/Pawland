@@ -84,10 +84,13 @@
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock VerticalAlignment="Center"
-                                               FontSize="26"
-                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                               Text="{Binding WeatherGlyph}" />
+                                    <!-- 与收起态共用同一套矢量天气图标，不用 ☀ 这类会在小字号糊成花瓣的文字符号。 -->
+                                    <Path Width="28"
+                                          Height="28"
+                                          VerticalAlignment="Center"
+                                          Data="{Binding WeatherIcon}"
+                                          Fill="{DynamicResource TextFillColorPrimaryBrush}"
+                                          Stretch="Uniform" />
                                     <TextBlock Margin="6,0,0,0"
                                                VerticalAlignment="Center"
                                                FontSize="30"
@@ -166,7 +169,6 @@
                                                                      HasOuter="{Binding HasOuter}"
                                                                      InnerPercent="{Binding InnerPercent}"
                                                                      IsHitTestVisible="False"
-                                                                     OuterBrush="{DynamicResource AccentFillColorDefaultBrush}"
                                                                      OuterPercent="{Binding OuterPercent}" />
                                                 <TextBlock HorizontalAlignment="Center"
                                                            VerticalAlignment="Center"

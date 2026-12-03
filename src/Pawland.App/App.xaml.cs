@@ -1,16 +1,19 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using Pawland.App.Capsules;
+using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
 using Pawland.App.Tray;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 
 namespace Pawland.App;
 
 /// <summary>
 /// 应用入口与组合根：持有托盘图标、信息胶囊容器与调度器、设置窗口与灵动岛协调器，负责它们的生命周期编排。
-/// 退出走托盘菜单（ADR-0004、ADR-0005）；对外可见的形态与位置由
+/// 退出由托盘菜单触发（ADR-0004、ADR-0005）；对外可见的形态与位置由
 /// <see cref="AppShellController"/> 统一管理（ADR-0002）；胶囊服务由
 /// <see cref="CapsuleComposition"/> 装配、<see cref="CapsuleCoordinator"/> 调度（ADR-0007）。
 /// </summary>
@@ -30,6 +33,9 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // 额度三档语义色独立于系统强调色，这里按当前系统深浅色先装载对应的那一份。
+        QuotaTonePalette.SyncWithSystem();
+
         // 配置读取失败时存储会回退默认值，启动流程不因配置文件异常中断。
         _settingsStore = CreateSettingsStore();
         _settings = _settingsStore.Load();
@@ -37,6 +43,11 @@ public partial class App : Application
         // 胶囊服务与协调器由 App 持有：Phase 2C 的设置窗口复用同一组实例，不重复建 HttpClient 与凭据存储。
         _capsuleComposition = new CapsuleComposition(_settings);
         _capsuleCoordinator = new CapsuleCoordinator(_settings, _capsuleComposition, Dispatcher);
+
+        // 界面线程、后台任务与进程级兜底异常都落日志，避免出现「VS 里有异常、日志里没有」。
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
 
         _tray = new TrayIconHost(Path.Combine(AppContext.BaseDirectory, "Assets", "pawland.ico"));
         _tray.TogglePetRequested += OnTogglePetRequested;
@@ -66,6 +77,26 @@ public partial class App : Application
 
     private void OnTogglePetRequested(object? sender, EventArgs e) => _shell?.SetPetVisible(!(_shell?.IsPetVisible ?? false));
 
+    /// <summary>界面线程上未处理的异常：先落日志，再交给默认处理（进程随后退出）。</summary>
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+        => _capsuleComposition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "app/dispatcher", e.Exception);
+
+    /// <summary>未被观察的任务异常：记录后标记为已观察，避免影响进程。</summary>
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        _capsuleComposition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "app/task", e.Exception);
+        e.SetObserved();
+    }
+
+    /// <summary>进程级兜底异常：只尽力写一条日志。</summary>
+    private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        if (e.ExceptionObject is Exception exception)
+        {
+            _capsuleComposition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "app/domain", exception);
+        }
+    }
+
     private void OnPetVisibilityChanged(object? sender, EventArgs e)
     {
         bool visible = _shell?.IsPetVisible ?? false;
@@ -78,11 +109,18 @@ public partial class App : Application
     {
         if (_settingsWindow is null)
         {
-            _settingsWindow = new SettingsWindow(
+            // 设置会话复用宿主已装配的胶囊组合根与调度器：不重复建 HttpClient、凭据存储与浏览器定位器。
+            var session = new SettingsSession(
                 _settings,
-                _settingsStore?.FilePath,
                 _settingsStore,
-                () => _shell?.ApplySettings());
+                _settingsStore?.FilePath,
+                _capsuleComposition,
+                _capsuleCoordinator,
+                () => _shell?.ApplySettings(),
+                () => _shell?.IsPetVisible ?? _settings.Pet.Visible,
+                visible => _shell?.SetPetVisible(visible));
+
+            _settingsWindow = new SettingsWindow(session);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 

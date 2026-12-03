@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Pawland.Core.Capsules;
+using Pawland.Core.Storage;
 
 namespace Pawland.Core.Weather;
 
@@ -38,10 +39,8 @@ public sealed class MonthlyQuotaTracker
         _clock = clock ?? (() => DateTimeOffset.Now);
     }
 
-    /// <summary>计数文件路径。</summary>
     public string FilePath => _filePath;
 
-    /// <summary>月度请求上限。</summary>
     public int MonthlyLimit => _monthlyLimit;
 
     /// <summary>读取当前计数状态，跨月时按已归零处理。</summary>
@@ -55,7 +54,6 @@ public sealed class MonthlyQuotaTracker
         }
     }
 
-    /// <summary>尝试为一次出站请求计数。</summary>
     /// <returns>计数已成功落盘、可以发起请求时为 <see langword="true"/>；已达上限、计数文件被占用或落盘失败时为 <see langword="false"/>。</returns>
     public bool TryConsume()
     {
@@ -81,7 +79,6 @@ public sealed class MonthlyQuotaTracker
         }
     }
 
-    /// <summary>读取计数文件。</summary>
     /// <param name="now">当前时间，用于判定是否跨月。</param>
     /// <returns>当月计数状态；文件被临时占用等暂时读不到的情况返回 <see langword="null"/>。</returns>
     private MonthlyQuotaState? ReadStateCore(DateTimeOffset now)
@@ -121,13 +118,10 @@ public sealed class MonthlyQuotaTracker
         return state;
     }
 
-    /// <summary>构造当月零计数状态。</summary>
-    /// <param name="now">当前时间。</param>
     private static MonthlyQuotaState NewMonthState(DateTimeOffset now)
         => new() { Year = now.Year, Month = now.Month, Count = 0 };
 
     /// <summary>原子写入计数状态。</summary>
-    /// <param name="state">要写入的状态。</param>
     /// <returns>写入成功时为 <see langword="true"/>；目录不可写等磁盘错误时为 <see langword="false"/>。</returns>
     private bool TryWrite(MonthlyQuotaState state)
     {
@@ -147,14 +141,7 @@ public sealed class MonthlyQuotaTracker
                 stream.Flush(flushToDisk: true);
             }
 
-            try
-            {
-                File.Replace(tempPath, _filePath, destinationBackupFileName: null, ignoreMetadataErrors: true);
-            }
-            catch (FileNotFoundException)
-            {
-                File.Move(tempPath, _filePath, overwrite: true);
-            }
+            AtomicFile.Commit(tempPath, _filePath);
 
             return true;
         }
