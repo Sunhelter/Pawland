@@ -26,6 +26,12 @@ internal sealed class WebSessionPayload
     /// <summary>采集时页面的来源地址，便于失效后给出准确的重新登录入口。</summary>
     public string BaseUrl { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 采集时页面的 <c>navigator.userAgent</c>。纯 HTTP 刷新用它复刻浏览器身份，
+    /// 版本随用户浏览器走，不写死；为空时回退来源常量。
+    /// </summary>
+    public string UserAgent { get; set; } = string.Empty;
+
     public DateTimeOffset SavedAt { get; set; }
 }
 
@@ -104,7 +110,8 @@ internal static class AiQuotaSession
             && string.Equals(existing.CookieHeader, payload.CookieHeader, StringComparison.Ordinal)
             && string.Equals(existing.AccountLabel, payload.AccountLabel, StringComparison.Ordinal)
             && string.Equals(existing.Email, payload.Email, StringComparison.Ordinal)
-            && string.Equals(existing.BaseUrl, payload.BaseUrl, StringComparison.Ordinal))
+            && string.Equals(existing.BaseUrl, payload.BaseUrl, StringComparison.Ordinal)
+            && string.Equals(existing.UserAgent, payload.UserAgent, StringComparison.Ordinal))
         {
             return false;
         }

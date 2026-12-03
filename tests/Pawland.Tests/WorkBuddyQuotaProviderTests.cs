@@ -164,7 +164,39 @@ public sealed class WorkBuddyQuotaProviderTests
     }
 
     [Fact]
-    public async Task Fetch_WhenCachedSessionExpired_ReextractsFromBrowser()
+    public async Task Fetch_WhenCachedSessionExpired_ReextractsAndVerifiesWithHttp()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(
+            SecretSlots.WorkBuddySession,
+            """{"cookieHeader":"sid=stale","accountLabel":"","baseUrl":"https://www.workbuddy.cn"}""");
+
+        // 第一次是缓存会话（过期）→ 401；采集到新会话后的纯 HTTP 自检 → 200。
+        int calls = 0;
+        var handler = new RecordingHttpMessageHandler(_ => calls++ == 0
+            ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            : HttpResponses.Json(MinimalSummaryJson));
+        var provider = new WorkBuddyQuotaProvider(store, new HttpClient(handler));
+
+        var client = new FakeCdpClient();
+        client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://www.workbuddy.cn/profile/plans-usage", "用量"));
+        client.Cookies.Add(new ChromiumCookie("sid", "fresh", ".workbuddy.cn", "/", true, true));
+        client.EvaluateHandler = _ => ChromiumEvaluationResult.Success("\"UnitTestAgent/1.0\"");
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(new AiQuotaSettings(), client, string.Empty, () => Now),
+            TestRuntime.Token);
+
+        Assert.True(snapshot.Succeeded);
+        Assert.Equal(900.0, Assert.Single(snapshot.Windows).RemainingAmount!.Value, 6);
+        Assert.Equal(1, client.AttachCount);
+
+        string? session = store.ReadString(SecretSlots.WorkBuddySession);
+        Assert.NotNull(session);
+        Assert.Contains("sid=fresh", session, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenCapturedSessionStillRejected_DoesNotSaveIt()
     {
         var store = new InMemorySecretStore();
         store.WriteString(
@@ -177,24 +209,15 @@ public sealed class WorkBuddyQuotaProviderTests
         var client = new FakeCdpClient();
         client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://www.workbuddy.cn/profile/plans-usage", "用量"));
         client.Cookies.Add(new ChromiumCookie("sid", "fresh", ".workbuddy.cn", "/", true, true));
-        client.EvaluateHandler = expression => expression.Contains("fetch(", StringComparison.Ordinal)
-            ? ChromiumEvaluationResult.Success(
-                """
-                {"status":200,"body":"{\"data\":{\"SubscriptionPackageName\":\"体验版\",\"CreditGroups\":[{\"Kind\":\"plan_base\",\"Name\":\"套餐基础积分\",\"CycleTotalCapacity\":\"1000\",\"CycleRemainCapacity\":\"900\"}]}}"}
-                """)
-            : ChromiumEvaluationResult.Success("""{"text":"剩余积分 900"}""");
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(new AiQuotaSettings(), client, string.Empty, () => Now),
             TestRuntime.Token);
 
-        Assert.True(snapshot.Succeeded);
-        Assert.Equal(900.0, Assert.Single(snapshot.Windows).RemainingAmount!.Value, 6);
-        Assert.Equal(1, client.AttachCount);
-
-        string? session = store.ReadString(SecretSlots.WorkBuddySession);
-        Assert.NotNull(session);
-        Assert.Contains("sid=fresh", session, StringComparison.Ordinal);
+        // 新会话过不了纯 HTTP 自检就不许落盘，否则「添加成功、之后每轮 401」是假成功。
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("401", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("sid=stale", store.ReadString(SecretSlots.WorkBuddySession)!, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -293,15 +316,42 @@ public sealed class WorkBuddyQuotaProviderTests
 
         RecordedRequest request = Assert.Single(handler.Requests);
 
-        // Content-Type 必须与网页版 fetch 完全一致，不能带 StringContent 隐式加上的 charset。
+        // 与浏览器一致：请求体是空 JSON 对象，Content-Type 不带 charset。
+        Assert.Equal("{}", request.Body);
+        Assert.Equal(2, request.ContentLength);
         Assert.Equal("application/json", request.ContentType);
-        Assert.Equal(0, request.ContentLength);
+
+        // 只发最少的一组头：不发 Accept，也不发 Sec-Fetch / client hints 这类脚本特征。
+        Assert.Null(request.Header("Accept"));
+        Assert.Null(request.Header("Sec-Fetch-Site"));
 
         Assert.Equal("web", request.Header("X-Client-Platform"));
-        Assert.Contains("application/json", request.Header("Accept")!, StringComparison.Ordinal);
         Assert.False(string.IsNullOrWhiteSpace(request.Header("User-Agent")));
         Assert.Equal("https://www.workbuddy.cn", request.Header("Origin"));
         Assert.Equal("https://www.workbuddy.cn/profile/plans-usage", request.Header("Referer"));
+    }
+
+    [Fact]
+    public async Task Fetch_WithCachedSession_UsesUserAgentSavedByCapture()
+    {
+        const string SavedUserAgent =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+            + "Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0";
+
+        var store = new InMemorySecretStore();
+        store.WriteString(
+            SecretSlots.WorkBuddySession,
+            $$"""{"cookieHeader":"sid=ok","baseUrl":"https://www.workbuddy.cn","userAgent":"{{SavedUserAgent}}"}""");
+
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(SummaryJson));
+        var provider = new WorkBuddyQuotaProvider(store, new HttpClient(handler));
+
+        await provider.FetchAsync(
+            new AiQuotaFetchContext(new AiQuotaSettings(), cdp: null, string.Empty, () => Now),
+            TestRuntime.Token);
+
+        // UA 必须用采集页面的真实值：服务端会按登录时的客户端特征校验，写死版本号容易 401。
+        Assert.Equal(SavedUserAgent, Assert.Single(handler.Requests).Header("User-Agent"));
     }
 
     [Fact]
@@ -409,7 +459,7 @@ public sealed class WorkBuddyQuotaProviderTests
     }
 
     [Fact]
-    public async Task Fetch_FromBrowser_DebugLog_ListsCookieEntriesAndDump()
+    public async Task Fetch_FromBrowser_DebugLog_ListsCookieEntriesButNeverValues()
     {
         string directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
         var log = new Log(directory, LogLevel.Debug);
@@ -435,10 +485,8 @@ public sealed class WorkBuddyQuotaProviderTests
             Assert.Contains("sid@workbuddy.cn/billing", text, StringComparison.Ordinal);
             Assert.Contains($":{FakeCookieValue.Length}", text, StringComparison.Ordinal);
 
-            // 定位 401 期间打开诊断开关：CDP 原始条目与请求头都落在日志里。
-            // 这是临时口径，测通后把 WorkBuddyQuotaProvider.DiagnosticDump 改回 false 并恢复「不落值」的断言。
-            Assert.Contains("quota/WorkBuddy/diag/cdp-cookie-count", text, StringComparison.Ordinal);
-            Assert.Contains("quota/WorkBuddy/diag/request", text, StringComparison.Ordinal);
+            // 值一律不落盘。
+            Assert.DoesNotContain(FakeCookieValue, text, StringComparison.Ordinal);
         }
         finally
         {

@@ -24,6 +24,10 @@ public static class QuotaHttpClientFactory
     {
         UseCookies = false,
         AllowAutoRedirect = false,
+
+        // 浏览器一定会带 Accept-Encoding 并接受压缩响应；缺这一项时部分网关会把请求判成非浏览器流量。
+        // 打开自动解压后由 .NET 自行解 gzip/deflate/br。
+        AutomaticDecompression = System.Net.DecompressionMethods.All,
     };
 
     /// <summary>创建带凭据的额度请求客户端。</summary>

@@ -78,12 +78,14 @@ internal sealed class FakeClock
 /// <param name="Headers">请求头快照，键忽略大小写。</param>
 /// <param name="ContentType">内容头的 <c>Content-Type</c> 原样文本；没有内容时为 <see langword="null"/>。</param>
 /// <param name="ContentLength">内容长度；长度未知（分块）时为 <see langword="null"/>。</param>
+/// <param name="Body">请求正文；没有内容时为 <see langword="null"/>。</param>
 internal sealed record RecordedRequest(
     HttpMethod Method,
     Uri Uri,
     IReadOnlyDictionary<string, string> Headers,
     string? ContentType = null,
-    long? ContentLength = null)
+    long? ContentLength = null,
+    string? Body = null)
 {
     /// <summary>取某个请求头的值；不存在时返回 <see langword="null"/>。</summary>
     /// <param name="name">请求头名。</param>
@@ -110,26 +112,33 @@ internal sealed class RecordingHttpMessageHandler : HttpMessageHandler
     public int CallCount => _requests.Count;
 
     /// <inheritdoc />
-    protected override Task<HttpResponseMessage> SendAsync(
+    protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
         var headers = request.Headers.ToDictionary(
             header => header.Key,
-            header => string.Join(',', header.Value),
+            header => string.Equals(header.Key, "User-Agent", StringComparison.OrdinalIgnoreCase)
+                ? string.Join(' ', header.Value)
+                : string.Join(',', header.Value),
             StringComparer.OrdinalIgnoreCase);
+
+        string? body = request.Content is null
+            ? null
+            : await request.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
         var recorded = new RecordedRequest(
             request.Method,
             request.RequestUri!,
             headers,
             request.Content?.Headers.ContentType?.ToString(),
-            request.Content?.Headers.ContentLength);
+            request.Content?.Headers.ContentLength,
+            body);
         _requests.Add(recorded);
 
         HttpResponseMessage response = _responder(recorded);
         response.RequestMessage = request;
-        return Task.FromResult(response);
+        return response;
     }
 }
 

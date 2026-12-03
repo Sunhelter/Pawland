@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -33,19 +32,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
     public const string CreditUnit = "积分";
 
-    /// <summary>在已登录页面内调用同源汇总接口的只读脚本。</summary>
-    /// <remarks>
-    /// 请求头照抄网页版：Cookie、Origin、Referer、UA 由浏览器按当前页面自动带上，
-    /// 这里只补网页版固定会带的 <c>X-Client-Platform</c>，不手工拼任何会话字段。
-    /// 网页版这个请求没有请求体（<c>Content-Length: 0</c>），所以这里也不传 body。
-    /// </remarks>
-    public const string UsageFetchScript =
-        "(async () => { const response = await fetch('" + SummaryApiPath + "', { method: 'POST',"
-        + " credentials: 'include',"
-        + " headers: { 'content-type': 'application/json', 'X-Client-Platform': 'web' } });"
-        + " const text = await response.text();"
-        + " return { status: response.status, body: text }; })()";
-
     /// <summary>
     /// 读取 Cookie 的地址范围：额度接口挂在 <c>/billing</c> 下，
     /// 网页版把会话 Cookie 的 Path 限定到 <c>/billing</c>，只按站点根取会漏掉它们。
@@ -68,28 +54,23 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     private const string UsagePagePath = "/profile/plans-usage";
 
     /// <summary>
-    /// 纯 HTTP 刷新时使用的 <c>User-Agent</c>。网页版是浏览器发的请求，缺 UA 的裸 <see cref="HttpClient"/>
-    /// 会被网关当成非浏览器流量拦掉。
+    /// 纯 HTTP 刷新回退用的 <c>User-Agent</c>：只在会话里没存采集页面的真实 UA 时使用。
     /// </summary>
     private const string BrowserUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
         + "Chrome/131.0.0.0 Safari/537.36";
 
-    /// <summary>请求体为空时使用的 <c>Content-Type</c>：不带 <c>charset</c>，与网页版 fetch 完全一致。</summary>
+    /// <summary>请求体：空 JSON 对象。接口要求有 body，纯空请求会被判成未认证。</summary>
+    private const string EmptyJsonBody = "{}";
+
+    /// <summary>请求体使用的 <c>Content-Type</c>：不带 <c>charset</c>。</summary>
     private const string JsonContentType = "application/json";
 
-    /// <summary>浏览器 <c>fetch</c> 默认带上的 <c>Accept</c>。</summary>
-    private const string AcceptHeaderValue = "application/json, text/plain, */*";
+    /// <summary>采集时读取页面真实 <c>User-Agent</c> 的只读脚本。</summary>
+    private const string UserAgentScript = "navigator.userAgent";
 
     /// <summary>非 2xx 响应里可能承载错误码的字段名，按优先级排列。</summary>
     private static readonly string[] ErrorCodeKeys = ["code", "errorCode", "error_code", "errno", "status"];
-
-    /// <summary>
-    /// 临时诊断开关：把 CDP 抓到的 Cookie 全字段、拼好的 <c>Cookie</c> 头、最终请求头与页内响应
-    /// 原样写进日志，用于定位「页内 fetch 200、纯 HTTP 401」。
-    /// </summary>
-    /// <remarks>违背常态的「日志不落凭据」口径，只为定位问题；测通后必须改回 <see langword="false"/> 并删除 dump 方法。</remarks>
-    private const bool DiagnosticDump = true;
 
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
@@ -287,9 +268,13 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         Uri endpoint = ResolveSummaryApiUri(session.BaseUrl);
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
         request.Headers.TryAddWithoutValidation("Cookie", session.CookieHeader);
-        request.Headers.TryAddWithoutValidation("Accept", AcceptHeaderValue);
+        // 请求头按「手工用 HTTP 工具能打通」的最小集合来：Cookie、Origin、Referer、
+        // X-Client-Platform、UA 与 Content-Type。多带 Accept / Sec-Fetch / client hints 没有帮助，
+        // 反而把请求塑造成脚本流量，实测网关会给 401。
         request.Headers.TryAddWithoutValidation("X-Client-Platform", ClientPlatformHeader);
-        request.Headers.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
+        request.Headers.TryAddWithoutValidation(
+            "User-Agent",
+            string.IsNullOrWhiteSpace(session.UserAgent) ? BrowserUserAgent : session.UserAgent);
 
         // 网页版是同源请求，浏览器会自动带 Origin / Referer；纯 HTTP 刷新补上同样的值，
         // 主机与页面路径都来自保存会话时的 CDP 页面地址，不另造域名。
@@ -300,9 +285,9 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
             request.Headers.TryAddWithoutValidation("Referer", origin + UsagePagePath);
         }
 
-        // 网页版这个请求没有请求体：用空字节内容配精确的 application/json，
-        // 既保留 Content-Length: 0，又不会被 StringContent 追加 `; charset=utf-8` 造成网关校验差异。
-        request.Content = new ByteArrayContent([]);
+        // 请求体是 JSON 空对象（`{}`，2 字节）：空 body 会让服务端按「没有请求体」处理并返回 401，
+        // 这是真机对照出来唯一与成功请求不一致的地方。
+        request.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(EmptyJsonBody));
         request.Content.Headers.ContentType = new MediaTypeHeaderValue(JsonContentType);
 
         // 只记 Cookie 名、域路径与值的长度，绝不记值：排查时能确认这次到底发了哪几条。
@@ -311,12 +296,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
             LogLevel.Debug,
             "quota/WorkBuddy/http-request",
             $"path={endpoint.AbsolutePath} cookies={cookieDetail ?? DescribeCookieHeader(session.CookieHeader)} headerLength={session.CookieHeader.Length}");
-
-        if (DiagnosticDump)
-        {
-            WriteDiagnostic(now, "quota/WorkBuddy/diag/request", DumpRequest(request));
-            WriteDiagnostic(now, "quota/WorkBuddy/diag/request-cookie", "Cookie: " + session.CookieHeader);
-        }
 
         HttpResponseMessage response;
         try
@@ -330,6 +309,8 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
         using (response)
         {
+            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+
             // 带凭据的请求不能被重定向带走：底层处理器已关闭自动跟随，这里再明确拒绝一次。
             if (IsRedirect(response.StatusCode))
             {
@@ -347,29 +328,25 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                string summary = await DescribeErrorAsync(response, cancellationToken).ConfigureAwait(false);
                 WriteLog(
                     now,
                     LogLevel.Error,
                     "quota/WorkBuddy/http",
-                    $"会话请求返回 HTTP {(int)response.StatusCode}（{summary}），按会话失效处理。");
+                    $"会话请求返回 HTTP {(int)response.StatusCode}（{DescribeErrorBody(body)}），按会话失效处理。");
 
                 return (null, true);
             }
 
             if (!response.IsSuccessStatusCode)
             {
-                string summary = await DescribeErrorAsync(response, cancellationToken).ConfigureAwait(false);
                 WriteLog(
                     now,
                     LogLevel.Error,
                     "quota/WorkBuddy/http",
-                    $"会话请求返回 HTTP {(int)response.StatusCode}（{summary}）。");
+                    $"会话请求返回 HTTP {(int)response.StatusCode}（{DescribeErrorBody(body)}）。");
 
                 return (Failure(now, $"WorkBuddy 额度接口返回 HTTP {(int)response.StatusCode}，请稍后重试。"), false);
             }
-
-            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 
             WriteLog(
                 now,
@@ -442,26 +419,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
                     $"host={siteHost} picked={picked.Count}/{cookies.Count} {cookieDetail}");
             }
 
-            if (DiagnosticDump)
-            {
-                // 临时：CDP 原样抓到的全部字段（每条一行）+ 拼接结果，用于与浏览器真实请求对照。
-                WriteDiagnostic(
-                    now,
-                    "quota/WorkBuddy/diag/cdp-cookie-count",
-                    $"host={siteHost} count={cookies.Count} picked={picked.Count}");
-
-                for (int index = 0; index < cookies.Count; index++)
-                {
-                    WriteDiagnostic(now, "quota/WorkBuddy/diag/cdp-cookie", DumpCdpCookie(cookies[index], index));
-                }
-
-                WriteDiagnostic(now, "quota/WorkBuddy/diag/cookie-header", "cookieHeader=" + cookieHeader);
-                WriteDiagnostic(
-                    now,
-                    "quota/WorkBuddy/diag/cookie-scope",
-                    $"host={siteHost} requestPath={SummaryApiPath} scopeUrls={string.Join(",", CookieScopeUrls(siteHost))}");
-            }
-
             if (cookieHeader.Length == 0)
             {
                 WriteLog(
@@ -477,14 +434,49 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
                 CookieHeader = cookieHeader,
                 AccountLabel = string.Empty,
                 BaseUrl = $"https://{siteHost}",
+                UserAgent = await ReadUserAgentAsync(client, session, cancellationToken).ConfigureAwait(false),
                 SavedAt = now,
             };
 
-            // 先落会话再查额度：接口偶发失败也把凭据留下，下次刷新不用重新连浏览器。
+            WriteLog(
+                now,
+                LogLevel.Debug,
+                "quota/WorkBuddy/session-ua",
+                $"userAgent={payload.UserAgent}");
+
+            // 先用这份会话走一次纯 HTTP 刷新：后台刷新只有这一条路径，
+            // 验证不过就不落盘，免得出现「添加成功、之后每轮 401」的假成功。
+            (AiQuotaSnapshot? probe, _) = await FetchWithSessionAsync(payload, now, cancellationToken, cookieDetail)
+                .ConfigureAwait(false);
+
+            if (probe is null)
+            {
+                WriteLog(
+                    now,
+                    LogLevel.Error,
+                    "quota/WorkBuddy/verify",
+                    "用采集到的会话请求额度接口仍返回 401/403，本次不保存会话。");
+
+                return Failure(
+                    now,
+                    "WorkBuddy 页面会话已读到，但用它请求额度接口仍返回 401。请确认浏览器里该账号处于登录状态后重试。");
+            }
+
+            if (!probe.Succeeded)
+            {
+                WriteLog(
+                    now,
+                    LogLevel.Error,
+                    "quota/WorkBuddy/verify",
+                    $"纯 HTTP 自检未通过：{probe.ErrorMessage}；本次不保存会话。");
+
+                return probe;
+            }
+
+            // 验证通过才落会话：内容未变时 Save 也会返回 false（跳过重写），
+            // 所以回读一次确认凭据真的可读，否则「本次成功、下次后台刷新 401」会完全无感。
             bool saved = AiQuotaSession.Save(_secretStore, SecretSlots.WorkBuddySession, payload, _diagnostics);
 
-            // Save 在内容未变时也会返回 false（跳过重写），所以回读一次确认凭据真的可读，
-            // 否则「本次成功、下次后台刷新 401」这类问题会完全无感。
             WebSessionPayload? persisted = AiQuotaSession.Load(_secretStore, SecretSlots.WorkBuddySession);
             bool persistedOk = persisted is not null
                 && string.Equals(persisted.CookieHeader, cookieHeader, StringComparison.Ordinal);
@@ -504,38 +496,8 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
                     "会话未能写入凭据槽位或回读不一致，下次后台刷新只能重新连浏览器。");
             }
 
-            // 单次连接即刻自检：用刚拿到的 Cookie 走一次纯 HTTP 刷新，
-            // 成功才说明「会话可用且能落盘」，失败也能在日志里和页面内 fetch 明确区分。
-            (AiQuotaSnapshot? probe, _) = await FetchWithSessionAsync(payload, now, cancellationToken, cookieDetail)
-                .ConfigureAwait(false);
-
-            if (probe is not null && probe.Succeeded)
-            {
-                WriteLog(now, LogLevel.Debug, "quota/WorkBuddy/path", "result=http（会话已保存且可复用）");
-                return probe;
-            }
-
-            if (probe is null)
-            {
-                // 页面内 fetch 能过、纯 HTTP 刷新过不去：浏览器自己的 Cookie 与拼出来的头不一致，
-                // 后台刷新会一直卡在这里，必须留在 Error 级别。
-                WriteLog(
-                    now,
-                    LogLevel.Error,
-                    "quota/WorkBuddy/path",
-                    "纯 HTTP 刷新返回 401/403，但页面内 fetch 可用；本次结果来自页面内 fetch，后续后台刷新可能仍失败。");
-            }
-            else
-            {
-                WriteLog(
-                    now,
-                    LogLevel.Debug,
-                    "quota/WorkBuddy/path",
-                    $"result=page-fetch（纯 HTTP 刷新未通过：{probe.ErrorMessage}）");
-            }
-
-            return await FetchSummaryInsidePageAsync(client, session, now, cancellationToken)
-                .ConfigureAwait(false);
+            WriteLog(now, LogLevel.Debug, "quota/WorkBuddy/path", "result=http（会话已验证并保存）");
+            return probe;
         }
         finally
         {
@@ -543,78 +505,35 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>在页面内调用同源汇总接口并解析结果。</summary>
+    /// <summary>在采集页里读 <c>navigator.userAgent</c>，纯 HTTP 刷新时复用同一个 UA。</summary>
     /// <param name="client">CDP 客户端。</param>
-    /// <param name="session">已附加的会话。</param>
-    /// <param name="now">当前时刻。</param>
+    /// <param name="session">已附加的页面会话。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>快照；脚本执行失败、接口非 2xx 或数据不可解析时返回带具体原因的失败快照。</returns>
-    private async Task<AiQuotaSnapshot> FetchSummaryInsidePageAsync(
+    /// <returns>页面 UA；脚本失败或返回值异常时为空串，调用方回退常量。</returns>
+    private static async Task<string> ReadUserAgentAsync(
         IChromiumCdpClient client,
         IChromiumCdpSession session,
-        DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         ChromiumEvaluationResult evaluation = await client
-            .EvaluateAsync(session, UsageFetchScript, cancellationToken)
+            .EvaluateAsync(session, UserAgentScript, cancellationToken)
             .ConfigureAwait(false);
-
-        if (DiagnosticDump)
-        {
-            // 临时：页内脚本的原始返回（含 status 与响应体），与纯 HTTP 结果对照。
-            WriteDiagnostic(
-                now,
-                "quota/WorkBuddy/diag/page-raw",
-                $"succeeded={evaluation.Succeeded} value={evaluation.ValueJson ?? "(null)"}"
-                + (evaluation.ExceptionText is null ? string.Empty : " exception=" + evaluation.ExceptionText));
-        }
 
         if (!evaluation.Succeeded || string.IsNullOrWhiteSpace(evaluation.ValueJson))
         {
-            WriteLog(
-                now,
-                LogLevel.Error,
-                "quota/WorkBuddy/page-script",
-                evaluation.ExceptionText ?? "页面脚本没有返回值。");
-            return Failure(now, "在 WorkBuddy 页面里调用积分接口失败，请刷新页面后重试。");
+            return string.Empty;
         }
 
         try
         {
             using JsonDocument document = JsonDocument.Parse(evaluation.ValueJson);
-            JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !root.TryGetProperty("status", out JsonElement statusElement)
-                || !statusElement.TryGetInt32(out int status))
-            {
-                return Failure(now, "WorkBuddy 页面没有返回积分接口的响应和状态码。");
-            }
-
-            if (status is < 200 or >= 300)
-            {
-                WriteLog(now, LogLevel.Error, "quota/WorkBuddy/page-http", $"网页内积分接口返回 HTTP {status}。");
-                return Failure(now, $"WorkBuddy 积分接口返回 HTTP {status}，请确认浏览器里已登录该账号。");
-            }
-
-            string body = root.TryGetProperty("body", out JsonElement bodyElement)
-                && bodyElement.ValueKind == JsonValueKind.String
-                ? bodyElement.GetString() ?? string.Empty
+            return document.RootElement.ValueKind == JsonValueKind.String
+                ? (document.RootElement.GetString() ?? string.Empty).Trim()
                 : string.Empty;
-
-            AiQuotaSnapshot parsed = ParseResourceSummary(body, now);
-
-            WriteLog(
-                now,
-                LogLevel.Debug,
-                "quota/WorkBuddy/page-result",
-                $"status={status} bodyLength={body.Length} succeeded={parsed.Succeeded}");
-
-            return parsed;
         }
-        catch (JsonException ex)
+        catch (JsonException)
         {
-            WriteLog(now, LogLevel.Error, "quota/WorkBuddy/parse", ex);
-            return Failure(now, "WorkBuddy 积分接口返回的数据无法解析。");
+            return string.Empty;
         }
     }
 
@@ -724,48 +643,6 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         or HttpStatusCode.TemporaryRedirect
         or HttpStatusCode.PermanentRedirect;
 
-    /// <summary>临时诊断：把一条 CDP Cookie 的全部字段写出来（含值）。</summary>
-    /// <param name="cookie">CDP 返回的 Cookie。</param>
-    /// <param name="index">序号，便于对照。</param>
-    private static string DumpCdpCookie(ChromiumCookie cookie, int index)
-        => new StringBuilder(256)
-            .Append("index=").Append(index.ToString(CultureInfo.InvariantCulture))
-            .Append(" name=").Append(cookie.Name)
-            .Append(" value=").Append(cookie.Value)
-            .Append(" domain=").Append(cookie.Domain)
-            .Append(" path=").Append(cookie.Path)
-            .Append(" secure=").Append(cookie.Secure)
-            .Append(" httpOnly=").Append(cookie.HttpOnly)
-            .Append(" expires=").Append(cookie.Expires.ToString("R", CultureInfo.InvariantCulture))
-            .ToString();
-
-    /// <summary>临时诊断：把即将发出的请求（方法、地址、请求头、内容头）完整写出来。</summary>
-    /// <param name="request">待发送的请求。</param>
-    private static string DumpRequest(HttpRequestMessage request)
-    {
-        var builder = new StringBuilder(1024);
-        builder.Append(request.Method.Method).Append(' ').Append(request.RequestUri);
-
-        foreach (KeyValuePair<string, IEnumerable<string>> header in request.Headers)
-        {
-            builder.Append(" || ").Append(header.Key).Append(": ").Append(string.Join(", ", header.Value));
-        }
-
-        if (request.Content is not null)
-        {
-            foreach (KeyValuePair<string, IEnumerable<string>> header in request.Content.Headers)
-            {
-                builder.Append(" || ").Append(header.Key).Append(": ").Append(string.Join(", ", header.Value));
-            }
-        }
-
-        return builder.ToString();
-    }
-
-    /// <summary>写一条临时诊断日志；未注入日志时静默跳过。</summary>
-    private void WriteDiagnostic(DateTimeOffset timestamp, string scope, string message)
-        => _diagnostics?.Write(timestamp, LogLevel.Debug, scope, message);
-
     /// <summary>把已选出的 Cookie 概括成「名称@域路径:值长度」列表，供日志对齐实际发送的头。</summary>
     /// <remarks>只输出名称、域、路径与长度，不输出值。</remarks>
     /// <param name="cookies">已排序的 Cookie。</param>
@@ -824,20 +701,8 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     /// <param name="response">已收到的响应。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>形如 <c>code=40103</c> 的摘要；无法识别时为固定说明。</returns>
-    private static async Task<string> DescribeErrorAsync(
-        HttpResponseMessage response,
-        CancellationToken cancellationToken)
+    private static string DescribeErrorBody(string body)
     {
-        string body;
-        try
-        {
-            body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (HttpRequestException)
-        {
-            return "body-unreadable";
-        }
-
         if (string.IsNullOrWhiteSpace(body))
         {
             return "empty-body";

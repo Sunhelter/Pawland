@@ -206,3 +206,11 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - **修复（仅设置页卡片）**：`FormatSnapshotStatus` 在数据过期且带 `ErrorMessage` 时优先给出失效原因，并保留数据时刻，形如「Antigravity 网页会话已失效，请在设置页「模型用量」中重新连接该账号；当前显示 19:05 的数据。」。
   - **取消刷新失败自动弹窗**：「立即刷新」失败后不再弹「编辑账号」——原来按失败原因关键字决定是否弹窗，导致 Antigravity（消息含「会话」）弹、Gemini（GraphQL 状态码 7 的无权限说明）不弹，行为不一致且打断用户；现在刷新只把原因写在卡片状态行，重新连接统一由用户主动点「添加账号」。此条取代同一天设置页条目里「「立即刷新」在凭据失效时弹出「编辑账号」」的口径。
   - **未改**：灵动岛展开态（`CapsuleFlyoutModel.BuildSourceStatus`）与收起态摘要（`CapsuleSummary`）仍只显示「缓存数据 / 数据已过期」，本次不动。
+
+- 2026-12-03：定位并修复 WorkBuddy 纯 HTTP 刷新恒 401（根因是 UA 与服务端绑定）：
+  - **排查过程**：页内 `fetch` 200、纯 HTTP 恒 401。先确认 Cookie 无误——CDP 返回 12 条，`codebuddy.cn` 域的 4 条被正确过滤，实际发送的 8 条与浏览器完全一致（含 `session` / `session_2` / `qcloud_from`），把这条头原样粘到 HTTP 工具里也能 200。补 `Accept-Language` / `Sec-Fetch-*` / `sec-ch-ua` / `Priority` 与把 body 从空改成 `{}` 都无效；换成采集页真实 `User-Agent` 后才 200。结论：服务端按登录时的客户端特征校验，写死的 `Chrome/131` 与用户实际的 `Edg/158` 对不上就判未认证。
+  - **UA 随会话保存**：采集时用 `Runtime.evaluate` 读页面的 `navigator.userAgent`，存入 `WebSessionPayload.UserAgent`（DPAPI 内），刷新时用它；只有老会话没有这个字段时才回退常量。`AiQuotaSession.Save` 的内容比较加上 UA，UA 变化会重写槽位。
+  - **请求头回到最小集合**：只发 `Cookie`、`Origin`、`Referer`、`X-Client-Platform`、`User-Agent`、`Content-Type: application/json`；`Accept`、`Accept-Language`、`Sec-Fetch-*`、`sec-ch-ua`、`Priority` 全部去掉——多带这些把请求塑造成脚本流量，对网关判定没有帮助。
+  - **请求体**：`{}`（`Content-Length: 2`），与浏览器实际发出的形态一致；空 body 也不是 401 的原因，但没必要保留差异。
+  - **先验证后落盘**：采集到会话后先做一次纯 HTTP 自检，通过才写 DPAPI；自检 401/403 时返回失败并明确提示，不再出现「添加成功、之后每轮 401」的假成功。页内 `fetch` 这条兜底路径随之删除（它只能让当次出数，无法改善后台刷新）。
+  - **诊断代码已回收**：临时放开日志长度（64K）与写入 Cookie 明文、请求体、响应体的 dump 全部删除，`DailyLogFile` 单条上限恢复 512，「日志不落凭据」的测试断言恢复。
