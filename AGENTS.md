@@ -43,6 +43,7 @@ Pawland/
 ### 4.1 窗口与渲染
 
 - **禁止每帧修改系统窗口尺寸**：灵动岛收起态与展开态各自采用固定规整尺寸的原生 Acrylic 窗口（淡入/位移过渡，见 ADR-0006），严禁每帧调用 `SetWindowPos` 修改窗口尺寸，避免引发闪烁与 DWM 卡顿。
+- **禁止顶掉 Fluent 2 隐式样式**：`.NET 10` WPF Fluent 2 控件外观来自应用级隐式样式（`{x:Type TextBox}` 等）；严禁给 `TextBox`、`PasswordBox`、`ComboBox`、`Button`、`Slider`、`CheckBox` 等标准控件指定会覆盖隐式样式的自定义 `Style`（即便在合并资源字典里写 `BasedOn="{StaticResource {x:Type TextBox}}"` 也会静默解析为 `null` 并回落到 Aero2 外观）。局部尺寸/字体/对齐直接写在控件属性上，仅允许引用 Fluent 内置命名样式（如 `AccentButtonStyle`）或样式化外层容器 `Border` / `TextBlock`。
 - **不抢焦点与精准穿透**：灵动岛窗口与小猫本体窗口均必须启用 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`；小猫本体等异形透明窗口在 `HwndSource` 钩子中处理 `WM_NCHITTEST`，鼠标落在可视轮廓包围盒之外时返回 `HTTRANSPARENT`。
 - **静止零功耗**：动画挂载在 `CompositionTarget.Rendering` 上时，位置与速度误差收敛到阈值后**必须立即取消订阅**，保证桌面空闲时 CPU 占用接近 0%。
 - **小猫渲染回收**：用户关闭小猫时，必须停止渲染循环并释放视图与几何缓存，不能仅做 `Visibility.Collapsed` 隐藏；吸附成岛只是切换形态，不算关闭。

@@ -62,7 +62,9 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         DiagnosticsSettings diagnostics = _session.Settings.Diagnostics;
 
         SelectLogLevel(diagnostics.MinimumLevel);
+        MaxSizeBox.Maximum = RetentionPolicy.MaxSizeValueLimit;
         MaxSizeBox.Text = diagnostics.MaxSizeValue.ToString(CultureInfo.InvariantCulture);
+        RetentionBox.Maximum = RetentionPolicy.MaxRetentionValue(diagnostics.RetentionUnit);
         RetentionBox.Text = diagnostics.RetentionValue.ToString(CultureInfo.InvariantCulture);
         SelectSegment(MaxSizeUnitHost, diagnostics.MaxSizeUnit.ToString());
         SelectSegment(RetentionUnitHost, diagnostics.RetentionUnit.ToString());
@@ -143,7 +145,13 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
             return;
         }
 
+        // 切单位时同步收窄上限并钳位当前值（例如 3650 天切到年时立刻收敛为 100），避免界面值与实际策略脱节。
+        int maxValue = RetentionPolicy.MaxRetentionValue(unit);
         diagnostics.RetentionUnit = unit;
+        diagnostics.RetentionValue = Math.Clamp(diagnostics.RetentionValue, RetentionPolicy.MinValue, maxValue);
+        RetentionBox.Maximum = maxValue;
+        RetentionBox.Text = diagnostics.RetentionValue.ToString(CultureInfo.InvariantCulture);
+
         ApplyPolicyAndSave();
     }
 

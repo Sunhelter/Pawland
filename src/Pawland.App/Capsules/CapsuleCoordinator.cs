@@ -274,8 +274,8 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// 手动刷新全部已开启的胶囊，忽略刷新间隔。供卡片上的刷新按钮使用。
     /// </summary>
     /// <remarks>
-    /// 这是用户显式动作，允许每个来源在本轮最多建立一次 CDP 连接；后台错峰轮询调用
-    /// <see cref="RunAiQuotaLoopAsync"/>，那条路径恒为纯 HTTP，不会弹浏览器授权。
+    /// 与后台错峰轮询 <see cref="RunAiQuotaLoopAsync"/> 一样，刷新路径恒为纯 HTTP（复用已保存会话），
+    /// 不会连接浏览器调试端口或触发授权弹窗；连接浏览器仅发生在设置页「添加账号」弹窗内。
     /// </remarks>
     /// <returns>刷新任务；两个胶囊都关闭时立即完成。</returns>
     public Task RefreshAllAsync()
