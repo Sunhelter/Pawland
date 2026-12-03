@@ -1,0 +1,98 @@
+namespace Pawland.Core.AiQuota.Bridge;
+
+/// <summary>
+/// 桥接协议的数据契约（ADR-0008）。字段与油猴脚本一一对应，统一 camelCase 序列化，
+/// 用 <see cref="BridgeJsonContext"/> 的源生成元数据读写，不做反射。
+/// </summary>
+/// <remarks>
+/// 这里只搬运「原始响应正文 + 状态码」，不含任何 Cookie 或会话令牌：
+/// 凭据始终留在浏览器里，桥接服务只接收已解析前的只读接口内容。
+/// </remarks>
+public sealed class QuotaBridgeHealthResponse
+{
+    /// <summary>固定为 <see cref="QuotaBridgeProtocol.AppId"/>。</summary>
+    public string App { get; set; } = QuotaBridgeProtocol.AppId;
+
+    /// <summary>协议版本。</summary>
+    public int Protocol { get; set; } = QuotaBridgeProtocol.Version;
+
+    /// <summary>是否已经有持久配对令牌；不透露令牌本身。</summary>
+    public bool Paired { get; set; }
+}
+
+/// <summary>脚本提交一次性配对码的请求。</summary>
+public sealed class QuotaBridgePairRequest
+{
+    /// <summary>设置页生成的 128-bit 一次性配对码。</summary>
+    public string Code { get; set; } = string.Empty;
+
+    /// <summary>脚本版本，仅用于排障与状态展示。</summary>
+    public string? ScriptVersion { get; set; }
+}
+
+/// <summary>配对成功后的响应：持久令牌、桥接端口与应用版本。</summary>
+public sealed class QuotaBridgePairResponse
+{
+    /// <summary>256-bit Base64Url 持久令牌，脚本存进油猴存储并作为后续 <c>X-Pawland-Token</c> 发送。</summary>
+    public string Token { get; set; } = string.Empty;
+
+    /// <summary>桥接服务的实际监听端口。</summary>
+    public int Port { get; set; }
+
+    /// <summary>Pawland 应用版本，供脚本判断是否需要提示升级。</summary>
+    public string AppVersion { get; set; } = string.Empty;
+}
+
+/// <summary>脚本推送一次额度快照的请求。</summary>
+public sealed class QuotaBridgeIngestRequest
+{
+    /// <summary>来源名，取 <see cref="Capsules.AiQuotaProviderKind"/> 的枚举名。</summary>
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>接口的 HTTP 状态码，缺省按 200 处理。</summary>
+    public int? StatusCode { get; set; }
+
+    /// <summary>单接口来源（Gemini / Antigravity / WorkBuddy）的原始响应正文。</summary>
+    public string? Body { get; set; }
+
+    /// <summary>DeepSeek 账户概览接口的原始响应正文。</summary>
+    public string? SummaryBody { get; set; }
+
+    /// <summary>DeepSeek 用量接口的原始响应正文。</summary>
+    public string? AmountBody { get; set; }
+
+    /// <summary>DeepSeek 消费接口的原始响应正文。</summary>
+    public string? CostBody { get; set; }
+
+    /// <summary>可选账号提示（Gemini 用于脱敏展示登录邮箱）。</summary>
+    public string? AccountHint { get; set; }
+
+    /// <summary>脚本版本，仅用于排障与状态展示。</summary>
+    public string? ScriptVersion { get; set; }
+
+    /// <summary>采集时刻；缺省用服务端当前时间。</summary>
+    public DateTimeOffset? FetchedAt { get; set; }
+}
+
+/// <summary>摄入结果响应。</summary>
+public sealed class QuotaBridgeIngestResponse
+{
+    /// <summary>请求是否被协议层接受；<see langword="false"/> 时对应 HTTP 400。</summary>
+    public bool Accepted { get; set; }
+
+    /// <summary>来源名，请求里带的是什么就回什么，便于脚本核对。</summary>
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>本次解析出的快照是否成功。</summary>
+    public bool Succeeded { get; set; }
+
+    /// <summary>中文结果或失败原因，可直接展示在脚本菜单里。</summary>
+    public string Message { get; set; } = string.Empty;
+}
+
+/// <summary>通用错误响应，用于 400 / 401 / 404 / 405 / 413 等状态码。</summary>
+public sealed class QuotaBridgeErrorResponse
+{
+    /// <summary>中文错误说明，不含令牌、配对码或响应正文。</summary>
+    public string Error { get; set; } = string.Empty;
+}

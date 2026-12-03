@@ -32,6 +32,12 @@ public static class SecretSlots
     /// <summary>DeepSeek Web 的网页会话凭据（只读采集用量页后的缓存）。</summary>
     public const string DeepSeekWebSession = "deepseek-web-session";
 
+    /// <summary>
+    /// 油猴脚本与本地回环桥接服务之间的配对令牌（ADR-0008）。256-bit Base64Url 随机串，
+    /// 只经 DPAPI 加密保存，不进 <c>settings.json</c>，任何日志与界面都不展示。
+    /// </summary>
+    public const string UserscriptBridgeToken = "userscript.bridge.token";
+
     /// <summary>判断槽位名是否合法。</summary>
     /// <param name="slot">待校验的槽位名，可以为 <see langword="null"/>。</param>
     /// <returns>长度在 1 到 <see cref="MaxLength"/> 之间且只含安全字符时为 <see langword="true"/>。</returns>

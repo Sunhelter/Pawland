@@ -76,6 +76,12 @@ public sealed class AiQuotaCapsuleService
         _sourceTimeout = timeout;
     }
 
+    /// <summary>
+    /// 外部通道送来的快照生效后触发（ADR-0008 的油猴桥接），宿主据此即时重绘灵动岛与设置页。
+    /// </summary>
+    /// <remarks>在锁外触发，处理器里读 <see cref="CurrentSnapshots"/> 不会死锁；处理器抛异常只影响自己，不影响摄入。</remarks>
+    public event EventHandler<AiQuotaSnapshotIngestedEventArgs>? SnapshotIngested;
+
     /// <summary>已启用来源的当前快照，按注册顺序排列；从未采集过的来源不会出现在列表里。</summary>
     public IReadOnlyList<AiQuotaSnapshot> CurrentSnapshots
     {
@@ -143,6 +149,80 @@ public sealed class AiQuotaCapsuleService
         {
             return _snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot) ? snapshot : null;
         }
+    }
+
+    /// <summary>
+    /// 摄入一份由外部通道（油猴脚本桥接）采集到的快照（ADR-0008）。线程安全，可随时从网络请求线程调用。
+    /// </summary>
+    /// <param name="snapshot">外部解析出的快照，成功与否以 <see cref="AiQuotaSnapshot.Succeeded"/> 为准。</param>
+    /// <returns>是否生效以及生效后的快照；来源未启用时返回 <see cref="AiQuotaIngestResult.Applied"/> 为 <see langword="false"/> 的结论。</returns>
+    /// <remarks>
+    /// <para>合并与缓存语义完全复用刷新路径（<c>ApplyResults</c>）：成功则替换内存快照并清错，
+    /// 失败且已有历史成功快照则保留历史窗口、保留原始 <see cref="AiQuotaSnapshot.FetchedAt"/> 并标记过期，
+    /// 只有成功快照写进 <c>ai-quota-cache.json</c>。</para>
+    /// <para>只接收已注册且已启用的来源：脚本推来一个没在「模型用量」里启用的账号时直接回绝，
+    /// 避免未接入的账号静默出现在胶囊列表里。</para>
+    /// <para>不推进刷新与退避节奏：脚本同步是额外通道，不应改变错峰轮询的计时。</para>
+    /// </remarks>
+    public AiQuotaIngestResult IngestSnapshot(AiQuotaSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        AiQuotaProviderKind kind = snapshot.Provider;
+
+        if (!Enum.IsDefined(kind) || !IsEnabled(kind) || FindProvider(kind) is not IAiQuotaProvider provider)
+        {
+            return AiQuotaIngestResult.Ignored(snapshot, "该来源未在 Pawland 的「模型用量」中启用，本次同步未生效。");
+        }
+
+        DateTimeOffset now = _clock();
+        var cacheCandidates = new List<AiQuotaSnapshot>(1);
+        AiQuotaSnapshot effective;
+
+        lock (_gate)
+        {
+            effective = MergeSnapshotCore(provider, snapshot, now, cacheCandidates);
+        }
+
+        TrySaveCache(cacheCandidates, now);
+        RaiseSnapshotIngested(effective);
+
+        return AiQuotaIngestResult.Accepted(effective);
+    }
+
+    /// <summary>触发外部摄入事件；订阅方抛出的异常只丢弃，不影响已经落库的快照。</summary>
+    /// <param name="snapshot">本次生效后的快照。</param>
+    private void RaiseSnapshotIngested(AiQuotaSnapshot snapshot)
+    {
+        EventHandler<AiQuotaSnapshotIngestedEventArgs>? handler = SnapshotIngested;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handler(this, new AiQuotaSnapshotIngestedEventArgs(snapshot));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // 订阅方（界面刷新）出错不该让桥接请求变成 500，快照已经生效。
+        }
+    }
+
+    /// <summary>按来源查已注册的实现，用于外部摄入时补全展示名并确认来源确实接入。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    private IAiQuotaProvider? FindProvider(AiQuotaProviderKind kind)
+    {
+        foreach (IAiQuotaProvider provider in _providers)
+        {
+            if (provider.Kind == kind)
+            {
+                return provider;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -568,47 +648,10 @@ public sealed class AiQuotaCapsuleService
                 if (result.Succeeded)
                 {
                     succeeded++;
-
-                    result.Provider = provider.Kind;
-                    if (string.IsNullOrWhiteSpace(result.DisplayName))
-                    {
-                        result.DisplayName = provider.DisplayName;
-                    }
-
-                    if (result.FetchedAt == default)
-                    {
-                        result.FetchedAt = now;
-                    }
-
-                    result.IsStale = false;
-                    result.ErrorMessage = null;
-
-                    _snapshots[result.Provider] = result;
-                    _lastSuccess[result.Provider] = result;
-                    cacheCandidates.Add(result);
-                    continue;
                 }
 
-                string message = string.IsNullOrWhiteSpace(result.ErrorMessage)
-                    ? $"{provider.DisplayName} 采集失败，请稍后重试。"
-                    : result.ErrorMessage;
-
-                if (_lastSuccess.TryGetValue(provider.Kind, out AiQuotaSnapshot? previous))
-                {
-                    // 保留上次成功快照与其原始 FetchedAt，只标注过期与本次失败原因。
-                    AiQuotaSnapshot stale = CloneSnapshot(previous, isStale: true, errorMessage: message);
-                    _snapshots[provider.Kind] = stale;
-                    continue;
-                }
-
-                result.Provider = provider.Kind;
-                if (string.IsNullOrWhiteSpace(result.DisplayName))
-                {
-                    result.DisplayName = provider.DisplayName;
-                }
-
-                result.Windows = [];
-                _snapshots[provider.Kind] = result;
+                // 合并语义与外部摄入共用一份实现，避免两条通道对「成功 / 失败回退」各写一遍。
+                MergeSnapshotCore(provider, result, now, cacheCandidates);
             }
 
             if (trackBackoff)
@@ -624,6 +667,66 @@ public sealed class AiQuotaCapsuleService
         {
             return BuildCurrentSnapshotList(enabled);
         }
+    }
+
+    /// <summary>
+    /// 把单个来源的采集结果合并进状态：成功则替换并清错，失败时回退该来源上次成功的快照。
+    /// </summary>
+    /// <param name="provider">来源实现，用于补全展示名。</param>
+    /// <param name="result">本轮采集结果。</param>
+    /// <param name="now">本轮开始时刻，结果没有带采集时刻时用它。</param>
+    /// <param name="cacheCandidates">成功快照的收集列表，由调用方交给 <see cref="TrySaveCache"/>。</param>
+    /// <returns>合并后实际生效的快照。</returns>
+    /// <remarks>调用方必须已持有 <see cref="_gate"/>。</remarks>
+    private AiQuotaSnapshot MergeSnapshotCore(
+        IAiQuotaProvider provider,
+        AiQuotaSnapshot result,
+        DateTimeOffset now,
+        List<AiQuotaSnapshot> cacheCandidates)
+    {
+        if (result.Succeeded)
+        {
+            result.Provider = provider.Kind;
+            if (string.IsNullOrWhiteSpace(result.DisplayName))
+            {
+                result.DisplayName = provider.DisplayName;
+            }
+
+            if (result.FetchedAt == default)
+            {
+                result.FetchedAt = now;
+            }
+
+            result.IsStale = false;
+            result.ErrorMessage = null;
+
+            _snapshots[result.Provider] = result;
+            _lastSuccess[result.Provider] = result;
+            cacheCandidates.Add(result);
+            return result;
+        }
+
+        string message = string.IsNullOrWhiteSpace(result.ErrorMessage)
+            ? $"{provider.DisplayName} 采集失败，请稍后重试。"
+            : result.ErrorMessage;
+
+        if (_lastSuccess.TryGetValue(provider.Kind, out AiQuotaSnapshot? previous))
+        {
+            // 保留上次成功快照与其原始 FetchedAt，只标注过期与本次失败原因。
+            AiQuotaSnapshot stale = CloneSnapshot(previous, isStale: true, errorMessage: message);
+            _snapshots[provider.Kind] = stale;
+            return stale;
+        }
+
+        result.Provider = provider.Kind;
+        if (string.IsNullOrWhiteSpace(result.DisplayName))
+        {
+            result.DisplayName = provider.DisplayName;
+        }
+
+        result.Windows = [];
+        _snapshots[provider.Kind] = result;
+        return result;
     }
 
     /// <summary>把成功快照写入缓存；磁盘错误只影响下次启动的缓存回退，不影响本次结果。</summary>

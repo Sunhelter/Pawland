@@ -85,3 +85,17 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
 
 - **优点**：彻底根治 Google 账号 15–30 分钟 `SIDTS` 过期问题；不再需要远程调试启动参数与浏览器授权弹窗；跨浏览器通用；凭据不离开浏览器；复用全部既有 Core 解析器与缓存模型。
 - **代价**：用户需安装油猴扩展与 Pawland 脚本，且当浏览器完全关闭或长时间未访问任何目标站点时，网页源不会自动更新（展示上次缓存并标明时间；随时打开任一目标页或点击同步即可更新）。
+
+## 变更记录
+
+- 2026-12-04：PR 1 在 `Pawland.Core` 落地本地回环桥接与快照摄入（App 宿主装配与油猴脚本仍留给后续 PR）：
+  - **目录**：`Pawland.Core/AiQuota/Bridge/` 放协议契约（`QuotaBridgeContracts`）、源生成上下文（`BridgeJsonContext`）、分发器（`UserscriptQuotaIngestor`）、配对状态机（`QuotaBridgeAuth`）、回环服务（`QuotaBridgeServer`）与配对页（`QuotaBridgePairPage`）；`AiQuotaCapsuleService.IngestSnapshot` 留在调度层，桥接只是它的一条输入通道。
+  - **端口配置**：`AiQuotaSettings.BridgePort` 默认 `19820`，常量 `MinBridgePort = 1024` / `MaxBridgePort = 65535`；`Normalize` 对越界值回退默认端口，旧版 `settings.json` 缺这个字段即按默认值生效。桥接端口不含任何凭据字样，配置模型扫描测试继续通过。
+  - **令牌与配对码**：持久令牌 256-bit、一次性配对码 128-bit，均按 Base64Url 编码（可直接拼进 query，不含 `+` / `/` / `=`）。令牌只落 `SecretSlots.UserscriptBridgeToken` 并留在 `QuotaBridgeAuth` 内部，需要校验的调用方走 `TryValidateToken`，令牌本身不出本类；配对码默认 120 秒、单次使用即作废、重发覆盖旧码，`ResetToken()` 同时吊销令牌与未使用的码。两处比较都用 `CryptographicOperations.FixedTimeEquals`，长度不等的输入直接拒绝。
+  - **分发器只做分发**：四个来源分别转给 `GeminiWebQuotaProvider.ParseGraphQlResponse`、`AntigravityWebQuotaProvider.ParseQuotaSummary`、`WorkBuddyQuotaProvider.ParseResourceSummary`、`DeepSeekWebQuotaProvider.ParseSnapshot`，不在 C# 里另写解析。`OpenCodeGo` 明确拒绝并说明走个人 API Key 直连；未知来源（含 `"0"` 这类数字序号）、缺少必需正文、`statusCode` 越界都按协议错误回 400，不拿一份解析不了的请求去把历史缓存标成过期。
+  - **状态码口径**：401 / 403 统一提示「回浏览器重新登录该站点后重新同步」，不提 CDP 也不提「添加账号」；429 提示限流；其余非 2xx 只报状态码。Gemini 的失效由解析器给出的 `GeminiSessionState.Expired` 判定（含登录页 HTML 与 GraphQL 状态码 16），随后把解析器原文里的「设置页重新连接」换成同一句浏览器登录提示。
+  - **摄入语义**：`IngestSnapshot` 与刷新路径共用同一段合并逻辑——成功替换并清错，失败且已有历史成功快照时保留历史窗口、保留原始 `FetchedAt` 并标 `IsStale`，只有成功快照写 `ai-quota-cache.json`。只接受已注册且已启用的来源，未启用的推送返回「未生效」而不是静默落库；脚本同步不推进 `NextRefreshAt` 与退避计数，因为它是额外通道，不该改变错峰轮询节奏。新增 `SnapshotIngested` 事件在锁外触发，订阅方（界面）抛异常不外抛。
+  - **回环服务**：`TcpListener` 恒绑 `IPAddress.Loopback`，用 `ExclusiveAddressUse` 让端口冲突明确失败；端点、状态码与响应形状按上文实现，`port = 0` 供测试取临时端口。请求头 16 KiB、正文 256 KiB 上限（超限立即 413 并断开），单连接 5 秒超时、并发上限 4 条；不返回任何 `Access-Control-Allow-*`，预检按 405 处理；配对页带 `Cache-Control: no-store` 与 `default-src 'none'` 的 CSP，`code` 经 HTML 转义后再展示，页面不含内联脚本。端口被占用只记 `Warning` 并在 `FailureReason` 里给出原因，不抛未捕获异常。
+  - **日志**：只写端口、`SocketErrorCode` 与异常类型名，不写令牌、一次性配对码、`X-Pawland-Token` 或任何响应正文。
+  - **测试**：新增 `QuotaBridgeSettingsTests`（默认值 / 往返 / 旧配置兼容 / 越界回退）、`QuotaBridgeAuthTests`（签发、过期、单次消费、覆盖、持久化、重置、恒定时间校验）、`UserscriptQuotaIngestorTests`（四源成功与 401 / 403 / 429 映射、未知源与 OpenCode Go 拒绝、缺正文）、`AiQuotaIngestSnapshotTests`（成功落盘、失败保留缓存、未启用边界、并发与事件隔离）、`QuotaBridgeServerTests`（`port = 0` 真实 `127.0.0.1` 环回的 health / 配对页 XSS 转义 / 配对一次性 / 令牌与 413 上限 / 无 CORS / 端到端摄入 / 端口占用与释放 / 重复释放）。
+
