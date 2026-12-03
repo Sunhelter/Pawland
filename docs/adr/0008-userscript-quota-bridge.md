@@ -99,3 +99,13 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
   - **日志**：只写端口、`SocketErrorCode` 与异常类型名，不写令牌、一次性配对码、`X-Pawland-Token` 或任何响应正文。
   - **测试**：新增 `QuotaBridgeSettingsTests`（默认值 / 往返 / 旧配置兼容 / 越界回退）、`QuotaBridgeAuthTests`（签发、过期、单次消费、覆盖、持久化、重置、恒定时间校验）、`UserscriptQuotaIngestorTests`（四源成功与 401 / 403 / 429 映射、未知源与 OpenCode Go 拒绝、缺正文）、`AiQuotaIngestSnapshotTests`（成功落盘、失败保留缓存、未启用边界、并发与事件隔离）、`QuotaBridgeServerTests`（`port = 0` 真实 `127.0.0.1` 环回的 health / 配对页 XSS 转义 / 配对一次性 / 令牌与 413 上限 / 无 CORS / 端到端摄入 / 端口占用与释放 / 重复释放）。
 
+- 2026-12-03：演进为 **服务端驱动的按需刷新计划（`GET /v1/bridge/plan`）+ 用户自定义常驻站点触发**，提前兼容 Phase 4 按需建槽与多账号：
+  - **服务端决定「刷谁、何时刷」**：新增需 `X-Pawland-Token` 鉴权的 `GET /v1/bridge/plan` 端点，返回 `pollIntervalSeconds`（默认 `60`）、`serverTime` 与当前已启用网页源的 `tasks[]`（含 `accountId`、`provider`、`refreshIntervalSeconds`、`lastSyncAt`、`nextRefreshAt`、`due`）。单账号阶段 `accountId` 固定 `"default"`，`POST /v1/bridge/ingest` 同步接受可选 `accountId` 字段，为 Phase 4 动态多账号预留零破坏演进通道；支持服务端按来源标记强制立即到期（供手动刷新触发）。
+  - **脚本每分钟轮询本地计划，按需请求外部站点**：脚本不再硬编码固定刷新定时器，而是经多标签页去重租约每 60 秒查询一次 `GET http://127.0.0.1:<port>/v1/bridge/plan`；仅当 `task.due == true` 时才实际发起该站点的只读额度请求并回传 `/v1/bridge/ingest`，无到期任务或 Pawland 未运行时零外部请求。
+  - **用户自定义常驻触发站点（User matches）**：脚本默认 `@match` 仍严格保持 4 个 AI 站点 + 本地配对页（最小权限、对 GreasyFork 友好），但运行逻辑不绑定特定域名——用户可在油猴扩展的「设置 → 包括/排除 → 用户匹配」中自行添加日常长期打开的网页（例如 `https://www.douyin.com/*`），脚本升级不会覆盖该列表。在任意常驻页触发时：
+    - `GeminiWeb` 与 `WorkBuddy` 直接经 `GM_xmlhttpRequest` 自动携带浏览器原生 Cookie 刷新；
+    - `AntigravityWeb` 在访问 `*.google.com` 时将非 `HttpOnly` 的 `SAPISID` 缓存进油猴私有存储（`GM_setValue`），在常驻页现场计算 `SAPISIDHASH` 并由 `GM_xmlhttpRequest` 自动附带最新 `SIDTS` Cookie；
+    - `DeepSeekWeb` 在访问 `platform.deepseek.com` 时将解包后的 `userToken` 缓存进 `GM_setValue`，在常驻页带 Bearer 调用三个只读接口。
+    - 上述缓存严格留在用户浏览器油猴扩展的本地私有存储中，**绝不发送给 Pawland、绝不写入控制台**，执行「清除本地配对」时一并清除。
+  - **引导文档与配对页**：`GET /pair` 引导页与 `script/README.md` 均补充「如何添加自定义常驻网页（以抖音等常用站为例）」的简明操作步骤，PR 3 设置页同步承接该引导。
+
