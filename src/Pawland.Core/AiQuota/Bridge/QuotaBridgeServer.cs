@@ -179,6 +179,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             }
             catch (SocketException ex)
             {
+                listener.Dispose();
                 Volatile.Write(
                     ref _failureReason,
                     $"端口 {_port} 绑定失败（{ex.SocketErrorCode}），额度同步桥接未启动。");
@@ -187,12 +188,13 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
+                listener.Dispose();
                 Volatile.Write(ref _failureReason, $"端口 {_port} 绑定失败（{ex.GetType().Name}），额度同步桥接未启动。");
                 _log?.Write(_clock(), LogLevel.Warning, LogScope, _failureReason);
                 return false;
             }
 
-            _boundPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+            Volatile.Write(ref _boundPort, ((IPEndPoint)listener.LocalEndpoint).Port);
             _cts = new CancellationTokenSource();
             Volatile.Write(ref _failureReason, null);
             _listener = listener;
@@ -248,7 +250,9 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         cancellation?.Dispose();
-        _boundPort = 0;
+
+        // 与 BoundPort 的 Volatile.Read 对称，避免停止后仍读到旧端口。
+        Volatile.Write(ref _boundPort, 0);
     }
 
     /// <summary>释放服务；可重复调用。</summary>
@@ -265,6 +269,12 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         await StopAsync().ConfigureAwait(false);
+
+        // 停止后不会再有新连接；连接任务都已经自行释放信号量，此刻释放才不会与在途的 Release 抢。
+        if (_connections.IsEmpty)
+        {
+            _slots.Dispose();
+        }
     }
 
     /// <summary>同步释放；内部等待停止流程完成，供 <c>using</c> 与宿主关闭路径使用。</summary>
@@ -401,13 +411,18 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             }
 
             received.Write(buffer, 0, read);
+            headerEnd = FindHeaderEnd(received.GetBuffer(), (int)received.Length, ref scanned);
 
-            if (received.Length > MaxHeaderBytes)
+            // 先找结束标记再判上限：同一轮读取可能把正文也读进来，不能把正文长度算进请求头。
+            if (headerEnd < 0 && received.Length > MaxHeaderBytes)
             {
                 throw new BridgeRequestException(413, "请求头超出 16 KiB 上限。");
             }
+        }
 
-            headerEnd = FindHeaderEnd(received.GetBuffer(), (int)received.Length, ref scanned);
+        if (headerEnd + 4 > MaxHeaderBytes)
+        {
+            throw new BridgeRequestException(413, "请求头超出 16 KiB 上限。");
         }
 
         byte[] headerBytes = received.GetBuffer();
@@ -610,7 +625,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         bool hasCode = code.Length > 0;
-        string html = QuotaBridgePairPage.Build(code, hasCode, hasCode && _auth.HasActivePairingCode);
+        string html = QuotaBridgePairPage.Build(code, hasCode, hasCode && _auth.IsActivePairingCode(code));
         return new BridgeResponse(200, HtmlContentType, html, PairPagePolicy);
     }
 
@@ -707,10 +722,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         string? scriptVersion = SanitizeScriptVersion(ingest.ScriptVersion);
-        var state = new QuotaBridgeRuntimeState(now, scriptVersion, snapshot.Provider);
+        var state = new QuotaBridgeRuntimeState(now, scriptVersion, applied.Snapshot.Provider);
         _state = state;
 
-        RaiseSnapshotIngested(snapshot, state);
+        // 对外派发合并后的生效快照：失败时它带着历史窗口与 IsStale，与胶囊服务的事件同一口径。
+        RaiseSnapshotIngested(applied.Snapshot, state);
 
         return Json(
             200,

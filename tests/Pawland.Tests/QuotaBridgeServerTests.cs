@@ -204,6 +204,37 @@ public sealed class QuotaBridgeServerTests
     }
 
     [Fact]
+    public async Task Ingest_FailureAfterSuccess_EventCarriesMergedStaleSnapshot()
+    {
+        await using Host host = await Host.StartAsync();
+        string token = await host.PairAsync();
+        var notified = new List<QuotaBridgeSnapshotEventArgs>();
+        host.Server.SnapshotIngested += (_, args) => notified.Add(args);
+
+        using HttpResponseMessage success = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest { Provider = "GeminiWeb", Body = GeminiBody },
+            token);
+        Assert.Equal(HttpStatusCode.OK, success.StatusCode);
+
+        DateTimeOffset firstFetchedAt = host.Capsules.FindSnapshot(AiQuotaProviderKind.GeminiWeb)!.FetchedAt;
+
+        using HttpResponseMessage failure = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest { Provider = "GeminiWeb", StatusCode = 401 },
+            token);
+        Assert.Equal(HttpStatusCode.OK, failure.StatusCode);
+
+        Assert.Equal(2, notified.Count);
+        AiQuotaSnapshot failed = notified[1].Snapshot;
+
+        // 派发给宿主的必须是合并后的生效快照：保留历史窗口与原始时刻，并标记过期。
+        Assert.True(failed.IsStale);
+        Assert.Equal(firstFetchedAt, failed.FetchedAt);
+        Assert.Equal(2, failed.Windows.Count);
+        Assert.Contains("重新登录", failed.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Same(host.Capsules.FindSnapshot(AiQuotaProviderKind.GeminiWeb), failed);
+    }
+
+    [Fact]
     public async Task Ingest_UnknownProviderReturns400()
     {
         await using Host host = await Host.StartAsync();
@@ -264,6 +295,45 @@ public sealed class QuotaBridgeServerTests
             $"GET /v1/bridge/health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: {padding}\r\n\r\n");
 
         Assert.StartsWith("HTTP/1.1 413", response, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PairPage_StaleCodeIsReportedAsExpired()
+    {
+        await using Host host = await Host.StartAsync();
+        string staleCode = host.Auth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+        string activeCode = host.Auth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+
+        using HttpResponseMessage stale = await host.Client.GetAsync($"/pair?code={staleCode}", TestRuntime.Token);
+        string staleHtml = await stale.Content.ReadAsStringAsync(TestRuntime.Token);
+        Assert.Contains("已经失效", staleHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("配对码有效", staleHtml, StringComparison.Ordinal);
+
+        using HttpResponseMessage active = await host.Client.GetAsync($"/pair?code={activeCode}", TestRuntime.Token);
+        string activeHtml = await active.Content.ReadAsStringAsync(TestRuntime.Token);
+        Assert.Contains("配对码有效", activeHtml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task NearLimitHeaders_WithBody_AreStillAccepted()
+    {
+        await using Host host = await Host.StartAsync();
+        string code = host.Auth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+        string body = JsonSerializer.Serialize(
+            new QuotaBridgePairRequest { Code = code },
+            BridgeJsonContext.Default.QuotaBridgePairRequest);
+        int bodyLength = Encoding.UTF8.GetByteCount(body);
+
+        // 请求头接近 16 KiB 上限、正文紧随其后：正文长度不能被算进「请求头超出上限」。
+        string padding = new('a', 16000);
+
+        string response = await SendRawAsync(
+            host.Server.BoundPort,
+            $"POST /v1/bridge/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
+            $"X-Pad: {padding}\r\nContent-Length: {bodyLength}\r\n\r\n{body}");
+
+        Assert.StartsWith("HTTP/1.1 200", response, StringComparison.Ordinal);
+        Assert.True(host.Auth.IsPaired);
     }
 
     [Fact]

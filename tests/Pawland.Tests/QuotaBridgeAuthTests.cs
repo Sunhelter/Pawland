@@ -86,6 +86,46 @@ public sealed class QuotaBridgeAuthTests
     }
 
     [Fact]
+    public void IsActivePairingCode_ChecksWithoutConsuming()
+    {
+        var auth = new QuotaBridgeAuth(_store, _clock.Read);
+        string code = auth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+
+        Assert.True(auth.IsActivePairingCode(code));
+        Assert.True(auth.IsActivePairingCode($"  {code}  "));
+        Assert.False(auth.IsActivePairingCode(null));
+        Assert.False(auth.IsActivePairingCode(string.Empty));
+        Assert.False(auth.IsActivePairingCode(new string('A', code.Length)));
+
+        // 只读核对不消费：同一枚码之后仍能正常兑换。
+        Assert.True(auth.TryExchangePairingCode(code, out string token));
+        Assert.True(auth.TryValidateToken(token));
+        Assert.False(auth.IsActivePairingCode(code));
+    }
+
+    [Fact]
+    public void IsActivePairingCode_ReissuedCodeMakesOldOneInactive()
+    {
+        var auth = new QuotaBridgeAuth(_store, _clock.Read);
+        string oldCode = auth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+        string newCode = auth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+
+        Assert.False(auth.IsActivePairingCode(oldCode));
+        Assert.True(auth.IsActivePairingCode(newCode));
+    }
+
+    [Fact]
+    public void IsActivePairingCode_ExpiredCodeIsInactive()
+    {
+        var auth = new QuotaBridgeAuth(_store, _clock.Read);
+        string code = auth.IssuePairingCode(TimeSpan.FromSeconds(120));
+
+        _clock.Advance(TimeSpan.FromSeconds(121));
+
+        Assert.False(auth.IsActivePairingCode(code));
+    }
+
+    [Fact]
     public void IssuePairingCode_ReplacesPreviousCode()
     {
         var auth = new QuotaBridgeAuth(_store, _clock.Read);

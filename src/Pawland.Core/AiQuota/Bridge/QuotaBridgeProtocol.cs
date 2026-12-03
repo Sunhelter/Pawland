@@ -51,4 +51,22 @@ public static class QuotaBridgeProtocol
     /// <summary>取来源在协议里的名字；未定义的枚举退回 <see cref="object.ToString"/>。</summary>
     /// <param name="kind">AI 额度来源。</param>
     public static string ProviderName(AiQuotaProviderKind kind) => kind.ToString();
+
+    /// <summary>
+    /// 取来源面向用户展示的名称，与各 Provider 的 <c>DisplayName</c> 保持一致。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <remarks>
+    /// 协议的 <c>provider</c> 字段必须是枚举名（脚本据此核对来源），但提示文案与失败快照的
+    /// <c>DisplayName</c> 不能出现 <c>GeminiWeb</c> 这种内部写法，两套名字在这里一次对齐。
+    /// </remarks>
+    public static string DisplayName(AiQuotaProviderKind kind) => kind switch
+    {
+        AiQuotaProviderKind.GeminiWeb => "Gemini",
+        AiQuotaProviderKind.AntigravityWeb => "Antigravity",
+        AiQuotaProviderKind.WorkBuddy => "WorkBuddy",
+        AiQuotaProviderKind.DeepSeekWeb => "DeepSeek",
+        AiQuotaProviderKind.OpenCodeGo => "OpenCode Go",
+        _ => kind.ToString(),
+    };
 }

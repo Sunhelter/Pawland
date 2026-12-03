@@ -327,6 +327,41 @@ public sealed class UserscriptQuotaIngestorTests
     }
 
     [Fact]
+    public void Dispatch_UserFacingText_UsesDisplayNameNotEnumName()
+    {
+        UserscriptQuotaIngestResult antigravity = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest { Provider = "AntigravityWeb", StatusCode = 401, Body = "{}" },
+            Now);
+        UserscriptQuotaIngestResult deepSeek = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "DeepSeekWeb",
+                StatusCode = 429,
+                SummaryBody = "{}",
+                AmountBody = "{}",
+                CostBody = "{}",
+            },
+            Now);
+        UserscriptQuotaIngestResult workBuddy = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest { Provider = "WorkBuddy", Body = "not-json" },
+            Now);
+
+        // 失败快照的展示名必须是各来源的正式名称，胶囊列表不会出现 GeminiWeb / AntigravityWeb。
+        Assert.Equal("Antigravity", Assert.IsType<AiQuotaSnapshot>(antigravity.Snapshot).DisplayName);
+        Assert.Equal("DeepSeek", Assert.IsType<AiQuotaSnapshot>(deepSeek.Snapshot).DisplayName);
+        Assert.Equal("WorkBuddy", Assert.IsType<AiQuotaSnapshot>(workBuddy.Snapshot).DisplayName);
+
+        Assert.StartsWith("Antigravity 网页登录已失效", antigravity.Message, StringComparison.Ordinal);
+        Assert.StartsWith("DeepSeek 额度接口返回 HTTP 429", deepSeek.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("AntigravityWeb", antigravity.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("DeepSeekWeb", deepSeek.Message, StringComparison.Ordinal);
+
+        // 协议字段仍然回枚举名，脚本按它核对来源。
+        Assert.Equal("AntigravityWeb", antigravity.Provider);
+        Assert.Equal("DeepSeekWeb", deepSeek.Provider);
+    }
+
+    [Fact]
     public void Dispatch_NullRequest_IsRejected()
     {
         UserscriptQuotaIngestResult result = _ingestor.Dispatch(null, Now);

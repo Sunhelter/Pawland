@@ -71,6 +71,32 @@ public sealed class QuotaBridgeAuth
         }
     }
 
+    /// <summary>
+    /// 判断给定配对码是否就是当前这枚未过期、未使用的码；不消费它。
+    /// </summary>
+    /// <param name="code">待核对的配对码，可以为 <see langword="null"/>。</param>
+    /// <returns>与当前配对码一致且仍在有效期内时为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// 配对页据此避免「页面显示码有效、实际兑换却 401」：重新签发过配对码后，旧标签页里的
+    /// 旧码会如实显示为已失效。比较同样使用恒定时间比较。
+    /// </remarks>
+    public bool IsActivePairingCode(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return false;
+        }
+
+        string presented = code.Trim();
+
+        lock (_gate)
+        {
+            return _pairingCode.Length > 0
+                && _clock() < _pairingExpiresAt
+                && FixedTimeEquals(_pairingCode, presented);
+        }
+    }
+
     /// <summary>签发一个新的配对码，覆盖此前未使用的旧码。</summary>
     /// <param name="ttl">有效期，必须为正数。</param>
     /// <returns>Base64Url 编码的配对码，用于拼 <c>http://127.0.0.1:&lt;port&gt;/pair?code=...</c>。</returns>
