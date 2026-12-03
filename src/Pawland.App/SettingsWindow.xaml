@@ -32,7 +32,7 @@
 
             <!-- 应用身份头：40px 圆盘 + 名称 + 版本（对标 Win11 设置左上角） -->
             <StackPanel Margin="10,0,10,0" Orientation="Horizontal">
-                <!-- 标识母版是彩色版，只在浅色底上可读，因此固定在白色圆盘里，深浅色下观感一致 -->
+                <!-- 黑白奶牛猫标识固定在 40px 白色圆盘内（对照 03-1），深浅色 Mica 下轮廓与对比一致 -->
                 <Border Width="40"
                         Height="40"
                         Background="#FFFFFF"
@@ -68,23 +68,31 @@
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Orientation="Horizontal">
-                            <Path Width="18"
-                                  Height="18"
-                                  VerticalAlignment="Center"
-                                  Data="{Binding Icon}"
-                                  Stretch="Uniform">
-                                <Path.Style>
-                                    <Style TargetType="Path">
-                                        <Setter Property="Fill" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-                                        <Style.Triggers>
-                                            <!-- 选中项图标用强调色，文字仍保持正文色 -->
-                                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type ListBoxItem}}}" Value="True">
-                                                <Setter Property="Fill" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Path.Style>
-                            </Path>
+                            <!-- 固定 24×24 视图框再等比缩放到 18×18，保留各图标的光学留白与统一线宽 -->
+                            <Viewbox Width="18"
+                                     Height="18"
+                                     VerticalAlignment="Center"
+                                     Stretch="Uniform">
+                                <Canvas Width="24" Height="24">
+                                    <Path Data="{Binding Icon}"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round"
+                                          StrokeThickness="1.8">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Stroke" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                <Style.Triggers>
+                                                    <!-- 选中项图标用强调色，文字仍保持正文色 -->
+                                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType={x:Type ListBoxItem}}}" Value="True">
+                                                        <Setter Property="Stroke" Value="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                </Canvas>
+                            </Viewbox>
                             <TextBlock Margin="12,0,0,0"
                                        VerticalAlignment="Center"
                                        FontSize="14"

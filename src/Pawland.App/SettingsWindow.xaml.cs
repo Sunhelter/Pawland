@@ -92,37 +92,53 @@ internal sealed partial class SettingsWindow : Window
 
     /// <summary>左侧导航的一项：标题、矢量图标与对应的分组页。</summary>
     /// <param name="Title">导航文案。</param>
-    /// <param name="Icon">15×15 视图框下的图标路径。</param>
+    /// <param name="Icon">24×24 视图框下的线性描边图标路径。</param>
     /// <param name="Page">分组页实例。</param>
     private sealed record NavEntry(string Title, Geometry Icon, ISettingsPage Page);
 }
 
 /// <summary>
-/// 设置窗口左侧导航的矢量图标（15×15 视图框，显示尺寸 18）。用内联 <see cref="Geometry"/> 而不是图标字体，
-/// 避免依赖系统字体版本，也能随主题自动换色。
+/// 设置窗口左侧导航的矢量图标（24×24 视图框，线性描边，显示尺寸 18）。
+/// 对照设计稿 <c>03-1-settings-general.html</c> 的 5 个图标语义（<c>tune</c> / <c>pets</c> /
+/// <c>dock_to_bottom</c> / <c>partly_cloudy_day</c> / <c>monitoring</c>），
+/// 用内联 <see cref="Geometry"/> 而不是图标字体，避免依赖系统字体版本，也能随主题自动换色。
 /// </summary>
 internal static class NavIcons
 {
-    /// <summary>通用设置：窗口外框加两条内容线。</summary>
+    /// <summary>通用设置（tune）：三条带圆环滑块的水平调节线。</summary>
     public static readonly Geometry General = Geometry.Parse(
-        "M2,4 A2,2 0 0 1 4,2 H11 A2,2 0 0 1 13,4 V11 A2,2 0 0 1 11,13 H4 A2,2 0 0 1 2,11 Z " +
-        "M4.5,5 H10.5 V6.4 H4.5 Z M4.5,8.2 H10.5 V9.6 H4.5 Z");
+        "M 3.5 6 H 12.9 M 17.1 6 H 20.5 " +
+        "M 15 3.9 A 2.1 2.1 0 1 0 15 8.1 A 2.1 2.1 0 1 0 15 3.9 Z " +
+        "M 3.5 12 H 6.9 M 11.1 12 H 20.5 " +
+        "M 9 9.9 A 2.1 2.1 0 1 0 9 14.1 A 2.1 2.1 0 1 0 9 9.9 Z " +
+        "M 3.5 18 H 12.9 M 17.1 18 H 20.5 " +
+        "M 15 15.9 A 2.1 2.1 0 1 0 15 20.1 A 2.1 2.1 0 1 0 15 15.9 Z");
 
-    /// <summary>陪伴外观：猫耳与头部轮廓。</summary>
+    /// <summary>陪伴外观（pets）：四趾肉垫与主掌垫的线性爪印。</summary>
     public static readonly Geometry Pet = Geometry.Parse(
-        "M2.6,5.2 L2,1.6 L5.6,3.6 Z M12.4,5.2 L13,1.6 L9.4,3.6 Z " +
-        "M1.6,8.4 A5.9,5.2 0 1 1 13.4,8.4 A5.9,5.2 0 1 1 1.6,8.4 Z");
+        "M 4.8 9 A 1.7 2.2 0 1 0 4.8 13.4 A 1.7 2.2 0 1 0 4.8 9 Z " +
+        "M 9.2 4.5 A 1.8 2.3 0 1 0 9.2 9.1 A 1.8 2.3 0 1 0 9.2 4.5 Z " +
+        "M 14.8 4.5 A 1.8 2.3 0 1 0 14.8 9.1 A 1.8 2.3 0 1 0 14.8 4.5 Z " +
+        "M 19.2 9 A 1.7 2.2 0 1 0 19.2 13.4 A 1.7 2.2 0 1 0 19.2 9 Z " +
+        "M 12 11.4 C 9.3 11.4 6.6 14.1 6.6 16.9 C 6.6 18.7 8.0 19.8 9.7 19.8 " +
+        "C 10.6 19.8 11.3 19.3 12 19.3 C 12.7 19.3 13.4 19.8 14.3 19.8 " +
+        "C 16.0 19.8 17.4 18.7 17.4 16.9 C 17.4 14.1 14.7 11.4 12 11.4 Z");
 
-    /// <summary>灵动岛：横向胶囊轮廓。</summary>
+    /// <summary>灵动岛（dock_to_bottom）：圆角屏幕框与停靠栏分隔线。</summary>
     public static readonly Geometry Island = Geometry.Parse(
-        "M5,4.2 H10 A3.8,3.8 0 0 1 10,11.8 H5 A3.8,3.8 0 0 1 5,4.2 Z M5,6.2 A1.8,1.8 0 0 0 5,9.8 H10 " +
-        "A1.8,1.8 0 0 0 10,6.2 Z");
+        "M 6 4 H 18 A 2.5 2.5 0 0 1 20.5 6.5 V 17.5 A 2.5 2.5 0 0 1 18 20 " +
+        "H 6 A 2.5 2.5 0 0 1 3.5 17.5 V 6.5 A 2.5 2.5 0 0 1 6 4 Z " +
+        "M 3.5 15.2 H 20.5");
 
-    /// <summary>天气服务：云朵轮廓。</summary>
+    /// <summary>天气服务（partly_cloudy_day）：云后太阳与多云轮廓。</summary>
     public static readonly Geometry Weather = Geometry.Parse(
-        "M4.4,12.4 A3,3 0 0 1 4.2,6.4 A4.1,4.1 0 0 1 11.6,6.6 A2.9,2.9 0 0 1 11.4,12.4 Z");
+        "M 15.5 3.2 V 4.5 M 19.8 5.2 L 18.8 6.1 M 21.3 9.2 H 20.0 M 11.5 5.2 L 12.4 6.1 " +
+        "M 12.6 9.8 A 3.1 3.1 0 1 1 18.3 10.9 " +
+        "M 7.5 19.2 H 16.4 A 3.1 3.1 0 0 0 16.6 13.0 A 4.4 4.4 0 0 0 8.2 12.0 A 3.4 3.4 0 0 0 7.5 19.2 Z");
 
-    /// <summary>模型用量：三根高低不同的柱子。</summary>
+    /// <summary>模型用量（monitoring）：上升趋势折线与底部四根柱条。</summary>
     public static readonly Geometry AiQuota = Geometry.Parse(
-        "M1.8,12.6 H4.6 V8.4 H1.8 Z M6.1,12.6 H8.9 V4.4 H6.1 Z M10.4,12.6 H13.2 V6.8 H10.4 Z");
+        "M 4 12.2 L 9.2 7.4 L 13.6 10.8 L 19.8 4.8 " +
+        "M 16.6 4.8 H 19.8 V 8.0 " +
+        "M 5.2 19.5 V 15.0 M 10.2 19.5 V 12.2 M 15.2 19.5 V 14.0 M 19.6 19.5 V 11.2");
 }
