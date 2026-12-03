@@ -73,9 +73,20 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         {
             using JsonDocument document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
-            return root.ValueKind == JsonValueKind.Object
-                && (AiQuotaText.ReadNumber(root, "code") is double code && code == 40002.0
-                    || AiQuotaText.ReadString(root, "msg").Contains("Missing Token", StringComparison.OrdinalIgnoreCase));
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            // 40002 = 没带令牌，40003 = 带了但无效；两种都只能由用户重新连接解决。
+            if (AiQuotaText.ReadNumber(root, "code") is double code && code is 40002.0 or 40003.0)
+            {
+                return true;
+            }
+
+            string message = AiQuotaText.ReadString(root, "msg");
+            return message.Contains("Missing Token", StringComparison.OrdinalIgnoreCase)
+                || message.Contains("Authorization Failed", StringComparison.OrdinalIgnoreCase);
         }
         catch (JsonException)
         {
@@ -96,6 +107,42 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
             && uri.IsAbsoluteUri
             && string.Equals(uri.Host, "platform.deepseek.com", StringComparison.OrdinalIgnoreCase)
             && string.Equals(uri.AbsolutePath.TrimEnd('/'), "/usage", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 把页面 <c>localStorage.userToken</c> 的值解析成裸令牌。
+    /// </summary>
+    /// <remarks>
+    /// 页面存的是带包装的 JSON 对象（实测 2026-12-03：<c>{"value":"…","__version":"0"}</c>），
+    /// 整段当作 Bearer 发出去会被判 <c>code = 40003 Authorization Failed</c>。
+    /// 只认裸令牌与这种 <c>value</c> 包装，其他结构一律按读不到处理，不猜。
+    /// </remarks>
+    /// <param name="raw">页面读到的原始文本。</param>
+    /// <returns>裸令牌；没有可用令牌时为空串。</returns>
+    public static string ParseTokenValue(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        string text = raw.Trim();
+        if (text[0] != '{')
+        {
+            return text;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(text);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                ? AiQuotaText.ReadString(document.RootElement, "value").Trim()
+                : string.Empty;
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
+        }
+    }
 
     /// <summary>
     /// 按页面实际使用的时区计算「今天」的查询区间：<c>start</c> 为当地零点，<c>end</c> 为次日零点，
@@ -365,9 +412,11 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
             }
 
             using JsonDocument document = JsonDocument.Parse(evaluation.ValueJson);
-            return document.RootElement.ValueKind == JsonValueKind.String
-                ? document.RootElement.GetString()
-                : null;
+            string raw = document.RootElement.ValueKind == JsonValueKind.String
+                ? document.RootElement.GetString() ?? string.Empty
+                : string.Empty;
+            string token = ParseTokenValue(raw);
+            return token.Length == 0 ? null : token;
         }
         catch (JsonException)
         {
