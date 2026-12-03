@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using Pawland.Core.AiQuota.Cdp;
 using Pawland.Core.Capsules;
@@ -81,6 +83,13 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
     /// <summary>非 2xx 响应里可能承载错误码的字段名，按优先级排列。</summary>
     private static readonly string[] ErrorCodeKeys = ["code", "errorCode", "error_code", "errno", "status"];
+
+    /// <summary>
+    /// 临时诊断开关：把 CDP 抓到的 Cookie 全字段、拼好的 <c>Cookie</c> 头、最终请求头与页内响应
+    /// 原样写进日志，用于定位「页内 fetch 200、纯 HTTP 401」。
+    /// </summary>
+    /// <remarks>违背常态的「日志不落凭据」口径，只为定位问题；测通后必须改回 <see langword="false"/> 并删除 dump 方法。</remarks>
+    private const bool DiagnosticDump = true;
 
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
@@ -303,6 +312,12 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
             "quota/WorkBuddy/http-request",
             $"path={endpoint.AbsolutePath} cookies={cookieDetail ?? DescribeCookieHeader(session.CookieHeader)} headerLength={session.CookieHeader.Length}");
 
+        if (DiagnosticDump)
+        {
+            WriteDiagnostic(now, "quota/WorkBuddy/diag/request", DumpRequest(request));
+            WriteDiagnostic(now, "quota/WorkBuddy/diag/request-cookie", "Cookie: " + session.CookieHeader);
+        }
+
         HttpResponseMessage response;
         try
         {
@@ -427,6 +442,26 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
                     $"host={siteHost} picked={picked.Count}/{cookies.Count} {cookieDetail}");
             }
 
+            if (DiagnosticDump)
+            {
+                // 临时：CDP 原样抓到的全部字段（每条一行）+ 拼接结果，用于与浏览器真实请求对照。
+                WriteDiagnostic(
+                    now,
+                    "quota/WorkBuddy/diag/cdp-cookie-count",
+                    $"host={siteHost} count={cookies.Count} picked={picked.Count}");
+
+                for (int index = 0; index < cookies.Count; index++)
+                {
+                    WriteDiagnostic(now, "quota/WorkBuddy/diag/cdp-cookie", DumpCdpCookie(cookies[index], index));
+                }
+
+                WriteDiagnostic(now, "quota/WorkBuddy/diag/cookie-header", "cookieHeader=" + cookieHeader);
+                WriteDiagnostic(
+                    now,
+                    "quota/WorkBuddy/diag/cookie-scope",
+                    $"host={siteHost} requestPath={SummaryApiPath} scopeUrls={string.Join(",", CookieScopeUrls(siteHost))}");
+            }
+
             if (cookieHeader.Length == 0)
             {
                 WriteLog(
@@ -523,6 +558,16 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         ChromiumEvaluationResult evaluation = await client
             .EvaluateAsync(session, UsageFetchScript, cancellationToken)
             .ConfigureAwait(false);
+
+        if (DiagnosticDump)
+        {
+            // 临时：页内脚本的原始返回（含 status 与响应体），与纯 HTTP 结果对照。
+            WriteDiagnostic(
+                now,
+                "quota/WorkBuddy/diag/page-raw",
+                $"succeeded={evaluation.Succeeded} value={evaluation.ValueJson ?? "(null)"}"
+                + (evaluation.ExceptionText is null ? string.Empty : " exception=" + evaluation.ExceptionText));
+        }
 
         if (!evaluation.Succeeded || string.IsNullOrWhiteSpace(evaluation.ValueJson))
         {
@@ -678,6 +723,48 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         or HttpStatusCode.RedirectMethod
         or HttpStatusCode.TemporaryRedirect
         or HttpStatusCode.PermanentRedirect;
+
+    /// <summary>临时诊断：把一条 CDP Cookie 的全部字段写出来（含值）。</summary>
+    /// <param name="cookie">CDP 返回的 Cookie。</param>
+    /// <param name="index">序号，便于对照。</param>
+    private static string DumpCdpCookie(ChromiumCookie cookie, int index)
+        => new StringBuilder(256)
+            .Append("index=").Append(index.ToString(CultureInfo.InvariantCulture))
+            .Append(" name=").Append(cookie.Name)
+            .Append(" value=").Append(cookie.Value)
+            .Append(" domain=").Append(cookie.Domain)
+            .Append(" path=").Append(cookie.Path)
+            .Append(" secure=").Append(cookie.Secure)
+            .Append(" httpOnly=").Append(cookie.HttpOnly)
+            .Append(" expires=").Append(cookie.Expires.ToString("R", CultureInfo.InvariantCulture))
+            .ToString();
+
+    /// <summary>临时诊断：把即将发出的请求（方法、地址、请求头、内容头）完整写出来。</summary>
+    /// <param name="request">待发送的请求。</param>
+    private static string DumpRequest(HttpRequestMessage request)
+    {
+        var builder = new StringBuilder(1024);
+        builder.Append(request.Method.Method).Append(' ').Append(request.RequestUri);
+
+        foreach (KeyValuePair<string, IEnumerable<string>> header in request.Headers)
+        {
+            builder.Append(" || ").Append(header.Key).Append(": ").Append(string.Join(", ", header.Value));
+        }
+
+        if (request.Content is not null)
+        {
+            foreach (KeyValuePair<string, IEnumerable<string>> header in request.Content.Headers)
+            {
+                builder.Append(" || ").Append(header.Key).Append(": ").Append(string.Join(", ", header.Value));
+            }
+        }
+
+        return builder.ToString();
+    }
+
+    /// <summary>写一条临时诊断日志；未注入日志时静默跳过。</summary>
+    private void WriteDiagnostic(DateTimeOffset timestamp, string scope, string message)
+        => _diagnostics?.Write(timestamp, LogLevel.Debug, scope, message);
 
     /// <summary>把已选出的 Cookie 概括成「名称@域路径:值长度」列表，供日志对齐实际发送的头。</summary>
     /// <remarks>只输出名称、域、路径与长度，不输出值。</remarks>

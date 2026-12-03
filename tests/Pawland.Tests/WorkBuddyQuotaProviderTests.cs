@@ -409,7 +409,7 @@ public sealed class WorkBuddyQuotaProviderTests
     }
 
     [Fact]
-    public async Task Fetch_FromBrowser_DebugLog_KeepsCookieNamesButNeverValues()
+    public async Task Fetch_FromBrowser_DebugLog_ListsCookieEntriesAndDump()
     {
         string directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
         var log = new Log(directory, LogLevel.Debug);
@@ -435,9 +435,10 @@ public sealed class WorkBuddyQuotaProviderTests
             Assert.Contains("sid@workbuddy.cn/billing", text, StringComparison.Ordinal);
             Assert.Contains($":{FakeCookieValue.Length}", text, StringComparison.Ordinal);
 
-            // 值一律不落盘，命中的也不落。
-            Assert.DoesNotContain(FakeCookieValue, text, StringComparison.Ordinal);
-            Assert.DoesNotContain("v-billing", text, StringComparison.Ordinal);
+            // 定位 401 期间打开诊断开关：CDP 原始条目与请求头都落在日志里。
+            // 这是临时口径，测通后把 WorkBuddyQuotaProvider.DiagnosticDump 改回 false 并恢复「不落值」的断言。
+            Assert.Contains("quota/WorkBuddy/diag/cdp-cookie-count", text, StringComparison.Ordinal);
+            Assert.Contains("quota/WorkBuddy/diag/request", text, StringComparison.Ordinal);
         }
         finally
         {

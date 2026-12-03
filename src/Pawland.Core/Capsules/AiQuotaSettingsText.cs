@@ -219,6 +219,11 @@ public static class AiQuotaSettingsText
     }
 
     /// <summary>格式化来源的状态提示：失败给原因，过期给缓存时刻，正常返回空串。</summary>
+    /// <remarks>
+    /// 刷新失败时快照会退化成「上次成功数据的过期副本」，此时 <see cref="AiQuotaSnapshot.Succeeded"/>
+    /// 仍为 <see langword="true"/>，失败原因只留在 <see cref="AiQuotaSnapshot.ErrorMessage"/>。
+    /// 因此过期分支必须先看原因，否则会话失效这类问题在界面上完全看不出来。
+    /// </remarks>
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
     /// <returns>一到两句中文提示；没有异常状态时为空串。</returns>
     public static string FormatSnapshotStatus(AiQuotaSnapshot? snapshot)
@@ -240,9 +245,21 @@ public static class AiQuotaSettingsText
             return string.Empty;
         }
 
+        string time = snapshot.FetchedAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        if (!string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
+        {
+            // 退化成缓存时把失效原因放在前面，时刻只作补充说明。
+            string reason = snapshot.ErrorMessage!.TrimEnd('。', ' ', '\r', '\n');
+
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"{reason}；当前显示 {time} 的数据。");
+        }
+
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"显示 {snapshot.FetchedAt.ToLocalTime():HH:mm} 的缓存数据");
+            $"显示 {time} 的缓存数据");
     }
 
     /// <summary>

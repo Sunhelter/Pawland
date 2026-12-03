@@ -111,8 +111,8 @@ internal sealed partial class ProviderCard : UserControl
     /// <summary>用已保存的凭据或会话刷新本来源，供「立即刷新」与添加账号后的首刷使用。</summary>
     /// <returns>刷新任务；没有调度器或正在刷新时立即完成。</returns>
     /// <remarks>
-    /// 刷新本身是纯 HTTP。网页来源的会话失效时，这里会弹出「编辑账号」让用户重新连一次浏览器；
-    /// 连上后立刻再拉一次，失败原因留在卡片上，用户也可以直接关掉弹窗。
+    /// 刷新本身是纯 HTTP。失败原因只写在卡片状态行，不自动弹窗；
+    /// 需要重新连接时由用户自己点「添加账号」，避免刷新被弹窗打断。
     /// </remarks>
     public async Task RefreshAsync()
     {
@@ -121,12 +121,11 @@ internal sealed partial class ProviderCard : UserControl
             return;
         }
 
-        await RefreshCoreAsync(promptReconnect: true);
+        await RefreshCoreAsync();
     }
 
-    /// <summary>刷新本来源，按需在失败后引导重新连接。</summary>
-    /// <param name="promptReconnect">刷新失败且像是凭据问题时是否弹「编辑账号」重新连接。</param>
-    private async Task RefreshCoreAsync(bool promptReconnect)
+    /// <summary>刷新本来源并把结果画到卡片上。</summary>
+    private async Task RefreshCoreAsync()
     {
         if (_session.Coordinator is not { } coordinator)
         {
@@ -164,58 +163,6 @@ internal sealed partial class ProviderCard : UserControl
                 Refresh();
             }
         }
-
-        if (promptReconnect
-            && !_session.IsClosed
-            && _session.Settings.Island.AiQuota.IsProviderEnabled(_kind)
-            && NeedsReconnect())
-        {
-            await PromptReconnectAsync();
-        }
-    }
-
-    /// <summary>判断失败是不是「没有可用的网页会话」这类需要重新连浏览器的情形。</summary>
-    private bool NeedsReconnect()
-    {
-        if (_kind == AiQuotaProviderKind.OpenCodeGo)
-        {
-            return false;
-        }
-
-        AiQuotaSnapshot? snapshot = FindSnapshot();
-        if (snapshot is null || snapshot.Succeeded)
-        {
-            return false;
-        }
-
-        string message = snapshot.ErrorMessage ?? string.Empty;
-
-        return message.Contains("会话", StringComparison.Ordinal)
-            || message.Contains("登录", StringComparison.Ordinal)
-            || message.Contains("Cookie", StringComparison.Ordinal)
-            || message.Contains("凭据", StringComparison.Ordinal)
-            || message.Contains("未连接", StringComparison.Ordinal)
-            || message.Contains("重新连接", StringComparison.Ordinal);
-    }
-
-    /// <summary>弹出「编辑账号」重新连一次浏览器（服务锁定，只改备注与凭据）。</summary>
-    private async Task PromptReconnectAsync()
-    {
-        var dialog = new AddAccountDialog(_session, _kind);
-        Window? owner = Window.GetWindow(this);
-
-        if (owner is not null)
-        {
-            dialog.Owner = owner;
-        }
-
-        if (dialog.ShowDialog() != true)
-        {
-            return;
-        }
-
-        // 新会话已保存：再拉一次纯 HTTP，卡片就能拿到额度。
-        await RefreshCoreAsync(promptReconnect: false);
     }
 
     /// <summary>解绑并清空持有状态，窗口关闭时调用。</summary>

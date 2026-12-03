@@ -107,6 +107,27 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
+    public void FormatSnapshotStatus_StaleWithReason_ShowsReasonBeforeDataTime()
+    {
+        // 刷新失败后快照是「上次成功数据的过期副本」，Succeeded 仍为 true：
+        // 状态行必须把失效原因放在前面，否则会话失效在界面上完全看不出来。
+        string status = AiQuotaSettingsText.FormatSnapshotStatus(new AiQuotaSnapshot
+        {
+            Succeeded = true,
+            IsStale = true,
+            FetchedAt = Now,
+            ErrorMessage = "Antigravity 网页会话已失效（HTTP 401），请在设置页「模型用量」中重新连接该账号。",
+        });
+
+        Assert.StartsWith(
+            "Antigravity 网页会话已失效（HTTP 401），请在设置页「模型用量」中重新连接该账号；当前显示 ",
+            status,
+            StringComparison.Ordinal);
+        Assert.EndsWith(" 的数据。", status, StringComparison.Ordinal);
+        Assert.DoesNotContain("缓存数据", status, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void FormatSnapshotTime_IsEmptyWithoutTimestamp()
     {
         Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSnapshotTime(null));

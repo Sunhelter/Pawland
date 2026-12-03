@@ -199,3 +199,10 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - **理由**：刷新路径已经零浏览器（同日上一条），401 后即便删掉凭据也无法自动续期，只会把「已接入但需要重连」变成「凭空消失的账号」，连备注与接入状态一起丢掉；保留凭据让失败原因可解释、重试可复现，用户重新连接时自然覆盖。
   - **文案统一**：`AiQuotaSession.ExpiredHint` 固定为「请在设置页「模型用量」中重新连接该账号」，四个来源的失效提示统一成「<来源> 网页会话已失效，请在设置页「模型用量」中重新连接该账号」；删除「请点『刷新』重新连接」这类与架构不符的引导（普通刷新已不会连浏览器）。DeepSeek 的瞬时失败提示同步改为「若会话已失效，请在设置页…」。
   - **测试**：四个来源都补了「401/403 后凭据仍在」的断言（WorkBuddy 与 Antigravity 覆盖 401 与 403，Gemini 覆盖 401 与 GraphQL 状态码 16，DeepSeek 覆盖 `40002`、HTTP 401 与「新凭据也被拒」三条路径），并各自断言 `Disconnect()` 仍能清空槽位；提示文案断言不再包含「刷新」。
+
+- 2026-12-03：修复「会话失效但设置页卡片不提示」：
+  - **现象**：Gemini 与 Antigravity 刷新失败（日志分别为 GraphQL 状态码 7 无权限、HTTP 401 会话失效），设置页卡片状态行仍显示「显示 19:05 的缓存数据」，没有任何失效提示，「立即刷新」也不弹「编辑账号」。
+  - **根因**：失败结果经 `AiQuotaCapsuleService.ApplyResults` 合成为「上次成功快照的过期副本」（`CloneSnapshot(..., isStale: true, errorMessage: message)`），而克隆会原样复制 `Succeeded = true`，失效原因只落在 `ErrorMessage`；卡片状态行 `AiQuotaSettingsText.FormatSnapshotStatus` 与 `ProviderCard.NeedsReconnect` 都以 `Succeeded` 为第一判据，于是错误分支永远走不到。启动时 `LoadCache` 也会填充「上次成功」，因此重启后同样看不到原因。
+  - **修复（仅设置页卡片）**：`FormatSnapshotStatus` 在数据过期且带 `ErrorMessage` 时优先给出失效原因，并保留数据时刻，形如「Antigravity 网页会话已失效，请在设置页「模型用量」中重新连接该账号；当前显示 19:05 的数据。」。
+  - **取消刷新失败自动弹窗**：「立即刷新」失败后不再弹「编辑账号」——原来按失败原因关键字决定是否弹窗，导致 Antigravity（消息含「会话」）弹、Gemini（GraphQL 状态码 7 的无权限说明）不弹，行为不一致且打断用户；现在刷新只把原因写在卡片状态行，重新连接统一由用户主动点「添加账号」。此条取代同一天设置页条目里「「立即刷新」在凭据失效时弹出「编辑账号」」的口径。
+  - **未改**：灵动岛展开态（`CapsuleFlyoutModel.BuildSourceStatus`）与收起态摘要（`CapsuleSummary`）仍只显示「缓存数据 / 数据已过期」，本次不动。

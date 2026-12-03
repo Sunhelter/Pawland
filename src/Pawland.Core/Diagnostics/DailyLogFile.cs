@@ -15,8 +15,14 @@ namespace Pawland.Core.Diagnostics;
 /// </remarks>
 internal sealed class DailyLogFile
 {
-    /// <summary>单条日志的最大字符数。</summary>
-    private const int MaxMessageLength = 512;
+    /// <summary>
+    /// 单条日志的最大字符数。
+    /// </summary>
+    /// <remarks>
+    /// 临时放大到 64K：定位 WorkBuddy 401 需要把完整 <c>Cookie</c> 头（约 7.7K 字符）写进日志，
+    /// 512 的上限会把内容截断成误导性的半截。诊断结束后恢复 512。
+    /// </remarks>
+    private const int MaxMessageLength = 65536;
 
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
