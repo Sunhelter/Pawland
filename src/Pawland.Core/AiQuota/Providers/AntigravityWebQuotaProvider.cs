@@ -355,6 +355,12 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
             "Authorization",
             BuildAuthorizationHeader(sapisid, now.ToUnixTimeSeconds()));
 
+        // 与 WorkBuddy、Gemini 同口径：缺 UA 的裸请求容易被判成非浏览器流量。
+        if (!string.IsNullOrWhiteSpace(session.UserAgent))
+        {
+            request.Headers.TryAddWithoutValidation("User-Agent", session.UserAgent);
+        }
+
         HttpResponseMessage response;
         try
         {
@@ -367,6 +373,8 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
 
         using (response)
         {
+            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
                 return (
@@ -392,7 +400,6 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
                 return (Failure(now, $"Antigravity 额度接口返回 HTTP {(int)response.StatusCode}，请稍后重试。"), false);
             }
 
-            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return (ParseQuotaSummary(body, now), false);
         }
     }
@@ -440,10 +447,13 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
                     $"没有从 Antigravity 页面读到登录 Cookie。请确认浏览器中已登录 {RemotePageUrl} 后重试。");
             }
 
+            string userAgent = await ReadUserAgentAsync(client, session, cancellationToken).ConfigureAwait(false);
+
             var payload = new WebSessionPayload
             {
                 CookieHeader = cookieHeader,
                 BaseUrl = RemotePageUrl,
+                UserAgent = userAgent,
                 SavedAt = now,
             };
 
@@ -459,6 +469,40 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         finally
         {
             await CdpSessionCleanup.DetachQuietlyAsync(client, session).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>读取页面 <c>navigator.userAgent</c> 的只读脚本。</summary>
+    private const string UserAgentScript = "navigator.userAgent";
+
+    /// <param name="client">CDP 客户端。</param>
+    /// <param name="session">已附加的页面会话。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>页面的 <c>navigator.userAgent</c>；读不到时为空串。</returns>
+    private static async Task<string> ReadUserAgentAsync(
+        IChromiumCdpClient client,
+        IChromiumCdpSession session,
+        CancellationToken cancellationToken)
+    {
+        ChromiumEvaluationResult evaluation = await client
+            .EvaluateAsync(session, UserAgentScript, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!evaluation.Succeeded || string.IsNullOrWhiteSpace(evaluation.ValueJson))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(evaluation.ValueJson);
+            return document.RootElement.ValueKind == JsonValueKind.String
+                ? (document.RootElement.GetString() ?? string.Empty).Trim()
+                : string.Empty;
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
         }
     }
 

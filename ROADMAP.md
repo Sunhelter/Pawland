@@ -54,7 +54,8 @@
 
 ## 已知问题
 
-- **WorkBuddy 后台刷新 401**：同一组 `session` / `session_2` Cookie 在浏览器页面内、Postman、curl（HTTP/1.1）请求 `POST /billing/meter/get-user-resource-summary` 均返回 200，应用内 `HttpClient` 请求返回 401 `invalid_token`；连接时通过页面内 `fetch` 采集可以成功。尚未确认应用实际发出的 `Cookie` 头与抓包是否完全一致（日志只记录长度，未记录发送结果），因此暂未修复；目前只能重新连接后取一次数。
-- **401 会清空已保存会话**：后台刷新收到 401 时会清掉 DPAPI 里的网页会话，需要重新连接才能再取数。
+- **Google 账号会话频繁失效（Gemini / Antigravity）**：连接成功十几分钟到半小时后，纯 HTTP 刷新失效（Gemini 返回 `code 7` 无权限，Antigravity 返回 HTTP 401 `SESSION_COOKIE_INVALID`）。原因是 `SIDTS` 等轮换 Cookie 只有浏览器持有最新值，纯 HTTP 拿不到；CDP 连接需要用户手动允许，无法后台续期。解决方案待讨论：
+  - **油猴脚本 + 本地通信**：由用户脚本在浏览器内续期并把会话交给应用。
+  - **内嵌 WebView2 按需续期 + HttpClient 轻量化拉取**：需要续期时在 WebView2 内刷新登录态，日常仍用 `HttpClient` 拉取。
 - **每个来源只能保存一个账号**：服务与凭据一一对应，同一服务无法同时保存多个账号（多账号改造见 Phase 4）。
 - **日志文件不自动清理**：日志按天写入 `%APPDATA%\Pawland\logs\yyyyMMdd.log`，旧文件需手动删除。

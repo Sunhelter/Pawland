@@ -112,6 +112,9 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     /// <summary>能证明会话已登录的 Cookie 名，命中任意一个即可。</summary>
     private static readonly string[] SessionCookieNames = ["SID", "__Secure-1PSID", "__Secure-3PSID"];
 
+    /// <summary>读取页面 <c>navigator.userAgent</c> 的只读脚本。</summary>
+    public const string UserAgentScript = "navigator.userAgent";
+
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
 
@@ -493,7 +496,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>发送 GraphQL 请求，逐跳校验重定向目标。</summary>
-    /// <param name="session">会话（提供 <c>Cookie</c> 与 <c>authuser</c>）。</param>
+    /// <param name="session">会话（提供 <c>Cookie</c>、<c>authuser</c> 与 UA）。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>响应正文、HTTP 状态码，以及「重定向被拒绝」时的中文原因。</returns>
     private async Task<(string? Body, HttpStatusCode Status, string? RedirectError)> SendGraphQlAsync(
@@ -509,6 +512,12 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             request.Headers.TryAddWithoutValidation("Cookie", session.CookieHeader);
             request.Headers.TryAddWithoutValidation("Accept", "application/json");
             request.Headers.TryAddWithoutValidation("Referer", UsagePageUrl);
+
+            // 与 WorkBuddy 同口径：服务端按登录时的客户端特征校验，缺 UA 的裸请求容易被判成非浏览器流量。
+            if (!string.IsNullOrWhiteSpace(session.UserAgent))
+            {
+                request.Headers.TryAddWithoutValidation("User-Agent", session.UserAgent);
+            }
 
             using HttpResponseMessage response = await _httpClient
                 .SendAsync(request, cancellationToken)
@@ -572,6 +581,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         try
         {
             string email = await ReadEmailAsync(client, session, cancellationToken).ConfigureAwait(false);
+            string userAgent = await ReadUserAgentAsync(client, session, cancellationToken).ConfigureAwait(false);
 
             IReadOnlyList<ChromiumCookie> cookies = await client
                 .GetCookiesAsync(session, CookieScopeUrls, cancellationToken)
@@ -591,6 +601,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
                 AccountLabel = AiQuotaText.MaskEmail(email),
                 Email = email,
                 BaseUrl = UsagePageUrl,
+                UserAgent = userAgent,
                 SavedAt = now,
             };
 
@@ -637,6 +648,37 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             using JsonDocument document = JsonDocument.Parse(evaluation.ValueJson);
             return document.RootElement.ValueKind == JsonValueKind.Object
                 ? AiQuotaText.ReadString(document.RootElement, "email").Trim()
+                : string.Empty;
+        }
+        catch (JsonException)
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <param name="client">CDP 客户端。</param>
+    /// <param name="session">已附加的页面会话。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>页面的 <c>navigator.userAgent</c>；读不到时为空串。</returns>
+    private static async Task<string> ReadUserAgentAsync(
+        IChromiumCdpClient client,
+        IChromiumCdpSession session,
+        CancellationToken cancellationToken)
+    {
+        ChromiumEvaluationResult evaluation = await client
+            .EvaluateAsync(session, UserAgentScript, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!evaluation.Succeeded || string.IsNullOrWhiteSpace(evaluation.ValueJson))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(evaluation.ValueJson);
+            return document.RootElement.ValueKind == JsonValueKind.String
+                ? (document.RootElement.GetString() ?? string.Empty).Trim()
                 : string.Empty;
         }
         catch (JsonException)
