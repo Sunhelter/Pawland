@@ -8,6 +8,9 @@ namespace Pawland.Core.Diagnostics;
 /// </summary>
 /// <remarks>
 /// <para>不再按大小轮转：文件名本身就带日期，跨天自然分文件，旧日期文件原样保留，由用户自行清理。</para>
+/// <para>时间口径：文件名日期与行首时间戳都先经 <see cref="Normalize"/> 换算成本机时间再取值，
+/// 两者恒定落在同一天，不会因传入偏移量与运行机时区不同而跨天错位；运行时传 <see cref="DateTimeOffset.Now"/>，
+/// 换算前后一致，等价于按本机日期归档。</para>
 /// <para>每条严格占一行：控制字符与连续空白折叠成单个空格，超长内容截断。</para>
 /// </remarks>
 internal sealed class DailyLogFile
@@ -30,14 +33,25 @@ internal sealed class DailyLogFile
 
     internal string DirectoryPath => _directory;
 
+    /// <summary>
+    /// 把时刻统一换算成本机时间，作为文件名日期与行首时间戳的唯一取值口径。
+    /// </summary>
+    /// <remarks>
+    /// 两处都基于同一换算结果，因此同一条日志的文件名日期与行首日期不会跨天错位；
+    /// 传入 <see cref="DateTimeOffset.Now"/> 时为恒等变换，仍按本机日期归档。
+    /// </remarks>
+    /// <param name="timestamp">原始时刻，偏移量可以是任意时区。</param>
+    /// <returns>换算到本机时区后的时刻。</returns>
+    internal static DateTimeOffset Normalize(DateTimeOffset timestamp) => timestamp.ToLocalTime();
+
     /// <summary>取某个时刻对应的日志文件路径。</summary>
-    /// <param name="timestamp">写入时刻，按本地日期归档。</param>
+    /// <param name="timestamp">写入时刻；换算成本机时间后取其日期。</param>
     /// <returns>形如 <c>logs\20261203.log</c> 的完整路径。</returns>
     internal string FilePathFor(DateTimeOffset timestamp)
         => Path.Combine(
             _directory,
             string.Concat(
-                timestamp.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture),
+                Normalize(timestamp).ToString("yyyyMMdd", CultureInfo.InvariantCulture),
                 ".log"));
 
     // 磁盘异常静默忽略：记日志失败不能反过来影响主流程。
@@ -93,6 +107,9 @@ internal sealed class DailyLogFile
         return builder.Length == 0 ? fallback : builder.ToString();
     }
 
+    /// <summary>把时刻格式化成行首时间戳：ISO 8601 往返格式，时区偏移取本机时区。</summary>
+    /// <param name="timestamp">原始时刻，偏移量可以是任意时区。</param>
+    /// <remarks>与文件名日期共用 <see cref="Normalize"/> 的换算结果，保证两处日期一致。</remarks>
     internal static string FormatTimestamp(DateTimeOffset timestamp)
-        => timestamp.ToString("O", CultureInfo.InvariantCulture);
+        => Normalize(timestamp).ToString("O", CultureInfo.InvariantCulture);
 }

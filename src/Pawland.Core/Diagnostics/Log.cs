@@ -33,7 +33,7 @@ public sealed class Log
     public bool IsEnabled(LogLevel level) => level >= MinimumLevel;
 
     /// <summary>记录一条异常；低于最低级别时直接丢弃。</summary>
-    /// <param name="timestamp">发生时刻，同时决定写入哪一天的日志。</param>
+    /// <param name="timestamp">发生时刻；换算成本机时间后决定写入哪一天的日志。</param>
     /// <param name="level">级别。</param>
     /// <param name="scope">出处作用域，例如 <c>quota/staggered</c>。</param>
     /// <param name="exception">捕获到的异常。</param>
@@ -52,7 +52,7 @@ public sealed class Log
     }
 
     /// <summary>记录一条文字说明；低于最低级别时直接丢弃。</summary>
-    /// <param name="timestamp">发生时刻，同时决定写入哪一天的日志。</param>
+    /// <param name="timestamp">发生时刻；换算成本机时间后决定写入哪一天的日志。</param>
     /// <param name="level">级别。</param>
     /// <param name="scope">出处作用域。</param>
     /// <param name="message">说明文本。</param>
