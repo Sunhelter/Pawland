@@ -71,16 +71,16 @@ public sealed class AiQuotaSessionConnector
     /// 连一次浏览器，让指定来源读取页面会话并立刻取一次额度。
     /// </summary>
     /// <param name="kind">要连接（或续期）的来源。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
     /// <param name="notifyUsagePageOpening">
     /// 浏览器里没有该来源的采集页面、首次采集因此失败时回调一次，供弹窗提示「正在补开页面」。
     /// 页面由连接器自己在调试浏览器里新开，不需要宿主去启动浏览器。
     /// </param>
+    /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>该来源的快照；来源未注册时为 <see langword="null"/>，连接失败时返回带原因的失败快照。</returns>
     public async Task<AiQuotaSnapshot?> ConnectAsync(
         AiQuotaProviderKind kind,
-        CancellationToken cancellationToken = default,
-        Action? notifyUsagePageOpening = null)
+        Action? notifyUsagePageOpening = null,
+        CancellationToken cancellationToken = default)
     {
         IAiQuotaProvider? provider = null;
         foreach (IAiQuotaProvider candidate in _providers)

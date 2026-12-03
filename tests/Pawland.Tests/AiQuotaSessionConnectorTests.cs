@@ -32,7 +32,7 @@ public sealed class AiQuotaSessionConnectorTests
     {
         AiQuotaSessionConnector connector = Create(resolver: null);
 
-        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.GeminiWeb, TestRuntime.Token);
+        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.GeminiWeb, cancellationToken: TestRuntime.Token);
 
         Assert.NotNull(snapshot);
         Assert.False(snapshot!.Succeeded);
@@ -48,7 +48,7 @@ public sealed class AiQuotaSessionConnectorTests
         };
         AiQuotaSessionConnector connector = Create(resolver);
 
-        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.GeminiWeb, TestRuntime.Token);
+        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.GeminiWeb, cancellationToken: TestRuntime.Token);
 
         Assert.False(snapshot!.Succeeded);
         Assert.Equal("未找到 Microsoft Edge 的远程调试端口文件。", snapshot.ErrorMessage);
@@ -63,7 +63,7 @@ public sealed class AiQuotaSessionConnectorTests
         var client = new FakeCdpClient();
         AiQuotaSessionConnector connector = Create(resolver, client);
 
-        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.GeminiWeb, TestRuntime.Token);
+        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.GeminiWeb, cancellationToken: TestRuntime.Token);
 
         Assert.True(snapshot!.Succeeded);
         Assert.Equal(1, resolver.ResolveCount);
@@ -80,7 +80,7 @@ public sealed class AiQuotaSessionConnectorTests
         var client = new FakeCdpClient { ConnectFailure = new CdpProtocolException("连接被拒绝。") };
         AiQuotaSessionConnector connector = Create(resolver, client);
 
-        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.GeminiWeb, TestRuntime.Token);
+        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.GeminiWeb, cancellationToken: TestRuntime.Token);
 
         Assert.False(snapshot!.Succeeded);
         Assert.Contains("无法连接浏览器", snapshot.ErrorMessage, StringComparison.Ordinal);
@@ -94,7 +94,7 @@ public sealed class AiQuotaSessionConnectorTests
         var resolver = new StubChromiumEndpointResolver { Result = ChromiumEndpointResult.Found(Endpoint) };
         AiQuotaSessionConnector connector = Create(resolver, new FakeCdpClient());
 
-        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.WorkBuddy, TestRuntime.Token);
+        AiQuotaSnapshot? snapshot = await connector.ConnectAsync(AiQuotaProviderKind.WorkBuddy, cancellationToken: TestRuntime.Token);
 
         Assert.Null(snapshot);
     }

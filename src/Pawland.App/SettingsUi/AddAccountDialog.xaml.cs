@@ -389,9 +389,7 @@ internal sealed partial class AddAccountDialog : Window
         // 打开采集页面要走 CDP，端口不通就什么也做不了，按钮跟着检测结果置灰。
         OpenUsagePageButton.IsEnabled = result.IsFound;
 
-        PortDetectText.Text = result.IsFound
-            ? string.Concat(result.Message, " 保持额度页面打开即可采集。")
-            : result.Message;
+        PortDetectText.Text = result.Message;
     }
 
     private ChromiumBrowserKind SelectedBrowserKind()

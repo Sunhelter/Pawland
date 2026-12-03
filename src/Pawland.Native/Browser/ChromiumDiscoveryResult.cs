@@ -47,7 +47,7 @@ public sealed class ChromiumDiscoveryResult
         return new ChromiumDiscoveryResult(
             ChromiumDiscoveryStatus.Found,
             endpoint,
-            $"已发现 {browserName} 的远程调试端口 {endpoint.Port}。",
+            $"已发现 {browserName} 的远程调试端口：{endpoint.Port}",
             checkedPaths);
     }
 
