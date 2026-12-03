@@ -295,7 +295,7 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
                 (AiQuotaSnapshot snapshot, bool expired) = await FetchWithSessionAsync(session, now, cancellationToken)
                     .ConfigureAwait(false);
 
-                // 会话失效时只有显式刷新才允许再连一次浏览器取新 Cookie。
+                // 会话失效时只有「添加账号」的一次性采集才允许再连浏览器取新 Cookie。
                 if (!expired || !context.AllowInteractiveBrowserConnect)
                 {
                     return snapshot;
@@ -329,7 +329,7 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     public void Disconnect() => AiQuotaSession.Clear(_secretStore, SecretSlots.AntigravityWebSession);
 
     /// <summary>用 DPAPI 会话请求额度接口。</summary>
-    /// <returns>快照与「会话是否失效」标记；失效时会清空凭据槽位。</returns>
+    /// <returns>快照与「会话是否失效」标记；失效只上报状态，不删除凭据槽位。</returns>
     private async Task<(AiQuotaSnapshot Snapshot, bool Expired)> FetchWithSessionAsync(
         WebSessionPayload session,
         DateTimeOffset now,
@@ -338,8 +338,7 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         string sapisid = ExtractSapisid(session.CookieHeader);
         if (sapisid.Length == 0)
         {
-            AiQuotaSession.Clear(_secretStore, SecretSlots.AntigravityWebSession);
-            return (Failure(now, "Antigravity 会话缺少 SAPISID，请点「刷新」重新连接。"), true);
+            return (Failure(now, $"Antigravity 会话缺少 SAPISID，{AiQuotaSession.ExpiredHint}"), true);
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Post, QuotaApiUrl);
@@ -370,11 +369,10 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         {
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                AiQuotaSession.Clear(_secretStore, SecretSlots.AntigravityWebSession);
                 return (
                     Failure(
                         now,
-                        $"Antigravity 网页会话已失效（HTTP {(int)response.StatusCode}），请点「刷新」重新连接。"),
+                        $"Antigravity 网页会话已失效（HTTP {(int)response.StatusCode}），{AiQuotaSession.ExpiredHint}"),
                     true);
             }
 

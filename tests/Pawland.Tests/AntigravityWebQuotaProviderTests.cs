@@ -178,15 +178,17 @@ public sealed class AntigravityWebQuotaProviderTests
         Assert.Equal(0, client.AttachCount);
     }
 
-    [Fact]
-    public async Task Fetch_WhenSessionRejected_ClearsSlotWithoutBrowser()
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task Fetch_WhenSessionRejected_KeepsSlotWithoutBrowser(HttpStatusCode status)
     {
         var store = new InMemorySecretStore();
         store.WriteString(
             SecretSlots.AntigravityWebSession,
             """{"cookieHeader":"SID=stale; SAPISID=stale"}""");
 
-        var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(status));
         var provider = new AntigravityWebQuotaProvider(store, new HttpClient(handler));
         var client = new FakeCdpClient();
         client.Targets.Add(new ChromiumTargetInfo("t1", "page", "https://antigravity.google.com/remote", "Antigravity"));
@@ -202,8 +204,40 @@ public sealed class AntigravityWebQuotaProviderTests
 
         Assert.False(snapshot.Succeeded);
         Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Null(store.ReadString(SecretSlots.AntigravityWebSession));
+
+        // 后台不许因为这个失效去连浏览器，也不许悄悄删凭据。
+        Assert.Contains("重新连接", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("刷新", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.NotNull(store.ReadString(SecretSlots.AntigravityWebSession));
         Assert.Equal(0, client.AttachCount);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenSessionLacksSapisid_KeepsSlotAndReportsReconnect()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.AntigravityWebSession, """{"cookieHeader":"SID=only"}""");
+
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(QuotaBody));
+        var provider = new AntigravityWebQuotaProvider(store, new HttpClient(handler));
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(
+                new AiQuotaSettings(),
+                cdp: null,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: false),
+            TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("SAPISID", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("重新连接", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("刷新", snapshot.ErrorMessage!, StringComparison.Ordinal);
+
+        // 缺字段也只是「这次用不了」，凭据等用户自己决定是否断开。
+        Assert.NotNull(store.ReadString(SecretSlots.AntigravityWebSession));
+        Assert.Equal(0, handler.CallCount);
     }
 
     [Fact]

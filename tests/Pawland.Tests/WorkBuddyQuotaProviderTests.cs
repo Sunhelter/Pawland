@@ -197,23 +197,48 @@ public sealed class WorkBuddyQuotaProviderTests
         Assert.Contains("sid=fresh", session, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Fetch_WhenSessionExpiredAndNoBrowser_ReportsRelogin()
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task Fetch_WhenSessionRejected_KeepsSessionAndReportsReconnect(HttpStatusCode status)
     {
         var store = new InMemorySecretStore();
         store.WriteString(
             SecretSlots.WorkBuddySession,
             """{"cookieHeader":"sid=stale","baseUrl":"https://www.workbuddy.cn"}""");
 
-        var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(status));
         var provider = new WorkBuddyQuotaProvider(store, new HttpClient(handler));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
-            new AiQuotaFetchContext(new AiQuotaSettings(), cdp: null, "未开启远程调试。", () => Now),
+            new AiQuotaFetchContext(
+                new AiQuotaSettings(),
+                cdp: null,
+                "未开启远程调试。",
+                () => Now,
+                allowInteractiveBrowserConnect: false),
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
         Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+
+        // 重新连接只在设置页的「添加账号」里发生，不能再引导用户点「刷新」。
+        Assert.Contains("重新连接", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("刷新", snapshot.ErrorMessage!, StringComparison.Ordinal);
+
+        // 凭据只在用户主动「断开会话」或重新连接时清理，刷新不能悄悄删掉。
+        Assert.NotNull(store.ReadString(SecretSlots.WorkBuddySession));
+    }
+
+    [Fact]
+    public void Disconnect_ClearsSessionSlot()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.WorkBuddySession, """{"cookieHeader":"sid=1"}""");
+        var provider = new WorkBuddyQuotaProvider(store, new HttpClient());
+
+        provider.Disconnect();
+
         Assert.Null(store.ReadString(SecretSlots.WorkBuddySession));
     }
 

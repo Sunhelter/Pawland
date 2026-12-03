@@ -9,9 +9,9 @@ using Pawland.Core.Security;
 namespace Pawland.Core.AiQuota.Providers;
 
 /// <summary>
-/// WorkBuddy（含 CodeBuddy）额度源（ADR-0007）。两条路径并存：
-/// 有缓存会话时直接后台请求积分汇总接口；没有会话或接口返回 401 时，通过 CDP
-/// 从已登录页面取会话并重试，仍失败才提示用户重新连接。
+/// WorkBuddy（含 CodeBuddy）额度源（ADR-0007）。刷新路径只有一条：用 DPAPI 里保存的会话
+/// 后台请求积分汇总接口；接口返回 401/403 时只报会话失效，不改动凭据槽位。
+/// 重新取会话只发生在设置页「添加账号」的一次性 CDP 采集里。
 /// </summary>
 /// <remarks>
 /// <para>汇总接口虽然用 POST，但语义是「查询当前用户的资源汇总」，不改变站点数据；
@@ -239,9 +239,9 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
             if (sessionExpired)
             {
-                // 续期失败时清掉失效 Cookie，避免每轮都拿着旧会话打无效请求。
-                AiQuotaSession.Clear(_secretStore, SecretSlots.WorkBuddySession);
-                return Failure(now, "WorkBuddy 网页会话已失效，请点「刷新」重新连接。");
+                // 凭据槽位只在用户主动「断开会话」或重新连接时改动：这里保留原会话，
+                // 每轮刷新都如实报告失效，但不会因此把凭据丢掉。
+                return Failure(now, $"WorkBuddy 网页会话已失效，{AiQuotaSession.ExpiredHint}");
             }
 
             return sessionFailure ?? Guidance(context, now);

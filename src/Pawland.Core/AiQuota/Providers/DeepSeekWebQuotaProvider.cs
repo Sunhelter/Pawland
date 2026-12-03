@@ -201,7 +201,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
             }
 
             // 缓存凭据被拒也不能立刻判死刑：用户可能已在浏览器重新登录，
-            // 先用 CDP 取一次新凭据再决定是清槽还是保留。
+            // 先用「添加账号」的这次采集取一次新凭据；取不到或新凭据也被拒时保留原值，只报失效。
             IChromiumCdpClient? client = await context.GetCdpAsync(cancellationToken).ConfigureAwait(false);
             if (client is not null)
             {
@@ -223,8 +223,9 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
 
                         if (liveRejected)
                         {
-                            ClearToken();
-                            return Failure(now, "DeepSeek 网页会话已失效，请点「刷新」重新连接。");
+                            // 新取的凭据也被拒：不覆盖已保存的会话，只报失效原因，
+                            // 由用户决定是在设置页重新连接还是主动「断开会话」。
+                            return Failure(now, $"DeepSeek 网页会话已失效，{AiQuotaSession.ExpiredHint}");
                         }
 
                         // 新凭据本身有效，只是这次接口瞬时失败：不写也不删缓存。
@@ -235,12 +236,12 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
 
             if (cachedRejected)
             {
-                ClearToken();
-                return Failure(now, "DeepSeek 网页会话已失效，请点「刷新」重新连接。");
+                // 只报失效，不动凭据槽位：清槽的入口只有用户主动「断开会话」。
+                return Failure(now, $"DeepSeek 网页会话已失效，{AiQuotaSession.ExpiredHint}");
             }
 
             return hadToken
-                ? Failure(now, "DeepSeek 额度接口暂时不可用，请稍后重试；如会话失效请重新打开用量页。")
+                ? Failure(now, $"DeepSeek 额度接口暂时不可用，请稍后重试。若会话已失效，{AiQuotaSession.ExpiredHint}")
                 : Guidance(context, now);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

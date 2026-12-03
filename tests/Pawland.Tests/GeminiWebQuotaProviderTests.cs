@@ -295,7 +295,7 @@ public sealed class GeminiWebQuotaProviderTests
     }
 
     [Fact]
-    public async Task Fetch_WhenSessionExpiredInBackground_ClearsSlotWithoutBrowser()
+    public async Task Fetch_WhenSessionExpiredInBackground_KeepsSlotWithoutBrowser()
     {
         var store = new InMemorySecretStore();
         store.WriteString(
@@ -318,10 +318,40 @@ public sealed class GeminiWebQuotaProviderTests
 
         Assert.False(snapshot.Succeeded);
         Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("重新连接", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("刷新", snapshot.ErrorMessage!, StringComparison.Ordinal);
 
-        // 失效的会话不留在凭据库里；后台也不许因为这个失效去连浏览器。
-        Assert.Null(store.ReadString(SecretSlots.GeminiSession));
+        // 失效的会话留在凭据库里等用户决定；后台也不许因为这个失效去连浏览器。
+        Assert.NotNull(store.ReadString(SecretSlots.GeminiSession));
         Assert.Equal(0, client.AttachCount);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenGraphQlStatus16InBackground_KeepsSlot()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(
+            SecretSlots.GeminiSession,
+            """{"cookieHeader":"SID=stale","email":"demo.user@gmail.com"}""");
+
+        var handler = new RecordingHttpMessageHandler(
+            _ => HttpResponses.Json("""[{"errors":[{"extensions":{"status":{"code":16}}}]}]"""));
+        var provider = new GeminiWebQuotaProvider(store, new HttpClient(handler));
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(
+            new AiQuotaFetchContext(
+                new AiQuotaSettings(),
+                cdp: null,
+                string.Empty,
+                () => Now,
+                allowInteractiveBrowserConnect: false),
+            TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+
+        // 状态码 16 同样只算「需要重新连接」，清理凭据要用户自己点。
+        Assert.NotNull(store.ReadString(SecretSlots.GeminiSession));
     }
 
     [Fact]

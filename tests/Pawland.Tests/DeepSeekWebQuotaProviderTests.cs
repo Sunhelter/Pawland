@@ -183,7 +183,7 @@ public sealed class DeepSeekWebQuotaProviderTests
     }
 
     [Fact]
-    public async Task FetchAsync_WhenSessionRejected_ClearsTokenAndReportsFailure()
+    public async Task FetchAsync_WhenSessionRejected_KeepsTokenAndReportsReconnect()
     {
         var store = new InMemorySecretStore();
         store.WriteString(SecretSlots.DeepSeekWebSession, "expired-token");
@@ -196,7 +196,34 @@ public sealed class DeepSeekWebQuotaProviderTests
 
         Assert.False(snapshot.Succeeded);
         Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Null(store.ReadString(SecretSlots.DeepSeekWebSession));
+        Assert.Contains("重新连接", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("刷新", snapshot.ErrorMessage!, StringComparison.Ordinal);
+
+        // 凭据只在用户主动「断开会话」或重新连接时改动，刷新不能悄悄清掉。
+        Assert.Equal("expired-token", store.ReadString(SecretSlots.DeepSeekWebSession));
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenFreshTokenAlsoRejected_KeepsCachedToken()
+    {
+        var store = new InMemorySecretStore();
+        store.WriteString(SecretSlots.DeepSeekWebSession, "expired-token");
+        var handler = CreateHandler(MissingTokenSample, MissingTokenSample, MissingTokenSample);
+        using var http = new HttpClient(handler);
+        var client = new FakeCdpClient
+        {
+            EvaluateHandler = _ => ChromiumEvaluationResult.Success("\"fresh-token\""),
+        };
+        client.Targets.Add(new ChromiumTargetInfo("tab-1", "page", DeepSeekWebQuotaProvider.UsagePageUrl, "DeepSeek"));
+        var provider = new DeepSeekWebQuotaProvider(store, http);
+
+        AiQuotaSnapshot snapshot = await provider.FetchAsync(Context(client), TestRuntime.Token);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
+
+        // 新凭据也被拒时不覆盖旧值，缓存里仍是原来的凭据，留给用户决定怎么处理。
+        Assert.Equal("expired-token", store.ReadString(SecretSlots.DeepSeekWebSession));
     }
 
     [Fact]
@@ -279,7 +306,7 @@ public sealed class DeepSeekWebQuotaProviderTests
 
         Assert.False(snapshot.Succeeded);
         Assert.Contains("会话已失效", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Null(store.ReadString(SecretSlots.DeepSeekWebSession));
+        Assert.Equal(Token, store.ReadString(SecretSlots.DeepSeekWebSession));
     }
 
     [Fact]

@@ -192,3 +192,10 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - **请求特征对齐网页版**：空 `ByteArrayContent` 配精确的 `Content-Type: application/json`（保留 `Content-Length: 0`，不追加 charset），补上浏览器 `User-Agent` 与 `Accept: application/json, text/plain, */*`；`X-Client-Platform`、`Origin`、`Referer` 保持原样。
   - **诊断日志（Debug）**：请求日志记最终写入 `Cookie` 头的条目摘要「名称@域路径:值长度」与非 2xx 响应的状态码、脱敏错误码（只取 `code` / `errorCode` / `errno` 一类的短标识，不落 `msg` 正文）；Cookie 值、令牌与 API Key 一律不落盘。
   - **单次连接可验证**：采集后回读凭据槽位确认会话真的可读（`AiQuotaSession.Save` 在内容未变时也会返回 `false`，不能据此判断失败），写入失败记 Error；随后用这份 Cookie 立刻走一次纯 HTTP 刷新作为自检，成功即返回并在日志标 `result=http`，失败则退回页内 `fetch` 并标 `result=page-fetch`，401/403 这种「页内能过、HTTP 过不去」的组合固定记 Error，避免凭据落盘失败或无效时完全无感。
+
+- 2026-12-03：四个网页来源的凭据只在用户动作下变更，不再因 401/403 自动清槽：
+  - **刷新不再清槽**：WorkBuddy / Gemini / Antigravity / DeepSeek 在后台、全量与单源刷新里遇到 HTTP 401/403（含 Gemini 的登录页 HTML 与 GraphQL 状态码 16、Antigravity 缺 `SAPISID`、DeepSeek 任一接口返回 `code = 40002`）时，只返回带失效原因的失败快照，DPAPI 里的会话槽位原样保留。
+  - **清理入口收窄为两个**：设置页卡片上的「断开会话 / 清空 Key」（`Disconnect()` / `AiQuotaSessionMetadata.ClearSession`），以及「添加账号」重新连接时用新会话覆盖写入。后台刷新与失败重试都不再触碰凭据槽位。
+  - **理由**：刷新路径已经零浏览器（同日上一条），401 后即便删掉凭据也无法自动续期，只会把「已接入但需要重连」变成「凭空消失的账号」，连备注与接入状态一起丢掉；保留凭据让失败原因可解释、重试可复现，用户重新连接时自然覆盖。
+  - **文案统一**：`AiQuotaSession.ExpiredHint` 固定为「请在设置页「模型用量」中重新连接该账号」，四个来源的失效提示统一成「<来源> 网页会话已失效，请在设置页「模型用量」中重新连接该账号」；删除「请点『刷新』重新连接」这类与架构不符的引导（普通刷新已不会连浏览器）。DeepSeek 的瞬时失败提示同步改为「若会话已失效，请在设置页…」。
+  - **测试**：四个来源都补了「401/403 后凭据仍在」的断言（WorkBuddy 与 Antigravity 覆盖 401 与 403，Gemini 覆盖 401 与 GraphQL 状态码 16，DeepSeek 覆盖 `40002`、HTTP 401 与「新凭据也被拒」三条路径），并各自断言 `Disconnect()` 仍能清空槽位；提示文案断言不再包含「刷新」。

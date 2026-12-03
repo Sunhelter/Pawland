@@ -13,7 +13,7 @@ public enum GeminiSessionState
     /// <summary>会话可用，额度已解析或只是本次数据为空。</summary>
     Valid = 0,
 
-    /// <summary>会话已失效（401/403、登录页 HTML 或 GraphQL 状态码 16），需要清槽并重新连接。</summary>
+    /// <summary>会话已失效（401/403、登录页 HTML 或 GraphQL 状态码 16），需要在设置页重新连接；凭据槽位不动。</summary>
     Expired = 1,
 
     /// <summary>账号没有访问用量接口的权限（GraphQL 状态码 7），会话本身不删。</summary>
@@ -28,7 +28,7 @@ public enum GeminiSessionState
 
 /// <summary>Gemini GraphQL 响应的一次解析结果：快照与需要上游处理的会话状态。</summary>
 /// <param name="Snapshot">本次解析出的快照。</param>
-/// <param name="State">会话状态，<see cref="GeminiSessionState.Expired"/> 时调用方须清空凭据槽位。</param>
+/// <param name="State">会话状态，<see cref="GeminiSessionState.Expired"/> 表示需要在设置页重新连接，凭据槽位不动。</param>
 public readonly record struct GeminiGraphQlResult(AiQuotaSnapshot Snapshot, GeminiSessionState State);
 
 /// <summary>
@@ -305,7 +305,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     /// <param name="statusCode">HTTP 状态码。</param>
     /// <param name="email">会话里保存的登录邮箱，用于生成脱敏账号标识。</param>
     /// <param name="fetchedAt">快照时刻。</param>
-    /// <returns>快照与会话状态；状态为 <see cref="GeminiSessionState.Expired"/> 时调用方须清空凭据槽位。</returns>
+    /// <returns>快照与会话状态；状态为 <see cref="GeminiSessionState.Expired"/> 表示需要在设置页重新连接，凭据槽位不动。</returns>
     public static GeminiGraphQlResult ParseGraphQlResponse(
         string? body,
         HttpStatusCode statusCode,
@@ -317,7 +317,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             return new(
-                Fail(snapshot, "Gemini 网页会话已失效，请点「刷新」重新连接。"),
+                Fail(snapshot, $"Gemini 网页会话已失效，{AiQuotaSession.ExpiredHint}"),
                 GeminiSessionState.Expired);
         }
 
@@ -345,7 +345,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         if (payload[0] == '<')
         {
             return new(
-                Fail(snapshot, "Gemini 网页会话已失效，请点「刷新」重新连接。"),
+                Fail(snapshot, $"Gemini 网页会话已失效，{AiQuotaSession.ExpiredHint}"),
                 GeminiSessionState.Expired);
         }
 
@@ -377,7 +377,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
                     if (code == StatusCodeUnauthenticated)
                     {
                         return new(
-                            Fail(snapshot, "Gemini 网页会话已失效，请点「刷新」重新连接。"),
+                            Fail(snapshot, $"Gemini 网页会话已失效，{AiQuotaSession.ExpiredHint}"),
                             GeminiSessionState.Expired);
                     }
 
@@ -435,7 +435,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
                 (AiQuotaSnapshot snapshot, bool expired) = await FetchWithSessionAsync(session, now, cancellationToken)
                     .ConfigureAwait(false);
 
-                // 会话失效且用户此刻是显式触发时才再连一次浏览器；后台刷新直接返回失败，不碰浏览器。
+                // 会话失效且此刻是「添加账号」的一次性采集时才再连浏览器；普通刷新直接返回失败。
                 if (!expired || !context.AllowInteractiveBrowserConnect)
                 {
                     return snapshot;
@@ -469,7 +469,10 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     public void Disconnect() => AiQuotaSession.Clear(_secretStore, SecretSlots.GeminiSession);
 
     /// <summary>用 DPAPI 会话请求 GraphQL 接口。</summary>
-    /// <returns>快照与「会话是否已失效」标记；失效时会顺手清空凭据槽位。</returns>
+    /// <returns>
+    /// 快照与「会话是否已失效」标记。失效时只上报状态，不删除凭据槽位：
+    /// 会话只由用户主动「断开会话」或重新连接时改动。
+    /// </returns>
     private async Task<(AiQuotaSnapshot Snapshot, bool Expired)> FetchWithSessionAsync(
         WebSessionPayload session,
         DateTimeOffset now,
@@ -486,11 +489,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         }
 
         GeminiGraphQlResult result = ParseGraphQlResponse(body, status, session.Email, now);
-        if (result.State == GeminiSessionState.Expired)
-        {
-            AiQuotaSession.Clear(_secretStore, SecretSlots.GeminiSession);
-        }
-
         return (result.Snapshot, result.State == GeminiSessionState.Expired);
     }
 

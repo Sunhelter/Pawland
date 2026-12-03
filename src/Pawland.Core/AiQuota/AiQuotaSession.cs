@@ -45,6 +45,12 @@ internal sealed partial class AiQuotaJsonContext : JsonSerializerContext
 /// <summary>网页会话的读写封装，统一处理「读不到 / 内容损坏」两种失败。</summary>
 internal static class AiQuotaSession
 {
+    /// <summary>
+    /// 会话失效后的统一引导。重新连接只发生在设置页的「添加账号」弹窗里（一次性 CDP 采集），
+    /// 普通「刷新」已是纯 HTTP，不能再让用户以为刷新会重连浏览器。
+    /// </summary>
+    internal const string ExpiredHint = "请在设置页「模型用量」中重新连接该账号。";
+
     /// <param name="store">凭据存储。</param>
     /// <param name="slot">槽位名，取自 <see cref="SecretSlots"/>。</param>
     /// <returns>会话载荷；槽位不存在、密文解不开或内容不是合法 JSON 时为 <see langword="null"/>。</returns>
