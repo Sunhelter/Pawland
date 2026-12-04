@@ -282,6 +282,40 @@ public sealed class QuotaBridgeSettingsConsoleTests
     }
 
     [Fact]
+    public async Task Accounts_FailedSyncAfterSuccessIsReportedAsFailure()
+    {
+        await using ConsoleHost host = await ConsoleHost.StartAsync();
+        string token = await host.PairAsync();
+
+        using (HttpResponseMessage success = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest { Provider = "GeminiWeb", Body = GeminiBody },
+            token))
+        {
+            Assert.Equal(HttpStatusCode.OK, success.StatusCode);
+        }
+
+        // 会话失效后胶囊会保留历史窗口标成过期：数据还在，但「最近一次同步」已经失败了。
+        using (HttpResponseMessage failure = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest { Provider = "GeminiWeb", StatusCode = 401 },
+            token))
+        {
+            Assert.Equal(HttpStatusCode.OK, failure.StatusCode);
+        }
+
+        using JsonDocument document = JsonDocument.Parse(
+            await host.ReadRawAsync(QuotaBridgeServer.AccountsPath, token));
+
+        JsonElement account = Assert.Single(document.RootElement.GetProperty("accounts").EnumerateArray());
+
+        Assert.False(account.GetProperty("succeeded").GetBoolean());
+        Assert.Contains("重新登录", account.GetProperty("errorMessage").GetString()!, StringComparison.Ordinal);
+
+        // 历史摘要与采集时刻照旧可用，只是配上一句失效原因。
+        Assert.Contains("36%", account.GetProperty("summary").GetString()!, StringComparison.Ordinal);
+        Assert.Equal(Start, account.GetProperty("lastSyncAt").GetDateTimeOffset());
+    }
+
+    [Fact]
     public async Task Plan_EchoesReportedPollIntervalAndRecordsCheckTime()
     {
         await using ConsoleHost host = await ConsoleHost.StartAsync();

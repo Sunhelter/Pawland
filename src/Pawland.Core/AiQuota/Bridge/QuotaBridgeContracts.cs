@@ -175,8 +175,12 @@ public sealed class QuotaBridgeAccountsResponse
 
     /// <summary>
     /// 常规任务的轮转间隔（分钟），取自「模型用量」里的更新间隔
-    /// （<see cref="Settings.AiQuotaSettings.StaggeredPollIntervalMinutes"/>）；脚本据此解释「立即同步」的最长等待。
+    /// （<see cref="Settings.AiQuotaSettings.StaggeredPollIntervalMinutes"/>）。
     /// </summary>
+    /// <remarks>
+    /// 它描述的是后台轮转节奏（每隔这么久派发一条常规任务），不是「立即同步」的等待上限——
+    /// 后者由脚本自己的轮询间隔（<see cref="QuotaBridgePlanResponse.PollIntervalSeconds"/>）决定。
+    /// </remarks>
     public int UpdateIntervalMinutes { get; set; }
 
     /// <summary>已接入的网页源，按计划轮转顺序排列；未接入来源与 OpenCode Go 不会出现。</summary>
@@ -204,7 +208,13 @@ public sealed class QuotaBridgeAccountItem
     /// <summary>最近一次同步时刻，取胶囊里该来源快照的采集时刻；从未同步过时序列化时省略。</summary>
     public DateTimeOffset? LastSyncAt { get; set; }
 
-    /// <summary>最近一次同步是否成功；从未同步过时序列化时省略。</summary>
+    /// <summary>
+    /// 最近一次同步是否成功；从未同步过时序列化时省略。
+    /// </summary>
+    /// <remarks>
+    /// 失败后仍保留历史窗口时，胶囊里的快照会带着旧数据标过期（<c>IsStale</c>），
+    /// 这里按「有失败原因就算失败」给 <see langword="false"/>，避免脚本设置页把失效账号显示成正常。
+    /// </remarks>
     public bool? Succeeded { get; set; }
 
     /// <summary>额度摘要，与设置页标题下的那行同口径；没有快照时为空串。</summary>
