@@ -8,20 +8,19 @@ using Pawland.Core.Diagnostics;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
-using Pawland.Native.Browser;
 using Pawland.Native.Security;
 
 namespace Pawland.App.Capsules;
 
 /// <summary>
-/// 信息胶囊的组合根（ADR-0001、ADR-0007）：装配凭据存储、共享 <see cref="HttpClient"/>、
-/// Chromium 端点解析器，以及天气与 AI 额度两个服务。
+/// 信息胶囊的组合根（ADR-0001、ADR-0007、ADR-0008）：装配凭据存储、共享 <see cref="HttpClient"/>、
+/// 篡改猴桥接状态机，以及天气与 AI 额度两个服务。
 /// </summary>
 /// <remarks>
 /// <para>凭据只经 <see cref="DpapiSecretStore"/> 落在 <see cref="PawlandPaths.CredentialsDirectory"/>，
 /// 本类不接触明文配置文件；缓存统一落在 <see cref="PawlandPaths.CacheDirectory"/>。</para>
 /// <para>天气数据源可以在运行期切换，因此服务按需重建；AI 额度来源固定五个，只受开关控制。</para>
-/// <para>本类由 <see cref="App"/> 持有，Phase 2C 的设置窗口复用同一组实例与端点解析器。</para>
+/// <para>本类由 <see cref="App"/> 持有，Phase 2C 的设置窗口复用同一组实例与桥接状态机。</para>
 /// </remarks>
 internal sealed class CapsuleComposition : IDisposable
 {
@@ -37,7 +36,6 @@ internal sealed class CapsuleComposition : IDisposable
 
     private readonly PawlandSettings _settings;
     private readonly HttpClient _httpClient;
-    private readonly HttpClient _apiHttpClient;
 
     /// <param name="settings">已加载的配置，运行期修改后按最新值装配服务。</param>
     public CapsuleComposition(PawlandSettings settings)
@@ -53,22 +51,14 @@ internal sealed class CapsuleComposition : IDisposable
             settings.Diagnostics.MinimumLevel,
             settings.Diagnostics.ToRetentionPolicy());
 
-        // 两个客户端都套一层调试日志：Debug 级别下每次请求记一条，凭据与查询串不落盘。
+        // 客户端套一层调试日志：Debug 级别下每次请求记一条，凭据与查询串不落盘。
         _httpClient = new HttpClient(new LoggingHttpMessageHandler(Diagnostics, new HttpClientHandler()))
         {
             Timeout = NetworkTimeout,
         };
 
-        // WorkBuddy、Gemini、Antigravity 都自己往请求头里写 Cookie：必须关掉 Cookie 容器与自动重定向，
-        // 否则容器可能混入同名 Cookie / 覆盖整条头（表现为接口 401），跳转也可能把凭据带到别的站点。
-        _apiHttpClient = QuotaHttpClientFactory.CreateCookieClient(
-            NetworkTimeout,
-            inner => new LoggingHttpMessageHandler(Diagnostics, inner));
-
         Geocoding = new OpenMeteoGeocodingService(_httpClient);
         IpCity = new ItdogIpCityLookup(_httpClient);
-        BrowserLocator = new ChromiumBrowserLocator();
-        EndpointResolver = new NativeChromiumEndpointResolver(settings.Island.AiQuota, BrowserLocator);
 
         // 桥接的配对状态机与分发器与胶囊服务共用同一份 DPAPI 凭据存储（ADR-0008）。
         BridgeAuth = new QuotaBridgeAuth(Secrets);
@@ -83,14 +73,9 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>按出口 IP 取城市；只取城市名，坐标与天气匹配留待后续接入。</summary>
     public IIpCityLookup IpCity { get; }
 
-    /// <summary>Chromium 端口定位器，Phase 2C 设置页的「测试连接」直接复用。</summary>
-    public ChromiumBrowserLocator BrowserLocator { get; }
-
-    public NativeChromiumEndpointResolver EndpointResolver { get; }
-
     public QuotaBridgeAuth BridgeAuth { get; }
 
-    /// <summary>脚本原始响应到快照的分发器；四个来源共用同一份纯函数解析（ADR-0008）。</summary>
+    /// <summary>脚本原始响应到快照的分发器；四个网页源共用同一份纯函数解析（ADR-0008）。</summary>
     public UserscriptQuotaIngestor BridgeIngestor { get; }
 
     public Log Diagnostics { get; }
@@ -134,13 +119,6 @@ internal sealed class CapsuleComposition : IDisposable
     }
 
     /// <summary>
-    /// 创建「添加账号」专用的一次性连接器：只有它会探测调试端口并连浏览器，
-    /// 额度刷新本身一律走已保存的会话（ADR-0007）。
-    /// </summary>
-    public AiQuotaSessionConnector CreateSessionConnector()
-        => new(_settings.Island.AiQuota, CreateAiQuotaProviders(), EndpointResolver, diagnostics: Diagnostics);
-
-    /// <summary>
     /// 创建本地回环桥接服务（ADR-0008）。端口取自当前配置，运行期改端口由协调器重建本服务。
     /// </summary>
     /// <param name="quota">胶囊服务，脚本推来的快照写进它的内存与磁盘缓存。</param>
@@ -157,21 +135,20 @@ internal sealed class CapsuleComposition : IDisposable
             Diagnostics);
     }
 
+    /// <remarks>
+    /// 四个网页源不持有凭据与 HttpClient：数据由篡改猴脚本推送，实例只承载纯函数解析与来源元信息。
+    /// </remarks>
     private IAiQuotaProvider[] CreateAiQuotaProviders() =>
     [
-        new GeminiWebQuotaProvider(Secrets, _apiHttpClient),
-        new WorkBuddyQuotaProvider(Secrets, _apiHttpClient, Diagnostics),
+        new GeminiWebQuotaProvider(),
+        new WorkBuddyQuotaProvider(),
         new OpenCodeGoQuotaProvider(Secrets, _httpClient),
-        new AntigravityWebQuotaProvider(Secrets, _apiHttpClient),
-        new DeepSeekWebQuotaProvider(Secrets, _httpClient),
+        new AntigravityWebQuotaProvider(),
+        new DeepSeekWebQuotaProvider(),
     ];
 
     /// <inheritdoc />
-    public void Dispose()
-    {
-        _apiHttpClient.Dispose();
-        _httpClient.Dispose();
-    }
+    public void Dispose() => _httpClient.Dispose();
 
     /// <summary>
     /// 按当前配置选择天气数据源。和风天气缺少合法 Host 时退回 Open-Meteo：

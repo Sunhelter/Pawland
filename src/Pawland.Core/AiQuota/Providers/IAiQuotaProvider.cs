@@ -3,13 +3,28 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.AiQuota.Providers;
 
 /// <summary>
-/// 单个 Web AI 额度来源的采集契约（ADR-0007）。
+/// 额度来源的数据通道（ADR-0008）：决定应用该不该为它发起网络请求。
+/// </summary>
+public enum AiQuotaProviderTransport
+{
+    /// <summary>外部桥接推送源：由篡改猴脚本在浏览器内采集后经本地回环桥接推来，应用不主动拉取。</summary>
+    BridgePush = 0,
+
+    /// <summary>主动 HTTP 拉取源：应用用个人 API Key 直接请求官方接口。</summary>
+    HttpPull = 1,
+}
+
+/// <summary>
+/// 单个 AI 额度来源的契约（ADR-0007、ADR-0008）。
 /// </summary>
 /// <remarks>
+/// <para>四个网页源只保留「静态解析器 + 来源元信息」，数据一律由篡改猴脚本经
+/// <c>QuotaBridgeServer</c> 推送；它们不会实现 <see cref="FetchAsync"/>，也不持有任何凭据或
+/// <see cref="HttpClient"/>。只有 <see cref="AiQuotaProviderTransport.HttpPull"/> 的来源
+/// （OpenCode Go）才由应用主动请求接口。</para>
 /// <para>实现必须返回快照而不是抛异常：失败时给出 <see cref="AiQuotaSnapshot.Succeeded"/> 为
 /// <see langword="false"/> 且带中文 <see cref="AiQuotaSnapshot.ErrorMessage"/> 的快照，
 /// 让上层能隔离单源故障、回退旧缓存。</para>
-/// <para>采集一律只读：只读页面文本、只读同源接口、只读 Cookie，不写入站点数据。</para>
 /// </remarks>
 public interface IAiQuotaProvider
 {
@@ -19,32 +34,31 @@ public interface IAiQuotaProvider
     string DisplayName { get; }
 
     /// <summary>
-    /// 该来源是否需要浏览器的远程调试连接；只使用 HTTP 接口的来源可覆写为 <see langword="false"/>，
-    /// 让调度层在全部启用源都不需要浏览器时跳过连接。
+    /// 该来源的数据通道。默认是外部桥接推送：只有明确实现主动拉取的来源才需要覆写。
     /// </summary>
-    bool RequiresBrowser => true;
+    AiQuotaProviderTransport Transport => AiQuotaProviderTransport.BridgePush;
 
     /// <summary>
-    /// 是否只有「连接浏览器读页面」这一条采集路径（没有可缓存的会话或同源接口）。
+    /// 采集一次额度，仅对 <see cref="AiQuotaProviderTransport.HttpPull"/> 的来源有意义。
     /// </summary>
-    /// <remarks>
-    /// 为 <see langword="true"/> 的来源不会进入后台错峰队列：
-    /// 它只在「添加账号」弹窗连接浏览器时参与一次，
-    /// 平时界面上展示上一次成功的快照并标注更新时间。这样定时刷新不可能弹出远程调试授权。
-    /// </remarks>
-    bool BrowserOnly => false;
-
     /// <param name="context">采集上下文。</param>
     /// <param name="cancellationToken">取消令牌；取消时应向外抛出，其余异常都应转换成失败快照。</param>
-    Task<AiQuotaSnapshot> FetchAsync(AiQuotaFetchContext context, CancellationToken cancellationToken);
-
-    /// <summary>建立并保存会话（可选）。</summary>
-    /// <returns>连接结果；默认实现等同于采集一次，采集成功即视为会话已保存。</returns>
-    Task<AiQuotaSnapshot> ConnectAsync(AiQuotaFetchContext context, CancellationToken cancellationToken)
-        => FetchAsync(context, cancellationToken);
-
-    /// <summary>清除已保存的会话（可选）。不支持会话的来源无需实现。</summary>
-    void Disconnect()
+    /// <returns>采集结果。</returns>
+    /// <remarks>
+    /// 默认实现回一条失败快照而不是空实现：调度层按 <see cref="Transport"/> 过滤，正常路径不会调用到这里，
+    /// 万一被误调也不会把篡改猴刚推送的快照覆盖成一份空数据。
+    /// </remarks>
+    Task<AiQuotaSnapshot> FetchAsync(AiQuotaFetchContext context, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(context);
+
+        return Task.FromResult(new AiQuotaSnapshot
+        {
+            Provider = Kind,
+            DisplayName = DisplayName,
+            FetchedAt = context.Now,
+            Succeeded = false,
+            ErrorMessage = $"{DisplayName} 由篡改猴脚本同步，应用不主动拉取额度。",
+        });
     }
 }

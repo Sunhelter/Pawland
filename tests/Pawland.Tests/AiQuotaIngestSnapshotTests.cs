@@ -5,7 +5,7 @@ using Pawland.Core.Settings;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 外部快照摄入的测试（ADR-0008）：油猴桥接送来的快照复用刷新路径的合并语义——
+/// 外部快照摄入的测试（ADR-0008）：篡改猴桥接送来的快照复用刷新路径的合并语义——
 /// 成功替换并落盘、失败保留历史窗口并标过期、未启用来源不污染胶囊列表，且不改变轮询节奏。
 /// </summary>
 public sealed class AiQuotaIngestSnapshotTests : IDisposable

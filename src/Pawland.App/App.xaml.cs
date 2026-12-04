@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
@@ -53,7 +52,6 @@ public partial class App : Application
         _tray = new TrayIconHost(Path.Combine(AppContext.BaseDirectory, "Assets", "pawland.ico"));
         _tray.TogglePetRequested += OnTogglePetRequested;
         _tray.OpenSettingsRequested += OnOpenSettingsRequested;
-        _tray.PairScriptRequested += OnPairScriptRequested;
         _tray.ExitRequested += OnExitRequested;
         _tray.Show();
 
@@ -111,7 +109,7 @@ public partial class App : Application
     {
         if (_settingsWindow is null)
         {
-            // 设置会话复用宿主已装配的胶囊组合根与调度器：不重复建 HttpClient、凭据存储与浏览器定位器。
+            // 设置会话复用宿主已装配的胶囊组合根与调度器：不重复建 HttpClient 与凭据存储。
             var session = new SettingsSession(
                 _settings,
                 _settingsStore,
@@ -134,51 +132,6 @@ public partial class App : Application
     {
         _settingsWindow?.Close();
         Shutdown();
-    }
-
-    /// <summary>
-    /// 临时联调入口（ADR-0008 PR 2 实机联调用）：签发一次性配对码并用默认浏览器打开配对页。
-    /// 设置页的正式入口落地后删除。
-    /// </summary>
-    /// <param name="sender">托盘图标宿主。</param>
-    /// <param name="e">事件参数。</param>
-    private void OnPairScriptRequested(object? sender, EventArgs e)
-    {
-        Log? log = _capsuleComposition?.Diagnostics;
-        log?.Write(DateTimeOffset.Now, LogLevel.Information, "quota/bridge", "托盘菜单触发配对：正在签发一次性配对码。");
-
-        Uri? uri = _capsuleCoordinator?.IssueBridgePairingUri();
-        if (uri is null)
-        {
-            log?.Write(DateTimeOffset.Now, LogLevel.Warning, "quota/bridge", "托盘菜单配对失败：本地桥接服务未运行，无法签发配对码。");
-            MessageBox.Show(
-                "本地桥接服务未运行，暂时无法配对。请查看日志里 quota/bridge 的绑定失败原因。",
-                "Pawland",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
-            return;
-        }
-
-        // 配对码是一次性凭据：日志只记终点与端口，不落码本身。
-        log?.Write(
-            DateTimeOffset.Now,
-            LogLevel.Information,
-            "quota/bridge",
-            string.Concat("已签发配对码，配对页：", uri.GetLeftPart(UriPartial.Path), "（查询串含一次性配对码，不写日志）"));
-
-        try
-        {
-            using Process? process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
-            log?.Write(
-                DateTimeOffset.Now,
-                LogLevel.Information,
-                "quota/bridge",
-                process is null ? "默认浏览器启动返回空句柄，配对页可能未打开。" : "已把配对页交给默认浏览器打开。");
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            log?.Write(DateTimeOffset.Now, LogLevel.Warning, "quota/bridge", string.Concat("打开配对页失败：", ex.Message));
-        }
     }
 
     /// <summary>构造默认存储。经工厂返回契约类型，替换实现时不用改调用方。</summary>

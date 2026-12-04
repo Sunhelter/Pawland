@@ -1,7 +1,7 @@
 namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
-/// 桥接协议的数据契约（ADR-0008）。字段与油猴脚本一一对应，统一 camelCase 序列化，
+/// 桥接协议的数据契约（ADR-0008）。字段与篡改猴脚本一一对应，统一 camelCase 序列化，
 /// 用 <see cref="BridgeJsonContext"/> 的源生成元数据读写，不做反射。
 /// </summary>
 /// <remarks>
@@ -33,7 +33,7 @@ public sealed class QuotaBridgePairRequest
 /// <summary>配对成功后的响应：持久令牌、桥接端口与应用版本。</summary>
 public sealed class QuotaBridgePairResponse
 {
-    /// <summary>256-bit Base64Url 持久令牌，脚本存进油猴存储并作为后续 <c>X-Pawland-Token</c> 发送。</summary>
+    /// <summary>256-bit Base64Url 持久令牌，脚本存进篡改猴存储并作为后续 <c>X-Pawland-Token</c> 发送。</summary>
     public string Token { get; set; } = string.Empty;
 
     /// <summary>桥接服务的实际监听端口。</summary>

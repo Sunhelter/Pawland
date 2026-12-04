@@ -1,4 +1,4 @@
-# ADR-0008：AI 额度采用油猴脚本 + 本地回环桥接并逐步弃用 CDP
+# ADR-0008：AI 额度采用篡改猴脚本 + 本地回环桥接并逐步弃用 CDP
 
 - 状态：已接受
 - 日期：2026-12-03
@@ -15,9 +15,9 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
 
 ## 决策
 
-针对需要网页登录态的 4 个额度源（**Gemini Web**、**Antigravity Web**、**WorkBuddy**、**DeepSeek Web**），采用 **「油猴用户脚本原位采集 + 本地回环 HTTP 桥接」** 替代 CDP；**OpenCode Go** 继续保留个人 API Key（DPAPI）+ `.NET HttpClient` 直连，不依赖油猴脚本。
+针对需要网页登录态的 4 个额度源（**Gemini Web**、**Antigravity Web**、**WorkBuddy**、**DeepSeek Web**），采用 **「篡改猴用户脚本原位采集 + 本地回环 HTTP 桥接」** 替代 CDP；**OpenCode Go** 继续保留个人 API Key（DPAPI）+ `.NET HttpClient` 直连，不依赖篡改猴脚本。
 
-### 1. 为什么在浏览器内直接拉取快照，而不是由油猴导出 Cookie
+### 1. 为什么在浏览器内直接拉取快照，而不是由篡改猴导出 Cookie
 
 - `document.cookie` 无法读取 `HttpOnly` Cookie（Google `SID` / `__Secure-1PSID` / `SIDTS` 与 WorkBuddy 会话 Cookie 均为 `HttpOnly`）。
 - `GM_cookie` 仅在 Tampermonkey Beta 等特定版本可用，正式版 Tampermonkey 与 Violentmonkey 均不通用；即便导出，Google 的 `SIDTS` 仍会在十余分钟后过期。
@@ -30,7 +30,7 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
 ### 2. 仓库目录与发布方式（`script/`）
 
 - 在仓库根目录新建独立目录 `script/`（与 `website/` 同级，不加入 `Pawland.sln`，不受 `Directory.Build.props` 影响）：
-  - `script/pawland-quota-bridge.user.js`：油猴脚本源码（面向 GreasyFork 发布，声明规范的元数据与 `@updateURL` / `@downloadURL`）。
+  - `script/pawland-quota-bridge.user.js`：篡改猴脚本源码（面向 GreasyFork 发布，声明规范的元数据与 `@updateURL` / `@downloadURL`）。
   - `script/README.md`：安装说明、权限与隐私说明、GreasyFork 发布指引。
 - **最小权限原则**：
   - `@match` 仅限 4 个目标站点及本地配对页：
@@ -45,7 +45,7 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
 - **触发与节流策略**：
   - 打开任意一个已匹配的 AI 页面时，延迟 1.5 秒自动同步当前站点，并利用 `GM_xmlhttpRequest` 顺带尝试刷新其余可用站点（在 `*.google.com` 上可直接读取非 `HttpOnly` 的 `SAPISID` 计算 `SAPISIDHASH` 刷新 Antigravity，同时刷新 Gemini 与 WorkBuddy；DeepSeek 在打开 `platform.deepseek.com` 时刷新）。
   - 通过 `GM_getValue` / `GM_setValue` 记录各源最近同步时间戳，实现多标签页去重与冷却节流（默认单源 60 秒冷却、页面常驻可见时 10 分钟定时同步），避免高频打接口。
-  - 油猴扩展菜单提供「立即同步全部额度」「查看连接状态」「配置本地端口 / 清除配对」。
+  - 篡改猴扩展菜单提供「立即同步全部额度」「查看连接状态」「配置本地端口 / 清除配对」。
 
 ### 3. 本地回环桥接协议与安全边界（`Pawland.Core/AiQuota/Bridge/`）
 
@@ -56,7 +56,7 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
   - **持久桥接令牌（`BridgeToken`）**：256-bit 随机 Base64Url 令牌，经 `ISecretStore`（DPAPI，槽位 `SecretSlots.UserscriptBridgeToken`）加密保存，不入 `settings.json` 与日志；校验 `X-Pawland-Token` 时使用 `CryptographicOperations.FixedTimeEquals`。
   - **一键一次性配对**：
     1. 用户在设置页点击「一键配对脚本」，Pawland 在内存生成 128-bit 一次性配对码 `code`（有效期 120 秒、单次使用即作废，重发起覆盖旧码），并在默认浏览器打开 `http://127.0.0.1:<port>/pair?code=<code>`。
-    2. `GET /pair` 返回自包含中文引导页（未安装脚本时提供 GreasyFork 安装入口，已安装时油猴脚本自动读取 `code`）。
+    2. `GET /pair` 返回自包含中文引导页（未安装脚本时提供 GreasyFork 安装入口，已安装时篡改猴脚本自动读取 `code`）。
     3. 脚本通过 `GM_xmlhttpRequest` 调用 `POST /v1/bridge/pair` 提交 `code`，校验通过后获得持久 `token` 并存入 `GM_setValue`，页面提示「配对成功」。
     4. 设置页支持随时「重置配对令牌」，立即吊销旧令牌。
   - **拒绝跨站网页调用与资源滥用**：
@@ -73,22 +73,22 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
 为控制单次 PR 体量并保持随时可回滚，按 3 个独立 PR 推进：
 
 1. **PR 1（Core 层：本地回环桥接与解析接入）**：实现 `QuotaBridgeServer`、配对状态机、`UserscriptQuotaIngestor`、`AiQuotaCapsuleService.IngestSnapshot`、`SecretSlots.UserscriptBridgeToken`、`AiQuotaSettings.BridgePort` 与完整环回单元测试。
-2. **PR 2（`script/` 油猴脚本 + App 宿主接入）**：落地 `script/pawland-quota-bridge.user.js` 与 `script/README.md`，在 `Pawland.App` 宿主装配启动/释放桥接服务并接通灵动岛实时刷新；真机实测通过并发布至 GreasyFork。
-3. **PR 3（设置页引导改造 + 彻底清理 CDP）**：设置页「模型用量」改为油猴脚本安装引导、一键配对与连接状态展示（保留 OpenCode Go API Key）；确认 5 源真机稳定后，统一移除废弃的 CDP 代码（`Pawland.Core/AiQuota/Cdp/*`、`AiQuotaSessionConnector`、`Pawland.Native/Browser/*` 与相关设置项/单测）。
+2. **PR 2（`script/` 篡改猴脚本 + App 宿主接入）**：落地 `script/pawland-quota-bridge.user.js` 与 `script/README.md`，在 `Pawland.App` 宿主装配启动/释放桥接服务并接通灵动岛实时刷新；真机实测通过并发布至 GreasyFork。
+3. **PR 3（设置页引导改造 + 彻底清理 CDP）**：设置页「模型用量」改为篡改猴脚本安装引导、一键配对与连接状态展示（保留 OpenCode Go API Key）；确认 5 源真机稳定后，统一移除废弃的 CDP 代码（`Pawland.Core/AiQuota/Cdp/*`、`AiQuotaSessionConnector`、`Pawland.Native/Browser/*` 与相关设置项/单测）。
 
 ## 备选方案与取舍
 
-- **内嵌 WebView2 按需续期 + `HttpClient` 拉取**：虽然完全脱离外部浏览器，但需在应用内维护独立的 Google/各平台登录态与 WebView2 运行时体积/内存开销，且 Google 在嵌入式 WebView 下的登录风控更严格；用户日常已在浏览器登录各平台，油猴脚本零额外登录成本且内存开销近乎为零。
+- **内嵌 WebView2 按需续期 + `HttpClient` 拉取**：虽然完全脱离外部浏览器，但需在应用内维护独立的 Google/各平台登录态与 WebView2 运行时体积/内存开销，且 Google 在嵌入式 WebView 下的登录风控更严格；用户日常已在浏览器登录各平台，篡改猴脚本零额外登录成本且内存开销近乎为零。
 - **全站 `@match https://*/*` 后台静默定时刷新**：即使未打开任何 AI 页面也能按时轮询，但权限范围过宽、不利于 GreasyFork 审核与用户信任；采用仅匹配 4 个目标站点 + 跨源顺带刷新，在权限最小化与刷新及时性间取得更佳平衡（页面关闭时灵动岛展示带时间戳的缓存）。
 
 ## 后果
 
 - **优点**：彻底根治 Google 账号 15–30 分钟 `SIDTS` 过期问题；不再需要远程调试启动参数与浏览器授权弹窗；跨浏览器通用；凭据不离开浏览器；复用全部既有 Core 解析器与缓存模型。
-- **代价**：用户需安装油猴扩展与 Pawland 脚本，且当浏览器完全关闭或长时间未访问任何目标站点时，网页源不会自动更新（展示上次缓存并标明时间；随时打开任一目标页或点击同步即可更新）。
+- **代价**：用户需安装篡改猴扩展与 Pawland 脚本，且当浏览器完全关闭或长时间未访问任何目标站点时，网页源不会自动更新（展示上次缓存并标明时间；随时打开任一目标页或点击同步即可更新）。
 
 ## 变更记录
 
-- 2026-12-04：PR 1 在 `Pawland.Core` 落地本地回环桥接与快照摄入（App 宿主装配与油猴脚本仍留给后续 PR）：
+- 2026-12-04：PR 1 在 `Pawland.Core` 落地本地回环桥接与快照摄入（App 宿主装配与篡改猴脚本仍留给后续 PR）：
   - **目录**：`Pawland.Core/AiQuota/Bridge/` 放协议契约（`QuotaBridgeContracts`）、源生成上下文（`BridgeJsonContext`）、分发器（`UserscriptQuotaIngestor`）、配对状态机（`QuotaBridgeAuth`）、回环服务（`QuotaBridgeServer`）与配对页（`QuotaBridgePairPage`）；`AiQuotaCapsuleService.IngestSnapshot` 留在调度层，桥接只是它的一条输入通道。
   - **端口配置**：`AiQuotaSettings.BridgePort` 默认 `19820`，常量 `MinBridgePort = 1024` / `MaxBridgePort = 65535`；`Normalize` 对越界值回退默认端口，旧版 `settings.json` 缺这个字段即按默认值生效。桥接端口不含任何凭据字样，配置模型扫描测试继续通过。
   - **令牌与配对码**：持久令牌 256-bit、一次性配对码 128-bit，均按 Base64Url 编码（可直接拼进 query，不含 `+` / `/` / `=`）。令牌只落 `SecretSlots.UserscriptBridgeToken` 并留在 `QuotaBridgeAuth` 内部，需要校验的调用方走 `TryValidateToken`，令牌本身不出本类；配对码默认 120 秒、单次使用即作废、重发覆盖旧码，`ResetToken()` 同时吊销令牌与未使用的码。两处比较都用 `CryptographicOperations.FixedTimeEquals`，长度不等的输入直接拒绝。
@@ -102,14 +102,14 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
 - 2026-12-03：演进为 **服务端驱动的按需刷新计划（`GET /v1/bridge/plan`）+ 用户自定义常驻站点触发**，提前兼容 Phase 4 按需建槽与多账号：
   - **服务端决定「刷谁、何时刷」**：新增需 `X-Pawland-Token` 鉴权的 `GET /v1/bridge/plan` 端点，返回 `pollIntervalSeconds`（默认 `60`）、`serverTime` 与当前已启用网页源的 `tasks[]`（含 `accountId`、`provider`、`refreshIntervalSeconds`、`lastSyncAt`、`nextRefreshAt`、`due`）。单账号阶段 `accountId` 固定 `"default"`，`POST /v1/bridge/ingest` 同步接受可选 `accountId` 字段，为 Phase 4 动态多账号预留零破坏演进通道；支持服务端按来源标记强制立即到期（供手动刷新触发）。
   - **脚本每分钟轮询本地计划，按需请求外部站点**：脚本不再硬编码固定刷新定时器，而是经多标签页去重租约每 60 秒查询一次 `GET http://127.0.0.1:<port>/v1/bridge/plan`；仅当 `task.due == true` 时才实际发起该站点的只读额度请求并回传 `/v1/bridge/ingest`，无到期任务或 Pawland 未运行时零外部请求。
-  - **用户自定义常驻触发站点（User matches）**：脚本默认 `@match` 仍严格保持 4 个 AI 站点 + 本地配对页（最小权限、对 GreasyFork 友好），但运行逻辑不绑定特定域名——用户可在油猴扩展的「设置 → 包括/排除 → 用户匹配」中自行添加日常长期打开的网页（例如 `https://www.douyin.com/*`），脚本升级不会覆盖该列表。在任意常驻页触发时：
+  - **用户自定义常驻触发站点（User matches）**：脚本默认 `@match` 仍严格保持 4 个 AI 站点 + 本地配对页（最小权限、对 GreasyFork 友好），但运行逻辑不绑定特定域名——用户可在篡改猴扩展的「设置 → 包括/排除 → 用户匹配」中自行添加日常长期打开的网页（例如 `https://www.bilibili.com/*`），脚本升级不会覆盖该列表。在任意常驻页触发时：
     - `GeminiWeb` 与 `WorkBuddy` 直接经 `GM_xmlhttpRequest` 自动携带浏览器原生 Cookie 刷新；
-    - `AntigravityWeb` 在访问 `*.google.com` 时将非 `HttpOnly` 的 `SAPISID` 缓存进油猴私有存储（`GM_setValue`），在常驻页现场计算 `SAPISIDHASH` 并由 `GM_xmlhttpRequest` 自动附带最新 `SIDTS` Cookie；
+    - `AntigravityWeb` 在访问 `*.google.com` 时将非 `HttpOnly` 的 `SAPISID` 缓存进篡改猴私有存储（`GM_setValue`），在常驻页现场计算 `SAPISIDHASH` 并由 `GM_xmlhttpRequest` 自动附带最新 `SIDTS` Cookie；
     - `DeepSeekWeb` 在访问 `platform.deepseek.com` 时将解包后的 `userToken` 缓存进 `GM_setValue`，在常驻页带 Bearer 调用三个只读接口。
-    - 上述缓存严格留在用户浏览器油猴扩展的本地私有存储中，**绝不发送给 Pawland、绝不写入控制台**，执行「清除本地配对」时一并清除。
-  - **引导文档与配对页**：`GET /pair` 引导页与 `script/README.md` 均补充「如何添加自定义常驻网页（以抖音等常用站为例）」的简明操作步骤，PR 3 设置页同步承接该引导。
+    - 上述缓存严格留在用户浏览器篡改猴扩展的本地私有存储中，**绝不发送给 Pawland、绝不写入控制台**，执行「清除本地配对」时一并清除。
+  - **引导文档与配对页**：`GET /pair` 引导页与 `script/README.md` 均补充「如何添加自定义常驻网页（以哔哩哔哩等常用站为例）」的简明操作步骤，PR 3 设置页同步承接该引导。
 
-- 2026-12-04：PR 2 落地按需刷新计划端点、油猴脚本与 App 宿主接入（设置页改造与 CDP 清理仍留给 PR 3）：
+- 2026-12-04：PR 2 落地按需刷新计划端点、篡改猴脚本与 App 宿主接入（设置页改造与 CDP 清理仍留给 PR 3）：
   - **计划端点**：`QuotaBridgeServer` 新增 `GET /v1/bridge/plan`（常量 `PlanPath`），非 `GET` 返回 `405`（带 `Allow: GET`），缺失或错误 `X-Pawland-Token` 返回 `401`。响应固定含 `protocol = 1`、`pollIntervalSeconds = 60`（`QuotaBridgeProtocol.DefaultPollIntervalSeconds`）、`serverTime` 与 `tasks[]`；任务字段为 `accountId`、`provider`（枚举名）、`refreshIntervalSeconds`（取 `AiQuotaCapsuleService.RefreshInterval`，即设置页刷新间隔并已按上下限裁剪）、`lastSyncAt`（可空，序列化时省略）、`nextRefreshAt`、`due`。任务集合**每次只有一条**：脚本刷完它，下一次轮询再取队列里的下一个，四个来源都到期时也是每分钟一个依次轮完，不会在一次请求里全抛出去；OpenCode Go 与未启用来源永不出现，响应不带任何 `Access-Control-Allow-*`。
   - **到期口径**：`due = lastSyncAt 为空 || now >= nextRefreshAt || 被标记强制刷新`；`nextRefreshAt = lastSyncAt + refreshIntervalSeconds`，从未同步过时等于 `serverTime`。`lastSyncAt` 取「桥接摄入时刻」与「胶囊里上次成功快照的 `FetchedAt`」中较晚的一个，因此应用自身刚用已保存会话刷过的来源不会被脚本立刻重刷；失败快照不计入，避免 401 的来源长期停在「未到期」。
   - **强制刷新与记账**：新增 `RequestRefresh(AiQuotaProviderKind? kind = null)`，单源或全部网页源标记立即到期，供宿主「手动刷新」驱动脚本在下一轮立刻同步；标记只存在于内存，该来源**被派发一次后即清除**（不回包也算派发过），所以「插队」只发生一次，不会因为脚本没回包而每分钟抢占队首。只对真正生效的摄入记账：来源已关闭时收到的在途推送不写同步时刻，避免重新启用后被判成「未到期」而空等一轮。摄入同时记录 `accountId`（空白归一为 `"default"`，超长截断到 64 字符），计划里原样回填，单账号阶段实际恒为 `default`。
@@ -125,4 +125,14 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
   - **`IsStale` 快照不计入 `lastSyncAt`**：`ResolveLastSyncAt` 改为 `snapshot is { Succeeded: true, IsStale: false }`。重启后从磁盘恢复的旧快照带 `IsStale = true`，它是「上次的数据」而不是「刚同步过」，不再拖住脚本首轮刷新。
   - **桥接链路可观测**：`QuotaBridgeServer` 补齐 `quota/bridge` 日志——配对成功（只记端口与应用版本）、配对码无效、`plan` / `ingest` 令牌失效、每次计划下发（本轮派谁、后面排队几个、已启用几个，`Debug`）、摄入结果（来源、状态码、窗口数、脚本版本，失败附原因）以及「摄入未接受」「摄入未生效」。日志不含令牌、配对码、Cookie 与响应正文。
   - **脚本侧三处收口**：Gemini GraphQL 请求补 `Referer: https://gemini.google.com/usage`，与非脚本路径的 `GeminiWebQuotaProvider.UsagePageUrl` 对齐，从非 Google 常驻页跨站调用不会被当成来源不明拒掉；`syncAntigravity` / `syncDeepSeek` 读到与缓存不同的 live `SAPISID` / `userToken` 时立刻回写 `GM_setValue`，重新登录后常驻页不再用旧值；`start()` 把 `visibilitychange` 监听移到「未配对直接返回」之前，配对前就打开的 AI 页或常驻页在切回前台时自行接上轮询，不必按 F5。
-  - **宿主临时测试入口**：托盘右键菜单加「配对油猴脚本（测试）」，点击后调用 `CapsuleCoordinator.IssueBridgePairingUri()` 并用默认浏览器打开配对页，记 `quota/bridge` 日志（只记配对页路径，不落一次性配对码）。该入口仅供 PR 2 联调使用，PR 3 设置页的正式「一键配对脚本」落地后删除。
+  - **宿主临时测试入口**：托盘右键菜单加「配对篡改猴脚本（测试）」，点击后调用 `CapsuleCoordinator.IssueBridgePairingUri()` 并用默认浏览器打开配对页，记 `quota/bridge` 日志（只记配对页路径，不落一次性配对码）。该入口仅供 PR 2 联调使用，PR 3 设置页的正式「一键配对脚本」落地后删除。
+
+- 2026-12-04：PR 3 落地设置页改造与 CDP 清理，ADR-0008 三步全部完成（GreasyFork 正式地址 `https://greasyfork.org/zh-CN/scripts/608986`）：
+  - **设置页「模型用量」**：对照 `docs/design/03-5-settings-model-usage.html`，在总开关与「已接入账号」之间新增「浏览器同步脚本」分组卡片，分三行——① 篡改猴同步脚本状态行（启动失败优先展示 `BridgeServer.FailureReason`；已配对为绿色语义点 + `已配对 · 运行在 127.0.0.1:<port>`，有同步记录时附 `· 最近同步 HH:mm（<来源> · v<脚本版本>）`；未配对为中性点 + `未配对 · 请先安装脚本并点击一键配对`）与「安装脚本」（GreasyFork）「一键配对」（`IssueBridgePairingUri()` + 默认浏览器）两个按钮；② 本地桥接端口（复用 `SettingsNumberBox`，1024–65535，提交后写盘并 `SaveAndApply()` 触发协调器重建监听）与「重置配对」（`BridgeAuth.ResetToken()`，立刻刷新为未配对）；③ 常驻网页后台同步指引（示例改为 `https://www.bilibili.com/*`，说明脚本更新不覆盖用户匹配）。页面订阅 `_session.Updated`，脚本每次推送都会刷新状态行与各账号卡片。
+  - **账号卡片口径**：网页源状态行改为 `经篡改猴脚本同步 · HH:mm 更新` / `等待篡改猴脚本同步…` / 失效时引导回浏览器重新登录对应站点；底部按钮改为「立即刷新」（`CapsuleCoordinator.RefreshProviderAsync`，对网页源只做队列插队）与「移除账号」（关开关 + `ForgetProvider`），OpenCode Go 保留「立即刷新」与「清空 Key」。`AiQuotaSettingsText.FormatBridgeStatus` / `FormatBridgeSnapshotStatus` 承载这些文案，纯函数可直接单测。
+  - **添加账号弹窗**：删除首选浏览器、端口检测、调试页地址、打开采集页面与打开日志目录等全部远程调试 UI；网页源改为「通过篡改猴脚本同步」引导卡片（来源说明、实时配对状态条、未配对时内嵌安装与一键配对、两步提示），底部为「取消 / 打开站点登录 / 保存并启用」，站点地址固定为 `https://gemini.google.com/usage`、`https://antigravity.google.com/remote`、`https://www.workbuddy.cn/profile/plans-usage#usage-detail`（`.cn`，不是 `.ai`）与 `https://platform.deepseek.com/usage`；保存即启用该源、写备注、`RequestBridgeRefresh(kind)` 排进队列。OpenCode Go 保持 API Key（`PasswordBox` + DPAPI，保存/取消/关窗即清空）。
+  - **刷新边界（关键）**：`IAiQuotaProvider` 新增 `Transport`（`BridgePush` / `HttpPull`），四个网页源的实现只保留静态解析器与协议常量，不再持有 `ISecretStore` / `HttpClient`，也不实现 `FetchAsync`；`AiQuotaCapsuleService` 的 `RefreshAsync` / `RefreshNextAsync` / `RefreshProviderAsync` 只选 `HttpPull` 来源（当前仅 OpenCode Go），网页源一律由 `QuotaBridgeServer` 的推送计划驱动，`RefreshProviderAsync` 对网页源只 `RequestRefresh(kind)`，绝不会用一次空采集覆盖脚本刚推来的快照。
+  - **CDP 与网页 Cookie 外部复放链路清理**：删除 `src/Pawland.Core/AiQuota/Cdp/`（15 个文件）、`src/Pawland.Native/Browser/`（5 个文件）、`AiQuotaSessionConnector`、`AiQuotaSession`（含 `AiQuotaSessionMetadata`）、`QuotaHttpClientFactory`、`ChromiumBrowserKind`、`NativeChromiumEndpointResolver`，以及 `CapsuleComposition` 里的 `_apiHttpClient` / `BrowserLocator` / `EndpointResolver` / `CreateSessionConnector()`。`AiQuotaSettings` 移除 `Browser` 与 `UserDataDirectory`（旧 `settings.json` 里的同名字段按未知字段忽略，配置无损加载，有回归单测）；`SecretSlots` 只保留 `QWeatherKey`、`OpenCodeGoApiKey`、`UserscriptBridgeToken`。对应 CDP / Cookie 复放单测（`CdpChannelTests`、`CdpClientTests`、`AiQuotaSessionConnectorTests`、`BackgroundRefreshNoCdpTests`、`QuotaHttpClientFactoryTests`、`ChromiumBrowserLocatorTests`、`DevToolsActivePortParserTests`、`AiQuotaProviderMatchingTests`）一并删除，四个网页源的脱敏样本解析测试全部保留。
+  - **宿主收口**：删除 PR 2 的托盘临时测试入口（`TrayIconHost.PairScriptRequested` 与「配对篡改猴脚本（测试）」菜单项、`App.OnPairScriptRequested`）；新增 `CapsuleCoordinator.RequestBridgeRefresh(kind)` 供弹窗保存时直接排队。
+  - **术语统一**：用户可见文案、异常与日志说明、`script/pawland-quota-bridge.user.js`（`@version` 升至 `0.1.1`）与 `script/README.md` 内的「油猴」全部改为官方译名「篡改猴」，常驻网页示例统一为 `https://www.bilibili.com/*`。
+  - **测试**：新增 `QuotaBridgeRefreshBoundaryTests`（全量刷新保留脚本快照且只拉 OpenCode Go、错峰队列不选网页源、单源刷新不动网页源快照）、旧版含 `browser` / `userDataDirectory` 的配置兼容测试，以及配对页文案断言（含「篡改猴」与 `bilibili`、不含旧译名与旧示例）。`node --check` 校验脚本语法，`dotnet build` / `dotnet test` 全绿、零警告。

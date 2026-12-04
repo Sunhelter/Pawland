@@ -3,7 +3,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
-/// 油猴脚本与本地回环桥接服务之间的协议常量与来源名映射（ADR-0008）。
+/// 篡改猴脚本与本地回环桥接服务之间的协议常量与来源名映射（ADR-0008）。
 /// </summary>
 /// <remarks>
 /// 来源名固定用 <see cref="AiQuotaProviderKind"/> 的枚举名，脚本与宿主都不另立别名；

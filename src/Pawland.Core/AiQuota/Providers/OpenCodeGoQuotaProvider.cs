@@ -45,8 +45,8 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public string DisplayName => "OpenCode Go";
 
-    /// <inheritdoc />
-    public bool RequiresBrowser => false;
+    /// <summary>唯一由应用主动发 HTTP 请求的来源：用个人 API Key 直连，无需浏览器（ADR-0008）。</summary>
+    public AiQuotaProviderTransport Transport => AiQuotaProviderTransport.HttpPull;
 
     /// <param name="json">响应正文，可以为 <see langword="null"/>。</param>
     /// <param name="fetchedAt">快照时刻。</param>

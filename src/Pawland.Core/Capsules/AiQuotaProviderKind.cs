@@ -1,6 +1,6 @@
 namespace Pawland.Core.Capsules;
 
-/// <summary>AI 额度来源（ADR-0007）。全部通过 Chromium 远程调试只读采集网页数据。</summary>
+/// <summary>AI 额度来源（ADR-0008）。四个网页源由篡改猴脚本推送，OpenCode Go 由应用直连接口。</summary>
 public enum AiQuotaProviderKind
 {
     /// <summary>Gemini Web 用量页。</summary>
@@ -15,6 +15,6 @@ public enum AiQuotaProviderKind
     /// <summary>Antigravity Web 的 Models &amp; Usage 面板。</summary>
     AntigravityWeb = 3,
 
-    /// <summary>DeepSeek Web 的用量页（账户余额与时段用量，通过 CDP 只读采集）。</summary>
+    /// <summary>DeepSeek Web 的用量页（账户余额与时段用量，由篡改猴脚本同步）。</summary>
     DeepSeekWeb = 4,
 }

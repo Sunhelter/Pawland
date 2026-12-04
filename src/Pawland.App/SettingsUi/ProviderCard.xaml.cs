@@ -17,9 +17,11 @@ namespace Pawland.App.SettingsUi;
 /// <remarks>
 /// <para>额度百分比类来源用原生横向进度条展示每个窗口的已用比例、重置时间与倒计时；
 /// 余额 / 积分类来源直接展示账户余额与时段用量，不画进度条（灵动岛的双环才是额度主视图）。</para>
-/// <para>凭据区只给操作不给明文：OpenCode Go 只有「清空 Key」，四个网页源只有「断开会话」，
-/// 点击后清空凭据并把该账号从列表里删掉；重新配置走「添加账号」弹窗。</para>
-/// <para>标题行的开关只管是否参与更新：打开时正常轮询与手动刷新，关闭时停止请求，
+/// <para>凭据区只给操作不给明文：OpenCode Go 只有「清空 Key」，四个网页源只有「移除账号」，
+/// 点击后清空凭据、关掉开关并把该账号从列表里删掉；重新配置走「添加账号」弹窗。</para>
+/// <para>四个网页源的数据由篡改猴脚本推送（ADR-0008）：「立即刷新」只把该来源排进桥接队列，
+/// 不发起任何 HTTP 请求；状态行的口径也是脚本同步，不再提浏览器会话。</para>
+/// <para>标题行的开关只管是否参与更新：打开时正常同步与手动刷新，关闭时停止更新，
 /// 卡片保留并整体按过期样式呈现，不冒充最新数据。</para>
 /// </remarks>
 internal sealed partial class ProviderCard : UserControl
@@ -49,10 +51,10 @@ internal sealed partial class ProviderCard : UserControl
 
         NameText.Text = BuildTitle(title);
         IconPath.Data = Geometry.Parse(ProviderIcons.Of(kind));
-        CredentialButton.Content = kind == AiQuotaProviderKind.OpenCodeGo ? "清空 Key" : "断开会话";
+        CredentialButton.Content = kind == AiQuotaProviderKind.OpenCodeGo ? "清空 Key" : "移除账号";
         CredentialButton.ToolTip = kind == AiQuotaProviderKind.OpenCodeGo
             ? "清空已保存的 API Key，并把该账号从「已接入账号」里删除"
-            : "清空已保存的浏览器会话，并把该账号从「已接入账号」里删除";
+            : "停止同步该账号、清空本地额度数据，并把它从「已接入账号」里删除";
 
         ApplyExpanded();
 
@@ -91,9 +93,7 @@ internal sealed partial class ProviderCard : UserControl
 
         // 开关关掉表示停止更新：上次数据留在卡片上，但整块按过期样式变淡，
         // 状态行明确写「已暂停更新」，不让旧数值看起来像刚刷新过。
-        StatusText.Text = enabled
-            ? AiQuotaSettingsText.FormatSnapshotStatus(snapshot)
-            : AiQuotaSettingsText.FormatPausedStatus(snapshot);
+        StatusText.Text = enabled ? BuildStatusText(snapshot) : AiQuotaSettingsText.FormatPausedStatus(snapshot);
         StatusText.Visibility = StatusText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
 
         double staleOpacity = enabled ? 1.0 : PausedOpacity;
@@ -108,11 +108,11 @@ internal sealed partial class ProviderCard : UserControl
         _loading = wasLoading;
     }
 
-    /// <summary>用已保存的凭据或会话刷新本来源，供「立即刷新」与添加账号后的首刷使用。</summary>
+    /// <summary>刷新本来源，供「立即刷新」与添加账号后的首刷使用。</summary>
     /// <returns>刷新任务；没有调度器或正在刷新时立即完成。</returns>
     /// <remarks>
-    /// 刷新本身是纯 HTTP。失败原因只写在卡片状态行，不自动弹窗；
-    /// 需要重新连接时由用户自己点「添加账号」，避免刷新被弹窗打断。
+    /// 网页源只把该来源排进篡改猴脚本的同步队列，不发起 HTTP；OpenCode Go 才真的请求接口。
+    /// 失败原因只写在卡片状态行，不自动弹窗。
     /// </remarks>
     public async Task RefreshAsync()
     {
@@ -136,7 +136,7 @@ internal sealed partial class ProviderCard : UserControl
         UpdateActionState();
         StatusText.Text = _kind == AiQuotaProviderKind.OpenCodeGo
             ? "正在用已保存的 Key 查询额度…"
-            : "正在用已保存的会话刷新…";
+            : "正在把该来源排进篡改猴脚本的同步队列…";
         StatusText.Visibility = Visibility.Visible;
 
         try
@@ -161,6 +161,13 @@ internal sealed partial class ProviderCard : UserControl
             if (!_session.IsClosed)
             {
                 Refresh();
+
+                if (_kind != AiQuotaProviderKind.OpenCodeGo)
+                {
+                    // 网页源这一刻还没有新数据：明确告诉用户脚本会在下一轮轮询里同步，而不是「刷新完成」。
+                    StatusText.Text = "已排入篡改猴脚本的同步队列，脚本下一次轮询会刷新该来源。";
+                    StatusText.Visibility = Visibility.Visible;
+                }
             }
         }
     }
@@ -170,6 +177,15 @@ internal sealed partial class ProviderCard : UserControl
     {
         QuotaPanel.Children.Clear();
     }
+
+    /// <summary>
+    /// 状态行的口径：网页源讲「篡改猴脚本同步」，OpenCode Go 仍讲采集结果（ADR-0008）。
+    /// </summary>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    private string BuildStatusText(AiQuotaSnapshot? snapshot)
+        => _kind == AiQuotaProviderKind.OpenCodeGo
+            ? AiQuotaSettingsText.FormatSnapshotStatus(snapshot)
+            : AiQuotaSettingsText.FormatBridgeSnapshotStatus(snapshot);
 
     /// <summary>标题后接用户填的备注别名，用间隔号分隔，用于区分同名账号。</summary>
     private string BuildTitle(string title)
@@ -376,7 +392,7 @@ internal sealed partial class ProviderCard : UserControl
 
     /// <summary>
     /// 卡片上的开关：打开即恢复参与更新并立刻拉一次，关闭即停止更新并保留过期数据展示。
-    /// 卡片本身不因为关掉开关而消失，账号只在「断开会话」时删除。
+    /// 卡片本身不因为关掉开关而消失，账号只在「移除账号 / 清空 Key」时删除。
     /// </summary>
     private void OnEnableChanged(object sender, RoutedEventArgs e)
     {
@@ -405,7 +421,7 @@ internal sealed partial class ProviderCard : UserControl
     private void OnRefreshClick(object sender, RoutedEventArgs e) => _ = RefreshAsync();
 
     /// <summary>
-    /// 断开网页会话或清空 Key，并把该账号从本地删掉：凭据、备注别名与额度快照一并清除。
+    /// 移除网页账号或清空 Key，并把该账号从本地删掉：凭据、备注别名与额度快照一并清除。
     /// </summary>
     private void OnCredentialClick(object sender, RoutedEventArgs e)
     {
@@ -427,12 +443,7 @@ internal sealed partial class ProviderCard : UserControl
                 return;
             }
         }
-        else
-        {
-            AiQuotaSessionMetadata.ClearSession(composition.Secrets, _kind);
-        }
-
-        // 删账号：不再参与更新、清掉备注别名，并丢弃这条来源的本地额度数据。
+        // 删账号：不再参与更新、清掉备注别名，并丢弃这条来源的本地额度数据；网页源没有本地凭据可清。
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
         quota.SetProviderEnabled(_kind, false);
         quota.SetAccountLabel(_kind, null);

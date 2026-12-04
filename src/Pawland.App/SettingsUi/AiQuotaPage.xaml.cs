@@ -1,29 +1,37 @@
+using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Pawland.Core.AiQuota;
+using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
+using Pawland.Core.Security;
+using Pawland.Core.Settings;
 
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 设置窗口的第五个分组：模型用量（ADR-0006、ADR-0007）。
+/// 设置窗口的第五个分组：模型用量（ADR-0006、ADR-0007、ADR-0008）。
 /// </summary>
 /// <remarks>
-/// <para>页面只负责总开关、已接入账号列表与添加入口：五个来源默认都没有接入，列表初始为空，
-/// 后台错峰轮询也不会刷新任何来源，直到用户通过「添加账号」启用其中一个。</para>
-/// <para>浏览器远程调试的引导、凭据输入与端口检测都收在 <see cref="AddAccountDialog"/> 里，
-/// 页面上不再重复摆一份，避免同一件事有两个入口。</para>
+/// <para>页面负责总开关、浏览器同步脚本卡片、已接入账号列表与添加入口：五个来源默认都没有接入，
+/// 列表初始为空，直到用户通过「添加账号」启用其中一个。</para>
+/// <para>四个网页源的数据由篡改猴脚本经本机回环桥接推送，页面只展示配对状态、端口与最近同步时刻；
+/// 安装脚本、一键配对与重置配对都在这一页完成，不再有任何远程调试入口。</para>
 /// <para>卡片的开关只管「是否参与更新」，关掉后卡片以过期样式留在列表里；
-/// 只有「断开会话 / 清空 Key」才会清凭据并删掉账号。</para>
+/// 只有「移除账号 / 清空 Key」才会清凭据并删掉账号。</para>
 /// </remarks>
 internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 {
+    /// <summary>篡改猴脚本在 GreasyFork 上的正式地址。</summary>
+    private const string ScriptInstallUrl = "https://greasyfork.org/zh-CN/scripts/608986";
+
     private readonly SettingsSession _session;
     private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
 
     private bool _loading = true;
 
-    /// <param name="session">设置会话，提供浏览器定位器、凭据与单源刷新入口。</param>
+    /// <param name="session">设置会话，提供配置、桥接状态与单源刷新入口。</param>
     public AiQuotaPage(SettingsSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -32,6 +40,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         _session = session;
         _session.Updated += OnSessionUpdated;
+
+        // 端口区间与配置层同源：避开需要管理员权限的低端口，也不越过 ushort 上限。
+        BridgePortBox.Minimum = AiQuotaSettings.MinBridgePort;
+        BridgePortBox.Maximum = AiQuotaSettings.MaxBridgePort;
 
         Refresh();
         _loading = false;
@@ -45,9 +57,16 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         AiQuotaCapsuleSwitch.IsChecked = _session.Settings.Island.AiQuotaCapsuleEnabled;
 
+        // 脚本同步会频繁触发页面重绘，用户正在改端口时不能把输入框里的值冲掉。
+        if (!BridgePortBox.IsKeyboardFocusWithin)
+        {
+            BridgePortBox.Text = _session.Settings.Island.AiQuota.BridgePort.ToString(CultureInfo.InvariantCulture);
+        }
+
         _loading = wasLoading;
 
         UpdateVisibility();
+        UpdateBridgeStatus();
         RebuildCards();
     }
 
@@ -64,6 +83,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
     }
 
+    /// <summary>用默认浏览器打开链接；失败返回 <see langword="false"/>，由调用方给一句轻量提示。</summary>
+    /// <param name="url">要打开的地址。</param>
+    private static bool TryOpenUrl(string url) => SettingsSession.TryOpenUrl(url);
+
     /// <summary>总开关关闭时整块配置隐藏，与天气服务页保持同一口径。</summary>
     private void UpdateVisibility()
     {
@@ -73,8 +96,137 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>
-    /// 按「账号是否还在」重建列表：凭据存在或配置仍标着启用就保留卡片，
-    /// 开关只决定是否参与更新，不再决定卡片去留。
+    /// 刷新「篡改猴同步脚本」的状态行：启动失败优先报原因，其余按配对 + 最近同步展示（ADR-0008）。
+    /// </summary>
+    /// <remarks>
+    /// 状态来自桥接服务的运行态，脚本每推一次快照都会经 <see cref="CapsuleCoordinator.Updated"/>
+    /// 走到本页的 <see cref="OnSessionUpdated"/>，因此这里不需要额外轮询。
+    /// </remarks>
+    private void UpdateBridgeStatus()
+    {
+        QuotaBridgeAuth? auth = _session.Coordinator?.BridgeAuth;
+        QuotaBridgeServer? bridge = _session.Coordinator?.BridgeServer;
+
+        bool paired = auth?.IsPaired ?? false;
+        int port = bridge is { IsRunning: true } ? bridge.BoundPort : 0;
+        string? failure = bridge?.FailureReason;
+        QuotaBridgeRuntimeState state = bridge?.SyncState ?? QuotaBridgeRuntimeState.Empty;
+
+        BridgeStatusText.Text = AiQuotaSettingsText.FormatBridgeStatus(
+            paired,
+            port,
+            failure,
+            state.LastSyncAt,
+            state.LastSyncedProvider,
+            state.LastScriptVersion);
+
+        // 用资源引用而不是一次性取画刷：换深浅色时语义色字典会整体替换，圆点要跟着走。
+        BridgeStatusDot.SetResourceReference(
+            System.Windows.Shapes.Shape.FillProperty,
+            AiQuotaSettingsText.IsBridgeAlarm(failure)
+                ? "QuotaToneCautionBrush"
+                : paired ? "QuotaToneSuccessBrush" : "TextFillColorTertiaryBrush");
+
+        // 桥接未启动时配对页根本打不开，按钮直接置灰，避免点了没反应。
+        PairScriptButton.IsEnabled = bridge is { IsRunning: true } && auth is not null;
+        ResetPairingButton.IsEnabled = auth is not null;
+    }
+
+    /// <summary>显示一句一次性提示（配对失败、已重置配对等），下一次刷新状态时清掉。</summary>
+    /// <param name="text">中文提示；为空时隐藏。</param>
+    private void ShowBridgeAction(string? text)
+    {
+        BridgeActionText.Text = text ?? string.Empty;
+        BridgeActionText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// 安装脚本：直接打开 GreasyFork 上的正式发布页，交给篡改猴扩展接管安装。
+    /// </summary>
+    private void OnInstallScriptClick(object sender, RoutedEventArgs e)
+    {
+        ShowBridgeAction(TryOpenUrl(ScriptInstallUrl)
+            ? "已用默认浏览器打开脚本安装页。"
+            : $"无法自动打开浏览器，请手动访问 {ScriptInstallUrl}");
+    }
+
+    /// <summary>
+    /// 一键配对：签发一次性配对码并打开本地配对页，脚本读到 <c>code</c> 后自动完成配对。
+    /// </summary>
+    private void OnPairScriptClick(object sender, RoutedEventArgs e)
+    {
+        Uri? uri = _session.Coordinator?.IssueBridgePairingUri();
+
+        if (uri is null)
+        {
+            ShowBridgeAction("本地桥接服务未运行，无法生成配对页。请检查端口是否被占用后重试。");
+            return;
+        }
+
+        ShowBridgeAction(TryOpenUrl(uri.AbsoluteUri)
+            ? "已打开配对页，篡改猴脚本会自动读取配对码完成配对。"
+            : "无法自动打开浏览器，请检查默认浏览器设置后重试。");
+    }
+
+    /// <summary>重置配对：吊销本地令牌，脚本需要重新走一次一键配对。</summary>
+    private void OnResetPairingClick(object sender, RoutedEventArgs e)
+    {
+        if (_session.Coordinator?.BridgeAuth is not { } auth)
+        {
+            ShowBridgeAction("本次会话未装载桥接状态机，无法重置配对。");
+            return;
+        }
+
+        auth.ResetToken();
+        UpdateBridgeStatus();
+        ShowBridgeAction("已重置配对。请在篡改猴脚本菜单里清除本地配对，然后重新一键配对。");
+    }
+
+    /// <summary>
+    /// 端口提交：夹到 [1024, 65535] 后写盘并让宿主重建监听；非法输入回填当前有效值。
+    /// </summary>
+    private void OnBridgePortCommitted(object? sender, EventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+
+        if (!int.TryParse(BridgePortBox.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int port)
+            || port is < AiQuotaSettings.MinBridgePort or > AiQuotaSettings.MaxBridgePort)
+        {
+            BridgePortBox.Text = quota.BridgePort.ToString(CultureInfo.InvariantCulture);
+            ShowBridgeAction(
+                $"端口需要是 {AiQuotaSettings.MinBridgePort} 到 {AiQuotaSettings.MaxBridgePort} 之间的整数。");
+            return;
+        }
+
+        if (port == quota.BridgePort)
+        {
+            BridgePortBox.Text = port.ToString(CultureInfo.InvariantCulture);
+            return;
+        }
+
+        quota.BridgePort = port;
+        string? error = _session.SaveAndApply();
+
+        if (!string.IsNullOrEmpty(error))
+        {
+            ShowBridgeAction(error);
+            return;
+        }
+
+        // 重建监听是同步完成的（旧监听先停再绑新端口），这里立刻就能读到新端口。
+        BridgePortBox.Text = port.ToString(CultureInfo.InvariantCulture);
+        UpdateBridgeStatus();
+        ShowBridgeAction($"已改用端口 {port.ToString(CultureInfo.InvariantCulture)}，记得在脚本菜单里同步端口。");
+    }
+
+    /// <summary>
+    /// 按「账号是否还在」重建列表：配置仍标着启用就保留卡片，
+    /// OpenCode Go 另看 API Key 是否还在；开关只决定是否参与更新，不再决定卡片去留。
     /// </summary>
     private void RebuildCards()
     {
@@ -99,8 +251,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>
-    /// 判断某个来源是否还算「已接入账号」：凭据还在（开关可能只是暂停更新），或配置上仍标着启用。
-    /// 「断开会话」会同时清掉凭据与启用标记，卡片才会真正消失。
+    /// 判断某个来源是否还算「已接入账号」：配置上仍标着启用，或 OpenCode Go 的 API Key 仍在。
+    /// 「移除账号 / 清空 Key」会同时清掉启用标记与凭据，卡片才会真正消失。
     /// </summary>
     private bool HasAccount(AiQuotaProviderKind kind)
     {
@@ -109,8 +261,25 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             return true;
         }
 
-        return _session.Composition is { } composition
-            && AiQuotaSessionMetadata.HasCredential(composition.Secrets, kind);
+        return kind == AiQuotaProviderKind.OpenCodeGo && HasSavedApiKey();
+    }
+
+    /// <summary>OpenCode Go 的 Key 是否还在；读取失败按「没有」处理，只影响卡片去留。</summary>
+    private bool HasSavedApiKey()
+    {
+        if (_session.Composition is not { } composition)
+        {
+            return false;
+        }
+
+        try
+        {
+            return !string.IsNullOrWhiteSpace(composition.Secrets.ReadString(SecretSlots.OpenCodeGoApiKey));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private ProviderCard GetOrCreateCard(AiQuotaProviderKind kind)
@@ -174,8 +343,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>
-    /// 添加账号：弹窗里选来源、连浏览器或填 Key，确认后才启用该来源并立即刷一次。
-    /// 自动刷新从这一刻开始，之前不会碰任何站点。
+    /// 添加账号：弹窗里选来源、按引导在浏览器登录或填 Key，确认后才启用该来源并排入同步队列。
     /// </summary>
     private void OnAddAccountClick(object sender, RoutedEventArgs e)
     {
@@ -206,6 +374,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         {
             return;
         }
+
+        // 脚本每推一次快照都会走到这里：状态行与各卡片一起按最新数据重绘。
+        UpdateBridgeStatus();
 
         foreach (ProviderCard card in _cards.Values)
         {

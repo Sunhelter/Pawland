@@ -11,7 +11,7 @@ using Pawland.Core.Settings;
 namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
-/// 油猴脚本专用的本地回环 HTTP 服务（ADR-0008）：只绑 <c>127.0.0.1</c>，提供健康检查、
+/// 篡改猴脚本专用的本地回环 HTTP 服务（ADR-0008）：只绑 <c>127.0.0.1</c>，提供健康检查、
 /// 一次性配对、额度快照摄入与按需刷新计划四个业务端点（外加配对引导页）。
 /// </summary>
 /// <remarks>
@@ -865,10 +865,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <param name="kind">来源。</param>
     /// <param name="stamp">桥接摄入记录，可能为 <see langword="null"/>。</param>
     /// <remarks>
-    /// PR 3 删除 CDP 之前，应用自身仍会用已保存会话做纯 HTTP 刷新；把它的成功时刻也算进来，
-    /// 脚本就不会在应用刚刷过之后再刷一遍。失败快照不算同步，否则 401 的来源会一直停在「未到期」；
-    /// 重启后从磁盘恢复的旧快照带 <see cref="AiQuotaSnapshot.IsStale"/>，它是「上次的数据」而不是
-    /// 「刚同步过」，同样不能挡住脚本的首轮刷新。
+    /// 去 CDP 之后网页源只有脚本这一条采集通道，胶囊里的成功快照本身就来自摄入；这里仍取两者中较晚的一个，
+    /// 是为了兼容磁盘缓存预填与将来可能新增的采集通道。失败快照不算同步，否则 401 的来源会一直停在
+    /// 「未到期」；重启后从磁盘恢复的旧快照带 <see cref="AiQuotaSnapshot.IsStale"/>，它是「上次的数据」
+    /// 而不是「刚同步过」，同样不能挡住脚本的首轮刷新。
     /// </remarks>
     private DateTimeOffset? ResolveLastSyncAt(AiQuotaProviderKind kind, SyncStamp? stamp)
     {

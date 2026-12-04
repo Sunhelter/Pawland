@@ -50,12 +50,11 @@ public sealed class CapsuleSettingsTests : IDisposable
     }
 
     [Fact]
-    public void CreateDefault_AiQuotaPrefersEdgeAndNoSources()
+    public void CreateDefault_AiQuotaHasNoSources()
     {
         PawlandSettings settings = PawlandSettings.CreateDefault();
 
         AiQuotaSettings quota = settings.Island.AiQuota;
-        Assert.Equal(ChromiumBrowserKind.Edge, quota.Browser);
 
         // 没有接入任何账号：设置页「已接入账号」初始为空，添加账号后才开始刷新。
         Assert.False(quota.GeminiWebEnabled);
@@ -65,7 +64,7 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.False(quota.DeepSeekWebEnabled);
         Assert.Empty(quota.AccountLabels);
         Assert.Equal(AiQuotaSettings.DefaultRefreshIntervalMinutes, quota.RefreshIntervalMinutes);
-        Assert.Equal(string.Empty, quota.UserDataDirectory);
+        Assert.Equal(AiQuotaSettings.DefaultBridgePort, quota.BridgePort);
     }
 
     [Fact]
@@ -89,8 +88,7 @@ public sealed class CapsuleSettingsTests : IDisposable
                 },
                 AiQuota = new AiQuotaSettings
                 {
-                    Browser = ChromiumBrowserKind.Chrome,
-                    UserDataDirectory = @"D:\ChromeProfile",
+                    BridgePort = 19999,
                     GeminiWebEnabled = false,
                     WorkBuddyEnabled = false,
                     OpenCodeGoEnabled = true,
@@ -112,8 +110,7 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.Equal("abc123.qweatherapi.com", actual.Island.Weather.QWeatherHost);
         Assert.Equal(30, actual.Island.Weather.RefreshIntervalMinutes);
 
-        Assert.Equal(ChromiumBrowserKind.Chrome, actual.Island.AiQuota.Browser);
-        Assert.Equal(@"D:\ChromeProfile", actual.Island.AiQuota.UserDataDirectory);
+        Assert.Equal(19999, actual.Island.AiQuota.BridgePort);
         Assert.False(actual.Island.AiQuota.GeminiWebEnabled);
         Assert.False(actual.Island.AiQuota.WorkBuddyEnabled);
         Assert.True(actual.Island.AiQuota.OpenCodeGoEnabled);
@@ -130,7 +127,7 @@ public sealed class CapsuleSettingsTests : IDisposable
             Island = new IslandSettings
             {
                 Weather = new WeatherSettings { Provider = WeatherProviderKind.QWeather },
-                AiQuota = new AiQuotaSettings { Browser = ChromiumBrowserKind.Custom },
+                AiQuota = new AiQuotaSettings { CarouselMode = AiQuotaCarouselMode.Timed },
             },
         });
 
@@ -138,7 +135,7 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         // 手改配置时不必记枚举序号。
         Assert.Contains("\"qWeather\"", json, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("\"custom\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"timed\"", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -159,7 +156,41 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         Assert.False(settings.Island.WeatherCapsuleEnabled);
         Assert.Equal(WeatherProviderKind.OpenMeteo, settings.Island.Weather.Provider);
-        Assert.Equal(ChromiumBrowserKind.Edge, settings.Island.AiQuota.Browser);
+        Assert.Equal(AiQuotaSettings.DefaultBridgePort, settings.Island.AiQuota.BridgePort);
+        Assert.False(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void Load_LegacyAiQuotaWithBrowserFields_IgnoresRemovedFields()
+    {
+        // CDP 时代（ADR-0007）的 settings.json 里有 browser / userDataDirectory；去 CDP 后这两个字段已移除，
+        // 旧文件必须能无损加载，不能被判成损坏配置。
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": {
+                "aiQuota": {
+                  "browser": "chrome",
+                  "userDataDirectory": "D:////ChromeProfile",
+                  "geminiWebEnabled": true,
+                  "openCodeGoEnabled": true,
+                  "bridgePort": 19999,
+                  "refreshIntervalMinutes": 9
+                }
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.True(settings.Island.AiQuota.GeminiWebEnabled);
+        Assert.True(settings.Island.AiQuota.OpenCodeGoEnabled);
+        Assert.Equal(19999, settings.Island.AiQuota.BridgePort);
+        Assert.Equal(9, settings.Island.AiQuota.RefreshIntervalMinutes);
         Assert.False(File.Exists(store.CorruptFilePath));
     }
 
@@ -281,7 +312,7 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         Assert.Equal(WeatherProviderKind.OpenMeteo, settings.Island.Weather.Provider);
         Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
-        Assert.Equal(ChromiumBrowserKind.Edge, settings.Island.AiQuota.Browser);
+        Assert.Equal(AiQuotaSettings.DefaultBridgePort, settings.Island.AiQuota.BridgePort);
     }
 
     [Fact]
@@ -304,12 +335,12 @@ public sealed class CapsuleSettingsTests : IDisposable
         store.WriteString(SecretSlots.QWeatherKey, "密钥-key");
         Assert.Equal("密钥-key", store.ReadString(SecretSlots.QWeatherKey));
 
-        store.Write(SecretSlots.GeminiSession, [1, 2, 3]);
-        Assert.Equal(new byte[] { 1, 2, 3 }, store.Read(SecretSlots.GeminiSession));
+        store.Write(SecretSlots.UserscriptBridgeToken, [1, 2, 3]);
+        Assert.Equal(new byte[] { 1, 2, 3 }, store.Read(SecretSlots.UserscriptBridgeToken));
 
-        Assert.True(store.Delete(SecretSlots.GeminiSession));
-        Assert.False(store.Delete(SecretSlots.GeminiSession));
-        Assert.Null(store.Read(SecretSlots.GeminiSession));
+        Assert.True(store.Delete(SecretSlots.UserscriptBridgeToken));
+        Assert.False(store.Delete(SecretSlots.UserscriptBridgeToken));
+        Assert.Null(store.Read(SecretSlots.UserscriptBridgeToken));
     }
 
     [Fact]

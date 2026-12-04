@@ -3,7 +3,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
-/// 桥接服务的运行态只读快照（ADR-0008）：给 PR 2 的设置页展示「上次同步 / 脚本版本 / 来源」用。
+/// 桥接服务的运行态只读快照（ADR-0008）：给设置页展示「上次同步 / 脚本版本 / 来源」用。
 /// </summary>
 /// <param name="LastSyncAt">最近一次被接受的同步时刻。</param>
 /// <param name="LastScriptVersion">最近一次同步所带的脚本版本，未提供时为 <see langword="null"/>。</param>

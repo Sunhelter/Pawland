@@ -2,12 +2,13 @@
              x:ClassModifier="internal"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:Pawland.App.SettingsUi"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        分组五：模型用量（ADR-0006、ADR-0007）。对照 docs/design/03-5-settings-model-usage.html：
-        总开关置顶，关闭时整块配置隐藏（与天气页同一口径）；下面是「已接入账号」列表与添加账号入口。
-        账号默认一个都没有，添加账号时才启用对应来源，后台错峰轮询只刷新已接入的来源。
-        浏览器远程调试的引导与凭据输入都收进「添加账号」弹窗，页面上只留结果与单源操作。
+        分组五：模型用量（ADR-0006、ADR-0007、ADR-0008）。对照 docs/design/03-5-settings-model-usage.html：
+        总开关置顶，关闭时整块配置隐藏（与天气页同一口径）；下面是「浏览器同步脚本」卡片、
+        「已接入账号」列表与添加账号入口。
+        四个网页源的数据由篡改猴脚本经本机 127.0.0.1 桥接推送，页面上只留安装/配对/端口与结果，不留任何调试入口。
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="模型用量" />
@@ -70,7 +71,144 @@
 
         <!-- 配置区：总开关关闭时整块隐藏 -->
         <StackPanel x:Name="UsageConfigGroup">
-            <!-- 已接入账号：标题行 + 添加账号入口 -->
+            <!-- 模块二：浏览器同步脚本（ADR-0008） -->
+            <Grid Margin="2,20,2,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock VerticalAlignment="Center"
+                           Style="{StaticResource SettingsGroupTitleStyle}"
+                           Margin="0"
+                           Text="浏览器同步脚本" />
+
+                <TextBlock Grid.Column="1"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="4 个网页源共用篡改猴脚本原位同步，Cookie 与令牌不离开浏览器" />
+            </Grid>
+
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel>
+                    <!-- 第 1 行：脚本状态与操作 -->
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="篡改猴同步脚本" />
+
+                                <StackPanel Margin="0,4,0,0" Orientation="Horizontal">
+                                    <Ellipse x:Name="BridgeStatusDot"
+                                             Width="8"
+                                             Height="8"
+                                             Margin="0,0,8,0"
+                                             VerticalAlignment="Center"
+                                             Fill="{DynamicResource TextFillColorTertiaryBrush}" />
+
+                                    <TextBlock x:Name="BridgeStatusText"
+                                               VerticalAlignment="Center"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Typography.NumeralAlignment="Tabular" />
+                                </StackPanel>
+
+                                <!-- 配对失败等一次性提示，成功配对后自动隐藏 -->
+                                <TextBlock x:Name="BridgeActionText"
+                                           Margin="0,6,0,0"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource QuotaToneCautionTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Visibility="Collapsed" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Orientation="Horizontal">
+                                <Button x:Name="InstallScriptButton"
+                                        Height="34"
+                                        Padding="12,3"
+                                        VerticalAlignment="Center"
+                                        Click="OnInstallScriptClick"
+                                        Content="安装脚本" />
+
+                                <Button x:Name="PairScriptButton"
+                                        Height="34"
+                                        MinWidth="88"
+                                        Margin="8,0,0,0"
+                                        Padding="12,3"
+                                        VerticalAlignment="Center"
+                                        Click="OnPairScriptClick"
+                                        Content="一键配对"
+                                        Style="{StaticResource AccentButtonStyle}" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                    <!-- 第 2 行：本地桥接端口与重置配对 -->
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="本地桥接端口" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="仅监听本机 127.0.0.1，Cookie 与令牌不离开浏览器；修改后需在脚本菜单同步端口" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Orientation="Horizontal">
+                                <ui:SettingsNumberBox x:Name="BridgePortBox"
+                                                      Committed="OnBridgePortCommitted" />
+
+                                <Button x:Name="ResetPairingButton"
+                                        Height="34"
+                                        Margin="8,0,0,0"
+                                        Padding="12,3"
+                                        VerticalAlignment="Center"
+                                        Click="OnResetPairingClick"
+                                        Content="重置配对" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                    <!-- 第 3 行：常驻网页后台同步指引 -->
+                    <Border Padding="16,12" Background="{DynamicResource SubtleFillColorSecondaryBrush}">
+                        <StackPanel>
+                            <TextBlock FontSize="13"
+                                       FontWeight="Medium"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Text="常驻网页后台同步（可选）" />
+
+                            <TextBlock Margin="0,2,0,0"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap">
+                                <Run Text="默认仅在打开 4 个 AI 页面时触发。若希望不打开 AI 页也能定时同步，可在篡改猴扩展「设置 → 包括/排除 → 用户匹配」中添加常开网址（例如 " />
+                                <Run FontFamily="{DynamicResource AppMonoFontFamily}" Text="https://www.bilibili.com/*" />
+                                <Run Text="），脚本更新不会覆盖该列表。" />
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- 模块三：已接入账号：标题行 + 添加账号入口 -->
             <Grid Margin="2,20,2,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

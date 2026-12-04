@@ -26,7 +26,7 @@ public sealed record UserscriptQuotaIngestResult(
 }
 
 /// <summary>
-/// 油猴脚本推送的原始响应 → 额度快照的纯函数分发器（ADR-0008）。
+/// 篡改猴脚本推送的原始响应 → 额度快照的纯函数分发器（ADR-0008）。
 /// </summary>
 /// <remarks>
 /// <para>脚本只搬运只读接口的原始正文与状态码，解析全部复用既有四个静态解析器，
@@ -75,7 +75,7 @@ public sealed class UserscriptQuotaIngestor
         {
             return UserscriptQuotaIngestResult.Reject(
                 rawProvider,
-                $"不支持的额度来源「{rawProvider}」，请升级油猴脚本后重试。");
+                $"不支持的额度来源「{rawProvider}」，请升级篡改猴脚本后重试。");
         }
 
         // 协议字段用枚举名（脚本据此核对来源），面向用户的文案用各来源的展示名。
@@ -87,7 +87,7 @@ public sealed class UserscriptQuotaIngestor
             // OpenCode Go 走个人 API Key 直连，不需要也不接受脚本推送（ADR-0008）。
             return UserscriptQuotaIngestResult.Reject(
                 providerName,
-                "OpenCode Go 使用个人 API Key 直连刷新，不支持通过油猴脚本同步。");
+                "OpenCode Go 使用个人 API Key 直连刷新，不支持通过篡改猴脚本同步。");
         }
 
         if (request.StatusCode is int declared && declared is < 100 or > 599)

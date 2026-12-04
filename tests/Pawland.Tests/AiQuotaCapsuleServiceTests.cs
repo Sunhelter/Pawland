@@ -208,16 +208,16 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Refresh_NeverOffersBrowserToProviders()
+    public async Task Refresh_SkipsBridgePushSources()
     {
+        // 网页源的数据来自篡改猴脚本推送：刷新路径不给它任何采集上下文，也就不会覆盖推送来的快照。
+        _gemini.Transport = AiQuotaProviderTransport.BridgePush;
         AiQuotaCapsuleService service = CreateService();
 
         await service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token);
 
-        // 刷新只走已保存的会话：上下文里没有 CDP 客户端，原因也指向「添加账号」。
-        Assert.NotNull(_gemini.LastContext);
-        Assert.Null(_gemini.LastContext!.Cdp);
-        Assert.Contains("添加账号", _gemini.LastContext.CdpUnavailableReason, StringComparison.Ordinal);
+        Assert.Equal(0, _gemini.CallCount);
+        Assert.Null(_gemini.LastContext);
     }
 
     [Fact]

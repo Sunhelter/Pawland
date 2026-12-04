@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      0.1.0
+// @version      0.1.1
 // @description  在浏览器内按需采集已登录站点的 AI 额度并推送到 Pawland 灵动岛。Cookie 与会话令牌不离开浏览器。
 // @author       Sunhelter
 // @license      MIT
@@ -35,7 +35,7 @@
  *    解析全部在 Pawland 侧完成，脚本不解释额度数据。
  * 3. Cookie、SAPISID、localStorage.userToken 只用于向各自站点发起请求，
  *    绝不写入发往 127.0.0.1 的请求体，也不经由本脚本输出到控制台。
- * 4. 运行逻辑不绑定域名：用户可在油猴扩展的「用户匹配」里加上自己常开的网页，
+ * 4. 运行逻辑不绑定域名：用户可在篡改猴扩展的「用户匹配」里加上自己常开的网页，
  *    这样即使一天没打开 AI 站点，也能在该网页标签页里按需同步。
  */
 (() => {
@@ -48,7 +48,7 @@
   const START_DELAY_MS = 1500;
   const LEASE_MS = 45000;
 
-  // 油猴扩展私有存储的键名；任何一项都不写入页面存储，也不进日志。
+  // 篡改猴扩展私有存储的键名；任何一项都不写入页面存储，也不进日志。
   const KEY = {
     token: 'pawland.token',
     port: 'pawland.port',
@@ -282,7 +282,7 @@
   }
 
   /**
-   * 打开对应站点页面时顺手刷新油猴私有缓存；缓存只留在扩展存储里，不进入任何请求体。
+   * 打开对应站点页面时顺手刷新篡改猴私有缓存；缓存只留在扩展存储里，不进入任何请求体。
    */
   function cacheSiteCredentials() {
     const host = location.hostname;
@@ -552,7 +552,7 @@
 
     const response = await request({
       url: url,
-      // Referer 对齐 GeminiWebQuotaProvider.UsagePageUrl：从抖音等非 Google 页面跨站调用时，
+      // Referer 对齐 GeminiWebQuotaProvider.UsagePageUrl：从哔哩哔哩等非 Google 页面跨站调用时，
       // 少了它会被当成来源不明的请求拒掉。
       headers: { Accept: 'application/json', Referer: GEMINI_ORIGIN + '/usage' },
       timeout: 25000,
@@ -575,7 +575,7 @@
     const sapisid = live || cached;
 
     // 页面上的 SAPISID 与缓存不一致说明期间重新登录过：立刻回写，避免常驻在
-    // 抖音这类非 Google 页面上的标签页一直用已失效的旧值。
+    // 哔哩哔哩这类非 Google 页面上的标签页一直用已失效的旧值。
     if (live && live !== cached) {
       writeValue(KEY.sapisid, live);
     }
@@ -854,8 +854,8 @@
     lines.push('Antigravity 需要先打开一次 antigravity.google.com 或 gemini.google.com：' + (sapisidReady ? '已缓存 SAPISID' : '尚未缓存'));
     lines.push('DeepSeek 需要先打开一次 platform.deepseek.com：' + (deepSeekReady ? '已缓存登录令牌' : '尚未缓存'));
     lines.push('');
-    lines.push('常驻站点（可选）：在油猴扩展里打开「设置 → 包括/排除 → 用户匹配」，');
-    lines.push('添加自己每天都会开着的网页（例如 https://www.douyin.com/*），');
+    lines.push('常驻站点（可选）：在篡改猴扩展里打开「设置 → 包括/排除 → 用户匹配」，');
+    lines.push('添加自己每天都会开着的网页（例如 https://www.bilibili.com/*），');
     lines.push('脚本就会在那个页面里按需同步，不必一直挂着 AI 站点。脚本升级不会覆盖这个列表。');
 
     return lines.join('\n');
@@ -878,7 +878,7 @@
     }
 
     writeValue(KEY.port, value);
-    window.alert('已保存端口 ' + value + '。若配对页端口也变了，请在油猴里补一条 http://127.0.0.1:' + value + '/pair* 的用户匹配。');
+    window.alert('已保存端口 ' + value + '。若配对页端口也变了，请在篡改猴里补一条 http://127.0.0.1:' + value + '/pair* 的用户匹配。');
   }
 
   function clearPairing() {
