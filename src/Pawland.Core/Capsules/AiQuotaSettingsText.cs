@@ -37,11 +37,11 @@ public static class AiQuotaSettingsText
     /// <summary>从来没有同步过（或本机没有缓存）时的更新时间写法。</summary>
     public const string NoSyncRecord = "尚无同步记录";
 
-    /// <summary>已排进手动更新队列、等脚本下一次计划请求带走时的状态行。</summary>
-    public const string BridgeQueued = "已加入更新队列，篡改猴脚本下一次计划请求会带上它。";
+    /// <summary>已排进手动更新队列、等待脚本下一次轮询时同步的状态行。</summary>
+    public const string BridgeQueued = "已加入更新队列，将在篡改猴脚本下一次轮询时同步。";
 
-    /// <summary>排队任务什么时候会被脚本唤醒还不确定时的提示。</summary>
-    public const string BridgeQueueWaiting = "已加入更新队列（等待浏览器脚本唤醒…）";
+    /// <summary>无法推算脚本下一次轮询触发时刻时的排队提示。</summary>
+    public const string BridgeQueueWaiting = "已加入更新队列（等待浏览器脚本轮询…）";
 
     /// <summary>Google 聚合卡片的标题。</summary>
     public const string GoogleAccountTitle = "Google 账号";
@@ -339,16 +339,9 @@ public static class AiQuotaSettingsText
     /// <param name="lastSyncAt">最近一次被接受的脚本同步时刻。</param>
     /// <param name="lastProvider">最近一次同步所属来源。</param>
     /// <param name="scriptVersion">最近一次同步所带脚本版本。</param>
-    /// <param name="scriptPollIntervalSeconds">
-    /// 脚本经 <c>X-Pawland-Poll-Seconds</c> 上报的轮询间隔（秒）；未上报或非正数时不展示这一段。
-    /// </param>
-    /// <returns>
-    /// 形如 <c>已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒检查 · 最近同步 15:42（Gemini · v0.3.0）</c> 的状态行。
-    /// </returns>
-    /// <remarks>
-    /// 端口被占用等启动失败优先展示原因：此时「已配对」没有意义，脚本根本连不上。
-    /// 脚本轮询间隔决定「立即刷新」的最长等待，已配对且上报过时补一句，让用户知道那个倒计时是按什么算的。
-    /// </remarks>
+    /// <param name="scriptPollIntervalSeconds">脚本经 <c>X-Pawland-Poll-Seconds</c> 上报的轮询间隔（秒）；未上报或非正数时省略。</param>
+    /// <returns>形如 <c>已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒检查 · 最近同步 15:42（Gemini · v0.3.0）</c> 的状态行。</returns>
+    /// <remarks>端口绑定失败等启动错误优先于配对状态展示；已配对且脚本已上报轮询间隔时附带显示检查频率。</remarks>
     public static string FormatBridgeStatus(
         bool paired,
         int port,

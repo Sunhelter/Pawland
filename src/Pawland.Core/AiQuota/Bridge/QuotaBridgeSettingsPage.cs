@@ -36,8 +36,8 @@ internal static class QuotaBridgeSettingsPage
         string portText = port.ToString(CultureInfo.InvariantCulture);
         string settingsMatch = string.Concat("http://127.0.0.1:", portText, "/settings*");
         string matchHint = port == DefaultPort
-            ? "脚本默认已经匹配下面这个地址，装好脚本并配对后本页会自动变成设置页。"
-            : "改过端口后，需要按下面的步骤在篡改猴里加上下面这个地址，否则本页不会被接管。";
+            ? "脚本默认已匹配以下地址，完成安装与配对后，本页将自动切换为可视化设置页。"
+            : "修改端口后，需在篡改猴脚本的用户匹配规则中添加以下地址，否则本页不会被接管。";
 
         return $$"""
                  <!DOCTYPE html>
@@ -77,20 +77,20 @@ internal static class QuotaBridgeSettingsPage
                  <body>
                  <main id="pawland-settings-root" data-port="{{portText}}">
                    <h1>Pawland 额度同步</h1>
-                   <p class="lead">这个页面由 Pawland 在本机提供，装好并配对篡改猴脚本后，脚本会把它接管成可视化设置页。</p>
-                   <p class="state">正在等待篡改猴脚本接管… 如果一直停在这段文字，说明脚本还没安装、没配对，或没有匹配当前端口。</p>
+                   <p class="lead">本页由本机 Pawland 服务提供。安装并配对篡改猴脚本后，将由脚本接管并渲染为可视化设置页。</p>
+                   <p class="state">正在等待篡改猴脚本接管… 若页面持续停留在此状态，请检查脚本是否已安装、已配对，或是否已匹配当前端口。</p>
                    <h2>安装与配对</h2>
                    <ol>
-                     <li>在浏览器里安装 Tampermonkey、Violentmonkey 或 ScriptCat。</li>
+                     <li>在浏览器中安装 Tampermonkey、Violentmonkey 或 ScriptCat 扩展。</li>
                      <li>安装 <a href="{{InstallUrl}}" rel="noreferrer noopener" target="_blank">Pawland 额度同步脚本</a>。</li>
-                     <li>回到 Pawland 设置页的「模型用量」，点「一键配对脚本」完成配对。</li>
-                     <li>重新打开本页，即可在这里调整同步频率、查看各账号状态与手动触发同步。</li>
+                     <li>返回 Pawland 设置页「模型用量」，点击「一键配对」完成配对。</li>
+                     <li>重新打开本页，即可调整轮询间隔、查看账号状态并手动触发同步。</li>
                    </ol>
-                   <h2>页面没有变成设置页？</h2>
+                   <h2>添加用户匹配规则</h2>
                    <p>{{matchHint}}</p>
                    <p class="code-inline">{{settingsMatch}}</p>
-                   <p>怎么加：点浏览器右上角篡改猴图标 → 点『管理面板』→ 点进『Pawland 额度同步桥接』→ 切到脚本编辑器顶部的『设置』页签 → 在『包括/排除 → 用户匹配』里添加常开网页（如 <span class="code-inline">https://www.bilibili.com/*</span>）；在已支持的网页上也可点篡改猴图标后展开脚本右侧箭头 → 点『编辑』直接进入。</p>
-                   <p class="note">本服务只监听本机回环地址 127.0.0.1，其他设备与普通网页都访问不到；本页不含任何账号、额度、日志或令牌数据，配对令牌经 Windows 本地加密保存。</p>
+                   <p>操作路径：点击浏览器右上角篡改猴图标，进入「管理面板」→「Pawland 额度同步桥接」→「设置」页签，在「包括/排除 → 用户匹配」中添加上述地址或常用网址（如 <span class="code-inline">https://www.bilibili.com/*</span>）；在已支持的页面上也可展开脚本右侧箭头并点击「编辑」直接进入。</p>
+                   <p class="note">本服务仅监听本机回环地址 127.0.0.1，其他设备与外部网页无法访问；本页不包含任何账号、额度、日志或令牌数据，配对令牌经 Windows 本地加密保存。</p>
                  </main>
                  </body>
                  </html>

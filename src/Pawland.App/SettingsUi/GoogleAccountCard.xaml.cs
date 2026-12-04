@@ -35,10 +35,10 @@ internal sealed partial class GoogleAccountCard : UserControl
     /// <summary>点击「立即刷新」时各子产品记下的同步版本；数据回来（成功或失败）版本变化即恢复按钮。</summary>
     private readonly Dictionary<AiQuotaProviderKind, long> _pendingRevisions = [];
 
-    /// <summary>本次重绘里处于排队态的子产品状态行，倒计时只改这些文本，不重建整张卡片。</summary>
+    /// <summary>排队中的子产品状态文本块，供倒计时直接更新。</summary>
     private readonly List<(AiQuotaProviderKind Kind, TextBlock Block)> _pendingStatusBlocks = [];
 
-    /// <summary>排队等待期间的 1 秒倒计时：只在确实排队时运行，静止时不占 CPU（AGENTS.md 红线）。</summary>
+    /// <summary>排队倒计时计时器（1 秒），仅在排队期间运行。</summary>
     private DispatcherTimer? _countdownTimer;
 
     private bool _loading = true;
@@ -222,7 +222,6 @@ internal sealed partial class GoogleAccountCard : UserControl
 
             if (pending)
             {
-                // 记下这几个文本块：倒计时每秒只改它们，不用重建整棵可视树。
                 _pendingStatusBlocks.Add((kind, status));
             }
 
@@ -331,17 +330,13 @@ internal sealed partial class GoogleAccountCard : UserControl
         }
     }
 
-    /// <summary>排队状态行：按脚本最近一次计划检查与上报间隔推算「约 N 秒后触发」。</summary>
     private string BuildQueueStatusText()
         => AiQuotaSettingsText.FormatBridgeQueueStatus(
             _session.Coordinator?.BridgeServer?.LastPlanCheckAt,
             _session.Coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
             DateTimeOffset.Now);
 
-    /// <summary>
-    /// 排队期间每秒刷新各子产品状态行的倒计时；推算不出触发时刻（脚本该来没来）就停表，
-    /// 不留一个每秒空转的计时器。
-    /// </summary>
+    /// <summary>按排队状态启停每秒倒计时并更新状态文本；无法推算触发时刻时停止计时。</summary>
     private void UpdateQueueCountdown()
     {
         if (_pendingStatusBlocks.Count == 0)
@@ -390,7 +385,6 @@ internal sealed partial class GoogleAccountCard : UserControl
         }
     }
 
-    /// <summary>每秒重算一次倒计时；结果回来、租约到期或排队清空后立刻停表。</summary>
     private void OnCountdownTick(object? sender, EventArgs e)
     {
         if (_session.IsClosed || !IsPending)
@@ -402,7 +396,6 @@ internal sealed partial class GoogleAccountCard : UserControl
         UpdateQueueCountdown();
     }
 
-    /// <summary>停掉倒计时计时器；实例保留以便下一轮排队复用，真正解绑在 <see cref="Detach"/>。</summary>
     private void StopQueueCountdown() => _countdownTimer?.Stop();
 
     private void UpdateActionState(IReadOnlyList<AiQuotaProviderKind> attached, bool enabled)
@@ -421,7 +414,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         RefreshButton.Content = pending ? "已加入更新队列" : "立即刷新";
         RemoveButton.IsEnabled = attached.Count > 0;
 
-        HintText.Text = _bridgeDown ? "本地桥接服务未运行，暂时无法排队；请查看上方「浏览器同步脚本」里的失败原因。" : string.Empty;
+        HintText.Text = _bridgeDown ? "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。" : string.Empty;
         HintText.Visibility = HintText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 

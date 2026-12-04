@@ -741,12 +741,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>
-    /// 脚本每检查一次计划就重绘界面：状态行里的「脚本每 N 秒检查」和账号卡片的排队倒计时
-    /// 都锚在这个时刻上，晚一轮刷新就会看到一段过期的倒计时。
-    /// </summary>
-    /// <param name="sender">桥接服务。</param>
-    /// <param name="e">事件参数。</param>
+    /// <summary>脚本完成计划检查后通知界面刷新状态行与排队倒计时。</summary>
     private void OnBridgePlanChecked(object? sender, EventArgs e)
     {
         if (!_disposed)

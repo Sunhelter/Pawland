@@ -61,10 +61,9 @@ public sealed class QuotaBridgeSettingsConsoleTests
         Assert.Contains("用户匹配", html, StringComparison.Ordinal);
         Assert.Contains("篡改猴", html, StringComparison.Ordinal);
 
-        // 常驻网页指引走的是准确路径：管理面板 → 脚本编辑器顶部「设置」页签 → 包括/排除 → 用户匹配。
         Assert.Contains("管理面板", html, StringComparison.Ordinal);
-        Assert.Contains("『设置』页签", html, StringComparison.Ordinal);
-        Assert.Contains("『包括/排除 → 用户匹配』", html, StringComparison.Ordinal);
+        Assert.Contains("「设置」页签", html, StringComparison.Ordinal);
+        Assert.Contains("「包括/排除 → 用户匹配」", html, StringComparison.Ordinal);
         Assert.DoesNotContain("篡改猴扩展「设置", html, StringComparison.Ordinal);
 
         // 无内联脚本、无任何账号/额度/令牌/日志痕迹。

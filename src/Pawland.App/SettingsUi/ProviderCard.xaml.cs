@@ -37,7 +37,7 @@ internal sealed partial class ProviderCard : UserControl
     /// <summary>点击「立即刷新」时记下的同步版本；数据回来后版本变化，按钮与状态行随之恢复。</summary>
     private long? _pendingRevision;
 
-    /// <summary>排队等待期间的 1 秒倒计时：只在确实排队时运行，静止时不占 CPU（AGENTS.md 红线）。</summary>
+    /// <summary>排队倒计时计时器（1 秒），仅在排队期间运行。</summary>
     private DispatcherTimer? _countdownTimer;
 
     private bool _loading = true;
@@ -150,7 +150,7 @@ internal sealed partial class ProviderCard : UserControl
         // 桥接没跑起来时排队没有意义：脚本根本连不上，直接把原因写在卡片上。
         if (coordinator.BridgeServer is not { IsRunning: true })
         {
-            StatusText.Text = "本地桥接服务未运行，暂时无法排队；请查看上方「浏览器同步脚本」里的失败原因。";
+            StatusText.Text = "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。";
             StatusText.Visibility = Visibility.Visible;
             return;
         }
@@ -242,7 +242,6 @@ internal sealed partial class ProviderCard : UserControl
         }
     }
 
-    /// <summary>进行中的状态行：网页源讲排队倒计时，OpenCode Go 讲正在查询。</summary>
     private string BuildPendingStatusText()
         => _kind == AiQuotaProviderKind.OpenCodeGo
             ? "正在用已保存的 Key 查询额度…"
@@ -251,11 +250,7 @@ internal sealed partial class ProviderCard : UserControl
                 _session.Coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
                 DateTimeOffset.Now);
 
-    /// <summary>
-    /// 排队期间每秒刷新倒计时文案；推算不出触发时刻（脚本该来没来）时立即停表，
-    /// 不留一个每秒空转的计时器。
-    /// </summary>
-    /// <param name="pending">卡片此刻是否仍处于排队等待态。</param>
+    /// <summary>按排队状态启停每秒倒计时并更新状态文本；无法推算触发时刻时停止计时。</summary>
     private void UpdateQueueCountdown(bool pending)
     {
         if (!pending || _kind == AiQuotaProviderKind.OpenCodeGo)
@@ -290,7 +285,6 @@ internal sealed partial class ProviderCard : UserControl
         }
     }
 
-    /// <summary>每秒重算一次倒计时；结果回来、租约到期或排队清空后立刻停表。</summary>
     private void OnCountdownTick(object? sender, EventArgs e)
     {
         if (_session.IsClosed || !IsPending)
@@ -302,7 +296,6 @@ internal sealed partial class ProviderCard : UserControl
         UpdateQueueCountdown(true);
     }
 
-    /// <summary>停掉倒计时计时器；实例保留以便下一轮排队复用，真正解绑在 <see cref="Detach"/>。</summary>
     private void StopQueueCountdown() => _countdownTimer?.Stop();
 
     /// <summary>

@@ -33,23 +33,20 @@
 /*
  * 工作方式（ADR-0008）
  *
- * 1. 按脚本自己配置的间隔（默认 60 秒，可在设置页改）向本机 Pawland 询问「这一轮该刷谁」：
- *    GET http://127.0.0.1:<port>/v1/bridge/plan。计划由 Pawland 生成，脚本不自己决定刷新节奏。
- * 2. 只对计划下发的来源发起只读接口请求，把原始响应正文与状态码推回 POST /v1/bridge/ingest，
- *    解析全部在 Pawland 侧完成，脚本不解释额度数据。
- * 3. Cookie、SAPISID、localStorage.userToken 与 Stitch 设置页令牌只用于向各自站点发起请求，
- *    绝不写入发往 127.0.0.1 的请求体，也不经由本脚本输出到控制台。
- * 4. 运行逻辑不绑定域名：用户可在篡改猴的「用户匹配」里加上自己常开的网页，
- *    这样即使一天没打开 AI 站点，也能在那个标签页里按需同步。
- * 5. Stitch 与 Gemini / Antigravity 共享同一个 Google 登录态：缺令牌时脚本自己拉一次设置页、
- *    取 Wiz XSRF 令牌（SNlM0e）后请求额度接口；遇到 400 / 401 / 403 会刷新令牌并最多重试一次。
- * 6. 菜单只留「打开脚本设置」一项：轮询间隔、端口、配对与缓存、常驻站点指引、账号状态与
- *    主动同步、最近同步日志都集中在 http://127.0.0.1:<port>/settings 的可视化设置页里。
+ * 1. 按本地配置的轮询间隔（默认 60 秒）向本机 Pawland 请求刷新计划：
+ *    GET http://127.0.0.1:<port>/v1/bridge/plan。刷新计划由 Pawland 统一调度。
+ * 2. 仅对计划下发的来源发起只读接口请求，将原始响应正文与状态码推送至 POST /v1/bridge/ingest，
+ *    业务解析完全由 Pawland 端完成。
+ * 3. Cookie、SAPISID、localStorage.userToken 与 Stitch 令牌仅用于请求对应站点接口，
+ *    不写入发往 127.0.0.1 的请求体，也不输出至控制台。
+ * 4. 逻辑不绑定特定域名，用户可在篡改猴「用户匹配」中添加常用网页以保持后台定时同步。
+ * 5. Stitch 共享 Google 登录态，缺失令牌时自动请求设置页提取 SNlM0e；遇到 400 / 401 / 403 刷新后最多重试一次。
+ * 6. 菜单仅保留「打开脚本设置」，所有配置、账号主动同步与日志集中在 http://127.0.0.1:<port>/settings。
  */
 (() => {
   'use strict';
 
-  // 优先读扩展里登记的真实版本，避免 @version 升了这里忘了改，把旧版本上报给 Pawland。
+  // 优先读取脚本管理器元数据中的版本号。
   const SCRIPT_VERSION = (() => {
     try {
       const info = typeof GM_info !== 'undefined' ? GM_info : null;
@@ -70,14 +67,11 @@
   const START_DELAY_MS = 1500;
   const LEASE_MS = 45000;
 
-  /** 本地同步日志：最多保留 30 条，设置页展示其中最近 20 条。 */
   const LOG_LIMIT = 30;
   const LOG_VIEW_LIMIT = 20;
-
-  /** 单条日志消息的长度上限：够看清原因，又不至于把存储撑起来。 */
   const LOG_MESSAGE_LIMIT = 160;
 
-  // 篡改猴私有存储的键名；任何一项都不写入页面存储，也不进日志。
+  // 篡改猴扩展私有存储键名（不写入页面存储与日志）。
   const KEY = {
     token: 'pawland.token',
     port: 'pawland.port',
@@ -129,7 +123,6 @@
   const STITCH_LOGIN_MARKER = '<!DOCTYPE html>';
   const STITCH_FAILURE_BODY_LIMIT = 2048;
 
-  /** 来源名与展示名：脚本设置页与日志共用这一份，不出现内部枚举写法。 */
   const PROVIDER_LABELS = {
     GeminiWeb: 'Gemini',
     AntigravityWeb: 'Antigravity',
@@ -138,13 +131,11 @@
     DeepSeekWeb: 'DeepSeek',
   };
 
-  /** 触发方式：定时计划由后台轮询带出，手动直连由设置页按钮当场发起。 */
   const TRIGGER_LABELS = {
     schedule: '定时计划',
     manual: '手动直连',
   };
 
-  /** 设置页常用的常驻网页示例：一个是内容站，一个是自定义端口后必须补的本地地址。 */
   const RESIDENT_SAMPLE = 'https://www.bilibili.com/*';
 
   let pollTimer = null;
@@ -198,12 +189,7 @@
     return Number.isInteger(value) && value >= PORT_MIN && value <= PORT_MAX ? value : DEFAULT_PORT;
   }
 
-  /**
-   * 脚本自己的计划轮询间隔（秒）。
-   *
-   * 这是本地配置：服务端返回的 pollIntervalSeconds 只作参考，不覆盖用户刚改的值，
-   * 否则在设置页把间隔调成 5 分钟、下一次计划请求回来又被打回 60 秒。
-   */
+  /** 读取本地配置的计划轮询间隔（秒），不以服务端返回值覆盖。 */
   function currentPollSeconds() {
     const value = Number(readValue(KEY.pollSeconds, POLL_FALLBACK_SECONDS));
     if (!Number.isFinite(value)) {
@@ -243,14 +229,7 @@
     return 'http://127.0.0.1:' + port + path;
   }
 
-  /**
-   * 发往本机 Pawland 的公共请求头：令牌 + 当前轮询间隔上报。
-   *
-   * 间隔上报让 Pawland 能按「下次脚本大概什么时候来」推算排队倒计时；
-   * @param {string} token 配对令牌。
-   * @param {object} [extra] 额外请求头。
-   * @param {number} [pollSecondsOverride] 本次要上报的间隔，缺省用当前配置。
-   */
+  /** 构造发往本机 Pawland 的公共请求头（含配对令牌与轮询间隔）。 */
   function bridgeHeaders(token, extra, pollSecondsOverride) {
     const headers = Object.assign({ Accept: 'application/json' }, extra || {});
     headers[TOKEN_HEADER] = token;
@@ -458,7 +437,6 @@
 
   /* ------------------------------------------------------------ 同步日志 */
 
-  /** 把任意文本压成一行并截断：日志只留可读结论，不留换行与超长正文。 */
   function clampText(value, limit) {
     const text = String(value === undefined || value === null ? '' : value)
       .replace(/\s+/g, ' ')
@@ -467,7 +445,6 @@
     return text.length > limit ? text.substring(0, limit) + '…' : text;
   }
 
-  /** 读回本地同步日志；结构不对的条目直接丢弃，不让脏数据把设置页搞崩。 */
   function readLogs() {
     try {
       const parsed = JSON.parse(readValue(KEY.logs, '[]'));
@@ -481,13 +458,7 @@
     }
   }
 
-  /**
-   * 追加一条同步日志。
-   *
-   * 只存时间、来源、触发方式、成败与一句中文结论：绝不写入 Cookie、SAPISID、
-   * DeepSeek 令牌、Stitch 令牌或任何原始响应正文。
-   * @param {{provider: string, trigger: string, ok: boolean, message: string}} entry 日志内容。
-   */
+  /** 追加一条脱敏同步日志（不含凭据与原始响应正文）。 */
   function appendLog(entry) {
     const list = readLogs();
     list.push({
@@ -586,9 +557,8 @@
   }
 
   /**
-   * 拉取计划并按需同步。额度刷新只有这一个入口：脚本自己从不直接刷任何来源，
-   * 一律按服务端计划下发的内容执行（常规任务至多一条 + 设置页手动排队的若干条）。
-   * @param {boolean} immediate 为 true 时跳过跨标签页节流，立刻请求一次。
+   * 拉取刷新计划并按计划执行同步。
+   * @param {boolean} immediate 为 true 时跳过跨标签页节流。
    */
   async function checkPlan(immediate) {
     const token = currentToken();
@@ -599,7 +569,7 @@
     const now = Date.now();
     const last = Number(readValue(KEY.lastPlanAt, 0)) || 0;
 
-    // 多开标签页时全浏览器每个间隔只查询一次计划；设置页的主动操作不受这个窗口限制。
+    // 跨标签页节流：全浏览器每个周期仅查询一次计划。
     if (!immediate && now - last < currentPollSeconds() * 900) {
       return;
     }
@@ -638,12 +608,9 @@
       return;
     }
 
-    // 间隔以本地配置为准：服务端回的是「它以为的间隔」，不能覆盖用户刚在设置页改的值。
     const tasks = plan && Array.isArray(plan.tasks) ? plan.tasks : [];
     const due = tasks.filter((task) => task && task.provider && task.due === true);
 
-    // 常规任务至多一条，其后可能跟若干条设置页手动排队的任务；拿不到任务时只说「本轮无待同步来源」，
-    // 不能报「0 个已启用来源」，否则看起来像 Pawland 里把来源全关了。
     const manual = due.filter((task) => task.manual === true).length;
     const summary = due.length > 0
       ? '本轮派发 ' + due.length + ' 个来源' + (manual > 0 ? '（含 ' + manual + ' 个手动）' : '') + '。'
@@ -660,20 +627,12 @@
       try {
         await syncTask(task, token, port, 'schedule');
       } finally {
-        // 同步一结束就交还租约：下一次手动刷新或下一轮计划不必再等 45 秒。
         releaseLease(task);
       }
     }
   }
 
-  /**
-   * 同步单个来源并写一条本地日志。
-   * @param {{provider?: string, accountId?: string}} task 计划任务或设置页拼出来的任务。
-   * @param {string} token 配对令牌。
-   * @param {number} port 本地桥接端口。
-   * @param {string} trigger 触发方式：`schedule` 定时计划、`manual` 手动直连。
-   * @returns {Promise<{ok: boolean, message: string}>} 本次结果，供调用方更新界面。
-   */
+  /** 执行单源同步并记录日志。 */
   async function syncTask(task, token, port, trigger) {
     const provider = String(task.provider || '');
     const accountId = String(task.accountId || 'default');
@@ -701,10 +660,7 @@
     return result;
   }
 
-  /**
-   * 把一次采集结果推回 Pawland。请求体只含原始响应正文与状态码，不含任何凭据。
-   * @returns {Promise<{ok: boolean, message: string}>} Pawland 给出的中文结论与成败。
-   */
+  /** 将采集结果推送至本机 Pawland（请求体不含任何凭据）。 */
   async function pushSnapshot(port, token, payload) {
     const body = Object.assign(
       { scriptVersion: SCRIPT_VERSION, fetchedAt: new Date().toISOString() },
@@ -1078,7 +1034,7 @@
     const port = location.port || String(DEFAULT_PORT);
 
     if (!code) {
-      setPairState('没有收到配对码。请回到 Pawland 设置页，点击「一键配对脚本」重新打开本页。', 'bad');
+      setPairState('没有收到配对码。请返回 Pawland 设置页「模型用量」，点击「一键配对」重新打开本页。', 'bad');
       return;
     }
 
@@ -1103,7 +1059,7 @@
 
     if (response.status !== 200) {
       setPairState(
-        '配对失败（HTTP ' + response.status + '）：配对码可能已过期或已被使用，请回 Pawland 设置页重新生成。',
+        '配对失败（HTTP ' + response.status + '）：配对码可能已过期或已被使用，请返回 Pawland 设置页重新生成。',
         'bad'
       );
       return;
@@ -1113,12 +1069,12 @@
     try {
       payload = JSON.parse(response.responseText);
     } catch (error) {
-      setPairState('配对响应无法解析，请回 Pawland 设置页重试。', 'bad');
+      setPairState('配对响应无法解析，请返回 Pawland 设置页重试。', 'bad');
       return;
     }
 
     if (!payload || typeof payload.token !== 'string' || !payload.token) {
-      setPairState('配对响应缺少令牌，请回 Pawland 设置页重试。', 'bad');
+      setPairState('配对响应缺少令牌，请返回 Pawland 设置页重试。', 'bad');
       return;
     }
 
@@ -1128,26 +1084,19 @@
 
     const version = payload.appVersion ? '，Pawland ' + payload.appVersion : '';
     setPairState(
-      '配对成功（脚本 ' + SCRIPT_VERSION + version + '）。可以关闭本页：之后脚本会在后台按需同步额度。',
+      '配对成功（脚本 ' + SCRIPT_VERSION + version + '）。现在可以关闭本页，脚本将在后台按计划同步额度。',
       'ok'
     );
   }
 
   /* ------------------------------------------------------ 设置页：页面骨架 */
 
-  /**
-   * 判断当前页面是不是由脚本接管的设置壳页。
-   *
-   * 壳页由 Pawland 在 <c>GET /settings</c> 返回，只留一个 `#pawland-settings-root` 挂载点；
-   * 端口不匹配或没装脚本时这个挂载点不会被脚本处理，用户看到的仍是服务端那份安装指引。
-   */
   function isSettingsPage() {
     return location.hostname === '127.0.0.1'
       && location.pathname.indexOf('/settings') === 0
       && Boolean(document.getElementById('pawland-settings-root'));
   }
 
-  /** 设置页的运行态：全部只在内存里，不落盘、不写页面存储。 */
   const consoleState = {
     port: DEFAULT_PORT,
     paired: false,
@@ -1161,7 +1110,6 @@
     els: {},
   };
 
-  /** 创建元素的唯一入口：文本一律走 textContent，不拼 HTML。 */
   function create(tag, className, text) {
     const node = document.createElement(tag);
     if (className) {
@@ -1187,7 +1135,6 @@
     return PROVIDER_LABELS[name] || String(name || '未知来源');
   }
 
-  /** 把 ISO 时刻格式化成当地可读时间；缺失或非法值给一句占位。 */
   function formatMoment(value, fallback) {
     if (!value) {
       return fallback || '尚未同步';
@@ -1201,7 +1148,6 @@
     return date.toLocaleString();
   }
 
-  /** 注入设置页样式：只作用于本页，不引用任何外部资源。 */
   function injectConsoleStyle() {
     if (document.getElementById('pawland-console-style')) {
       return;
@@ -1334,7 +1280,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     body.appendChild(statusRow('Pawland 更新间隔', consoleState.els.intervalValue));
     section.appendChild(body);
 
-    // 脚本轮询间隔：应用侧「立即刷新」的等待上限就是它。
     const pollInput = numberInput(currentPollSeconds(), POLL_MIN_SECONDS, POLL_MAX_SECONDS, 5);
     const pollSave = button('保存', 'pw-btn pw-btn-primary');
     pollSave.addEventListener('click', () => {
@@ -1343,14 +1288,13 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     const pollField = fieldBlock(
       '脚本轮询间隔（秒）',
-      '应用设置页点击『立即刷新』后的最长等待时间（仅询问本机 Pawland，不会频繁请求 AI 站点）。',
+      '脚本向本机 Pawland 查询同步计划的间隔时间，也决定设置页点击「立即刷新」后的最长等待时间（仅访问本机服务，不会频繁请求 AI 站点）。',
       [pollInput, pollSave]);
-    const pollHint = hintNode('可填 ' + POLL_MIN_SECONDS + ' 到 ' + POLL_MAX_SECONDS + ' 秒，默认 ' + POLL_FALLBACK_SECONDS + ' 秒。');
+    const pollHint = hintNode('可调范围 ' + POLL_MIN_SECONDS + '–' + POLL_MAX_SECONDS + ' 秒，默认 ' + POLL_FALLBACK_SECONDS + ' 秒。');
     pollField.appendChild(pollHint);
     section.appendChild(pollField);
     consoleState.els.pollHint = pollHint;
 
-    // 本地桥接端口：改了要同步 Pawland 设置页与篡改猴的用户匹配。
     const portInput = numberInput(consoleState.port, PORT_MIN, PORT_MAX, 1);
     const portSave = button('保存', 'pw-btn pw-btn-primary');
     portSave.addEventListener('click', () => {
@@ -1359,21 +1303,20 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     const portField = fieldBlock(
       '本地桥接端口',
-      '需与 Pawland 设置页「模型用量 → 浏览器同步脚本」里的端口一致，默认 ' + DEFAULT_PORT + '。',
+      '需与 Pawland 设置页「模型用量 → 浏览器同步脚本」中的本地桥接端口保持一致，默认 ' + DEFAULT_PORT + '。',
       [portInput, portSave]);
-    const portHint = hintNode('仅访问本机 127.0.0.1，Cookie 与令牌不会离开浏览器。');
+    const portHint = hintNode('仅访问本机 127.0.0.1，Cookie 与会话令牌不会离开浏览器。');
     portField.appendChild(portHint);
     section.appendChild(portField);
     consoleState.els.portHint = portHint;
 
-    // 清除本地配对与缓存：二次确认后清掉令牌、站点令牌缓存与同步日志。
     const clear = button('清除本地配对与缓存', 'pw-btn pw-btn-danger');
     clear.addEventListener('click', clearLocalState);
     const clearField = fieldBlock(
       '清除本地配对与缓存',
-      '删除本机脚本里保存的配对令牌、站点令牌缓存与同步日志；清除后需要回 Pawland 设置页重新配对。',
+      '清除浏览器脚本中保存的配对令牌、站点令牌缓存与同步日志；清除后需返回 Pawland 设置页重新配对。',
       [clear]);
-    consoleState.els.clearHint = hintNode('Pawland 侧的配对令牌需要在那里点「取消配对」才会吊销。');
+    consoleState.els.clearHint = hintNode('如需同时吊销 Pawland 侧令牌，请在 Pawland 设置页点击「取消配对」。');
     clearField.appendChild(consoleState.els.clearHint);
     section.appendChild(clearField);
 
@@ -1384,7 +1327,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     const section = create('section', 'pw-card');
 
     const head = create('div', 'pw-section-head');
-    head.appendChild(create('h2', 'pw-h2', '已添加账号与主动同步'));
+    head.appendChild(create('h2', 'pw-h2', '已接入账号与主动同步'));
 
     const actions = create('div', 'pw-actions');
     const syncAll = button('全部立即同步', 'pw-btn');
@@ -1403,7 +1346,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     section.appendChild(create(
       'p',
       'pw-desc',
-      '这里的按钮会当场向对应站点发起一次只读额度请求并推回 Pawland，不经过后台队列。'));
+      '点击同步按钮将直接向对应站点发起只读额度请求并推送至 Pawland，无需等待后台轮询队列。'));
 
     consoleState.els.accountList = create('div', 'pw-accounts');
     section.appendChild(consoleState.els.accountList);
@@ -1419,7 +1362,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     const section = create('section', 'pw-card');
     section.appendChild(create('h2', 'pw-h2', '常驻网页后台同步与缓存状态'));
 
-    // 令牌缓存只给布尔就绪态，绝不展示原文。
     const cacheTitle = create('p', 'pw-field-label', '本地缓存令牌');
     section.appendChild(cacheTitle);
 
@@ -1433,9 +1375,8 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     });
     section.appendChild(cacheTags);
     section.appendChild(hintNode(
-      '缓存只留在篡改猴私有存储中，不会发往 Pawland，也不会写进日志；重新登录对应站点后会自动换成新值。'));
+      '缓存仅保存在篡改猴扩展私有存储中，不会发送至 Pawland，也不写入日志；重新登录对应站点后将自动更新。'));
 
-    // 已配置的常驻网页（用户匹配）：读不到就静默按「尚未添加」处理。
     section.appendChild(create('p', 'pw-subhead', '已配置的常驻网页'));
 
     const matches = readUserMatches();
@@ -1447,15 +1388,14 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       section.appendChild(list);
     }
 
-    section.appendChild(create('p', 'pw-subhead', '怎么添加常驻网页'));
+    section.appendChild(create('p', 'pw-subhead', '添加常驻网页'));
     section.appendChild(hintNode(
-      '点浏览器右上角篡改猴图标 → 点『Pawland 额度同步桥接』右侧的展开箭头 → 点『编辑』→ ' +
-      '切到脚本编辑器顶部的『设置』页签 → 在『包括/排除 → 用户匹配』里添加常开网页并保存（脚本升级不会覆盖）。'));
+      '点击浏览器右上角篡改猴图标，展开「Pawland 额度同步桥接」右侧箭头并点击「编辑」，切换至脚本编辑器顶部的「设置」页签，' +
+      '在「包括/排除 → 用户匹配」中添加常用网址并保存（脚本更新不会覆盖此列表）。'));
 
     const copyRow = create('div', 'pw-controls pw-gap-sm');
     copyRow.appendChild(copyButton(RESIDENT_SAMPLE, '复制示例 ' + RESIDENT_SAMPLE));
 
-    // 设置页地址按当前端口现算：端口改过之后这里也不会给出一个过期的地址。
     const copySettings = button('复制设置页地址', 'pw-btn');
     copySettings.addEventListener('click', () => {
       void copyText(settingsMatchPattern(), copySettings);
@@ -1464,7 +1404,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     section.appendChild(copyRow);
 
     section.appendChild(hintNode(
-      '常驻网页只是触发点：脚本不读取该页面的任何内容，也不改动页面，只借用这个标签页的后台请求能力。'));
+      '常驻网页仅用于维持脚本后台运行：脚本不读取或修改页面内容，仅在该标签页环境中执行定时同步。'));
 
     return section;
   }
@@ -1488,7 +1428,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     section.appendChild(create(
       'p',
       'pw-desc',
-      '最多保留 ' + LOG_LIMIT + ' 条，这里倒序展示最近 ' + LOG_VIEW_LIMIT + ' 条；只记录时间、来源、触发方式与一句结论。'));
+      '本地最多保留 ' + LOG_LIMIT + ' 条记录，按时间倒序展示最近 ' + LOG_VIEW_LIMIT + ' 条，仅记录时间、来源、触发方式与状态说明。'));
 
     consoleState.els.logList = create('div', 'pw-logs');
     section.appendChild(consoleState.els.logList);
@@ -1514,7 +1454,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     if (els.intervalValue) {
       els.intervalValue.textContent = consoleState.updateIntervalMinutes
-        ? '每 ' + consoleState.updateIntervalMinutes + ' 分钟轮换一个来源'
+        ? '每 ' + consoleState.updateIntervalMinutes + ' 分钟（轮流更新）'
         : '—';
     }
 
@@ -1534,7 +1474,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
 
     if (!consoleState.paired) {
-      list.appendChild(emptyNode('尚未配对。请回 Pawland 设置页「模型用量 → 浏览器同步脚本」点「一键配对」。'));
+      list.appendChild(emptyNode('尚未配对。请返回 Pawland 设置页「模型用量 → 浏览器同步脚本」，点击「一键配对」。'));
       updateAccountButtons();
       return;
     }
@@ -1546,7 +1486,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
 
     if (consoleState.accounts.length === 0) {
-      list.appendChild(emptyNode('Pawland 里还没有接入任何网页来源，先在设置页「添加账号」里接入。'));
+      list.appendChild(emptyNode('Pawland 尚未接入任何网页来源，请先在设置页点击「添加账号」进行配置。'));
       updateAccountButtons();
       return;
     }
@@ -1635,7 +1575,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     const entries = readLogs().slice(-LOG_VIEW_LIMIT).reverse();
 
     if (entries.length === 0) {
-      list.appendChild(emptyNode('还没有同步记录。'));
+      list.appendChild(emptyNode('暂无同步记录。'));
       return;
     }
 
@@ -1657,12 +1597,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
   /* ------------------------------------------------------ 设置页：数据读取 */
 
-  /**
-   * 读篡改猴的「用户匹配」列表。
-   *
-   * 各脚本管理器的结构不统一：Tampermonkey 放在 `GM_info.script.options.override.use_matches`，
-   * 其他引擎可能没有这段。读不到时返回 null，由界面按「尚未添加」处理，不报错也不猜测。
-   */
+  /** 读取 Tampermonkey 的用户匹配列表；引擎不支持时返回 null。 */
   function readUserMatches() {
     try {
       const info = typeof GM_info !== 'undefined' ? GM_info : null;
@@ -1687,7 +1622,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     return 'http://127.0.0.1:' + consoleState.port + '/settings*';
   }
 
-  /** 拉一次账号清单；401 时清掉本地令牌并提示重新配对。 */
   async function refreshAccounts() {
     if (!currentToken()) {
       consoleState.paired = false;
@@ -1728,7 +1662,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       consoleState.lastAccountsError = '';
       consoleState.bridgeText = '配对已失效';
       consoleState.bridgeOk = false;
-      setAccountNote('配对已失效，请回 Pawland 设置页点「一键配对」。', 'bad');
+      setAccountNote('配对已失效，请返回 Pawland 设置页点击「一键配对」。', 'bad');
       renderStatus();
       renderAccounts();
       return;
@@ -1768,19 +1702,14 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
   /* ------------------------------------------------------ 设置页：主动操作 */
 
-  /**
-   * 保存脚本轮询间隔，并立刻让 Pawland 收到最新的上报值。
-   *
-   * 保存后发一次轻量计划请求：Pawland 会更新「脚本每 N 秒检查」，账号卡片的
-   * 「约 N 秒后触发」倒计时随即按新间隔重算，不必等下一轮自然轮询。
-   */
+  /** 保存轮询间隔并立即发起一次计划请求以同步至 Pawland。 */
   async function savePollSeconds(input) {
     const value = Number(String(input.value || '').trim());
 
     if (!Number.isInteger(value) || value < POLL_MIN_SECONDS || value > POLL_MAX_SECONDS) {
       setHint(
         consoleState.els.pollHint,
-        '请输入 ' + POLL_MIN_SECONDS + ' 到 ' + POLL_MAX_SECONDS + ' 之间的整数。',
+        '请输入 ' + POLL_MIN_SECONDS + '–' + POLL_MAX_SECONDS + ' 之间的整数。',
         'bad');
       input.value = String(currentPollSeconds());
       return;
@@ -1788,11 +1717,11 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     writeValue(KEY.pollSeconds, value);
     input.value = String(value);
-    setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，正在让 Pawland 接收新的检查间隔…');
+    setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，正在同步至 Pawland…');
 
     const token = currentToken();
     if (!token) {
-      setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒；尚未配对，Pawland 未收到上报。', 'bad');
+      setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒；当前尚未配对，未能同步至 Pawland。', 'bad');
       return;
     }
 
@@ -1815,25 +1744,24 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       }
 
       if (response.status !== 200) {
-        setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒；Pawland 返回 HTTP ' + response.status + '，下一轮会自动上报。', 'bad');
+        setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒；Pawland 返回 HTTP ' + response.status + '，将在下次轮询时自动上报。', 'bad');
         return;
       }
 
-      setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，Pawland 已收到最新的检查间隔。', 'ok');
+      setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，已同步至 Pawland。', 'ok');
     } catch (error) {
       setHint(
         consoleState.els.pollHint,
-        '已保存为 ' + value + ' 秒；Pawland 暂未响应（' + describeError(error) + '），下一轮会自动上报。',
+        '已保存为 ' + value + ' 秒；Pawland 暂未响应（' + describeError(error) + '），将在下次轮询时自动上报。',
         'bad');
     }
   }
 
-  /** 保存本地桥接端口：非默认端口要提醒用户补用户匹配。 */
   function savePort(input) {
     const value = Number(String(input.value || '').trim());
 
     if (!Number.isInteger(value) || value < PORT_MIN || value > PORT_MAX) {
-      setHint(consoleState.els.portHint, '端口需要是 ' + PORT_MIN + ' 到 ' + PORT_MAX + ' 之间的整数。', 'bad');
+      setHint(consoleState.els.portHint, '端口须为 ' + PORT_MIN + '–' + PORT_MAX + ' 之间的整数。', 'bad');
       input.value = String(consoleState.port);
       return;
     }
@@ -1843,22 +1771,21 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     input.value = String(value);
 
     if (value === DEFAULT_PORT) {
-      setHint(consoleState.els.portHint, '已保存默认端口 ' + DEFAULT_PORT + '，脚本默认已匹配该端口。', 'ok');
+      setHint(consoleState.els.portHint, '已保存默认端口 ' + DEFAULT_PORT + '，无需额外配置匹配规则。', 'ok');
       return;
     }
 
     setHint(
       consoleState.els.portHint,
-      '已保存端口 ' + value + '。请确认 Pawland 设置页的本地桥接端口也是 ' + value +
-      '，并在篡改猴「包括/排除 → 用户匹配」里补上 http://127.0.0.1:' + value + '/settings* 与 http://127.0.0.1:' + value + '/pair*。',
+      '已保存端口 ' + value + '。请确保 Pawland 设置页中的本地桥接端口一致，' +
+      '并在篡改猴「包括/排除 → 用户匹配」中添加 http://127.0.0.1:' + value + '/settings* 与 http://127.0.0.1:' + value + '/pair*。',
       'bad');
   }
 
-  /** 清除本地配对与缓存：令牌、站点令牌缓存与同步日志一并清空。 */
   function clearLocalState() {
     const confirmed = window.confirm(
       '将清除本地配对令牌、SAPISID、DeepSeek 登录令牌、Stitch 设置页令牌缓存与同步日志。' +
-      '清除后需要回 Pawland 设置页重新配对，确定继续？');
+      '清除后需返回 Pawland 设置页重新配对，是否继续？');
 
     if (!confirmed) {
       return;
@@ -1888,10 +1815,10 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     renderStatus();
     renderAccounts();
     renderLogs();
-    setHint(consoleState.els.clearHint, '已清除本地配对与缓存，请回 Pawland 设置页重新点「一键配对」。', 'ok');
+    setHint(consoleState.els.clearHint, '已清除本地配对与缓存，请返回 Pawland 设置页点击「一键配对」。', 'ok');
   }
 
-  /** 单个账号的「立即同步」：当场直连站点并推回 Pawland，0 秒等待。 */
+  /** 对单个账号直接发起站点请求并推送至 Pawland。 */
   async function syncAccount(account, buttonNode) {
     if (consoleState.busy) {
       return;
@@ -1924,7 +1851,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
   }
 
-  /** 「全部立即同步」：逐个同步已启用的账号，避免同时打多个站点。 */
+  /** 依次同步所有已启用账号。 */
   async function syncAllAccounts(buttonNode) {
     if (consoleState.busy) {
       return;
@@ -1964,7 +1891,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
   }
 
-  /** 复制到剪贴板；不允许剪贴板 API 时退回隐藏文本框。 */
   async function copyText(text, buttonNode) {
     let ok = false;
 
@@ -2010,12 +1936,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
   /* ------------------------------------------------------ 设置页：装载 */
 
-  /**
-   * 接管壳页并渲染完整控制台。
-   *
-   * 这里只做展示与主动操作：不启动后台定时轮询，避免和常驻标签页争抢计划租约。
-   * @param {HTMLElement} root 服务端返回的 `#pawland-settings-root` 挂载点。
-   */
+  /** 接管 /settings 壳页并渲染脚本设置界面（不启动后台定时轮询）。 */
   function renderSettingsConsole(root) {
     const declared = Number(root.dataset.port);
     consoleState.port = Number.isInteger(declared) && declared >= PORT_MIN && declared <= PORT_MAX
@@ -2025,7 +1946,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     injectConsoleStyle();
 
-    // 壳页内容整体替换：脚本接管后不该再留着「正在等待篡改猴脚本接管…」那套说明。
     while (root.firstChild) {
       root.removeChild(root.firstChild);
     }
@@ -2046,7 +1966,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     root.appendChild(create(
       'p',
       'pw-foot',
-      '本页由本机 Pawland 提供、篡改猴脚本渲染：只监听 127.0.0.1，页面与日志都不含 Cookie、配对令牌或站点令牌原文。'));
+      '本页由本机 Pawland 服务提供并由篡改猴脚本渲染，仅监听 127.0.0.1；页面与日志均不包含 Cookie、配对令牌或站点令牌原文。'));
 
     document.title = 'Pawland 额度同步 · 脚本设置';
 
@@ -2058,7 +1978,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
   /* ---------------------------------------------------------------- 菜单 */
 
-  /** 打开脚本设置页：优先新标签页，引擎不支持时退回 window.open。 */
   function openSettingsConsole() {
     const url = 'http://127.0.0.1:' + currentPort() + '/settings';
 
@@ -2068,7 +1987,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
         return;
       }
     } catch (error) {
-      // 未授权 GM_openInTab 时继续走下面的 window.open。
+      // 未授权 GM_openInTab 时回退至 window.open。
     }
 
     window.open(url, '_blank');
@@ -2101,7 +2020,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       return;
     }
 
-    // 设置页只做展示与主动操作：不缓存站点凭据、不启动任何定时轮询。
     if (isSettingsPage()) {
       renderSettingsConsole(document.getElementById('pawland-settings-root'));
       return;

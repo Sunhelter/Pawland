@@ -30,7 +30,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private readonly SettingsSession _session;
     private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
 
-    /// <summary>「更新间隔」滑块的合并写盘计时器：拖动时只在停下后落盘一次。</summary>
+    /// <summary>更新间隔滑块防抖计时器。</summary>
     private readonly DispatcherTimer _updateIntervalTimer;
 
     private GoogleAccountCard? _googleCard;
@@ -51,7 +51,6 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         BridgePortBox.Minimum = AiQuotaSettings.MinBridgePort;
         BridgePortBox.Maximum = AiQuotaSettings.MaxBridgePort;
 
-        // 更新间隔也按配置层的区间来，滑块的上下限不各写一份。
         UpdateIntervalSlider.Minimum = AiQuotaSettings.MinStaggeredPollIntervalMinutes;
         UpdateIntervalSlider.Maximum = AiQuotaSettings.MaxStaggeredPollIntervalMinutes;
 
@@ -175,7 +174,6 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         PairingActionButton.IsEnabled = auth is not null
             && (paired || bridge is { IsRunning: true });
 
-        // 设置页地址只有桥接真正在监听时才成立，没跑起来就点不动。
         ScriptSettingsButton.IsEnabled = _session.Coordinator?.BridgeSettingsUri is not null;
     }
 
@@ -197,17 +195,14 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             : $"无法自动打开浏览器，请手动访问 {ScriptInstallUrl}");
     }
 
-    /// <summary>
-    /// 打开脚本设置页：轮询间隔、端口、配对与缓存、账号主动同步与同步日志都在那一页
-    /// （本机 <c>/settings</c> 壳页由篡改猴脚本接管渲染，ADR-0008 演进）。
-    /// </summary>
+    /// <summary>在默认浏览器中打开本地脚本设置页（<c>/settings</c>）。</summary>
     private void OnScriptSettingsClick(object sender, RoutedEventArgs e)
     {
         Uri? uri = _session.Coordinator?.BridgeSettingsUri;
 
         if (uri is null)
         {
-            ShowBridgeAction("本地桥接服务未运行，暂时打不开脚本设置页。请检查端口是否被占用后重试。");
+            ShowBridgeAction("本地桥接服务未运行，无法打开脚本设置页。请检查端口是否被占用后重试。");
             return;
         }
 
@@ -216,12 +211,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             : $"无法自动打开浏览器，请手动访问 {uri.AbsoluteUri}");
     }
 
-    /// <summary>
-    /// 更新间隔滑块：标签即时跟随拇指，写盘合并到停下后的一次，避免拖动时反复重建桥接门控。
-    /// </summary>
+    /// <summary>更新间隔滑块变更：实时更新显示，停止拖动后防抖写盘。</summary>
     private void OnUpdateIntervalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        // XAML 载入期间也会触发一次：此时右侧文本与提示还没建出来，直接忽略，稍后由 Refresh 填齐文案。
+        // XAML 初始化期间忽略，由 Refresh 统一填充。
         if (_loading)
         {
             return;
@@ -236,7 +229,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         _updateIntervalTimer.Start();
     }
 
-    /// <summary>滑块停下后落盘并让宿主生效：新的更新间隔立刻参与桥接的常规任务门控。</summary>
+    /// <summary>防抖到期后保存并应用更新间隔。</summary>
     private void OnUpdateIntervalTick(object? sender, EventArgs e)
     {
         _updateIntervalTimer.Stop();
@@ -245,7 +238,6 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         UpdateIntervalHint.Text = string.IsNullOrEmpty(error) ? BuildUpdateIntervalHint() : error;
     }
 
-    /// <summary>把滑块值写成「N 分钟」，与默认值与区间一起给一句说明。</summary>
     private void UpdateUpdateIntervalText()
     {
         UpdateIntervalText.Text = string.Create(
@@ -255,10 +247,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         UpdateIntervalHint.Text = BuildUpdateIntervalHint();
     }
 
-    /// <summary>更新间隔的区间说明：上下限与默认值都取自配置层，不在这里另抄一份。</summary>
     private static string BuildUpdateIntervalHint() => string.Create(
         CultureInfo.InvariantCulture,
-        $"可调范围 {AiQuotaSettings.MinStaggeredPollIntervalMinutes}–{AiQuotaSettings.MaxStaggeredPollIntervalMinutes} 分钟，默认 {AiQuotaSettings.DefaultStaggeredPollIntervalMinutes} 分钟；改动立即生效，篡改猴脚本按这个节奏逐个领取来源。");
+        $"可调范围 {AiQuotaSettings.MinStaggeredPollIntervalMinutes}–{AiQuotaSettings.MaxStaggeredPollIntervalMinutes} 分钟，默认 {AiQuotaSettings.DefaultStaggeredPollIntervalMinutes} 分钟；修改后立即生效。");
 
     /// <summary>
     /// 配对动作：未配对时签发配对码并打开配对页，已配对时吊销令牌。
@@ -317,7 +308,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         _googleCard?.Refresh();
 
         // 服务端已吊销令牌，脚本下一轮请求会收到 401 并自己清掉本地配对，不必让用户去脚本菜单手动操作。
-        ShowBridgeAction("已取消配对，脚本下次请求会提示重新配对；在这里点「一键配对」即可再次接入。");
+        ShowBridgeAction("已取消配对，脚本下次请求将提示重新配对；点击「一键配对」即可重新接入。");
     }
 
     /// <summary>
@@ -337,7 +328,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         {
             BridgePortBox.Text = quota.BridgePort.ToString(CultureInfo.InvariantCulture);
             ShowBridgeAction(
-                $"端口需要是 {AiQuotaSettings.MinBridgePort} 到 {AiQuotaSettings.MaxBridgePort} 之间的整数。");
+                $"端口须为 {AiQuotaSettings.MinBridgePort}–{AiQuotaSettings.MaxBridgePort} 之间的整数。");
             return;
         }
 
@@ -362,7 +353,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         // 新端口没绑上时状态行已经在报原因，别再说「已改用端口」，两句话会互相打脸。
         ShowBridgeAction(_session.Coordinator?.BridgeServer is { IsRunning: true }
-            ? $"已改用端口 {port.ToString(CultureInfo.InvariantCulture)}，记得在脚本菜单里同步端口。"
+            ? $"本地桥接端口已修改为 {port.ToString(CultureInfo.InvariantCulture)}，请在脚本设置页同步修改端口。"
             : "新端口未能启动监听，请检查是否被其他程序占用。");
     }
 

@@ -71,7 +71,7 @@
 
         <!-- 配置区：总开关关闭时整块隐藏 -->
         <StackPanel x:Name="UsageConfigGroup">
-            <!-- 模块一：更新节奏。原「灵动岛与胶囊」页的错峰轮询间隔统一迁到这里，文案收敛为「更新间隔」 -->
+            <!-- 模块一：更新节奏 -->
             <Grid Margin="2,20,2,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -88,7 +88,7 @@
                            VerticalAlignment="Center"
                            FontSize="12"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Text="轮流更新，不会同时打扰所有站点" />
+                           Text="按间隔错峰轮流更新，避免同时请求多个站点" />
             </Grid>
 
             <Border Style="{StaticResource SettingsCardStyle}">
@@ -104,7 +104,7 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="更新间隔" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="每隔这么久轮流更新一个已启用的模型额度。" />
+                                           Text="轮流更新已启用模型额度的间隔时间" />
                             </StackPanel>
 
                             <Slider x:Name="UpdateIntervalSlider"
@@ -225,7 +225,7 @@
                             <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="本地桥接端口" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="仅监听本机 127.0.0.1，Cookie 与令牌不离开浏览器；修改后需在脚本菜单同步端口" />
+                                           Text="仅监听本机 127.0.0.1，修改后需在脚本设置页同步端口" />
                             </StackPanel>
 
                             <StackPanel Grid.Column="1"
@@ -261,9 +261,9 @@
                                        FontSize="12"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap">
-                                <Run Text="默认只在脚本支持的页面打开时触发。若希望不打开这些页面也能定时同步：点浏览器右上角篡改猴图标 → 点『管理面板』→ 点进『Pawland 额度同步桥接』→ 切到脚本编辑器顶部的『设置』页签 → 在『包括/排除 → 用户匹配』里添加常开网页（如 " />
+                                <Run Text="默认仅在已支持的站点页面打开时触发同步。如需在未打开上述页面时保持定时同步，可点击浏览器右上角篡改猴图标，进入「管理面板」→「Pawland 额度同步桥接」→「设置」页签，在「包括/排除 → 用户匹配」中添加常用网址（如 " />
                                 <Run FontFamily="{DynamicResource AppMonoFontFamily}" Text="https://www.bilibili.com/*" />
-                                <Run Text="）；在已支持的网页上也可点篡改猴图标后展开脚本右侧箭头 → 点『编辑』直接进入。脚本更新不会覆盖这份列表。" />
+                                <Run Text="）；在已支持的页面上也可展开脚本右侧箭头并点击「编辑」直接进入。脚本更新不会覆盖此列表。" />
                             </TextBlock>
                         </StackPanel>
                     </Border>
@@ -298,7 +298,7 @@
             <!-- 空状态：还没有接入任何来源 -->
             <Border x:Name="EmptyStateCard" Style="{StaticResource SettingsCardStyle}">
                 <Border Style="{StaticResource SettingsRowStyle}">
-                    <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="还没有接入账号" />
+                    <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="尚未接入账号" />
                 </Border>
             </Border>
         </StackPanel>

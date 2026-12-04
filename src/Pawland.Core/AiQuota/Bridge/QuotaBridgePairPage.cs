@@ -22,14 +22,14 @@ internal static class QuotaBridgePairPage
     {
         string state = !hasCode
             ? """
-              <p class="state">没有收到配对码。请回到 Pawland 设置页，点击「一键配对脚本」重新打开本页。</p>
+              <p class="state">没有收到配对码。请返回 Pawland 设置页「模型用量」，点击「一键配对」重新打开本页。</p>
               """
             : active
                 ? """
                   <p class="state ok">配对码有效，篡改猴脚本会自动读取并完成配对，无需手动输入。</p>
                   """
                 : """
-                  <p class="state bad">这个配对码已经失效（超过 2 分钟或已被使用）。请回到 Pawland 设置页重新生成。</p>
+                  <p class="state bad">配对码已失效（超过 2 分钟或已被使用）。请返回 Pawland 设置页重新生成。</p>
                   """;
 
         string codeBlock = hasCode
@@ -77,19 +77,19 @@ internal static class QuotaBridgePairPage
                  <body>
                  <main>
                    <h1>Pawland 额度同步</h1>
-                   <p class="lead">用浏览器里的篡改猴脚本，把已登录站点的 AI 额度直接推送给 Pawland 灵动岛。Cookie 与会话不离开浏览器，这里只收配对码。</p>
+                   <p class="lead">通过篡改猴脚本在浏览器内读取已登录站点的 AI 额度并推送至 Pawland 灵动岛。Cookie 与会话令牌仅保留在浏览器中，本页仅用于完成配对。</p>
                    <p class="label">配对码</p>
                    {{codeBlock}}
                    {{state}}
-                   <h2>接下来怎么做</h2>
+                   <h2>使用步骤</h2>
                    <ol>
-                     <li>在浏览器里安装 Tampermonkey、Violentmonkey 或 ScriptCat。</li>
+                     <li>在浏览器中安装 Tampermonkey、Violentmonkey 或 ScriptCat 扩展。</li>
                      <li>安装 Pawland 额度同步脚本。</li>
-                     <li>保持本页打开，脚本会读取配对码并完成配对。</li>
-                     <li>打开任意一个已登录的 AI 站点页面，脚本自动同步一次额度。</li>
-                     <li>想不开 AI 页面也能同步？点浏览器右上角篡改猴图标 → 点『管理面板』→ 点进『Pawland 额度同步桥接』→ 切到脚本编辑器顶部的『设置』页签 → 在『包括/排除 → 用户匹配』里添加常开网页（如 <span class="code-inline">https://www.bilibili.com/*</span>）；在已支持的网页上也可点篡改猴图标后展开脚本右侧箭头 → 点『编辑』直接进入。</li>
+                     <li>保持本页打开，脚本将自动读取配对码并完成配对。</li>
+                     <li>打开任意已登录的受支持 AI 站点页面，脚本将自动触发首次同步。</li>
+                     <li>如需在未打开 AI 站点时保持后台定时同步，可点击浏览器右上角篡改猴图标，进入「管理面板」→「Pawland 额度同步桥接」→「设置」页签，在「包括/排除 → 用户匹配」中添加常用网址（如 <span class="code-inline">https://www.bilibili.com/*</span>）；在已支持的页面上也可展开脚本右侧箭头并点击「编辑」直接进入。</li>
                    </ol>
-                   <p class="note">本服务只监听本机回环地址 127.0.0.1，其他设备与普通网页都访问不到；配对令牌经 Windows 本地加密保存，不写入配置文件，也不出现在任何日志里。脚本只读取额度接口的原始响应，不读取聊天内容、不修改页面。</p>
+                   <p class="note">本服务仅监听本机回环地址 127.0.0.1，其他设备与外部网页无法访问；配对令牌经 Windows 本地加密保存，不写入配置文件，也不记录于日志。脚本仅读取额度接口的原始响应，不读取聊天内容，不修改页面内容。</p>
                  </main>
                  </body>
                  </html>

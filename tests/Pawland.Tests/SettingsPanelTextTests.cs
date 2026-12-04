@@ -87,7 +87,6 @@ public sealed class SettingsPanelTextTests
     [Fact]
     public void FormatBridgeStatus_AppendsReportedPollInterval()
     {
-        // 脚本上报过间隔：紧跟连接信息给出「脚本每 N 秒检查」，让用户知道倒计时是按什么算的。
         Assert.Equal(
             "已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒检查",
             AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, null, null, null, 60));
@@ -108,7 +107,6 @@ public sealed class SettingsPanelTextTests
     [Fact]
     public void FormatBridgeStatus_IgnoresMissingOrMeaninglessPollInterval()
     {
-        // 没上报、没配对或桥接没起来时都不该多出「脚本每 N 秒检查」这一句。
         const string paired = "已配对 · 运行在 127.0.0.1:19820";
 
         Assert.Equal(paired, AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, null, null, null, null));
