@@ -4,7 +4,7 @@ namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
 /// <c>GET /pair</c> 返回的自包含中文引导页（ADR-0008）。整页不引用任何外部资源，
-/// 只把配对码当纯文本展示，油猴脚本从地址栏读取同一个 <c>code</c>。
+/// 只把配对码当纯文本展示，篡改猴脚本从地址栏读取同一个 <c>code</c>。
 /// </summary>
 /// <remarks>
 /// 配对码来自 query，属于不受信任的输入：一律经 <see cref="WebUtility.HtmlEncode"/> 转义后再拼进 HTML，
@@ -26,7 +26,7 @@ internal static class QuotaBridgePairPage
               """
             : active
                 ? """
-                  <p class="state ok">配对码有效，油猴脚本会自动读取并完成配对，无需手动输入。</p>
+                  <p class="state ok">配对码有效，篡改猴脚本会自动读取并完成配对，无需手动输入。</p>
                   """
                 : """
                   <p class="state bad">这个配对码已经失效（超过 2 分钟或已被使用）。请回到 Pawland 设置页重新生成。</p>
@@ -77,7 +77,7 @@ internal static class QuotaBridgePairPage
                  <body>
                  <main>
                    <h1>Pawland 额度同步</h1>
-                   <p class="lead">用浏览器里的油猴脚本，把已登录站点的 AI 额度直接推送给 Pawland 灵动岛。Cookie 与会话不离开浏览器，这里只收配对码。</p>
+                   <p class="lead">用浏览器里的篡改猴脚本，把已登录站点的 AI 额度直接推送给 Pawland 灵动岛。Cookie 与会话不离开浏览器，这里只收配对码。</p>
                    <p class="label">配对码</p>
                    {{codeBlock}}
                    {{state}}
@@ -87,9 +87,9 @@ internal static class QuotaBridgePairPage
                      <li>安装 Pawland 额度同步脚本。</li>
                      <li>保持本页打开，脚本会读取配对码并完成配对。</li>
                      <li>打开任意一个已登录的 AI 站点页面，脚本自动同步一次额度。</li>
-                     <li>想不开 AI 页面也能同步？在油猴扩展「设置 → 包括/排除 → 用户匹配」里加上自己常开的网站（例如 <span class="code-inline">https://www.douyin.com/*</span>），脚本会在后台按需同步剩余站点。</li>
+                     <li>想不开 AI 页面也能同步？在篡改猴扩展「设置 → 包括/排除 → 用户匹配」里加上自己常开的网站（例如 <span class="code-inline">https://www.bilibili.com/*</span>），脚本会在后台按需同步剩余站点。</li>
                    </ol>
-                   <p class="note">本服务只监听本机回环地址 127.0.0.1，其他设备与普通网页都访问不到；配对令牌经 Windows DPAPI 加密保存，不写入配置文件，也不出现在任何日志里。脚本只读取额度接口的原始响应，不读取聊天内容、不修改页面。</p>
+                   <p class="note">本服务只监听本机回环地址 127.0.0.1，其他设备与普通网页都访问不到；配对令牌经 Windows 本地加密保存，不写入配置文件，也不出现在任何日志里。脚本只读取额度接口的原始响应，不读取聊天内容、不修改页面。</p>
                  </main>
                  </body>
                  </html>

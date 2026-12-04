@@ -1,7 +1,7 @@
 namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
-/// 桥接协议的数据契约（ADR-0008）。字段与油猴脚本一一对应，统一 camelCase 序列化，
+/// 桥接协议的数据契约（ADR-0008）。字段与篡改猴脚本一一对应，统一 camelCase 序列化，
 /// 用 <see cref="BridgeJsonContext"/> 的源生成元数据读写，不做反射。
 /// </summary>
 /// <remarks>
@@ -33,7 +33,7 @@ public sealed class QuotaBridgePairRequest
 /// <summary>配对成功后的响应：持久令牌、桥接端口与应用版本。</summary>
 public sealed class QuotaBridgePairResponse
 {
-    /// <summary>256-bit Base64Url 持久令牌，脚本存进油猴存储并作为后续 <c>X-Pawland-Token</c> 发送。</summary>
+    /// <summary>256-bit Base64Url 持久令牌，脚本存进篡改猴存储并作为后续 <c>X-Pawland-Token</c> 发送。</summary>
     public string Token { get; set; } = string.Empty;
 
     /// <summary>桥接服务的实际监听端口。</summary>
@@ -58,9 +58,13 @@ public sealed class QuotaBridgePlanResponse
     public DateTimeOffset ServerTime { get; set; }
 
     /// <summary>
-    /// 本轮要刷的任务，最多一条：脚本刷完它，下一次轮询再取下一个；没有到期来源时为空数组。
+    /// 本轮要刷的任务：至多一条常规任务，其后是宿主排队的手动任务；没有可刷来源时为空数组。
     /// 未启用的来源与 OpenCode Go 不会出现。
     /// </summary>
+    /// <remarks>
+    /// 常规任务按冷却期从队列里选一条；手动任务来自用户在设置页点「立即刷新」，
+    /// 只追加在常规任务之后，且同一来源不会被同时派两次。
+    /// </remarks>
     public List<QuotaBridgePlanTask> Tasks { get; set; } = [];
 }
 
@@ -84,6 +88,14 @@ public sealed class QuotaBridgePlanTask
 
     /// <summary>下发给脚本的任务恒为应当立刻同步的那一条，因此这里固定为 <see langword="true"/>。</summary>
     public bool Due { get; set; }
+
+    /// <summary>
+    /// 是否由用户在设置页手动触发（「立即刷新」）：为 <see langword="true"/> 时代码追加在常规任务之后。
+    /// 为 <see langword="false"/> 时不写该字段，脚本据此区分本轮手动排队的来源。
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Manual { get; set; }
 }
 
 /// <summary>脚本推送一次额度快照的请求。</summary>

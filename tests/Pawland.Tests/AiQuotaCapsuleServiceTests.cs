@@ -69,6 +69,27 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Refresh_AdvancesSyncRevisionPerAppliedResult()
+    {
+        // 设置页的「立即刷新」靠版本号收尾：每应用一轮结果（含失败）都要前进，
+        // 否则按钮会一直停在「刷新中」。
+        AiQuotaCapsuleService service = CreateService();
+        long initial = service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb);
+
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        long afterSuccess = service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb);
+        Assert.True(afterSuccess > initial);
+
+        _gemini.Throw = true;
+        await service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token);
+
+        Assert.True(service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb) > afterSuccess);
+
+        // 未启用的来源不参与刷新，版本号不动。
+        Assert.Equal(0, service.GetSyncRevision(AiQuotaProviderKind.AntigravityWeb));
+    }
+
+    [Fact]
     public async Task Refresh_IsolatesSingleSourceFailure()
     {
         _gemini.Throw = true;
@@ -208,16 +229,16 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Refresh_NeverOffersBrowserToProviders()
+    public async Task Refresh_SkipsBridgePushSources()
     {
+        // 网页源的数据来自篡改猴脚本推送：刷新路径不给它任何采集上下文，也就不会覆盖推送来的快照。
+        _gemini.Transport = AiQuotaProviderTransport.BridgePush;
         AiQuotaCapsuleService service = CreateService();
 
         await service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token);
 
-        // 刷新只走已保存的会话：上下文里没有 CDP 客户端，原因也指向「添加账号」。
-        Assert.NotNull(_gemini.LastContext);
-        Assert.Null(_gemini.LastContext!.Cdp);
-        Assert.Contains("添加账号", _gemini.LastContext.CdpUnavailableReason, StringComparison.Ordinal);
+        Assert.Equal(0, _gemini.CallCount);
+        Assert.Null(_gemini.LastContext);
     }
 
     [Fact]

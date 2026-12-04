@@ -1,8 +1,6 @@
 using System.Globalization;
-using System.Text.Json;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
-using Pawland.Core.Security;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
 
@@ -16,29 +14,133 @@ public sealed class SettingsPanelTextTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 2, 14, 0, 0, TimeSpan.FromHours(8));
 
+    /// <summary>桥接状态行按本机时区格式化时刻，用当日本地时刻构造样本才不会随 CI 时区漂移。</summary>
+    private static readonly DateTimeOffset LocalSyncAt = new(
+        2026,
+        12,
+        4,
+        15,
+        42,
+        0,
+        TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Unspecified)));
+
     [Fact]
     public void FormatApiKeyState_NeverEchoesTheKey()
     {
         Assert.Equal(AiQuotaSettingsText.ApiKeyMissing, AiQuotaSettingsText.FormatApiKeyState(false));
         Assert.Equal(AiQuotaSettingsText.ApiKeyConfigured, AiQuotaSettingsText.FormatApiKeyState(true));
+        Assert.Contains("Windows 本地加密", AiQuotaSettingsText.ApiKeyConfigured, StringComparison.Ordinal);
+        Assert.DoesNotContain("DPAPI", AiQuotaSettingsText.ApiKeyConfigured, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public void FormatSessionState_CoversMissingConnectedAndSavedAt()
+    public void FormatBridgeStatus_CoversFailurePairedAndUnpaired()
     {
+        // 端口绑定失败优先展示原因：这时候「已配对」没有意义，脚本根本连不上。
         Assert.Equal(
-            AiQuotaSettingsText.SessionMissing,
-            AiQuotaSettingsText.FormatSessionState(default));
+            "端口 19820 绑定失败（AddressAlreadyInUse），额度同步桥接未启动。",
+            AiQuotaSettingsText.FormatBridgeStatus(
+                paired: true,
+                port: 0,
+                "端口 19820 绑定失败（AddressAlreadyInUse），额度同步桥接未启动。",
+                null,
+                null,
+                null));
+        Assert.True(AiQuotaSettingsText.IsBridgeAlarm("端口 19820 绑定失败。"));
 
         Assert.Equal(
-            AiQuotaSettingsText.SessionConnected,
-            AiQuotaSettingsText.FormatSessionState(new AiQuotaSessionState(true, null)));
+            AiQuotaSettingsText.BridgeUnpaired,
+            AiQuotaSettingsText.FormatBridgeStatus(false, 19820, null, null, null, null));
+        Assert.False(AiQuotaSettingsText.IsBridgeAlarm(null));
 
-        string withTime = AiQuotaSettingsText.FormatSessionState(
-            new AiQuotaSessionState(true, new DateTimeOffset(2026, 12, 2, 6, 5, 0, TimeSpan.Zero)));
+        Assert.Equal(
+            "已配对 · 运行在 127.0.0.1:19820",
+            AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, null, null, null));
 
-        Assert.StartsWith("已连接 · 保存于 ", withTime, StringComparison.Ordinal);
-        Assert.DoesNotContain("Cookie", withTime, StringComparison.OrdinalIgnoreCase);
+        string synced = AiQuotaSettingsText.FormatBridgeStatus(
+            true,
+            19820,
+            null,
+            LocalSyncAt,
+            AiQuotaProviderKind.GeminiWeb,
+            "0.1.0");
+
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        Assert.Equal($"已配对 · 运行在 127.0.0.1:19820 · 最近同步 {clock}（Gemini · v0.1.0）", synced);
+    }
+
+    [Fact]
+    public void FormatBridgeStatus_OmitsSyncTimeWhenBridgeIsDown()
+    {
+        // 端口为 0 表示桥接没起来：状态行只能是「未配对」，不能接一段上一次的同步时刻。
+        Assert.Equal(
+            AiQuotaSettingsText.BridgeUnpaired,
+            AiQuotaSettingsText.FormatBridgeStatus(
+                paired: true,
+                port: 0,
+                failureReason: null,
+                LocalSyncAt,
+                AiQuotaProviderKind.GeminiWeb,
+                "0.1.2"));
+    }
+
+    [Fact]
+    public void FormatBridgeSnapshotStatus_UsesScriptSyncWording()
+    {
+        Assert.Equal(AiQuotaSettingsText.BridgeWaiting, AiQuotaSettingsText.FormatBridgeSnapshotStatus(null));
+
+        var fresh = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            DisplayName = "Gemini",
+            FetchedAt = LocalSyncAt,
+            Succeeded = true,
+            Windows = [new QuotaWindow { Label = "本周", RemainingPercent = 60.0 }],
+        };
+
+        string synced = AiQuotaSettingsText.FormatBridgeSnapshotStatus(fresh);
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        Assert.Equal($"经篡改猴脚本同步 · {clock} 更新", synced);
+        Assert.DoesNotContain("会话", synced, StringComparison.Ordinal);
+
+        var expired = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            FetchedAt = fresh.FetchedAt,
+            Succeeded = false,
+            ErrorMessage = "Gemini 网页登录已失效，请在浏览器中重新登录 gemini.google.com 后重新同步。",
+        };
+
+        string invalid = AiQuotaSettingsText.FormatBridgeSnapshotStatus(expired);
+        Assert.Contains("重新登录", invalid, StringComparison.Ordinal);
+        Assert.DoesNotContain("重新连接", invalid, StringComparison.Ordinal);
+
+        var stale = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            FetchedAt = fresh.FetchedAt,
+            Succeeded = true,
+            IsStale = true,
+            Windows = fresh.Windows,
+        };
+
+        string pending = AiQuotaSettingsText.FormatBridgeSnapshotStatus(stale);
+        Assert.StartsWith(AiQuotaSettingsText.BridgeWaiting, pending, StringComparison.Ordinal);
+        Assert.Contains(clock, pending, StringComparison.Ordinal);
+
+        // 带失效原因时用分号接「当前显示…」，避免两句话粘成一句。
+        var staleWithReason = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            FetchedAt = LocalSyncAt,
+            Succeeded = true,
+            IsStale = true,
+            ErrorMessage = "Gemini 网页登录已失效，请在浏览器中重新登录 gemini.google.com 后重新同步。",
+            Windows = fresh.Windows,
+        };
+
+        string withReason = AiQuotaSettingsText.FormatBridgeSnapshotStatus(staleWithReason);
+        Assert.Contains("后重新同步；当前显示", withReason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -91,9 +193,9 @@ public sealed class SettingsPanelTextTests
             AiQuotaSettingsText.FormatSnapshotStatus(new AiQuotaSnapshot { Succeeded = false }));
 
         Assert.Equal(
-            "未找到远程调试端口。",
+            "OpenCode Go 额度接口返回 HTTP 500，请稍后重试。",
             AiQuotaSettingsText.FormatSnapshotStatus(
-                new AiQuotaSnapshot { Succeeded = false, ErrorMessage = "未找到远程调试端口。" }));
+                new AiQuotaSnapshot { Succeeded = false, ErrorMessage = "OpenCode Go 额度接口返回 HTTP 500，请稍后重试。" }));
 
         Assert.Equal(
             string.Empty,
@@ -181,58 +283,5 @@ public sealed class SettingsPanelTextTests
         }
 
         Assert.False(settings.SetProviderEnabled((AiQuotaProviderKind)99, true));
-    }
-
-    [Fact]
-    public void ReadState_SeesStructuredSessionAndDeepSeekToken()
-    {
-        var store = new InMemorySecretStore();
-
-        store.WriteString(
-            SecretSlots.GeminiSession,
-            JsonSerializer.Serialize(
-                new
-                {
-                    cookieHeader = "SID=abc",
-                    accountLabel = "zh***@gmail.com",
-                    email = "zh@gmail.com",
-                    baseUrl = "https://gemini.google.com/usage",
-                    savedAt = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.FromHours(8)),
-                }));
-
-        AiQuotaSessionState gemini = AiQuotaSessionMetadata.ReadState(store, AiQuotaProviderKind.GeminiWeb);
-        Assert.True(gemini.HasSession);
-        Assert.Equal(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.FromHours(8)), gemini.SavedAt);
-
-        AiQuotaSessionState workBuddy = AiQuotaSessionMetadata.ReadState(store, AiQuotaProviderKind.WorkBuddy);
-        Assert.False(workBuddy.HasSession);
-
-        // DeepSeek 只存裸令牌，读不出保存时刻，但仍要如实报告「已连接」。
-        store.WriteString(SecretSlots.DeepSeekWebSession, "token-123");
-        AiQuotaSessionState deepSeek = AiQuotaSessionMetadata.ReadState(store, AiQuotaProviderKind.DeepSeekWeb);
-        Assert.True(deepSeek.HasSession);
-        Assert.Null(deepSeek.SavedAt);
-
-        // OpenCode Go 只存 API Key，不属于网页会话。
-        Assert.False(AiQuotaSessionMetadata.ReadState(store, AiQuotaProviderKind.OpenCodeGo).HasSession);
-
-        Assert.True(AiQuotaSessionMetadata.ClearSession(store, AiQuotaProviderKind.GeminiWeb));
-        Assert.False(AiQuotaSessionMetadata.ReadState(store, AiQuotaProviderKind.GeminiWeb).HasSession);
-        Assert.False(AiQuotaSessionMetadata.ClearSession(store, AiQuotaProviderKind.GeminiWeb));
-        Assert.False(AiQuotaSessionMetadata.ClearSession(store, AiQuotaProviderKind.OpenCodeGo));
-    }
-
-    [Fact]
-    public void TryReadSavedAt_StillReturnsStructuredTimestamp()
-    {
-        var store = new InMemorySecretStore();
-        var savedAt = new DateTimeOffset(2026, 12, 1, 9, 30, 0, TimeSpan.FromHours(8));
-
-        store.WriteString(
-            SecretSlots.WorkBuddySession,
-            JsonSerializer.Serialize(new { cookieHeader = "a=b", savedAt }));
-
-        Assert.Equal(savedAt, AiQuotaSessionMetadata.TryReadSavedAt(store, AiQuotaProviderKind.WorkBuddy));
-        Assert.Null(AiQuotaSessionMetadata.TryReadSavedAt(store, AiQuotaProviderKind.OpenCodeGo));
     }
 }

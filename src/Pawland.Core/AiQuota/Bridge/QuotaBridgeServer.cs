@@ -11,7 +11,7 @@ using Pawland.Core.Settings;
 namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
-/// 油猴脚本专用的本地回环 HTTP 服务（ADR-0008）：只绑 <c>127.0.0.1</c>，提供健康检查、
+/// 篡改猴脚本专用的本地回环 HTTP 服务（ADR-0008）：只绑 <c>127.0.0.1</c>，提供健康检查、
 /// 一次性配对、额度快照摄入与按需刷新计划四个业务端点（外加配对引导页）。
 /// </summary>
 /// <remarks>
@@ -98,8 +98,21 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <summary>各来源最近一次被接受的同步时刻与账号标识，计划据此算到期。</summary>
     private readonly ConcurrentDictionary<AiQuotaProviderKind, SyncStamp> _syncStamps = new();
 
-    /// <summary>被宿主「手动刷新」标记为立即到期的来源；该来源下一次摄入后清除。</summary>
-    private readonly ConcurrentDictionary<AiQuotaProviderKind, byte> _forcedRefresh = new();
+    /// <summary>
+    /// 用户在设置页点「立即刷新」后排队的手动来源，值为入队时刻（按先后顺序追加在常规任务之后）。
+    /// 派发时消费；该来源被正常摄入时也会清除，避免重复派一次已同步的任务。
+    /// </summary>
+    private readonly ConcurrentDictionary<AiQuotaProviderKind, DateTimeOffset> _manualQueue = new();
+
+    /// <summary>
+    /// 手动任务已派发但脚本还没回包的时刻，仅用于界面判断「还在等结果」。
+    /// 脚本缺缓存或网络失败时不会回 <c>POST /v1/bridge/ingest</c>，超过
+    /// <see cref="ManualDispatchLease"/> 就让按钮恢复可点，用户可以再试一次。
+    /// </summary>
+    private readonly ConcurrentDictionary<AiQuotaProviderKind, DateTimeOffset> _manualDispatchedAt = new();
+
+    /// <summary>手动任务派发后等待结果的租约：超时后允许用户重新发起。</summary>
+    private static readonly TimeSpan ManualDispatchLease = TimeSpan.FromMinutes(3);
 
     /// <summary>
     /// 各来源最近一次被下发到脚本的时刻，作为队列的轮转位。
@@ -161,6 +174,12 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <summary>快照摄入事件：请求被接受且写入胶囊服务后触发，供宿主即时重绘与设置页展示。</summary>
     public event EventHandler<QuotaBridgeSnapshotEventArgs>? SnapshotIngested;
 
+    /// <summary>
+    /// 脚本成功兑换配对令牌后触发，供设置页把「未配对」状态刷新成「已配对」。
+    /// </summary>
+    /// <remarks>在桥接请求线程上触发，订阅方需要自行切回 UI 线程（宿主统一走它自己的调度器）。</remarks>
+    public event EventHandler? Paired;
+
     /// <summary>服务是否已经绑定端口并在接受连接。</summary>
     public bool IsRunning => Volatile.Read(ref _listener) is not null;
 
@@ -183,23 +202,25 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     public QuotaBridgeRuntimeState SyncState => _state;
 
     /// <summary>
-    /// 把来源标记为「立即到期」，让已配对的脚本在下一轮计划轮询里马上同步。
+    /// 把来源加入「手动更新队列」，让已配对的脚本在下一次计划请求里带上它。
     /// </summary>
-    /// <param name="kind">要标记的来源；为 <see langword="null"/> 时标记全部网页源。</param>
+    /// <param name="kind">要排队的来源；为 <see langword="null"/> 时把全部已启用的网页源一起排队。</param>
     /// <remarks>
-    /// <para>供宿主的「手动刷新」使用：应用自身的纯 HTTP 刷新对 Google 系来源可能因短期 Cookie
-    /// 轮换而失败，标记到期后脚本会在下一轮（默认 60 秒内）用浏览器原生会话补一次。</para>
-    /// <para>标记只影响计划里的 <c>due</c>，不写入任何持久状态；该来源被派发一次后自动清除，
-    /// 因此「插队」只发生一次——脚本当次没回包也不会让它永远霸占队首，脚本没在跑时同样不会留下
-    /// 永久到期的任务。未定义的来源忽略。</para>
+    /// <para>供设置页卡片的「立即刷新」与灵动岛的「全部刷新」使用：应用自身不再替网页源发请求，
+    /// 只排队，真正采集仍由脚本在浏览器里完成。</para>
+    /// <para>手动任务追加在常规任务之后，不抢占队列；同一来源重复点击只保留一条。
+    /// 标记只存在于内存，派发一次即消费；该来源被正常摄入时同样清除。未定义的来源忽略。</para>
+    /// <para>排队与派发后的等待状态都可以用 <see cref="IsRefreshQueued"/> 查询，设置页据此给按钮置灰。</para>
     /// </remarks>
     public void RequestRefresh(AiQuotaProviderKind? kind = null)
     {
+        DateTimeOffset now = _clock();
+
         if (kind is AiQuotaProviderKind single)
         {
             if (IsWebProvider(single))
             {
-                _forcedRefresh[single] = 0;
+                _manualQueue[single] = now;
             }
 
             return;
@@ -207,8 +228,50 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         foreach (AiQuotaProviderKind candidate in WebProviderKinds)
         {
-            _forcedRefresh[candidate] = 0;
+            if (_capsules.IsEnabled(candidate))
+            {
+                _manualQueue[candidate] = now;
+            }
         }
+    }
+
+    /// <summary>清空手动更新队列与在途等待状态；重置配对后脚本暂时连不上，排队已经没有意义。</summary>
+    public void ClearRefreshQueue()
+    {
+        _manualQueue.Clear();
+        _manualDispatchedAt.Clear();
+    }
+
+    /// <summary>
+    /// 某个网页源是否还「没有结果」：排在手动队列里，或刚派发出去还没回包（租约内）。
+    /// </summary>
+    /// <param name="kind">要查询的来源。</param>
+    /// <returns>桥接未运行或该来源既不排队也不在途时为 <see langword="false"/>。</returns>
+    /// <remarks>设置页用它给「立即刷新」按钮做兜底：脚本迟迟不回包时，租约到期后按钮可以重试。</remarks>
+    public bool IsRefreshQueued(AiQuotaProviderKind kind)
+    {
+        if (!IsRunning || !IsWebProvider(kind))
+        {
+            return false;
+        }
+
+        if (_manualQueue.ContainsKey(kind))
+        {
+            return true;
+        }
+
+        if (!_manualDispatchedAt.TryGetValue(kind, out DateTimeOffset dispatchedAt))
+        {
+            return false;
+        }
+
+        if (_clock() - dispatchedAt <= ManualDispatchLease)
+        {
+            return true;
+        }
+
+        _manualDispatchedAt.TryRemove(kind, out _);
+        return false;
     }
 
     /// <summary>
@@ -728,17 +791,39 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             LogScope,
             $"脚本配对成功：端口 {BoundPort}，应用版本 {_appVersion}。");
 
+        // 配对发生在脚本那侧，界面只能靠这个事件把「未配对」刷成「已配对」。
+        RaisePaired();
+
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePairResponse);
     }
 
-    /// <summary>校验令牌，按已启用网页源给出「这一轮该刷哪一个」。</summary>
-    /// <param name="request">已解析的请求，用于取 <c>X-Pawland-Token</c> 与可选的 <c>force</c>。</param>
+    /// <summary>触发 <see cref="Paired"/>；订阅方抛异常只丢弃，不影响配对结果。</summary>
+    private void RaisePaired()
+    {
+        EventHandler? handler = Paired;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handler(this, EventArgs.Empty);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // 订阅方（界面刷新）出错不该让配对请求变成 500，令牌已经生效。
+        }
+    }
+
+    /// <summary>校验令牌，按已启用网页源给出这一轮该刷哪些来源。</summary>
+    /// <param name="request">已解析的请求，用于取 <c>X-Pawland-Token</c>。</param>
     /// <remarks>
-    /// <para>计划一次只下发一条：脚本刷完它，下一轮自然轮到队列里的下一个，不会在一次请求里把四个来源全抛出去。
-    /// 候选是已启用且到期的网页源，同一来源天然只排一次；被 <see cref="RequestRefresh"/> 标记的排最前，
-    /// 其余按「上次同步 / 上次派发」中较晚的那个从早到晚（都没记过的最先）。</para>
-    /// <para>带 <c>force=1</c> 时忽略冷却期，直接在全部已启用来源里派最久没被照顾的那个，供脚本菜单
-    /// 「立即同步」在队列为空时也能刷一次。响应不带凭据与额度数据，未启用来源与 OpenCode Go 一律不出现。</para>
+    /// <para>响应固定「常规任务至多一条 + 手动任务若干条」。常规任务在已启用且过了冷却期的来源里按轮转位选一条，
+    /// 排法是「上次同步 / 上次派发」中较晚的那个从早到晚（都没记过的最先），派出去就算让位。</para>
+    /// <para>手动任务来自用户在设置页点「立即刷新」，按入队先后追加在常规任务之后，同一来源不会重复派发；
+    /// 脚本一次把这几条依次刷完，因此手动刷新不再占用下一次轮询的位置。响应不带凭据与额度数据，
+    /// 未启用来源与 OpenCode Go 一律不出现。</para>
     /// </remarks>
     private BridgeResponse HandlePlan(BridgeRequest request)
     {
@@ -751,17 +836,15 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         DateTimeOffset now = _clock();
         int refreshIntervalSeconds = Math.Max(1, (int)_capsules.RefreshInterval.TotalSeconds);
 
-        // 脚本菜单「立即同步」带 force=1：只在这一次请求里放宽冷却期，不改变正常轮询的节奏。
-        bool force = string.Equals(QueryValue(request.Query, "force"), "1", StringComparison.Ordinal);
-
-        QuotaBridgePlanTask? next = null;
-        AiQuotaProviderKind nextKind = default;
-        bool nextForced = false;
-        bool nextServed = false;
-        DateTimeOffset nextRank = DateTimeOffset.MinValue;
+        QuotaBridgePlanTask? regular = null;
+        AiQuotaProviderKind regularKind = default;
+        DateTimeOffset regularRank = DateTimeOffset.MinValue;
+        bool regularServed = false;
         int enabledCount = 0;
-        int waiting = 0;
+        int dueCount = 0;
 
+        // 常规任务：只在已启用且过了冷却期的来源里按轮转位选一条。手动队列不参与这里的优先级，
+        // 它只负责在常规任务之后追加。
         foreach (AiQuotaProviderKind kind in WebProviderKinds)
         {
             if (!_capsules.IsEnabled(kind))
@@ -773,57 +856,65 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
             SyncStamp? stamp = _syncStamps.TryGetValue(kind, out SyncStamp? recorded) ? recorded : null;
             DateTimeOffset? lastSyncAt = ResolveLastSyncAt(kind, stamp);
-            bool forced = _forcedRefresh.ContainsKey(kind);
 
-            if (!forced && !force && lastSyncAt is DateTimeOffset synced && now < synced.AddSeconds(refreshIntervalSeconds))
+            if (lastSyncAt is DateTimeOffset synced && now < synced.AddSeconds(refreshIntervalSeconds))
             {
                 continue;
             }
 
-            waiting++;
+            dueCount++;
 
-            // 排序键取「上次同步」与「上次派发」中较晚的一个：派出去就算让位，缺缓存或请求失败的
-            // 来源不会永远占着队首把其余来源饿死；强制刷新的仍然先插队。
-            // 时刻完全相同时（同一轮里刚刷完的批量同步）再按「还没派过」优先，保证队列仍会轮转。
             DateTimeOffset rank = QueueRank(kind, lastSyncAt);
             bool served = _lastDispatchedAt.ContainsKey(kind);
 
-            bool preferred = next is null
-                || (forced && !nextForced)
-                || (forced == nextForced
-                    && (rank < nextRank || (rank == nextRank && !served && nextServed)));
-
-            if (!preferred)
+            if (regular is not null
+                && (rank > regularRank || (rank == regularRank && (served || !regularServed))))
             {
                 continue;
             }
 
-            next = new QuotaBridgePlanTask
-            {
-                AccountId = stamp?.AccountId ?? QuotaBridgeProtocol.DefaultAccountId,
-                Provider = QuotaBridgeProtocol.ProviderName(kind),
-                RefreshIntervalSeconds = refreshIntervalSeconds,
-                LastSyncAt = lastSyncAt,
-                NextRefreshAt = lastSyncAt is DateTimeOffset last ? last.AddSeconds(refreshIntervalSeconds) : now,
-                Due = true,
-            };
-            nextKind = kind;
-            nextForced = forced;
-            nextServed = served;
-            nextRank = rank;
+            regular = BuildPlanTask(kind, stamp, lastSyncAt, refreshIntervalSeconds, now, manual: false);
+            regularKind = kind;
+            regularRank = rank;
+            regularServed = served;
         }
 
-        var tasks = new List<QuotaBridgePlanTask>(1);
-        if (next is not null)
+        var tasks = new List<QuotaBridgePlanTask>(1 + WebProviderKinds.Length);
+
+        if (regular is not null)
         {
             // 派发即记账：脚本有没有回包都不影响下一轮轮到别人。
-            _lastDispatchedAt[nextKind] = now;
+            tasks.Add(regular);
+            _lastDispatchedAt[regularKind] = now;
+        }
 
-            // 强制标记只保证「插队一次」：派出去就消费掉。若脚本当次没回包（缺缓存、超时），
-            // 该来源仍在普通到期队列里按派发时刻轮转，不会每分钟抢占队首把其余来源饿死。
-            _forcedRefresh.TryRemove(nextKind, out _);
+        // 手动任务按入队先后追加在常规任务之后。常规任务已经覆盖同一来源时不再重复派发，
+        // 但标记照样消费掉，避免下一轮又把它当成待办。
+        int manualCount = 0;
+        foreach (AiQuotaProviderKind kind in PendingManualKinds())
+        {
+            _manualQueue.TryRemove(kind, out _);
+            _manualDispatchedAt.TryRemove(kind, out _);
 
-            tasks.Add(next);
+            if (!_capsules.IsEnabled(kind))
+            {
+                continue;
+            }
+
+            // 常规任务已经覆盖它时不再重复下发，但仍算「本轮已响应」，界面继续等结果。
+            if (regular is not null && kind == regularKind)
+            {
+                _manualDispatchedAt[kind] = now;
+                continue;
+            }
+
+            SyncStamp? stamp = _syncStamps.TryGetValue(kind, out SyncStamp? recorded) ? recorded : null;
+            DateTimeOffset? lastSyncAt = ResolveLastSyncAt(kind, stamp);
+
+            tasks.Add(BuildPlanTask(kind, stamp, lastSyncAt, refreshIntervalSeconds, now, manual: true));
+            _lastDispatchedAt[kind] = now;
+            _manualDispatchedAt[kind] = now;
+            manualCount++;
         }
 
         var response = new QuotaBridgePlanResponse
@@ -834,17 +925,48 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             Tasks = tasks,
         };
 
-        // 每分钟一行 Debug：脚本是否还在轮询、这一轮派谁、后面还压着几个，联调看这一行就够。
+        // 每分钟一行 Debug：脚本是否还在轮询、这一轮派了谁、有没有手动任务，联调看这一行就够。
+        string detail = regular is not null
+            ? manualCount == 0
+                ? $"{regular.Provider}（常规）"
+                : $"{regular.Provider}（常规）+ 手动 {manualCount} 条"
+            : manualCount == 0
+                ? "没有可下发来源"
+                : $"仅手动 {manualCount} 条";
+
         _log?.Write(
             now,
             LogLevel.Debug,
             LogScope,
-            next is null
-                ? $"计划下发：没有到期来源（已启用 {enabledCount} 个）。"
-                : $"计划下发{(force ? "（强制）" : string.Empty)}：{next.Provider}，另有 {waiting - 1} 个来源排队（已启用 {enabledCount} 个）。");
+            $"计划下发：{detail}（已启用 {enabledCount} 个，到期 {dueCount} 个）。");
 
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePlanResponse);
     }
+
+    /// <summary>按入队先后列出还排在手动队列里的来源；同一时刻入队的按来源固定顺序。</summary>
+    private AiQuotaProviderKind[] PendingManualKinds()
+        => [.. _manualQueue
+            .OrderBy(pair => pair.Value)
+            .ThenBy(pair => Array.IndexOf(WebProviderKinds, pair.Key))
+            .Select(pair => pair.Key)];
+
+    /// <summary>构造一条计划任务；手动任务与常规任务的差别只有 <see cref="QuotaBridgePlanTask.Manual"/>。</summary>
+    private static QuotaBridgePlanTask BuildPlanTask(
+        AiQuotaProviderKind kind,
+        SyncStamp? stamp,
+        DateTimeOffset? lastSyncAt,
+        int refreshIntervalSeconds,
+        DateTimeOffset now,
+        bool manual) => new()
+        {
+            AccountId = stamp?.AccountId ?? QuotaBridgeProtocol.DefaultAccountId,
+            Provider = QuotaBridgeProtocol.ProviderName(kind),
+            RefreshIntervalSeconds = refreshIntervalSeconds,
+            LastSyncAt = lastSyncAt,
+            NextRefreshAt = lastSyncAt is DateTimeOffset last ? last.AddSeconds(refreshIntervalSeconds) : now,
+            Due = true,
+            Manual = manual,
+        };
 
     /// <summary>队列排序键：上次同步与上次派发里较晚的一个；两者都没有时按最久远处理。</summary>
     /// <param name="kind">来源。</param>
@@ -865,10 +987,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <param name="kind">来源。</param>
     /// <param name="stamp">桥接摄入记录，可能为 <see langword="null"/>。</param>
     /// <remarks>
-    /// PR 3 删除 CDP 之前，应用自身仍会用已保存会话做纯 HTTP 刷新；把它的成功时刻也算进来，
-    /// 脚本就不会在应用刚刷过之后再刷一遍。失败快照不算同步，否则 401 的来源会一直停在「未到期」；
-    /// 重启后从磁盘恢复的旧快照带 <see cref="AiQuotaSnapshot.IsStale"/>，它是「上次的数据」而不是
-    /// 「刚同步过」，同样不能挡住脚本的首轮刷新。
+    /// 去 CDP 之后网页源只有脚本这一条采集通道，胶囊里的成功快照本身就来自摄入；这里仍取两者中较晚的一个，
+    /// 是为了兼容磁盘缓存预填与将来可能新增的采集通道。失败快照不算同步，否则 401 的来源会一直停在
+    /// 「未到期」；重启后从磁盘恢复的旧快照带 <see cref="AiQuotaSnapshot.IsStale"/>，它是「上次的数据」
+    /// 而不是「刚同步过」，同样不能挡住脚本的首轮刷新。
     /// </remarks>
     private DateTimeOffset? ResolveLastSyncAt(AiQuotaProviderKind kind, SyncStamp? stamp)
     {
@@ -1030,7 +1152,8 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         _syncStamps[kind] = new SyncStamp(now, NormalizeAccountId(accountId));
-        _forcedRefresh.TryRemove(kind, out _);
+        _manualQueue.TryRemove(kind, out _);
+        _manualDispatchedAt.TryRemove(kind, out _);
     }
 
     /// <summary>判断来源是否属于参与脚本同步的网页源。</summary>

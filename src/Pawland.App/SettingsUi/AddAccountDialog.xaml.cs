@@ -1,40 +1,40 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using Pawland.App.Capsules;
 using Pawland.App.Shell;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
-using Pawland.Core.Diagnostics;
 using Pawland.Core.Security;
-using Pawland.Core.Settings;
-using Pawland.Native.Browser;
 using Pawland.Native.Windowing;
+using Pawland.Core.Settings;
 
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 「添加账号」弹窗（ADR-0007）：选来源、按需填备注，网页来源走浏览器远程调试引导，
-/// OpenCode Go 走 API Key。
+/// 「添加账号」弹窗（ADR-0007、ADR-0008）：选来源、按需填备注，
+/// 网页来源走篡改猴脚本同步引导，OpenCode Go 走 API Key。
 /// </summary>
 /// <remarks>
-/// <para>网页来源只能通过浏览器远程调试采集，后台轮询仍是纯 HTTP，只有显式刷新才会连一次浏览器。</para>
-/// <para>弹窗只在用户点「保存」时改配置与凭据：取消不写任何东西，也不触发任何请求。
-/// 保存成功后由 <see cref="AiQuotaPage"/> 打开该来源并立即刷一次，后台错峰轮询从下一轮开始接管。</para>
-/// <para>端口检测只读 <c>DevToolsActivePort</c>，复用宿主 <see cref="CapsuleComposition.BrowserLocator"/>，不新建定位器。</para>
+/// <para>网页源的数据由篡改猴脚本在浏览器内采集后经本机桥接推来，弹窗只做引导：安装脚本、一键配对、
+/// 打开站点登录，不再有任何浏览器远程调试与端口检测。</para>
+/// <para>弹窗只在用户点保存时改配置与凭据：取消不写任何东西，也不触发任何请求。
+/// 网页源保存后立刻把该来源排进桥接队列，OpenCode Go 由设置页卡片触发一次 HTTP 拉取。</para>
 /// </remarks>
 internal sealed partial class AddAccountDialog : Window
 {
+    /// <summary>篡改猴脚本在 GreasyFork 上的正式地址。</summary>
+    private const string ScriptInstallUrl = "https://greasyfork.org/zh-CN/scripts/608986";
+
     private readonly SettingsSession _session;
     private readonly AiQuotaProviderKind? _editKind;
 
     private bool _loading = true;
-    private bool _connecting;
+    private bool _saving;
     private bool _closed;
 
-    /// <param name="session">设置会话，提供配置、凭据与浏览器定位器。</param>
+    /// <param name="session">设置会话，提供配置、凭据与桥接状态。</param>
     /// <param name="editKind">
-    /// 编辑已有账号时传入来源：服务锁定为该项，只允许改备注并重新连接；
+    /// 编辑已有账号时传入来源：服务锁定为该项，只允许改备注；
     /// 为 <see langword="null"/> 时是普通的新增账号。
     /// </param>
     public AddAccountDialog(SettingsSession session, AiQuotaProviderKind? editKind = null)
@@ -48,9 +48,6 @@ internal sealed partial class AddAccountDialog : Window
         _session = session;
         _editKind = editKind;
 
-        AiQuotaSettings quota = session.Settings.Island.AiQuota;
-
-        SelectBrowserKind(quota.Browser);
         SelectService(editKind);
         UpdateServiceState();
 
@@ -63,7 +60,10 @@ internal sealed partial class AddAccountDialog : Window
 
         _loading = false;
 
-        UpdateBrowserState();
+        // 配对由脚本在浏览器里完成，桥接服务在配对成功后推一次界面更新；这里跟着它刷新状态条即可。
+        _session.Updated += OnSessionUpdated;
+
+        UpdatePairState();
     }
 
     /// <summary>用户确认接入的来源；取消或未保存时为 <see langword="null"/>。</summary>
@@ -73,6 +73,8 @@ internal sealed partial class AddAccountDialog : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _session.Updated -= OnSessionUpdated;
+        ApiKeyBox.Clear();
 
         base.OnClosed(e);
     }
@@ -83,6 +85,17 @@ internal sealed partial class AddAccountDialog : Window
         base.OnSourceInitialized(e);
 
         WindowMaterial.ApplyBackdrop(this, SystemBackdropType.MainWindow);
+    }
+
+    /// <inheritdoc />
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+
+        if (!_closed)
+        {
+            UpdatePairState();
+        }
     }
 
     private AiQuotaProviderKind? SelectedProvider
@@ -99,7 +112,7 @@ internal sealed partial class AddAccountDialog : Window
         }
     }
 
-    /// <summary>按来源切换 Key 区与浏览器区，并更新说明与按钮文案。</summary>
+    /// <summary>按来源切换 Key 区与网页引导区，并更新说明、站点提示与按钮。</summary>
     private void UpdateServiceState()
     {
         if (SelectedProvider is not AiQuotaProviderKind kind)
@@ -110,21 +123,23 @@ internal sealed partial class AddAccountDialog : Window
         bool usesKey = kind == AiQuotaProviderKind.OpenCodeGo;
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
-        BrowserPanel.Visibility = usesKey ? Visibility.Collapsed : Visibility.Visible;
+        WebPanel.Visibility = usesKey ? Visibility.Collapsed : Visibility.Visible;
+        WebActions.Visibility = usesKey ? Visibility.Collapsed : Visibility.Visible;
         KeyPanel.Visibility = usesKey ? Visibility.Visible : Visibility.Collapsed;
-        OpenUsagePageButton.Visibility = usesKey ? Visibility.Collapsed : Visibility.Visible;
-        CancelButton.Visibility = usesKey ? Visibility.Visible : Visibility.Collapsed;
-        SaveButton.Content = usesKey ? "保存并添加" : "从浏览器连接并保存";
+        KeyActions.Visibility = usesKey ? Visibility.Visible : Visibility.Collapsed;
+
         ServiceDescriptionText.Text = DescriptionOf(kind);
+        SiteHintRun.Text = SiteHintOf(kind);
         AliasBox.Text = quota.GetAccountLabel(kind);
         ApiKeyBox.Clear();
-
-        DebugPageText.Text = NormalizeDebugPage(SelectedBrowserKind());
 
         if (usesKey)
         {
             ClearStatus();
+            return;
         }
+
+        UpdatePairState();
     }
 
     private void OnServiceChanged(object sender, SelectionChangedEventArgs e)
@@ -135,97 +150,111 @@ internal sealed partial class AddAccountDialog : Window
         }
 
         UpdateServiceState();
-        UpdateBrowserState();
     }
 
-    private void OnBrowserKindChanged(object sender, SelectionChangedEventArgs e)
+    /// <summary>按桥接配对状态切换两条状态条：已配对给确认，未配对给安装与一键配对入口。</summary>
+    private void UpdatePairState()
     {
-        if (_loading)
+        if (_closed || SelectedProvider is not AiQuotaProviderKind kind || kind == AiQuotaProviderKind.OpenCodeGo)
         {
             return;
         }
 
-        DebugPageText.Text = NormalizeDebugPage(SelectedBrowserKind());
-        UpdateBrowserState();
+        bool paired = _session.Coordinator?.BridgeAuth?.IsPaired ?? false;
+
+        PairReadyBar.Visibility = paired ? Visibility.Visible : Visibility.Collapsed;
+        PairMissingBar.Visibility = paired ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void OnRedetectClick(object sender, RoutedEventArgs e) => UpdateBrowserState();
-
-    private void OnCopyDebugPageClick(object sender, RoutedEventArgs e)
+    /// <summary>配对完成或脚本上报了新状态：刷新配对状态条。</summary>
+    private void OnSessionUpdated(object? sender, EventArgs e)
     {
-        try
-        {
-            Clipboard.SetText(NormalizeDebugPage(SelectedBrowserKind()));
-            ShowStatus("调试页地址已复制，在浏览器地址栏粘贴打开即可。");
-        }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
-        {
-            ShowStatus("复制失败，请手动选中上面的地址复制。");
-        }
-    }
-
-    private async void OnOpenUsagePageClick(object sender, RoutedEventArgs e)
-    {
-        if (_connecting || SelectedProvider is not AiQuotaProviderKind kind || _session.Composition is not { } composition)
-        {
-            return;
-        }
-
-        // 连不上调试端口时打开页面没有意义：只在调试浏览器里新开，不在别的浏览器兜底。
-        bool opened = await composition
-            .CreateSessionConnector()
-            .TryOpenUsagePageAsync(kind, _session.Token)
-            .ConfigureAwait(true);
-
-        if (_closed)
-        {
-            return;
-        }
-
-        ShowStatus(opened
-            ? "已在调试浏览器打开采集页面。"
-            : "未连上调试端口，无法打开采集页面。");
-    }
-
-    /// <summary>
-    /// 连接器发现浏览器里没有采集页面时回调：页面由连接器自己在调试浏览器里新开，
-    /// 这里只更新弹窗状态，页面出现后会继续读会话并采集。
-    /// </summary>
-    /// <remarks>连接器在后台线程上回调，必须切回 UI 线程再动控件。</remarks>
-    private void OnUsagePageOpening()
-    {
-        if (!Dispatcher.CheckAccess())
-        {
-            Dispatcher.BeginInvoke(new Action(OnUsagePageOpening));
-            return;
-        }
-
         if (!_closed)
         {
-            ShowStatus("没有找到采集页面，已在调试浏览器打开，登录后会自动继续…");
+            UpdatePairState();
         }
     }
 
-    private void OnOpenLogsDirectoryClick(object sender, RoutedEventArgs e)
-        => ShowStatus(SettingsSession.TryOpenDirectory(PawlandPaths.LogsDirectory) ?? "已在文件资源管理器中打开日志目录。");
-
-    /// <summary>写入开关、备注与凭据，并让该来源开始参与后台刷新。</summary>
-    private async void OnSaveClick(object sender, RoutedEventArgs e)
+    /// <summary>安装脚本：打开 GreasyFork 正式发布页，交给篡改猴扩展接管安装。</summary>
+    private void OnInstallScriptClick(object sender, RoutedEventArgs e)
     {
-        if (_connecting || SelectedProvider is not AiQuotaProviderKind kind)
+        ShowStatus(SettingsSession.TryOpenUrl(ScriptInstallUrl)
+            ? "已用默认浏览器打开脚本安装页，安装后回到这里点「一键配对」。"
+            : $"无法自动打开浏览器，请手动访问 {ScriptInstallUrl}");
+    }
+
+    /// <summary>一键配对：签发一次性配对码并打开本地配对页，脚本读到配对码后自动完成配对。</summary>
+    private void OnPairScriptClick(object sender, RoutedEventArgs e)
+    {
+        Uri? uri = _session.Coordinator?.IssueBridgePairingUri();
+
+        if (uri is null)
+        {
+            ShowStatus("本地桥接服务未运行，无法生成配对页。请检查端口是否被占用后重试。");
+            return;
+        }
+
+        if (!SettingsSession.TryOpenUrl(uri.AbsoluteUri))
+        {
+            ShowStatus("无法自动打开浏览器，请检查默认浏览器设置后重试。");
+            return;
+        }
+
+        ShowStatus("已打开配对页，篡改猴脚本会自动读取配对码完成配对。");
+        UpdatePairState();
+    }
+
+    /// <summary>打开该来源的真实登录页，让用户先把浏览器登录态准备好。</summary>
+    private void OnOpenSiteLoginClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedProvider is not AiQuotaProviderKind kind)
+        {
+            return;
+        }
+
+        string url = SiteUrlOf(kind);
+
+        ShowStatus(SettingsSession.TryOpenUrl(url)
+            ? $"已用默认浏览器打开 {url}，登录后在浏览器里保持该站点可用即可。"
+            : $"无法自动打开浏览器，请手动访问 {url}");
+    }
+
+    /// <summary>网页源：启用该源、保存备注、排进桥接队列后关闭弹窗。</summary>
+    private void OnSaveAndEnableClick(object sender, RoutedEventArgs e)
+    {
+        if (_saving || SelectedProvider is not AiQuotaProviderKind kind)
         {
             return;
         }
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-        bool usesKey = kind == AiQuotaProviderKind.OpenCodeGo;
-        string key = ApiKeyBox.Password.Trim();
+        quota.SetAccountLabel(kind, AliasBox.Text);
+        quota.SetProviderEnabled(kind, true);
+        quota.AttachProvider(kind);
 
-        if (!usesKey)
+        string? error = _session.SaveAndApply();
+        if (!string.IsNullOrEmpty(error))
         {
-            await ConnectAndSaveAsync(kind, quota).ConfigureAwait(true);
+            ShowStatus(error);
             return;
         }
+
+        // 排队交给设置页在弹窗关闭后统一触发：那里会给卡片记下同步版本，按钮状态才不会脱节。
+        _saving = true;
+        AddedProvider = kind;
+        DialogResult = true;
+    }
+
+    /// <summary>OpenCode Go：写入 Key（DPAPI）并启用来源。</summary>
+    private void OnSaveKeyClick(object sender, RoutedEventArgs e)
+    {
+        if (_saving || SelectedProvider is not AiQuotaProviderKind kind)
+        {
+            return;
+        }
+
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        string key = ApiKeyBox.Password.Trim();
 
         if (key.Length == 0 && !HasSavedKey())
         {
@@ -258,6 +287,7 @@ internal sealed partial class AddAccountDialog : Window
 
         quota.SetAccountLabel(kind, AliasBox.Text);
         quota.SetProviderEnabled(kind, true);
+        quota.AttachProvider(kind);
 
         string? error = _session.SaveAndApply();
         if (!string.IsNullOrEmpty(error))
@@ -266,141 +296,15 @@ internal sealed partial class AddAccountDialog : Window
             return;
         }
 
+        _saving = true;
         AddedProvider = kind;
         DialogResult = true;
-    }
-
-    /// <summary>
-    /// 网页来源的唯一取数入口：连一次浏览器读页面会话并立刻取一次额度，成功后才落配置并关闭。
-    /// </summary>
-    private async Task ConnectAndSaveAsync(AiQuotaProviderKind kind, AiQuotaSettings quota)
-    {
-        if (_session.Composition is not { } composition)
-        {
-            ShowStatus("本次会话未装载胶囊组合根，无法连接浏览器。");
-            return;
-        }
-
-        SetBusy(true, "正在连接浏览器并读取会话，首次可能需要在浏览器里确认授权…");
-
-        try
-        {
-            AiQuotaSnapshot? snapshot = await composition
-                .CreateSessionConnector()
-                .ConnectAsync(kind, notifyUsagePageOpening: OnUsagePageOpening)
-                .ConfigureAwait(true);
-
-            if (_closed)
-            {
-                return;
-            }
-
-            if (snapshot is null)
-            {
-                ShowStatus("没有找到该来源的实现，无法连接。");
-                return;
-            }
-
-            if (!snapshot.Succeeded)
-            {
-                ShowStatus(string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-                    ? "连接失败，请确认浏览器已登录对应页面后重试。"
-                    : snapshot.ErrorMessage);
-                return;
-            }
-
-            quota.Browser = SelectedBrowserKind();
-            quota.SetAccountLabel(kind, AliasBox.Text);
-            quota.SetProviderEnabled(kind, true);
-
-            string? error = _session.SaveAndApply();
-            if (!string.IsNullOrEmpty(error))
-            {
-                ShowStatus(error);
-                return;
-            }
-
-            AddedProvider = kind;
-            DialogResult = true;
-        }
-        catch (OperationCanceledException)
-        {
-            // 弹窗被关闭时的正常取消。
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            LogConnectFailure(ex);
-            ShowStatus($"连接失败：{ex.Message}");
-        }
-        finally
-        {
-            if (!_closed)
-            {
-                SetBusy(false, null);
-            }
-        }
-    }
-
-    /// <summary>连接过程抛出未预期异常时落日志并回显，避免只在 VS 里看得到。</summary>
-    private void LogConnectFailure(Exception exception)
-        => _session.Composition?.Diagnostics.Write(
-            DateTimeOffset.Now,
-            LogLevel.Error,
-            "settings/add-account",
-            exception);
-
-    /// <summary>连接期间锁住会改变来源的控件，避免连到一半又切走。</summary>
-    private void SetBusy(bool busy, string? status)
-    {
-        _connecting = busy;
-        SaveButton.IsEnabled = !busy;
-
-        // 编辑模式下来源锁定，连接结束后也不要重新打开。
-        ServiceBox.IsEnabled = !busy && _editKind is null;
-        AliasBox.IsEnabled = !busy;
-        BrowserKindBox.IsEnabled = !busy;
-
-        if (status is not null)
-        {
-            ShowStatus(status);
-        }
     }
 
     private void OnCancelClick(object sender, RoutedEventArgs e)
     {
         ApiKeyBox.Clear();
         DialogResult = false;
-    }
-
-    /// <summary>同步端口检测结果：只读端口文件，不连接浏览器；没连上端口时不允许打开采集页面。</summary>
-    private void UpdateBrowserState()
-    {
-        if (_session.Composition is not { } composition)
-        {
-            OpenUsagePageButton.IsEnabled = false;
-            PortDetectText.Text = "本次会话未装载浏览器定位器，无法检测端口。";
-            return;
-        }
-
-        ChromiumDiscoveryResult result = composition.BrowserLocator.Locate(
-            SelectedBrowserKind(),
-            _session.Settings.Island.AiQuota.UserDataDirectory);
-
-        // 打开采集页面要走 CDP，端口不通就什么也做不了，按钮跟着检测结果置灰。
-        OpenUsagePageButton.IsEnabled = result.IsFound;
-
-        PortDetectText.Text = result.Message;
-    }
-
-    private ChromiumBrowserKind SelectedBrowserKind()
-    {
-        if (BrowserKindBox.SelectedItem is ComboBoxItem { Tag: string tag }
-            && Enum.TryParse(tag, out ChromiumBrowserKind kind))
-        {
-            return kind;
-        }
-
-        return ChromiumBrowserKind.Edge;
     }
 
     /// <summary>按统一的展示名与顺序填充服务下拉框；卡片与灵动岛下拉框用的是同一份文案。</summary>
@@ -442,26 +346,6 @@ internal sealed partial class AddAccountDialog : Window
         ServiceBox.SelectedIndex = 0;
     }
 
-    private void SelectBrowserKind(ChromiumBrowserKind kind)
-    {
-        // 这条引导只提供 Edge 与 Chrome，自定义 Chromium 目录不在这里配置。
-        ChromiumBrowserKind target = kind == ChromiumBrowserKind.Chrome
-            ? ChromiumBrowserKind.Chrome
-            : ChromiumBrowserKind.Edge;
-
-        foreach (object item in BrowserKindBox.Items)
-        {
-            if (item is ComboBoxItem combo
-                && combo.Tag is string tag
-                && Enum.TryParse(tag, out ChromiumBrowserKind candidate)
-                && candidate == target)
-            {
-                BrowserKindBox.SelectedItem = combo;
-                return;
-            }
-        }
-    }
-
     private bool HasSavedKey()
     {
         if (_session.Composition is not { } composition)
@@ -501,9 +385,21 @@ internal sealed partial class AddAccountDialog : Window
         _ => string.Empty,
     };
 
-    private static string NormalizeDebugPage(ChromiumBrowserKind browser) => browser switch
+    /// <summary>第 1 步里补的那句站点条件：只对有两个入口或令牌藏得深的来源补充说明。</summary>
+    private static string SiteHintOf(AiQuotaProviderKind kind) => kind switch
     {
-        ChromiumBrowserKind.Chrome => "chrome://inspect/#remote-debugging",
-        _ => "edge://inspect/#remote-debugging",
+        AiQuotaProviderKind.AntigravityWeb => "（需至少访问过一次 antigravity.google.com 或 gemini.google.com）",
+        AiQuotaProviderKind.DeepSeekWeb => "（需访问过一次 platform.deepseek.com）",
+        _ => string.Empty,
+    };
+
+    /// <summary>「打开站点登录」的目标地址：统一的真实登录与用量页，主域一律用 .cn。</summary>
+    private static string SiteUrlOf(AiQuotaProviderKind kind) => kind switch
+    {
+        AiQuotaProviderKind.GeminiWeb => "https://gemini.google.com/usage",
+        AiQuotaProviderKind.AntigravityWeb => "https://antigravity.google.com/remote",
+        AiQuotaProviderKind.WorkBuddy => "https://www.workbuddy.cn/profile/plans-usage#usage-detail",
+        AiQuotaProviderKind.DeepSeekWeb => "https://platform.deepseek.com/usage",
+        _ => "https://www.workbuddy.cn",
     };
 }

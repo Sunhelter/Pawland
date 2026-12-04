@@ -3,11 +3,12 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.Settings;
 
 /// <summary>
-/// AI 额度胶囊的配置（ADR-0007）。只保存浏览器选择与各 Web 源的开关，
-/// 网页会话与 API Key 一律经由 <see cref="Pawland.Core.Security.ISecretStore"/>，不落这里。
+/// AI 额度胶囊的配置（ADR-0007、ADR-0008）。只保存各来源的开关、备注与刷新节奏，
+/// 网页数据由篡改猴脚本经本地回环桥接推送，个人 API Key 一律经由
+/// <see cref="Pawland.Core.Security.ISecretStore"/>，都不落这里。
 /// </summary>
 /// <remarks>
-/// 五个来源默认全部未接入：设置页「已接入账号」初始为空，用户添加账号时才启用对应来源，
+/// 各来源默认全部未接入：设置页「已接入账号」初始为空，用户添加账号时才启用对应来源，
 /// 后台错峰轮询也只刷新已接入的来源（ADR-0007 变更记录）。
 /// </remarks>
 public sealed class AiQuotaSettings
@@ -27,7 +28,7 @@ public sealed class AiQuotaSettings
     /// <summary>错峰轮询间隔上限（分钟）。</summary>
     public const int MaxStaggeredPollIntervalMinutes = 60;
 
-    /// <summary>默认错峰轮询间隔（分钟），五个来源全轮完一轮约十分钟。</summary>
+    /// <summary>默认错峰轮询间隔（分钟）：每次只刷新一个已接入来源，按接入数量依次轮转。</summary>
     public const int DefaultStaggeredPollIntervalMinutes = 2;
 
     /// <summary>收起态自定义轮播间隔下限（秒）。</summary>
@@ -42,7 +43,7 @@ public sealed class AiQuotaSettings
     /// <summary>账号备注别名的最大字符数。</summary>
     public const int MaxAccountLabelLength = 24;
 
-    /// <summary>油猴脚本本地回环桥接服务的默认端口（ADR-0008）。</summary>
+    /// <summary>篡改猴脚本本地回环桥接服务的默认端口（ADR-0008）。</summary>
     public const int DefaultBridgePort = 19820;
 
     /// <summary>桥接端口下限：避开需要管理员权限的 1024 以下端口。</summary>
@@ -50,12 +51,6 @@ public sealed class AiQuotaSettings
 
     /// <summary>桥接端口上限。</summary>
     public const int MaxBridgePort = 65535;
-
-    /// <summary>优先连接的 Chromium 浏览器，默认 Edge。</summary>
-    public ChromiumBrowserKind Browser { get; set; } = ChromiumBrowserKind.Edge;
-
-    /// <summary>自定义 Chromium 用户数据目录；<see cref="ChromiumBrowserKind.Custom"/> 之外不使用。</summary>
-    public string UserDataDirectory { get; set; } = string.Empty;
 
     /// <summary>是否启用 Gemini Web 额度源。</summary>
     /// <remarks>默认关闭：没有接入的账号不参与轮询，添加账号时才打开。</remarks>
@@ -71,8 +66,18 @@ public sealed class AiQuotaSettings
     /// <summary>是否启用 Antigravity Web 额度源。</summary>
     public bool AntigravityWebEnabled { get; set; }
 
-    /// <summary>是否启用 DeepSeek Web 额度源（CDP，免填 API Key）。</summary>
+    /// <summary>是否启用 DeepSeek Web 额度源（免填 API Key，由篡改猴脚本同步）。</summary>
     public bool DeepSeekWebEnabled { get; set; }
+
+    /// <summary>
+    /// 已接入（添加过账号）的来源，元素为 <see cref="AiQuotaProviderKind"/> 的枚举名。
+    /// </summary>
+    /// <remarks>
+    /// <para>网页源没有本地凭据可以判断「账号是否还在」，因此单独记一份已接入清单：关掉卡片开关只是
+    /// 「暂停更新」，来源仍留在这里，卡片不会因为它被关掉就从列表里消失。</para>
+    /// <para>旧版 <c>settings.json</c> 没有这个字段，加载时把已启用的来源补进来（<see cref="Normalize"/>）。</para>
+    /// </remarks>
+    public List<string> AttachedProviders { get; set; } = [];
 
     /// <summary>
     /// 各来源的备注别名，键为 <see cref="AiQuotaProviderKind"/> 的枚举名，值为用户填的简短备注。
@@ -99,7 +104,7 @@ public sealed class AiQuotaSettings
     public AiQuotaProviderKind FixedCarouselProvider { get; set; } = AiQuotaProviderKind.GeminiWeb;
 
     /// <summary>
-    /// 油猴脚本本地回环桥接服务的监听端口（ADR-0008），落在
+    /// 篡改猴脚本本地回环桥接服务的监听端口（ADR-0008），落在
     /// [<see cref="MinBridgePort"/>, <see cref="MaxBridgePort"/>]。服务恒绑定 <c>127.0.0.1</c>。
     /// </summary>
     /// <remarks>旧版 <c>settings.json</c> 没有这个字段，取默认值即可保持向后兼容。</remarks>
@@ -148,6 +153,32 @@ public sealed class AiQuotaSettings
         }
     }
 
+    /// <summary>判断某个来源是否已接入（添加过账号）；关掉开关不影响这个结论。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>添加过账号时为 <see langword="true"/>。</returns>
+    public bool IsProviderAttached(AiQuotaProviderKind kind)
+        => Enum.IsDefined(kind) && AttachedProviders.Contains(kind.ToString(), StringComparer.Ordinal);
+
+    /// <summary>把来源记入已接入清单，供「添加账号」保存时调用。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>确实新增了记录时为 <see langword="true"/>；重复添加或未定义的来源返回 <see langword="false"/>。</returns>
+    public bool AttachProvider(AiQuotaProviderKind kind)
+    {
+        if (!Enum.IsDefined(kind) || IsProviderAttached(kind))
+        {
+            return false;
+        }
+
+        AttachedProviders.Add(kind.ToString());
+        return true;
+    }
+
+    /// <summary>从已接入清单里移除来源，供「移除账号 / 清空 Key」调用。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>确实删掉了记录时为 <see langword="true"/>。</returns>
+    public bool DetachProvider(AiQuotaProviderKind kind)
+        => Enum.IsDefined(kind) && AttachedProviders.Remove(kind.ToString());
+
     /// <summary>读取某个来源的备注别名；没有填过时返回空串。</summary>
     /// <param name="kind">AI 额度来源。</param>
     /// <returns>用户在「添加账号」里填的备注，未填写时为空串。</returns>
@@ -177,13 +208,10 @@ public sealed class AiQuotaSettings
     /// <summary>
     /// 修正反序列化后的非法取值：未定义的枚举退回各自默认值，所有间隔裁剪到合法区间。
     /// </summary>
+    /// <remarks>旧版配置里的 <c>browser</c> / <c>userDataDirectory</c> 字段已随 CDP 清理移除，
+    /// 反序列化时会作为未知字段被忽略，加载不受影响。</remarks>
     internal void Normalize()
     {
-        if (!Enum.IsDefined(Browser))
-        {
-            Browser = ChromiumBrowserKind.Edge;
-        }
-
         if (!Enum.IsDefined(CarouselMode))
         {
             CarouselMode = AiQuotaCarouselMode.OnLatestRefresh;
@@ -194,7 +222,11 @@ public sealed class AiQuotaSettings
             FixedCarouselProvider = AiQuotaProviderKind.GeminiWeb;
         }
 
-        UserDataDirectory = string.IsNullOrWhiteSpace(UserDataDirectory) ? string.Empty : UserDataDirectory.Trim();
+        // 已接入清单来自手改或旧版配置：只保留定义过的来源，并把「已启用」的补进来（旧配置迁移）。
+        AttachedProviders = [.. Enum.GetValues<AiQuotaProviderKind>()
+            .Where(kind => IsProviderEnabled(kind)
+                || (AttachedProviders?.Contains(kind.ToString(), StringComparer.Ordinal) ?? false))
+            .Select(kind => kind.ToString())];
 
         // 备注别名来自手改配置，可能为空、带空白或超长：逐条清洗，空值直接丢弃。
         if (AccountLabels is null)

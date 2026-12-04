@@ -121,7 +121,7 @@ public sealed class OpenCodeGoQuotaProviderTests
         var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(handler));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
-            new AiQuotaFetchContext(new AiQuotaSettings { OpenCodeGoEnabled = true }, cdp: null, string.Empty, () => Now),
+            new AiQuotaFetchContext(new AiQuotaSettings { OpenCodeGoEnabled = true }, () => Now),
             TestRuntime.Token);
 
         Assert.True(snapshot.Succeeded);
@@ -141,7 +141,7 @@ public sealed class OpenCodeGoQuotaProviderTests
         var provider = new OpenCodeGoQuotaProvider(new InMemorySecretStore(), new HttpClient(handler));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
-            new AiQuotaFetchContext(new AiQuotaSettings(), cdp: null, string.Empty, () => Now),
+            new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
@@ -159,7 +159,7 @@ public sealed class OpenCodeGoQuotaProviderTests
         var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(handler));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
-            new AiQuotaFetchContext(new AiQuotaSettings(), cdp: null, string.Empty, () => Now),
+            new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
@@ -178,7 +178,7 @@ public sealed class OpenCodeGoQuotaProviderTests
         var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(handler));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
-            new AiQuotaFetchContext(new AiQuotaSettings(), cdp: null, string.Empty, () => Now),
+            new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
@@ -195,7 +195,7 @@ public sealed class OpenCodeGoQuotaProviderTests
         var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(handler));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
-            new AiQuotaFetchContext(new AiQuotaSettings(), cdp: null, string.Empty, () => Now),
+            new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
@@ -211,7 +211,7 @@ public sealed class OpenCodeGoQuotaProviderTests
         var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(new ThrowingHttpMessageHandler()));
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
-            new AiQuotaFetchContext(new AiQuotaSettings(), cdp: null, string.Empty, () => Now),
+            new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);

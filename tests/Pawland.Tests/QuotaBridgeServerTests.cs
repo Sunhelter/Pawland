@@ -72,6 +72,23 @@ public sealed class QuotaBridgeServerTests
     }
 
     [Fact]
+    public async Task PairPage_UsesTampermonkeyWordingAndBilibiliSample()
+    {
+        await using Host host = await Host.StartAsync();
+
+        using HttpResponseMessage response = await host.Client.GetAsync("/pair", TestRuntime.Token);
+        string html = await response.Content.ReadAsStringAsync(TestRuntime.Token);
+
+        // 官方译名、常驻网页示例与加密文案统一：用户可见文案不再出现「油猴」、抖音或 DPAPI。
+        Assert.Contains("篡改猴", html, StringComparison.Ordinal);
+        Assert.Contains("https://www.bilibili.com/*", html, StringComparison.Ordinal);
+        Assert.Contains("Windows 本地加密", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("油猴", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("douyin", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("DPAPI", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task PairPage_EscapesCodeFromQuery()
     {
         await using Host host = await Host.StartAsync();

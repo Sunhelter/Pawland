@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      0.1.0
+// @version      0.1.2
 // @description  在浏览器内按需采集已登录站点的 AI 额度并推送到 Pawland 灵动岛。Cookie 与会话令牌不离开浏览器。
 // @author       Sunhelter
 // @license      MIT
@@ -35,20 +35,29 @@
  *    解析全部在 Pawland 侧完成，脚本不解释额度数据。
  * 3. Cookie、SAPISID、localStorage.userToken 只用于向各自站点发起请求，
  *    绝不写入发往 127.0.0.1 的请求体，也不经由本脚本输出到控制台。
- * 4. 运行逻辑不绑定域名：用户可在油猴扩展的「用户匹配」里加上自己常开的网页，
+ * 4. 运行逻辑不绑定域名：用户可在篡改猴扩展的「用户匹配」里加上自己常开的网页，
  *    这样即使一天没打开 AI 站点，也能在该网页标签页里按需同步。
  */
 (() => {
   'use strict';
 
-  const SCRIPT_VERSION = '0.1.0';
+  // 优先读扩展里登记的真实版本，避免 @version 升了这里忘了改，把旧版本上报给 Pawland。
+  const SCRIPT_VERSION = (() => {
+    try {
+      const info = typeof GM_info !== 'undefined' ? GM_info : null;
+      const version = info && info.script ? info.script.version : '';
+      return String(version || '0.1.2');
+    } catch (error) {
+      return '0.1.2';
+    }
+  })();
   const DEFAULT_PORT = 19820;
   const TOKEN_HEADER = 'X-Pawland-Token';
   const POLL_FALLBACK_SECONDS = 60;
   const START_DELAY_MS = 1500;
   const LEASE_MS = 45000;
 
-  // 油猴扩展私有存储的键名；任何一项都不写入页面存储，也不进日志。
+  // 篡改猴扩展私有存储的键名；任何一项都不写入页面存储，也不进日志。
   const KEY = {
     token: 'pawland.token',
     port: 'pawland.port',
@@ -282,7 +291,7 @@
   }
 
   /**
-   * 打开对应站点页面时顺手刷新油猴私有缓存；缓存只留在扩展存储里，不进入任何请求体。
+   * 打开对应站点页面时顺手刷新篡改猴私有缓存；缓存只留在扩展存储里，不进入任何请求体。
    */
   function cacheSiteCredentials() {
     const host = location.hostname;
@@ -400,10 +409,11 @@
   }
 
   /**
-   * 拉取计划并按需同步。
-   * @param {boolean} forceAll 为 true 时忽略 due，同步计划里全部已启用任务（菜单「立即同步」）。
+   * 拉取计划并按需同步。额度刷新只有这一个入口：脚本自己从不直接刷任何来源，
+   * 一律按服务端计划下发的内容执行（常规任务至多一条 + 设置页手动排队的若干条）。
+   * @param {boolean} immediate 为 true 时跳过跨标签页节流，立刻请求一次（菜单「立即同步」）。
    */
-  async function checkPlan(forceAll) {
+  async function checkPlan(immediate) {
     const token = currentToken();
     if (!token) {
       return;
@@ -412,8 +422,8 @@
     const now = Date.now();
     const last = Number(readValue(KEY.lastPlanAt, 0)) || 0;
 
-    // 多开标签页时全浏览器每分钟只查询一次计划；手动触发不受这个窗口限制。
-    if (!forceAll && now - last < Math.max(15, pollSeconds) * 900) {
+    // 多开标签页时全浏览器每分钟只查询一次计划；菜单「立即同步」不受这个窗口限制。
+    if (!immediate && now - last < Math.max(15, pollSeconds) * 900) {
       return;
     }
 
@@ -424,8 +434,7 @@
 
     try {
       response = await request({
-        // 手动「立即同步」带 force=1：让服务端忽略冷却期，队列为空时也能刷到最久没照顾的那个来源。
-        url: bridgeUrl(port, '/v1/bridge/plan') + (forceAll ? '?force=1' : ''),
+        url: bridgeUrl(port, '/v1/bridge/plan'),
         headers: bridgeHeaders(token),
         timeout: 8000,
       });
@@ -457,13 +466,14 @@
     }
 
     const tasks = plan && Array.isArray(plan.tasks) ? plan.tasks : [];
-    const due = tasks.filter((task) => task && task.provider && (forceAll || task.due === true));
+    const due = tasks.filter((task) => task && task.provider && task.due === true);
 
-    // 计划一次只派一条，状态文案按单条语义写：拿不到任务时只说「本轮无待同步来源」，
+    // 常规任务至多一条，其后可能跟若干条设置页手动排队的任务；拿不到任务时只说「本轮无待同步来源」，
     // 不能报「0 个已启用来源」，否则看起来像 Pawland 里把来源全关了。
+    const manual = due.filter((task) => task.manual === true).length;
     const summary = due.length > 0
-      ? '本轮派发 ' + String(due[0].provider) + '。'
-      : (forceAll ? '本轮没有可刷的来源，请确认 Pawland 里已启用至少一个网页源。' : '本轮无待同步来源。');
+      ? '本轮派发 ' + due.length + ' 个来源' + (manual > 0 ? '（含 ' + manual + ' 个手动）' : '') + '。'
+      : '本轮无待同步来源。';
 
     setPlanNote('上次计划检查 ' + new Date(now).toLocaleTimeString() + '：' + summary);
 
@@ -552,7 +562,7 @@
 
     const response = await request({
       url: url,
-      // Referer 对齐 GeminiWebQuotaProvider.UsagePageUrl：从抖音等非 Google 页面跨站调用时，
+      // Referer 对齐 GeminiWebQuotaProvider.UsagePageUrl：从哔哩哔哩等非 Google 页面跨站调用时，
       // 少了它会被当成来源不明的请求拒掉。
       headers: { Accept: 'application/json', Referer: GEMINI_ORIGIN + '/usage' },
       timeout: 25000,
@@ -575,7 +585,7 @@
     const sapisid = live || cached;
 
     // 页面上的 SAPISID 与缓存不一致说明期间重新登录过：立刻回写，避免常驻在
-    // 抖音这类非 Google 页面上的标签页一直用已失效的旧值。
+    // 哔哩哔哩这类非 Google 页面上的标签页一直用已失效的旧值。
     if (live && live !== cached) {
       writeValue(KEY.sapisid, live);
     }
@@ -854,8 +864,8 @@
     lines.push('Antigravity 需要先打开一次 antigravity.google.com 或 gemini.google.com：' + (sapisidReady ? '已缓存 SAPISID' : '尚未缓存'));
     lines.push('DeepSeek 需要先打开一次 platform.deepseek.com：' + (deepSeekReady ? '已缓存登录令牌' : '尚未缓存'));
     lines.push('');
-    lines.push('常驻站点（可选）：在油猴扩展里打开「设置 → 包括/排除 → 用户匹配」，');
-    lines.push('添加自己每天都会开着的网页（例如 https://www.douyin.com/*），');
+    lines.push('常驻站点（可选）：在篡改猴扩展里打开「设置 → 包括/排除 → 用户匹配」，');
+    lines.push('添加自己每天都会开着的网页（例如 https://www.bilibili.com/*），');
     lines.push('脚本就会在那个页面里按需同步，不必一直挂着 AI 站点。脚本升级不会覆盖这个列表。');
 
     return lines.join('\n');
@@ -878,7 +888,7 @@
     }
 
     writeValue(KEY.port, value);
-    window.alert('已保存端口 ' + value + '。若配对页端口也变了，请在油猴里补一条 http://127.0.0.1:' + value + '/pair* 的用户匹配。');
+    window.alert('已保存端口 ' + value + '。若配对页端口也变了，请在篡改猴里补一条 http://127.0.0.1:' + value + '/pair* 的用户匹配。');
   }
 
   function clearPairing() {
@@ -906,12 +916,13 @@
   }
 
   function registerMenus() {
-    GM_registerMenuCommand('立即同步到期/全部额度', () => {
+    GM_registerMenuCommand('立即同步', () => {
       if (!currentToken()) {
         window.alert('尚未配对，请先在 Pawland 设置页点击「一键配对脚本」。');
         return;
       }
 
+      // 只立刻问一次计划：刷哪些来源由 Pawland 决定，脚本不自行挑选。
       void checkPlan(true);
     });
 

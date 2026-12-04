@@ -3,7 +3,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="添加账号"
-        Width="580"
+        Width="560"
         MaxHeight="780"
         Background="Transparent"
         FontFamily="{StaticResource AppFontFamily}"
@@ -13,9 +13,10 @@
         UseLayoutRounding="True"
         WindowStartupLocation="CenterOwner">
     <!--
-        添加账号弹窗（ADR-0007）。服务与备注同一行，下面按来源切换「浏览器远程调试引导」或「API Key 输入」。
-        网页来源必须走浏览器远程调试，因此不提供「允许通过浏览器读取额度」开关：保存时直接打开浏览器采集。
-        确认后才写入开关与凭据，自动刷新从这一刻开始；取消不做任何改动。
+        添加账号弹窗（ADR-0007、ADR-0008）。服务与备注同一行，下面按来源切换
+        「篡改猴脚本同步引导」或「API Key 输入」。
+        网页源的数据由篡改猴脚本在浏览器内采集后经本机桥接推来，弹窗只做安装/配对引导与站点登录入口，
+        不再有浏览器远程调试、端口检测或调试页地址。
     -->
     <StackPanel>
         <ScrollViewer MaxHeight="640"
@@ -61,136 +62,130 @@
                              VerticalContentAlignment="Center" />
                 </Grid>
 
-                <!-- 网页来源：浏览器远程调试 -->
-                <StackPanel x:Name="BrowserPanel">
-                    <Grid Margin="0,20,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
-                        <TextBlock Style="{StaticResource SettingsGroupTitleStyle}"
-                                   Margin="0"
-                                   Text="浏览器远程调试" />
-
-                        <TextBlock x:Name="ServiceDescriptionText"
-                                   Grid.Column="1"
-                                   HorizontalAlignment="Right"
-                                   VerticalAlignment="Center"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    </Grid>
-
-                    <Border Style="{StaticResource SettingsCardStyle}">
+                <!-- 网页来源：通过篡改猴脚本同步 -->
+                <StackPanel x:Name="WebPanel" Margin="0,20,0,0">
+                    <Border Padding="16,14" Style="{StaticResource SettingsCardStyle}">
                         <StackPanel>
-                            <!-- 浏览器 -->
-                            <Border Padding="16,14">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
 
-                                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="浏览器" />
-                                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                                   Text="按所选浏览器寻找 DevToolsActivePort。" />
-                                    </StackPanel>
+                                <TextBlock VerticalAlignment="Center"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                           Text="通过篡改猴脚本同步" />
 
-                                    <ComboBox x:Name="BrowserKindBox"
-                                              Grid.Column="1"
-                                              Width="200"
-                                              Height="34"
-                                              VerticalAlignment="Center"
-                                              SelectionChanged="OnBrowserKindChanged">
-                                        <ComboBoxItem Content="Microsoft Edge" Tag="Edge" />
-                                        <ComboBoxItem Content="Google Chrome" Tag="Chrome" />
-                                    </ComboBox>
-                                </Grid>
-                            </Border>
+                                <TextBlock x:Name="ServiceDescriptionText"
+                                           Grid.Column="1"
+                                           Margin="12,0,0,0"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           TextAlignment="Right"
+                                           TextWrapping="Wrap" />
+                            </Grid>
 
-                            <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+                            <!-- 已配对：脚本会按队列自动同步 -->
+                            <Border x:Name="PairReadyBar"
+                                    Margin="0,12,0,0"
+                                    Padding="10,8"
+                                    Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                    BorderBrush="{DynamicResource QuotaToneSuccessBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="8"
+                                             Height="8"
+                                             Margin="0,0,8,0"
+                                             VerticalAlignment="Center"
+                                             Fill="{DynamicResource QuotaToneSuccessBrush}" />
 
-                            <!-- 开启步骤与调试页 -->
-                            <Border Padding="16,14">
-                                <StackPanel>
-                                    <TextBlock FontSize="12"
+                                    <TextBlock VerticalAlignment="Center"
+                                               FontSize="12"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                               TextWrapping="Wrap">
-                                        <Run Text="开启步骤：" />
-                                        <LineBreak />
-                                        <Run Text="1. 点击「复制调试页地址」，在浏览器地址栏打开并勾选远程调试；" />
-                                        <LineBreak />
-                                        <Run Text="2. 等待端口检测提示成功，点击「打开采集页面」并登录；" />
-                                        <LineBreak />
-                                        <Run Text="3. 点击「从浏览器连接并保存」，即可保存凭据并关闭弹窗。" />
-                                    </TextBlock>
-
-                                    <StackPanel Margin="0,10,0,0" Orientation="Horizontal">
-                                        <TextBlock VerticalAlignment="Center"
-                                                   FontSize="12"
-                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                   Text="调试页：" />
-
-                                        <Border Margin="8,0,0,0"
-                                                Padding="8,3"
-                                                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
-                                                CornerRadius="4">
-                                            <TextBlock x:Name="DebugPageText"
-                                                       Style="{StaticResource SettingsPathStyle}" />
-                                        </Border>
-                                    </StackPanel>
-
-                                    <WrapPanel Margin="0,10,0,0">
-                                        <Button Height="34"
-                                                Margin="0,0,8,0"
-                                                Padding="12,3"
-                                                Click="OnCopyDebugPageClick"
-                                                Content="复制调试页地址" />
-                                        <Button Height="34"
-                                                Padding="12,3"
-                                                Click="OnOpenLogsDirectoryClick"
-                                                Content="打开日志目录" />
-                                    </WrapPanel>
-                                   
+                                               Text="篡改猴脚本已配对，保存后将自动加入同步队列" />
                                 </StackPanel>
                             </Border>
 
-                            <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
-
-                            <!-- 端口检测 -->
-                            <Border Style="{StaticResource SettingsRowStyle}">
+                            <!-- 未配对：内嵌安装与一键配对 -->
+                            <Border x:Name="PairMissingBar"
+                                    Margin="0,12,0,0"
+                                    Padding="10,8"
+                                    Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                    BorderBrush="{DynamicResource QuotaToneCautionBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <StackPanel Margin="0,0,16,0">
-                                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="端口检测" />
-                                        <TextBlock x:Name="PortDetectText" Style="{StaticResource SettingsRowDescriptionStyle}" />
+                                    <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
+                                        <Ellipse Width="8"
+                                                 Height="8"
+                                                 Margin="0,0,8,0"
+                                                 VerticalAlignment="Center"
+                                                 Fill="{DynamicResource QuotaToneCautionBrush}" />
+
+                                        <TextBlock VerticalAlignment="Center"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="尚未配对篡改猴脚本，请先安装并配对" />
                                     </StackPanel>
 
-                                    <Button Grid.Column="1"
-                                            Height="34"
-                                            Padding="12,3"
-                                            VerticalAlignment="Center"
-                                            Click="OnRedetectClick"
-                                            Content="重新检测" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                        <Button Height="28"
+                                                Padding="8,2"
+                                                VerticalAlignment="Center"
+                                                Click="OnInstallScriptClick"
+                                                Content="安装脚本"
+                                                FontSize="12" />
+
+                                        <Button Height="28"
+                                                MinWidth="72"
+                                                Margin="6,0,0,0"
+                                                Padding="8,2"
+                                                VerticalAlignment="Center"
+                                                Click="OnPairScriptClick"
+                                                Content="一键配对"
+                                                FontSize="12" />
+                                    </StackPanel>
                                 </Grid>
                             </Border>
+
+                            <!-- 简明 2 步提示 -->
+                            <StackPanel Margin="0,12,0,0">
+                                <TextBlock FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap">
+                                    <Run Text="1. 确保已在浏览器登录对应站点" />
+                                    <Run x:Name="SiteHintRun" />
+                                    <Run Text="。" />
+                                </TextBlock>
+
+                                <TextBlock Margin="0,4,0,0"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Text="2. 保存启用即可自动同步额度。" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>
 
                 <!-- OpenCode Go：API Key -->
-                <StackPanel x:Name="KeyPanel" Visibility="Collapsed">
-                    <Border Margin="0,20,0,0" Style="{StaticResource SettingsCardStyle}">
+                <StackPanel x:Name="KeyPanel" Margin="0,20,0,0" Visibility="Collapsed">
+                    <Border Style="{StaticResource SettingsCardStyle}">
                         <Border Padding="16,14">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="API Key" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="经 Windows DPAPI 加密存储，不进入 settings.json" />
+                                           Text="经 Windows 本地加密保存，不写入配置文件" />
                                 <PasswordBox x:Name="ApiKeyBox"
                                              Height="34"
                                              Margin="0,8,0,0"
@@ -209,39 +204,62 @@
 
         <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
 
-        <Grid Margin="24,12,24,20">
+        <!-- 网页来源：取消 / 打开站点登录 / 保存并启用 -->
+        <Grid x:Name="WebActions" Margin="24,12,24,20">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button Grid.Column="1"
+                    Height="34"
+                    MinWidth="88"
+                    Padding="12,3"
+                    Click="OnCancelClick"
+                    Content="取消" />
+
+            <Button Grid.Column="2"
+                    Height="34"
+                    MinWidth="112"
+                    Margin="8,0,0,0"
+                    Padding="12,3"
+                    Click="OnOpenSiteLoginClick"
+                    Content="打开站点登录" />
+
+            <Button Grid.Column="3"
+                    Height="34"
+                    MinWidth="112"
+                    Margin="8,0,0,0"
+                    Padding="12,3"
+                    Click="OnSaveAndEnableClick"
+                    Content="保存并启用"
+                    Style="{StaticResource AccentButtonStyle}" />
+        </Grid>
+
+        <!-- OpenCode Go：取消 / 保存并添加 -->
+        <Grid x:Name="KeyActions" Margin="24,12,24,20" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Button x:Name="OpenUsagePageButton"
-                    Grid.Column="1"
-                    Height="34"
-                    MinWidth="112"
-                    Margin="0,0,8,0"
-                    Padding="12,3"
-                    Click="OnOpenUsagePageClick"
-                    Content="打开采集页面" />
-
-            <Button x:Name="CancelButton"
-                    Grid.Column="1"
+            <Button Grid.Column="1"
                     Height="34"
                     MinWidth="88"
-                    Margin="0,0,8,0"
                     Padding="12,3"
                     Click="OnCancelClick"
-                    Content="取消"
-                    Visibility="Collapsed" />
+                    Content="取消" />
 
-            <Button x:Name="SaveButton"
-                    Grid.Column="2"
+            <Button Grid.Column="2"
                     Height="34"
-                    MinWidth="160"
+                    MinWidth="112"
+                    Margin="8,0,0,0"
                     Padding="12,3"
-                    Click="OnSaveClick"
-                    Content="从浏览器连接并保存"
+                    Click="OnSaveKeyClick"
+                    Content="保存并添加"
                     Style="{StaticResource AccentButtonStyle}" />
         </Grid>
     </StackPanel>

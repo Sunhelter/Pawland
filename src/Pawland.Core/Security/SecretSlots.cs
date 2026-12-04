@@ -17,23 +17,11 @@ public static class SecretSlots
     /// <summary>和风天气 API Key（ADR-0007，自备 Key 的数据源）。</summary>
     public const string QWeatherKey = "qweather-key";
 
-    /// <summary>Gemini Web 的网页会话凭据。</summary>
-    public const string GeminiSession = "gemini-web-session";
-
-    /// <summary>WorkBuddy 的网页会话凭据。</summary>
-    public const string WorkBuddySession = "workbuddy-session";
-
     /// <summary>OpenCode Go 的个人 API Key（Bearer 认证，仅用于查询额度，ADR-0007）。</summary>
     public const string OpenCodeGoApiKey = "opencode-go-api-key";
 
-    /// <summary>Antigravity Web 的网页会话凭据。</summary>
-    public const string AntigravityWebSession = "antigravity-web-session";
-
-    /// <summary>DeepSeek Web 的网页会话凭据（只读采集用量页后的缓存）。</summary>
-    public const string DeepSeekWebSession = "deepseek-web-session";
-
     /// <summary>
-    /// 油猴脚本与本地回环桥接服务之间的配对令牌（ADR-0008）。256-bit Base64Url 随机串，
+    /// 篡改猴脚本与本地回环桥接服务之间的配对令牌（ADR-0008）。256-bit Base64Url 随机串，
     /// 只经 DPAPI 加密保存，不进 <c>settings.json</c>，任何日志与界面都不展示。
     /// </summary>
     public const string UserscriptBridgeToken = "userscript.bridge.token";

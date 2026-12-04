@@ -5,7 +5,7 @@ using Pawland.Core.Settings;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 外部快照摄入的测试（ADR-0008）：油猴桥接送来的快照复用刷新路径的合并语义——
+/// 外部快照摄入的测试（ADR-0008）：篡改猴桥接送来的快照复用刷新路径的合并语义——
 /// 成功替换并落盘、失败保留历史窗口并标过期、未启用来源不污染胶囊列表，且不改变轮询节奏。
 /// </summary>
 public sealed class AiQuotaIngestSnapshotTests : IDisposable
@@ -152,6 +152,27 @@ public sealed class AiQuotaIngestSnapshotTests : IDisposable
         });
 
         Assert.False(result.Applied);
+    }
+
+    [Fact]
+    public void Ingest_AdvancesSyncRevisionEvenWhenFailed()
+    {
+        AiQuotaCapsuleService service = CreateService();
+        long initial = service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb);
+
+        service.IngestSnapshot(Snapshot(AiQuotaProviderKind.GeminiWeb, remaining: 64.0));
+        long afterSuccess = service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb);
+        Assert.True(afterSuccess > initial);
+
+        // 失败同样算「这一轮有结果」：按钮据此恢复，不必等下一次成功。
+        service.IngestSnapshot(new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            Succeeded = false,
+            ErrorMessage = "Gemini 网页登录已失效。",
+        });
+
+        Assert.True(service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb) > afterSuccess);
     }
 
     [Fact]

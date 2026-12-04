@@ -1,30 +1,31 @@
 using System.Globalization;
+using System.Text;
 using Pawland.Core.AiQuota;
 
 namespace Pawland.Core.Capsules;
 
 /// <summary>
-/// 设置窗口「模型用量」页的文案与状态判定（ADR-0006、ADR-0007）。
+/// 设置窗口「模型用量」页的文案与状态判定（ADR-0006、ADR-0007、ADR-0008）。
 /// </summary>
 /// <remarks>
 /// <para>这里只产出纯文本与布尔结果，不引用任何 WPF 类型，便于单元测试直接覆盖：
-/// 凭据只有「已配置 / 未配置」两种可见状态，任何情况下都不回显明文；会话只展示保存时刻。</para>
+/// 凭据只有「已配置 / 未配置」两种可见状态，任何情况下都不回显明文；网页源只展示同步时刻与来源。</para>
 /// <para>额度明细与灵动岛双环分工（ADR-0006）：设置页用横向进度条展示每个百分比窗口，
 /// 所以这里只需要窗口的标签、已用比例与按精度格式化的重置倒计时，不再挑选双环窗口。</para>
 /// </remarks>
 public static class AiQuotaSettingsText
 {
     /// <summary>API Key 已保存时展示的状态。</summary>
-    public const string ApiKeyConfigured = "已配置（DPAPI 本地加密）";
+    public const string ApiKeyConfigured = "已配置（Windows 本地加密）";
 
     /// <summary>API Key 未保存时展示的状态。</summary>
     public const string ApiKeyMissing = "未配置";
 
-    /// <summary>网页会话不存在时展示的状态。</summary>
-    public const string SessionMissing = "未连接";
+    /// <summary>篡改猴脚本尚未配对时的状态行。</summary>
+    public const string BridgeUnpaired = "未配对 · 请先安装脚本并点击一键配对";
 
-    /// <summary>网页会话存在但没有保存时刻时展示的状态。</summary>
-    public const string SessionConnected = "已连接";
+    /// <summary>篡改猴脚本已配对但本轮还没同步过时的状态行。</summary>
+    public const string BridgeWaiting = "等待篡改猴脚本同步…";
 
     /// <summary>额度数值缺失时的占位符。</summary>
     public const string ValuePlaceholder = "--";
@@ -58,23 +59,70 @@ public static class AiQuotaSettingsText
 
     /// <summary>格式化 API Key 的可见状态，永不包含密钥内容。</summary>
     /// <param name="configured">凭据槽位里是否已保存 Key。</param>
-    /// <returns>「已配置（DPAPI 本地加密）」或「未配置」。</returns>
+    /// <returns>「已配置（Windows 本地加密）」或「未配置」。</returns>
     public static string FormatApiKeyState(bool configured) => configured ? ApiKeyConfigured : ApiKeyMissing;
 
-    /// <returns>「未连接」/「已连接」/「已连接 · 保存于 2026-12-02 14:05」。</returns>
-    public static string FormatSessionState(AiQuotaSessionState state)
+    /// <summary>
+    /// 格式化「浏览器同步脚本」卡片首行的状态行（ADR-0008）。
+    /// </summary>
+    /// <param name="paired">是否已配对（本地存有有效令牌）。</param>
+    /// <param name="port">本地桥接端口，未启动时传 0。</param>
+    /// <param name="failureReason">桥接启动失败的中文原因，正常时为 <see langword="null"/>。</param>
+    /// <param name="lastSyncAt">最近一次被接受的脚本同步时刻。</param>
+    /// <param name="lastProvider">最近一次同步所属来源。</param>
+    /// <param name="scriptVersion">最近一次同步所带脚本版本。</param>
+    /// <returns>形如 <c>已配对 · 运行在 127.0.0.1:19820 · 最近同步 15:42（Gemini · v0.1.0）</c> 的状态行。</returns>
+    /// <remarks>端口被占用等启动失败优先展示原因：此时「已配对」没有意义，脚本根本连不上。</remarks>
+    public static string FormatBridgeStatus(
+        bool paired,
+        int port,
+        string? failureReason,
+        DateTimeOffset? lastSyncAt,
+        AiQuotaProviderKind? lastProvider,
+        string? scriptVersion)
     {
-        if (!state.HasSession)
+        if (!string.IsNullOrWhiteSpace(failureReason))
         {
-            return SessionMissing;
+            return failureReason.Trim();
         }
 
-        return state.SavedAt is DateTimeOffset savedAt
-            ? string.Create(
-                CultureInfo.InvariantCulture,
-                $"已连接 · 保存于 {savedAt.ToLocalTime():yyyy-MM-dd HH:mm}")
-            : SessionConnected;
+        string baseText = paired && port > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"已配对 · 运行在 127.0.0.1:{port}")
+            : BridgeUnpaired;
+
+        // 端口为 0 说明桥接没跑起来，baseText 已经退回「未配对」，后面不能再接同步时刻。
+        if (!paired || port <= 0 || lastSyncAt is not DateTimeOffset synced)
+        {
+            return baseText;
+        }
+
+        string time = synced.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        var detail = new StringBuilder();
+
+        if (lastProvider is AiQuotaProviderKind provider)
+        {
+            detail.Append(ProviderName(provider));
+        }
+
+        if (!string.IsNullOrWhiteSpace(scriptVersion))
+        {
+            if (detail.Length > 0)
+            {
+                detail.Append(" · ");
+            }
+
+            detail.Append('v').Append(scriptVersion.Trim());
+        }
+
+        return detail.Length == 0
+            ? string.Concat(baseText, " · 最近同步 ", time)
+            : string.Concat(baseText, " · 最近同步 ", time, "（", detail, "）");
     }
+
+    /// <summary>判断桥接状态行是否应呈现为告警态（启动失败）。</summary>
+    /// <param name="failureReason">桥接启动失败的中文原因，正常时为 <see langword="null"/>。</param>
+    /// <returns>需要告警配色时为 <see langword="true"/>。</returns>
+    public static bool IsBridgeAlarm(string? failureReason) => !string.IsNullOrWhiteSpace(failureReason);
 
     /// <summary>格式化来源卡片的一行摘要，供收起态标题下的一句话使用。</summary>
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
@@ -278,6 +326,55 @@ public static class AiQuotaSettingsText
         return string.Create(
             CultureInfo.InvariantCulture,
             $"已暂停更新，显示 {snapshot.FetchedAt.ToLocalTime():HH:mm} 的数据");
+    }
+
+    /// <summary>
+    /// 格式化网页源卡片的状态行：口径是「篡改猴脚本同步」，不再提浏览器会话或重新连接（ADR-0008）。
+    /// </summary>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    /// <returns>
+    /// 有新鲜数据时形如 <c>经篡改猴脚本同步 · 15:42 更新</c>；尚未同步时为
+    /// <c>等待篡改猴脚本同步…</c>；失效时给出回浏览器重新登录的引导。
+    /// </returns>
+    public static string FormatBridgeSnapshotStatus(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return BridgeWaiting;
+        }
+
+        string time = snapshot.FetchedAt == default
+            ? string.Empty
+            : snapshot.FetchedAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        if (!snapshot.Succeeded)
+        {
+            // 失效原因由桥接摄入时给出（已含「回浏览器重新登录」的引导），没有原因时补一句中性说明。
+            return string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
+                ? "本次同步失败，请在浏览器中重新登录对应站点后等待下一次同步。"
+                : snapshot.ErrorMessage!;
+        }
+
+        if (snapshot.IsStale)
+        {
+            if (string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
+            {
+                return time.Length == 0
+                    ? BridgeWaiting
+                    : string.Create(CultureInfo.InvariantCulture, $"{BridgeWaiting}当前显示 {time} 的同步数据。");
+            }
+
+            // 与 FormatSnapshotStatus 同口径：去掉句号后用分号接上「当前显示…」，避免两句粘在一起。
+            string reason = snapshot.ErrorMessage!.TrimEnd('。', ' ', '\r', '\n');
+
+            return time.Length == 0
+                ? reason
+                : string.Create(CultureInfo.InvariantCulture, $"{reason}；当前显示 {time} 的同步数据。");
+        }
+
+        return time.Length == 0
+            ? "经篡改猴脚本同步"
+            : string.Create(CultureInfo.InvariantCulture, $"经篡改猴脚本同步 · {time} 更新");
     }
 
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>

@@ -15,9 +15,10 @@ namespace Pawland.Core.AiQuota;
 /// 但每个调用方按自己的取消令牌等待，互不误伤（与 <c>WeatherCapsuleService</c> 同一套模式）。</para>
 /// <para>单个来源失败不会中断其他来源：失败来源返回带 <see cref="AiQuotaSnapshot.IsStale"/>
 /// 与 <see cref="AiQuotaSnapshot.ErrorMessage"/> 的旧快照，或带失败原因的占位快照。</para>
-/// <para>本服务不接触浏览器：全量、单源与后台错峰三条刷新路径都是纯 HTTP，只使用已保存的会话或
-/// API Key。建立 CDP 连接只发生在「添加账号」弹窗（<see cref="AiQuotaSessionConnector"/>），由用户
-/// 手动触发，因此刷新永远不会探测调试端口，也不会弹出远程调试授权。</para>
+/// <para>本服务只管主动 HTTP 拉取源（ADR-0008）：全量、单源与后台错峰三条刷新路径都只对
+/// <see cref="AiQuotaProviderTransport.HttpPull"/> 的来源发请求（当前只有 OpenCode Go，用个人 API Key）。
+/// 网页源的数据由篡改猴脚本经本地回环桥接推送，刷新路径对它们只做「排进手动更新队列」，
+/// 绝不用一次空采集覆盖脚本刚推来的快照。</para>
 /// </remarks>
 public sealed class AiQuotaCapsuleService
 {
@@ -34,11 +35,14 @@ public sealed class AiQuotaCapsuleService
     private readonly Func<DateTimeOffset> _clock;
     private readonly TimeSpan _sourceTimeout;
 
-    /// <summary>采集上下文里「不能连浏览器」的统一原因，来源会把它拼进操作引导。</summary>
-    private const string SessionOnlyReason = "刷新只使用已保存的会话；需要连接浏览器时请在「添加账号」里操作。";
-
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _snapshots = [];
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _lastSuccess = [];
+
+    /// <summary>
+    /// 每个来源「应用过多少轮结果」的计数：成功、失败、外部摄入都会加一。
+    /// 设置页据此判断点击「立即刷新」之后到底有没有新结果回来，避免用定时器空转。
+    /// </summary>
+    private readonly Dictionary<AiQuotaProviderKind, long> _syncRevisions = [];
 
     private readonly Dictionary<RefreshScope, PendingRefresh> _pending = [];
     private DateTimeOffset? _lastAttemptAt;
@@ -77,7 +81,7 @@ public sealed class AiQuotaCapsuleService
     }
 
     /// <summary>
-    /// 外部通道送来的快照生效后触发（ADR-0008 的油猴桥接），宿主据此即时重绘灵动岛与设置页。
+    /// 外部通道送来的快照生效后触发（ADR-0008 的篡改猴桥接），宿主据此即时重绘灵动岛与设置页。
     /// </summary>
     /// <remarks>在锁外触发，处理器里读 <see cref="CurrentSnapshots"/> 不会死锁；处理器抛异常只影响自己，不影响摄入。</remarks>
     public event EventHandler<AiQuotaSnapshotIngestedEventArgs>? SnapshotIngested;
@@ -138,6 +142,28 @@ public sealed class AiQuotaCapsuleService
     public bool IsEnabled(AiQuotaProviderKind kind) => _settings.IsProviderEnabled(kind);
 
     /// <summary>
+    /// 判断某个来源是否由应用主动发 HTTP 请求；为 <see langword="false"/> 时数据只能等篡改猴脚本推送。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>主动 HTTP 拉取源（OpenCode Go）为 <see langword="true"/>。</returns>
+    public bool UsesHttpPull(AiQuotaProviderKind kind)
+        => FindProvider(kind)?.Transport == AiQuotaProviderTransport.HttpPull;
+
+    /// <summary>
+    /// 取某个来源「已应用结果」的版本号：每应用一轮结果（成功、失败或外部摄入）加一。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>从未应用过结果时为 0。</returns>
+    /// <remarks>设置页在点击「立即刷新」时记下当前版本，等这个数字变化即代表本轮已有结果回来。</remarks>
+    public long GetSyncRevision(AiQuotaProviderKind kind)
+    {
+        lock (_gate)
+        {
+            return _syncRevisions.TryGetValue(kind, out long revision) ? revision : 0;
+        }
+    }
+
+    /// <summary>
     /// 取某个来源的当前快照，不区分开关状态：关掉开关的来源不再参与刷新，
     /// 但设置页仍要把它上次的数据按过期样式展示出来。
     /// </summary>
@@ -152,7 +178,7 @@ public sealed class AiQuotaCapsuleService
     }
 
     /// <summary>
-    /// 摄入一份由外部通道（油猴脚本桥接）采集到的快照（ADR-0008）。线程安全，可随时从网络请求线程调用。
+    /// 摄入一份由外部通道（篡改猴脚本桥接）采集到的快照（ADR-0008）。线程安全，可随时从网络请求线程调用。
     /// </summary>
     /// <param name="snapshot">外部解析出的快照，成功与否以 <see cref="AiQuotaSnapshot.Succeeded"/> 为准。</param>
     /// <returns>是否生效以及生效后的快照；来源未启用时返回 <see cref="AiQuotaIngestResult.Applied"/> 为 <see langword="false"/> 的结论。</returns>
@@ -226,7 +252,7 @@ public sealed class AiQuotaCapsuleService
     }
 
     /// <summary>
-    /// 删除某个来源在本进程与磁盘缓存里的额度数据，用于「断开会话」时彻底移除该账号。
+    /// 删除某个来源在本进程与磁盘缓存里的额度数据，用于「移除账号」时彻底移除该账号。
     /// </summary>
     /// <param name="kind">AI 额度来源。</param>
     /// <returns>确实删掉了内存中的快照时为 <see langword="true"/>。</returns>
@@ -334,7 +360,7 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>刷新所有已启用的来源，纯 HTTP，不连接浏览器。</summary>
+    /// <summary>刷新所有可主动拉取的已启用来源；网页源由桥接推送，不在这里刷新。</summary>
     /// <param name="force">为 <see langword="true"/> 时忽略刷新间隔，供手动刷新使用。</param>
     /// <param name="cancellationToken">取消令牌；调用方主动取消时只影响自己，不打断仍在等待的其他调用方。</param>
     /// <returns>已启用来源的快照列表，按注册顺序排列。</returns>
@@ -352,8 +378,8 @@ public sealed class AiQuotaCapsuleService
     /// </summary>
     /// <returns>本次刷新来源的快照；没有已启用来源时为空列表。</returns>
     /// <remarks>
-    /// 本方法恒为纯 HTTP：采集上下文关闭交互式浏览器连接，来源一旦需要 CDP 就只能回退到
-    /// 已保存的会话或上一次成功的快照，因此定时轮询不会弹出浏览器的远程调试授权。
+    /// 队列只排 <see cref="AiQuotaProviderTransport.HttpPull"/> 的已启用来源：网页源的数据来自
+    /// 篡改猴脚本的推送计划，进这个队列只会白白消耗一次网络请求并把推送来的快照冲淡。
     /// </remarks>
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshNextAsync(CancellationToken cancellationToken = default)
         => RequestRefreshAsync(
@@ -362,7 +388,7 @@ public sealed class AiQuotaCapsuleService
             respectDue: false,
             cancellationToken);
 
-    /// <summary>单源手动刷新，不影响其他来源的缓存与错误状态；纯 HTTP，不连接浏览器。</summary>
+    /// <summary>单源手动刷新，不影响其他来源的缓存与错误状态；只对主动拉取源发请求。</summary>
     /// <param name="kind">要刷新的来源。</param>
     /// <param name="force">保留参数以兼容手动刷新入口；单源刷新始终执行。</param>
     /// <param name="cancellationToken">取消令牌。</param>
@@ -568,14 +594,7 @@ public sealed class AiQuotaCapsuleService
             }
         }
 
-        // 纯 HTTP 采集：不探测端口、不建立 CDP 连接，只读已保存的会话或 API Key。
-        var context = new AiQuotaFetchContext(
-            _settings,
-            cdp: null,
-            SessionOnlyReason,
-            _clock,
-            cdpFactory: null,
-            allowInteractiveBrowserConnect: false);
+        var context = new AiQuotaFetchContext(_settings, _clock);
 
         var tasks = new Task<AiQuotaSnapshot>[enabled.Count];
         for (int index = 0; index < enabled.Count; index++)
@@ -684,6 +703,9 @@ public sealed class AiQuotaCapsuleService
         DateTimeOffset now,
         List<AiQuotaSnapshot> cacheCandidates)
     {
+        // 无论成功还是失败，只要这一轮结果被应用就记一次版本：界面的「刷新中」状态据此收尾。
+        _syncRevisions[provider.Kind] = GetSyncRevisionCore(provider.Kind) + 1;
+
         if (result.Succeeded)
         {
             result.Provider = provider.Kind;
@@ -769,6 +791,10 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
+    /// <summary>不加锁地读版本号，供已持有 <see cref="_gate"/> 的调用方使用。</summary>
+    private long GetSyncRevisionCore(AiQuotaProviderKind kind)
+        => _syncRevisions.TryGetValue(kind, out long revision) ? revision : 0;
+
     /// <summary>按注册顺序取已启用来源的当前快照（不加锁，供已持锁的调用方使用）。</summary>
     private List<AiQuotaSnapshot> BuildCurrentCore()
         => BuildCurrentSnapshotList(SelectEnabledProviders());
@@ -805,7 +831,7 @@ public sealed class AiQuotaCapsuleService
         return list;
     }
 
-    /// <summary>取出本轮可以刷新的来源：只保留能靠已保存会话或 API Key 静默刷新的来源。</summary>
+    /// <summary>取出本轮可以刷新的来源：只保留主动 HTTP 拉取源，网页源一律跳过。</summary>
     private List<IAiQuotaProvider> SelectRefreshableProviders()
     {
         var list = new List<IAiQuotaProvider>(_providers.Count);
@@ -821,13 +847,13 @@ public sealed class AiQuotaCapsuleService
         return list;
     }
 
-    /// <summary>判断某个来源在这一轮里是否参与刷新。</summary>
+    /// <summary>判断某个来源在这一轮里是否参与刷新：已启用且通道是主动 HTTP 拉取。</summary>
     /// <param name="provider">来源实现。</param>
     private bool IsSelectable(IAiQuotaProvider provider)
-        => IsEnabled(provider.Kind) && !provider.BrowserOnly;
+        => IsEnabled(provider.Kind) && provider.Transport == AiQuotaProviderTransport.HttpPull;
 
     /// <summary>取错峰队列中的下一个已启用来源，并把游标推进一位；来源集合变化时游标自动取模。</summary>
-    /// <remarks>错峰队列只排能静默刷新的来源，绝不为「只有页面才有数据」的来源连浏览器。</remarks>
+    /// <remarks>错峰队列只排主动拉取源；网页源由篡改猴脚本的推送计划驱动，不进这个队列。</remarks>
     private List<IAiQuotaProvider> SelectNextProviderCore()
     {
         lock (_gate)

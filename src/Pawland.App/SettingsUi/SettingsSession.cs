@@ -10,8 +10,8 @@ namespace Pawland.App.SettingsUi;
 /// 交给 5 个分组页共用，并统一处理「改完即存盘并让灵动岛生效」以及窗口关闭时的取消与解绑。
 /// </summary>
 /// <remarks>
-/// <para>本类不新建 <c>HttpClient</c>、<c>DpapiSecretStore</c> 或 <c>ChromiumBrowserLocator</c>：
-/// 这些都由 <see cref="CapsuleComposition"/> 持有一份，设置页只读复用，避免重复连接与重复建连。</para>
+/// <para>本类不新建 <c>HttpClient</c> 或 <c>DpapiSecretStore</c>：
+/// 这些都由 <see cref="CapsuleComposition"/> 持有一份，设置页只读复用，避免重复建连。</para>
 /// <para>关闭窗口时 <see cref="Dispose"/> 会取消 <see cref="Token"/> 并解绑调度器事件，
 /// 在途的城市搜索与单源刷新因此不会在窗口销毁后回到界面。</para>
 /// </remarks>
@@ -28,7 +28,7 @@ internal sealed class SettingsSession : IDisposable
     /// <param name="settings">已加载的配置对象，页面直接改它。</param>
     /// <param name="store">配置存储；为 <see langword="null"/> 时改动只在本会话生效。</param>
     /// <param name="settingsFilePath">配置文件路径，用于展示与打开目录。</param>
-    /// <param name="composition">胶囊组合根，提供凭据、地理编码与浏览器定位器。</param>
+    /// <param name="composition">胶囊组合根，提供凭据、地理编码与桥接状态机。</param>
     /// <param name="coordinator">胶囊调度器，提供刷新入口与实时更新事件。</param>
     /// <param name="onSettingsApplied">保存后通知宿主重新应用配置的回调。</param>
     /// <param name="readPetVisible">读取小猫当前可见性；为 <see langword="null"/> 时退回配置值。</param>
@@ -145,6 +145,27 @@ internal sealed class SettingsSession : IDisposable
         // 即使写盘失败也继续应用：本次会话内的体验不该被磁盘权限问题挡住。
         _onSettingsApplied?.Invoke();
         return error;
+    }
+
+    /// <summary>用默认浏览器打开一个链接。</summary>
+    /// <returns>已交给默认浏览器时为 <see langword="true"/>；环境不支持或启动失败时为 <see langword="false"/>。</returns>
+    public static bool TryOpenUrl(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+            return true;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
+            or NotSupportedException or IOException)
+        {
+            return false;
+        }
     }
 
     /// <summary>用文件资源管理器打开一个目录，失败时返回中文原因。</summary>

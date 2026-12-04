@@ -21,7 +21,7 @@ public readonly record struct AiQuotaIngestResult(bool Applied, AiQuotaSnapshot 
 }
 
 /// <summary>
-/// 外部通道（油猴脚本桥接）送入快照并生效后的事件参数，供宿主驱动灵动岛与设置页即时重绘。
+/// 外部通道（篡改猴脚本桥接）送入快照并生效后的事件参数，供宿主驱动灵动岛与设置页即时重绘。
 /// </summary>
 public sealed class AiQuotaSnapshotIngestedEventArgs : EventArgs
 {
