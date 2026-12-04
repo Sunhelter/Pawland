@@ -78,6 +78,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         _bridge = composition.CreateBridgeServer(_quota);
         _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
         _bridge.Paired += OnBridgePaired;
+        _bridge.PlanChecked += OnBridgePlanChecked;
         _bridge.Start();
 
         _carouselTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -470,6 +471,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         {
             bridge.SnapshotIngested -= OnBridgeSnapshotIngested;
             bridge.Paired -= OnBridgePaired;
+            bridge.PlanChecked -= OnBridgePlanChecked;
             _ = Task.Run(() => DisposeBridgeServer(bridge));
         }
 
@@ -740,6 +742,20 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>
+    /// 脚本每检查一次计划就重绘界面：状态行里的「脚本每 N 秒检查」和账号卡片的排队倒计时
+    /// 都锚在这个时刻上，晚一轮刷新就会看到一段过期的倒计时。
+    /// </summary>
+    /// <param name="sender">桥接服务。</param>
+    /// <param name="e">事件参数。</param>
+    private void OnBridgePlanChecked(object? sender, EventArgs e)
+    {
+        if (!_disposed)
+        {
+            PublishUpdated();
+        }
+    }
+
+    /// <summary>
     /// 按新端口重建桥接服务：先彻底停掉旧监听再绑定新端口，避免两个实例抢同一个端口。
     /// </summary>
     /// <remarks>
@@ -756,6 +772,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         {
             previous.SnapshotIngested -= OnBridgeSnapshotIngested;
             previous.Paired -= OnBridgePaired;
+            previous.PlanChecked -= OnBridgePlanChecked;
             DisposeBridgeServer(previous);
         }
 
@@ -769,6 +786,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         var replacement = _composition.CreateBridgeServer(_quota);
         replacement.SnapshotIngested += OnBridgeSnapshotIngested;
         replacement.Paired += OnBridgePaired;
+        replacement.PlanChecked += OnBridgePlanChecked;
 
         // 绑定失败由服务自身记 Warning 并暴露 FailureReason，这里不重复记日志，也不阻断设置流程。
         replacement.Start();

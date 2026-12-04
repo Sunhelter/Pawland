@@ -339,15 +339,24 @@ public static class AiQuotaSettingsText
     /// <param name="lastSyncAt">最近一次被接受的脚本同步时刻。</param>
     /// <param name="lastProvider">最近一次同步所属来源。</param>
     /// <param name="scriptVersion">最近一次同步所带脚本版本。</param>
-    /// <returns>形如 <c>已配对 · 运行在 127.0.0.1:19820 · 最近同步 15:42（Gemini · v0.1.0）</c> 的状态行。</returns>
-    /// <remarks>端口被占用等启动失败优先展示原因：此时「已配对」没有意义，脚本根本连不上。</remarks>
+    /// <param name="scriptPollIntervalSeconds">
+    /// 脚本经 <c>X-Pawland-Poll-Seconds</c> 上报的轮询间隔（秒）；未上报或非正数时不展示这一段。
+    /// </param>
+    /// <returns>
+    /// 形如 <c>已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒检查 · 最近同步 15:42（Gemini · v0.3.0）</c> 的状态行。
+    /// </returns>
+    /// <remarks>
+    /// 端口被占用等启动失败优先展示原因：此时「已配对」没有意义，脚本根本连不上。
+    /// 脚本轮询间隔决定「立即刷新」的最长等待，已配对且上报过时补一句，让用户知道那个倒计时是按什么算的。
+    /// </remarks>
     public static string FormatBridgeStatus(
         bool paired,
         int port,
         string? failureReason,
         DateTimeOffset? lastSyncAt,
         AiQuotaProviderKind? lastProvider,
-        string? scriptVersion)
+        string? scriptVersion,
+        int? scriptPollIntervalSeconds = null)
     {
         if (!string.IsNullOrWhiteSpace(failureReason))
         {
@@ -359,9 +368,21 @@ public static class AiQuotaSettingsText
             : BridgeUnpaired;
 
         // 端口为 0 说明桥接没跑起来，baseText 已经退回「未配对」，后面不能再接同步时刻。
-        if (!paired || port <= 0 || lastSyncAt is not DateTimeOffset synced)
+        if (!paired || port <= 0)
         {
             return baseText;
+        }
+
+        var status = new StringBuilder(baseText);
+
+        if (scriptPollIntervalSeconds is int pollSeconds and > 0)
+        {
+            status.Append(CultureInfo.InvariantCulture, $" · 脚本每 {pollSeconds} 秒检查");
+        }
+
+        if (lastSyncAt is not DateTimeOffset synced)
+        {
+            return status.ToString();
         }
 
         string time = synced.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -383,8 +404,8 @@ public static class AiQuotaSettingsText
         }
 
         return detail.Length == 0
-            ? string.Concat(baseText, " · 最近同步 ", time)
-            : string.Concat(baseText, " · 最近同步 ", time, "（", detail, "）");
+            ? string.Concat(status, " · 最近同步 ", time)
+            : string.Concat(status, " · 最近同步 ", time, "（", detail, "）");
     }
 
     /// <summary>判断桥接状态行是否应呈现为告警态（启动失败）。</summary>

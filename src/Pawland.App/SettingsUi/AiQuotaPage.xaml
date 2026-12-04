@@ -71,6 +71,68 @@
 
         <!-- 配置区：总开关关闭时整块隐藏 -->
         <StackPanel x:Name="UsageConfigGroup">
+            <!-- 模块一：更新节奏。原「灵动岛与胶囊」页的错峰轮询间隔统一迁到这里，文案收敛为「更新间隔」 -->
+            <Grid Margin="2,20,2,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock VerticalAlignment="Center"
+                           Style="{StaticResource SettingsGroupTitleStyle}"
+                           Margin="0"
+                           Text="更新节奏" />
+
+                <TextBlock Grid.Column="1"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="轮流更新，不会同时打扰所有站点" />
+            </Grid>
+
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <Border Style="{StaticResource SettingsRowStyle}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="更新间隔" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="每隔这么久轮流更新一个已启用的模型额度。" />
+                            </StackPanel>
+
+                            <Slider x:Name="UpdateIntervalSlider"
+                                    Grid.Column="1"
+                                    Margin="0,0,12,0"
+                                    VerticalAlignment="Center"
+                                    IsSnapToTickEnabled="True"
+                                    Maximum="60"
+                                    Minimum="1"
+                                    TickFrequency="1"
+                                    ValueChanged="OnUpdateIntervalChanged" />
+                            <TextBlock x:Name="UpdateIntervalText"
+                                       Grid.Column="2"
+                                       MinWidth="52"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsNumeralStyle}"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Text="2 分钟"
+                                       TextAlignment="Right" />
+                        </Grid>
+
+                        <TextBlock x:Name="UpdateIntervalHint"
+                                   Margin="0,8,0,0"
+                                   Style="{StaticResource SettingsHintStyle}" />
+                    </StackPanel>
+                </Border>
+            </Border>
+
             <!-- 模块二：浏览器同步脚本（ADR-0008） -->
             <Grid Margin="2,20,2,8">
                 <Grid.ColumnDefinitions>
@@ -138,6 +200,14 @@
                                         VerticalAlignment="Center"
                                         Click="OnInstallScriptClick"
                                         Content="安装脚本" />
+                                <Button x:Name="ScriptSettingsButton"
+                                        Height="34"
+                                        MinWidth="88"
+                                        Margin="8,0,0,0"
+                                        Padding="12,3"
+                                        VerticalAlignment="Center"
+                                        Click="OnScriptSettingsClick"
+                                        Content="脚本设置" />
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -191,9 +261,9 @@
                                        FontSize="12"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap">
-                                <Run Text="默认只在脚本支持的页面打开时触发。若希望不打开这些页面也能定时同步，可在篡改猴扩展「设置 → 包括/排除 → 用户匹配」中添加常开网址（例如 " />
+                                <Run Text="默认只在脚本支持的页面打开时触发。若希望不打开这些页面也能定时同步：点浏览器右上角篡改猴图标 → 点『管理面板』→ 点进『Pawland 额度同步桥接』→ 切到脚本编辑器顶部的『设置』页签 → 在『包括/排除 → 用户匹配』里添加常开网页（如 " />
                                 <Run FontFamily="{DynamicResource AppMonoFontFamily}" Text="https://www.bilibili.com/*" />
-                                <Run Text="），脚本更新不会覆盖该列表。" />
+                                <Run Text="）；在已支持的网页上也可点篡改猴图标后展开脚本右侧箭头 → 点『编辑』直接进入。脚本更新不会覆盖这份列表。" />
                             </TextBlock>
                         </StackPanel>
                     </Border>

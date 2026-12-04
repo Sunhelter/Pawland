@@ -2,9 +2,11 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Pawland.App.Capsules;
 using Pawland.App.Shell;
 using Pawland.Core.AiQuota;
+using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
@@ -34,6 +36,9 @@ internal sealed partial class ProviderCard : UserControl
 
     /// <summary>点击「立即刷新」时记下的同步版本；数据回来后版本变化，按钮与状态行随之恢复。</summary>
     private long? _pendingRevision;
+
+    /// <summary>排队等待期间的 1 秒倒计时：只在确实排队时运行，静止时不占 CPU（AGENTS.md 红线）。</summary>
+    private DispatcherTimer? _countdownTimer;
 
     private bool _loading = true;
     private bool _refreshing;
@@ -107,6 +112,7 @@ internal sealed partial class ProviderCard : UserControl
 
         BuildQuotaRows(snapshot);
         UpdateActionState();
+        UpdateQueueCountdown(enabled && IsPending);
 
         _loading = wasLoading;
     }
@@ -199,6 +205,14 @@ internal sealed partial class ProviderCard : UserControl
     /// <summary>解绑并清空持有状态，窗口关闭时调用。</summary>
     public void Detach()
     {
+        StopQueueCountdown();
+
+        if (_countdownTimer is not null)
+        {
+            _countdownTimer.Tick -= OnCountdownTick;
+            _countdownTimer = null;
+        }
+
         QuotaPanel.Children.Clear();
     }
 
@@ -228,9 +242,68 @@ internal sealed partial class ProviderCard : UserControl
         }
     }
 
-    /// <summary>进行中的状态行：网页源讲排队，OpenCode Go 讲正在查询。</summary>
+    /// <summary>进行中的状态行：网页源讲排队倒计时，OpenCode Go 讲正在查询。</summary>
     private string BuildPendingStatusText()
-        => _kind == AiQuotaProviderKind.OpenCodeGo ? "正在用已保存的 Key 查询额度…" : AiQuotaSettingsText.BridgeQueued;
+        => _kind == AiQuotaProviderKind.OpenCodeGo
+            ? "正在用已保存的 Key 查询额度…"
+            : AiQuotaSettingsText.FormatBridgeQueueStatus(
+                _session.Coordinator?.BridgeServer?.LastPlanCheckAt,
+                _session.Coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
+                DateTimeOffset.Now);
+
+    /// <summary>
+    /// 排队期间每秒刷新倒计时文案；推算不出触发时刻（脚本该来没来）时立即停表，
+    /// 不留一个每秒空转的计时器。
+    /// </summary>
+    /// <param name="pending">卡片此刻是否仍处于排队等待态。</param>
+    private void UpdateQueueCountdown(bool pending)
+    {
+        if (!pending || _kind == AiQuotaProviderKind.OpenCodeGo)
+        {
+            StopQueueCountdown();
+            return;
+        }
+
+        string text = BuildPendingStatusText();
+
+        if (string.Equals(text, AiQuotaSettingsText.BridgeQueueWaiting, StringComparison.Ordinal))
+        {
+            StopQueueCountdown();
+            return;
+        }
+
+        StatusText.Text = text;
+        StatusText.Visibility = Visibility.Visible;
+
+        if (_countdownTimer is null)
+        {
+            _countdownTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(1),
+            };
+            _countdownTimer.Tick += OnCountdownTick;
+        }
+
+        if (!_countdownTimer.IsEnabled)
+        {
+            _countdownTimer.Start();
+        }
+    }
+
+    /// <summary>每秒重算一次倒计时；结果回来、租约到期或排队清空后立刻停表。</summary>
+    private void OnCountdownTick(object? sender, EventArgs e)
+    {
+        if (_session.IsClosed || !IsPending)
+        {
+            StopQueueCountdown();
+            return;
+        }
+
+        UpdateQueueCountdown(true);
+    }
+
+    /// <summary>停掉倒计时计时器；实例保留以便下一轮排队复用，真正解绑在 <see cref="Detach"/>。</summary>
+    private void StopQueueCountdown() => _countdownTimer?.Stop();
 
     /// <summary>
     /// 状态行的口径：只讲问题（失败原因、缓存时刻、尚未同步），成功时留空，

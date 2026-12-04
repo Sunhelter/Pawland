@@ -86,6 +86,13 @@ public sealed class QuotaBridgeServerTests
         Assert.DoesNotContain("油猴", html, StringComparison.Ordinal);
         Assert.DoesNotContain("douyin", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("DPAPI", html, StringComparison.OrdinalIgnoreCase);
+
+        // 常驻网页指引是「管理面板 → 脚本编辑器设置页签 → 包括/排除 → 用户匹配」这条准确路径，
+        // 不再写成容易被误读成「扩展自身的设置页」的旧说法。
+        Assert.Contains("管理面板", html, StringComparison.Ordinal);
+        Assert.Contains("『设置』页签", html, StringComparison.Ordinal);
+        Assert.Contains("『包括/排除 → 用户匹配』", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("篡改猴扩展「设置", html, StringComparison.Ordinal);
     }
 
     [Fact]

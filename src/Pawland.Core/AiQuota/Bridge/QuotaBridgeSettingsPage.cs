@@ -36,8 +36,8 @@ internal static class QuotaBridgeSettingsPage
         string portText = port.ToString(CultureInfo.InvariantCulture);
         string settingsMatch = string.Concat("http://127.0.0.1:", portText, "/settings*");
         string matchHint = port == DefaultPort
-            ? "脚本默认已经匹配下面这个地址，无需额外设置。"
-            : "改过端口后，需要在篡改猴扩展「设置 → 包括/排除 → 用户匹配」里加上下面这个地址，否则本页不会被接管。";
+            ? "脚本默认已经匹配下面这个地址，装好脚本并配对后本页会自动变成设置页。"
+            : "改过端口后，需要按下面的步骤在篡改猴里加上下面这个地址，否则本页不会被接管。";
 
         return $$"""
                  <!DOCTYPE html>
@@ -89,6 +89,7 @@ internal static class QuotaBridgeSettingsPage
                    <h2>页面没有变成设置页？</h2>
                    <p>{{matchHint}}</p>
                    <p class="code-inline">{{settingsMatch}}</p>
+                   <p>怎么加：点浏览器右上角篡改猴图标 → 点『管理面板』→ 点进『Pawland 额度同步桥接』→ 切到脚本编辑器顶部的『设置』页签 → 在『包括/排除 → 用户匹配』里添加常开网页（如 <span class="code-inline">https://www.bilibili.com/*</span>）；在已支持的网页上也可点篡改猴图标后展开脚本右侧箭头 → 点『编辑』直接进入。</p>
                    <p class="note">本服务只监听本机回环地址 127.0.0.1，其他设备与普通网页都访问不到；本页不含任何账号、额度、日志或令牌数据，配对令牌经 Windows 本地加密保存。</p>
                  </main>
                  </body>

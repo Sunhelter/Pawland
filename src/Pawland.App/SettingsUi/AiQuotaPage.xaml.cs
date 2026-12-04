@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
@@ -29,6 +30,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private readonly SettingsSession _session;
     private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
 
+    /// <summary>「更新间隔」滑块的合并写盘计时器：拖动时只在停下后落盘一次。</summary>
+    private readonly DispatcherTimer _updateIntervalTimer;
+
     private GoogleAccountCard? _googleCard;
 
     private bool _loading = true;
@@ -46,6 +50,16 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         // 端口区间与配置层同源：避开需要管理员权限的低端口，也不越过 ushort 上限。
         BridgePortBox.Minimum = AiQuotaSettings.MinBridgePort;
         BridgePortBox.Maximum = AiQuotaSettings.MaxBridgePort;
+
+        // 更新间隔也按配置层的区间来，滑块的上下限不各写一份。
+        UpdateIntervalSlider.Minimum = AiQuotaSettings.MinStaggeredPollIntervalMinutes;
+        UpdateIntervalSlider.Maximum = AiQuotaSettings.MaxStaggeredPollIntervalMinutes;
+
+        _updateIntervalTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(240),
+        };
+        _updateIntervalTimer.Tick += OnUpdateIntervalTick;
 
         Refresh();
         _loading = false;
@@ -65,6 +79,16 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             BridgePortBox.Text = _session.Settings.Island.AiQuota.BridgePort.ToString(CultureInfo.InvariantCulture);
         }
 
+        if (!UpdateIntervalSlider.IsMouseCaptureWithin)
+        {
+            UpdateIntervalSlider.Value = Math.Clamp(
+                _session.Settings.Island.AiQuota.StaggeredPollIntervalMinutes,
+                AiQuotaSettings.MinStaggeredPollIntervalMinutes,
+                AiQuotaSettings.MaxStaggeredPollIntervalMinutes);
+        }
+
+        UpdateUpdateIntervalText();
+
         _loading = wasLoading;
 
         UpdateVisibility();
@@ -76,6 +100,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     public void Detach()
     {
         _session.Updated -= OnSessionUpdated;
+
+        _updateIntervalTimer.Stop();
+        _updateIntervalTimer.Tick -= OnUpdateIntervalTick;
 
         foreach (ProviderCard card in _cards.Values)
         {
@@ -132,7 +159,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             failure,
             state.LastSyncAt,
             state.LastSyncedProvider,
-            state.LastScriptVersion);
+            state.LastScriptVersion,
+            state.ScriptPollIntervalSeconds);
 
         // 用资源引用而不是一次性取画刷：换深浅色时语义色字典会整体替换，圆点要跟着走。
         BridgeStatusDot.SetResourceReference(
@@ -146,6 +174,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         PairingActionButton.Content = paired ? "取消配对" : "一键配对";
         PairingActionButton.IsEnabled = auth is not null
             && (paired || bridge is { IsRunning: true });
+
+        // 设置页地址只有桥接真正在监听时才成立，没跑起来就点不动。
+        ScriptSettingsButton.IsEnabled = _session.Coordinator?.BridgeSettingsUri is not null;
     }
 
     /// <summary>显示一句一次性提示（配对失败、已重置配对等），下一次刷新状态时清掉。</summary>
@@ -165,6 +196,68 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             ? "已用默认浏览器打开脚本安装页。"
             : $"无法自动打开浏览器，请手动访问 {ScriptInstallUrl}");
     }
+
+    /// <summary>
+    /// 打开脚本设置页：轮询间隔、端口、配对与缓存、账号主动同步与同步日志都在那一页
+    /// （本机 <c>/settings</c> 壳页由篡改猴脚本接管渲染，ADR-0008 演进）。
+    /// </summary>
+    private void OnScriptSettingsClick(object sender, RoutedEventArgs e)
+    {
+        Uri? uri = _session.Coordinator?.BridgeSettingsUri;
+
+        if (uri is null)
+        {
+            ShowBridgeAction("本地桥接服务未运行，暂时打不开脚本设置页。请检查端口是否被占用后重试。");
+            return;
+        }
+
+        ShowBridgeAction(TryOpenUrl(uri.AbsoluteUri)
+            ? "已用默认浏览器打开脚本设置页。"
+            : $"无法自动打开浏览器，请手动访问 {uri.AbsoluteUri}");
+    }
+
+    /// <summary>
+    /// 更新间隔滑块：标签即时跟随拇指，写盘合并到停下后的一次，避免拖动时反复重建桥接门控。
+    /// </summary>
+    private void OnUpdateIntervalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateUpdateIntervalText();
+
+        if (_loading)
+        {
+            return;
+        }
+
+        _session.Settings.Island.AiQuota.StaggeredPollIntervalMinutes =
+            (int)Math.Round(e.NewValue);
+
+        _updateIntervalTimer.Stop();
+        _updateIntervalTimer.Start();
+    }
+
+    /// <summary>滑块停下后落盘并让宿主生效：新的更新间隔立刻参与桥接的常规任务门控。</summary>
+    private void OnUpdateIntervalTick(object? sender, EventArgs e)
+    {
+        _updateIntervalTimer.Stop();
+
+        string? error = _session.SaveAndApply();
+        UpdateIntervalHint.Text = string.IsNullOrEmpty(error) ? BuildUpdateIntervalHint() : error;
+    }
+
+    /// <summary>把滑块值写成「N 分钟」，与默认值与区间一起给一句说明。</summary>
+    private void UpdateUpdateIntervalText()
+    {
+        UpdateIntervalText.Text = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{(int)Math.Round(UpdateIntervalSlider.Value)} 分钟");
+
+        UpdateIntervalHint.Text = BuildUpdateIntervalHint();
+    }
+
+    /// <summary>更新间隔的区间说明：上下限与默认值都取自配置层，不在这里另抄一份。</summary>
+    private static string BuildUpdateIntervalHint() => string.Create(
+        CultureInfo.InvariantCulture,
+        $"可调范围 {AiQuotaSettings.MinStaggeredPollIntervalMinutes}–{AiQuotaSettings.MaxStaggeredPollIntervalMinutes} 分钟，默认 {AiQuotaSettings.DefaultStaggeredPollIntervalMinutes} 分钟；改动立即生效，篡改猴脚本按这个节奏逐个领取来源。");
 
     /// <summary>
     /// 配对动作：未配对时签发配对码并打开配对页，已配对时吊销令牌。
