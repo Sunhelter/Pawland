@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,6 +28,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
     private readonly SettingsSession _session;
     private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
+
+    private GoogleAccountCard? _googleCard;
 
     private bool _loading = true;
 
@@ -80,6 +82,15 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             card.EnabledChanged -= OnCardEnabledChanged;
             card.AccountRemoved -= OnCardAccountRemoved;
             card.Detach();
+        }
+
+        if (_googleCard is { } google)
+        {
+            google.EnabledChanged -= OnCardEnabledChanged;
+            google.AccountRemoved -= OnGoogleAccountRemoved;
+            google.ScopesChanged -= OnGoogleScopesChanged;
+            google.Detach();
+            _googleCard = null;
         }
     }
 
@@ -191,6 +202,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             card.Refresh();
         }
 
+        // 聚合卡片的「已加入更新队列」也靠租约/版本恢复：清队列后必须立刻重绘，按钮才不会继续灰着。
+        _googleCard?.Refresh();
+
         ShowBridgeAction("已重置配对。请在篡改猴脚本菜单里清除本地配对，然后重新一键配对。");
     }
 
@@ -241,18 +255,31 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>
-    /// 按「账号是否还在」重建列表：配置仍标着启用就保留卡片，
-    /// OpenCode Go 另看 API Key 是否还在；开关只决定是否参与更新，不再决定卡片去留。
+    /// 按「账号是否还在」重建列表：Google 系合成一张聚合卡片放在最前，
+    /// 其余来源各自一张卡片；开关只决定是否参与更新，不再决定卡片去留。
     /// </summary>
+    /// <remarks>
+    /// 升级前只单独接入了 Gemini 或 Antigravity 的配置同样落在聚合卡片里：
+    /// 去留只看 <c>AttachedProviders</c>，所以旧备注与启用状态都不会丢。
+    /// </remarks>
     private void RebuildCards()
     {
         ProviderPanel.Children.Clear();
+        PruneGoogleCards();
 
         int added = 0;
 
+        if (_session.Settings.Island.AiQuota.HasAnyAttachedGoogleProvider())
+        {
+            GoogleAccountCard google = GetOrCreateGoogleCard();
+            google.Refresh();
+            ProviderPanel.Children.Add(google);
+            added++;
+        }
+
         foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
         {
-            if (!HasAccount(kind))
+            if (AiQuotaSettingsText.IsGoogleProvider(kind) || !HasAccount(kind))
             {
                 continue;
             }
@@ -303,6 +330,41 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
     }
 
+    /// <summary>
+    /// 丢弃早年按单来源建出来的 Google 卡片：聚合后它们不再进列表，
+    /// 留着只会在每次快照推送时白跑一遍重绘。
+    /// </summary>
+    private void PruneGoogleCards()
+    {
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            if (!_cards.Remove(kind, out ProviderCard? stale))
+            {
+                continue;
+            }
+
+            stale.EnabledChanged -= OnCardEnabledChanged;
+            stale.AccountRemoved -= OnCardAccountRemoved;
+            stale.Detach();
+        }
+    }
+
+    /// <summary>取或建 Google 聚合卡片，事件只在第一次创建时挂一次。</summary>
+    private GoogleAccountCard GetOrCreateGoogleCard()
+    {
+        if (_googleCard is { } existing)
+        {
+            return existing;
+        }
+
+        var card = new GoogleAccountCard(_session);
+        card.EnabledChanged += OnCardEnabledChanged;
+        card.AccountRemoved += OnGoogleAccountRemoved;
+        card.ScopesChanged += OnGoogleScopesChanged;
+        _googleCard = card;
+        return card;
+    }
+
     private ProviderCard GetOrCreateCard(AiQuotaProviderKind kind)
     {
         if (_cards.TryGetValue(kind, out ProviderCard? existing))
@@ -328,6 +390,47 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         foreach (ProviderCard card in _cards.Values)
         {
             card.Refresh();
+        }
+
+        _googleCard?.Refresh();
+    }
+
+    /// <summary>聚合卡片被移除：解绑、丢弃引用后重建列表，一张子产品都不剩时退回空状态。</summary>
+    private void OnGoogleAccountRemoved(object? sender, EventArgs e)
+    {
+        if (_session.IsClosed)
+        {
+            return;
+        }
+
+        if (_googleCard is { } google)
+        {
+            google.EnabledChanged -= OnCardEnabledChanged;
+            google.AccountRemoved -= OnGoogleAccountRemoved;
+            google.ScopesChanged -= OnGoogleScopesChanged;
+            google.Detach();
+            _googleCard = null;
+        }
+
+        RebuildCards();
+    }
+
+    /// <summary>
+    /// 「管理服务」保存成功：勾选范围可能增减子产品，先按最新配置重建列表，
+    /// 再把本次新接入的子产品排进桥接队列做首刷。
+    /// </summary>
+    private void OnGoogleScopesChanged(object? sender, GoogleScopesChangedEventArgs e)
+    {
+        if (_session.IsClosed)
+        {
+            return;
+        }
+
+        RebuildCards();
+
+        if (e.AddedProviders.Count > 0)
+        {
+            _googleCard?.QueueFirstRefresh(e.AddedProviders);
         }
     }
 
@@ -376,16 +479,26 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             dialog.Owner = owner;
         }
 
-        if (dialog.ShowDialog() != true || dialog.AddedProvider is not AiQuotaProviderKind kind)
+        if (dialog.ShowDialog() != true || dialog.AddedProviders.Count == 0)
         {
             return;
         }
 
         Refresh();
 
-        if (_cards.TryGetValue(kind, out ProviderCard? card))
+        // 网页源只是排队，OpenCode Go 才真的发请求：两条路径交给各自的卡片处理。
+        foreach (AiQuotaProviderKind kind in dialog.AddedProviders)
         {
-            _ = card.RefreshAsync();
+            if (AiQuotaSettingsText.IsGoogleProvider(kind))
+            {
+                _googleCard?.QueueFirstRefresh([kind]);
+                continue;
+            }
+
+            if (_cards.TryGetValue(kind, out ProviderCard? card))
+            {
+                _ = card.RefreshAsync();
+            }
         }
     }
 
@@ -403,5 +516,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         {
             card.Refresh();
         }
+
+        _googleCard?.Refresh();
     }
 }

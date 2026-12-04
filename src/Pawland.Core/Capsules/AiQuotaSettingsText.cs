@@ -27,6 +27,12 @@ public static class AiQuotaSettingsText
     /// <summary>篡改猴脚本已配对但本轮还没同步过时的状态行。</summary>
     public const string BridgeWaiting = "等待篡改猴脚本同步…";
 
+    /// <summary>已排进手动更新队列、等脚本下一次计划请求带走时的状态行。</summary>
+    public const string BridgeQueued = "已加入更新队列，篡改猴脚本下一次计划请求会带上它。";
+
+    /// <summary>Google 聚合卡片的标题。</summary>
+    public const string GoogleAccountTitle = "Google 账号";
+
     /// <summary>额度数值缺失时的占位符。</summary>
     public const string ValuePlaceholder = "--";
 
@@ -76,6 +82,176 @@ public static class AiQuotaSettingsText
     /// <returns>Gemini / Antigravity / Stitch 返回 <see langword="true"/>。</returns>
     public static bool IsGoogleProvider(AiQuotaProviderKind kind)
         => GoogleProviders.Contains(kind);
+
+    /// <summary>Google 聚合卡片的主标题：有共享备注时用间隔号拼在标题后。</summary>
+    /// <param name="label">共享备注，可以为 <see langword="null"/> 或空白。</param>
+    /// <returns>形如 <c>Google 账号</c> 或 <c>Google 账号 · 个人</c>。</returns>
+    public static string FormatGoogleTitle(string? label)
+        => string.IsNullOrWhiteSpace(label)
+            ? GoogleAccountTitle
+            : string.Concat(GoogleAccountTitle, " · ", label.Trim());
+
+    /// <summary>格式化已接入的 Google 子产品范围文案。</summary>
+    /// <param name="attached">已接入（已添加过账号）的 Google 子产品，按任意顺序传入。</param>
+    /// <returns>
+    /// 形如 <c>已接入 Gemini / Stitch</c>；顺序按 <see cref="GoogleProviders"/> 归一，
+    /// 一个都没有时为 <c>尚未接入子服务</c>。
+    /// </returns>
+    /// <remarks>传入非 Google 来源会被忽略，避免调用方把整份已接入清单直接丢进来。</remarks>
+    public static string FormatGoogleScope(IEnumerable<AiQuotaProviderKind> attached)
+    {
+        ArgumentNullException.ThrowIfNull(attached);
+
+        string names = FormatGoogleScopeNames(attached);
+
+        return names.Length == 0 ? "尚未接入子服务" : string.Concat("已接入 ", names);
+    }
+
+    /// <summary>
+    /// 格式化 Google 聚合卡片的副标题：各已接入子产品的最新额度摘要。
+    /// </summary>
+    /// <param name="attached">已接入的 Google 子产品。</param>
+    /// <param name="snapshots">各来源的最新快照，缺项按「没有数据」处理。</param>
+    /// <returns>
+    /// 形如 <c>Gemini 64% / 92% · Stitch 16%（65 / 400）</c>；
+    /// 一个子产品都没有可用数值时退回 <see cref="FormatGoogleScope"/> 的接入范围文案。
+    /// </returns>
+    /// <remarks>
+    /// 每个子产品最多取两个百分比窗口，够区分「5 小时」与「每周」；
+    /// 带「已用 / 上限」的积分类窗口补一段紧凑明细，与卡片内进度条标题同口径。
+    /// </remarks>
+    public static string FormatGoogleSubtitle(
+        IEnumerable<AiQuotaProviderKind> attached,
+        IReadOnlyDictionary<AiQuotaProviderKind, AiQuotaSnapshot>? snapshots)
+    {
+        ArgumentNullException.ThrowIfNull(attached);
+
+        var parts = new List<string>(GoogleProviders.Count);
+
+        foreach (AiQuotaProviderKind kind in NormalizeGoogleKinds(attached))
+        {
+            if (snapshots is null || !snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot) || snapshot is null)
+            {
+                continue;
+            }
+
+            string compact = FormatCompactWindows(snapshot);
+            if (compact.Length == 0)
+            {
+                continue;
+            }
+
+            parts.Add(string.Concat(ProviderName(kind), " ", compact));
+        }
+
+        return parts.Count == 0 ? FormatGoogleScope(attached) : string.Join(" · ", parts);
+    }
+
+    /// <summary>取 Google 家族里最近一次同步的时刻，供聚合卡片底部展示。</summary>
+    /// <param name="attached">已接入的 Google 子产品。</param>
+    /// <param name="snapshots">各来源的最新快照，缺项按「没有数据」处理。</param>
+    /// <returns>各子产品 <see cref="AiQuotaSnapshot.FetchedAt"/> 的最大值；都没有时返回 <see langword="null"/>。</returns>
+    public static DateTimeOffset? FindLatestGoogleSync(
+        IEnumerable<AiQuotaProviderKind> attached,
+        IReadOnlyDictionary<AiQuotaProviderKind, AiQuotaSnapshot>? snapshots)
+    {
+        ArgumentNullException.ThrowIfNull(attached);
+
+        if (snapshots is null)
+        {
+            return null;
+        }
+
+        DateTimeOffset? latest = null;
+
+        foreach (AiQuotaProviderKind kind in NormalizeGoogleKinds(attached))
+        {
+            if (!snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot)
+                || snapshot is null
+                || snapshot.FetchedAt == default)
+            {
+                continue;
+            }
+
+            if (latest is null || snapshot.FetchedAt > latest.Value)
+            {
+                latest = snapshot.FetchedAt;
+            }
+        }
+
+        return latest;
+    }
+
+    /// <summary>格式化 Google 聚合卡片底部的接入范围与最近同步时刻。</summary>
+    /// <param name="attached">已接入的 Google 子产品。</param>
+    /// <param name="snapshots">各来源的最新快照，缺项按「没有数据」处理。</param>
+    /// <returns>
+    /// 形如 <c>接入范围：Gemini / Stitch · 最近同步 15:42</c>；
+    /// 还没有任何同步记录时为 <c>接入范围：Gemini / Stitch · 尚未同步</c>。
+    /// </returns>
+    public static string FormatGoogleFooter(
+        IEnumerable<AiQuotaProviderKind> attached,
+        IReadOnlyDictionary<AiQuotaProviderKind, AiQuotaSnapshot>? snapshots)
+    {
+        ArgumentNullException.ThrowIfNull(attached);
+
+        string names = FormatGoogleScopeNames(attached);
+
+        if (FindLatestGoogleSync(attached, snapshots) is not DateTimeOffset latest)
+        {
+            return string.Concat("接入范围：", names, " · 尚未同步");
+        }
+
+        string time = latest.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        return string.Concat("接入范围：", names, " · 最近同步 ", time);
+    }
+
+    /// <summary>
+    /// 把一个来源的各窗口压成一段紧凑摘要，供聚合卡片副标题使用。
+    /// </summary>
+    /// <param name="snapshot">来源快照。</param>
+    /// <returns>形如 <c>64% / 92%</c> 或 <c>16%（65 / 400）</c>；没有可用百分比窗口时为空串。</returns>
+    private static string FormatCompactWindows(AiQuotaSnapshot snapshot)
+    {
+        var parts = new List<string>(2);
+
+        foreach (QuotaWindow window in snapshot.Windows)
+        {
+            if (window is null || parts.Count == 2)
+            {
+                continue;
+            }
+
+            if (window.RemainingPercent is not double percent || !double.IsFinite(percent))
+            {
+                continue;
+            }
+
+            string value = CapsuleSummary.FormatPercent(QuotaUsage.UsedPercent(percent));
+
+            parts.Add(FormatUsedTotal(window) is string pair
+                ? string.Concat(value, "（", pair, "）")
+                : value);
+        }
+
+        return string.Join(" / ", parts);
+    }
+
+    /// <summary>把传入的来源收敛成「只含 Google 子产品、按展示顺序、去重」的列表。</summary>
+    /// <param name="kinds">任意来源集合。</param>
+    private static IReadOnlyList<AiQuotaProviderKind> NormalizeGoogleKinds(IEnumerable<AiQuotaProviderKind> kinds)
+    {
+        var wanted = new HashSet<AiQuotaProviderKind>(kinds.Where(IsGoogleProvider));
+
+        return [.. GoogleProviders.Where(wanted.Contains)];
+    }
+
+    /// <summary>把已接入的 Google 子产品名按展示顺序拼成 <c>Gemini / Stitch</c>。</summary>
+    /// <param name="attached">任意来源集合，非 Google 来源会被忽略。</param>
+    /// <returns>没有任何 Google 子产品时为空串。</returns>
+    private static string FormatGoogleScopeNames(IEnumerable<AiQuotaProviderKind> attached)
+        => string.Join(" / ", NormalizeGoogleKinds(attached).Select(ProviderName));
 
     /// <summary>格式化 API Key 的可见状态，永不包含密钥内容。</summary>
     /// <param name="configured">凭据槽位里是否已保存 Key。</param>

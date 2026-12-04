@@ -1,63 +1,103 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using Pawland.App.Capsules;
 using Pawland.App.Shell;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
 using Pawland.Core.Security;
-using Pawland.Native.Windowing;
 using Pawland.Core.Settings;
+using Pawland.Native.Windowing;
 
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 「添加账号」弹窗（ADR-0007、ADR-0008）：选来源、按需填备注，
+/// 「添加账号」弹窗（ADR-0007、ADR-0008）：选服务、按需填备注，
 /// 网页来源走篡改猴脚本同步引导，OpenCode Go 走 API Key。
 /// </summary>
 /// <remarks>
 /// <para>网页源的数据由篡改猴脚本在浏览器内采集后经本机桥接推来，弹窗只做引导：安装脚本、一键配对、
 /// 打开站点登录，不再有任何浏览器远程调试与端口检测。</para>
+/// <para>Google 系三个子产品共享 <c>.google.com</c> 登录态，因此只留一个「Google 账号」入口：
+/// 弹窗里勾选该账号已开通的子服务，保存时按勾选结果批量接入 / 摘除，备注写在共享键上。</para>
 /// <para>弹窗只在用户点保存时改配置与凭据：取消不写任何东西，也不触发任何请求。
-/// 网页源保存后立刻把该来源排进桥接队列，OpenCode Go 由设置页卡片触发一次 HTTP 拉取。</para>
+/// 网页源保存后由设置页把需要首刷的来源排进桥接队列，OpenCode Go 由设置页卡片触发一次 HTTP 拉取。</para>
 /// </remarks>
 internal sealed partial class AddAccountDialog : Window
 {
     /// <summary>篡改猴脚本在 GreasyFork 上的正式地址。</summary>
     private const string ScriptInstallUrl = "https://greasyfork.org/zh-CN/scripts/608986";
 
+    /// <summary>Google 账号的统一登录入口：三个子产品共用一个 Google 登录态。</summary>
+    private const string GoogleSignInUrl = "https://accounts.google.com";
+
+    private static readonly IReadOnlyList<AccountService> ServiceOrder =
+    [
+        AccountService.Google,
+        AccountService.OpenCodeGo,
+        AccountService.WorkBuddy,
+        AccountService.DeepSeekWeb,
+    ];
+
     private readonly SettingsSession _session;
-    private readonly AiQuotaProviderKind? _editKind;
 
     private bool _loading = true;
     private bool _saving;
     private bool _closed;
 
     /// <param name="session">设置会话，提供配置、凭据与桥接状态。</param>
-    /// <param name="editKind">
-    /// 编辑已有账号时传入来源：服务锁定为该项，只允许改备注；
-    /// 为 <see langword="null"/> 时是普通的新增账号。
-    /// </param>
-    public AddAccountDialog(SettingsSession session, AiQuotaProviderKind? editKind = null)
+    public AddAccountDialog(SettingsSession session)
+        : this(session, null, googleScopeMode: false)
+    {
+    }
+
+    /// <summary>打开并锁定为 Google 账号，供聚合卡片的「管理服务」调整勾选范围与共享备注。</summary>
+    /// <param name="session">设置会话，提供配置、凭据与桥接状态。</param>
+    public AddAccountDialog(SettingsSession session, bool googleScopeMode)
+        : this(session, null, googleScopeMode)
+    {
+    }
+
+    /// <summary>编辑已有账号：服务锁定为该来源，只允许改备注。</summary>
+    /// <param name="session">设置会话，提供配置、凭据与桥接状态。</param>
+    /// <param name="editKind">要编辑的单一来源。</param>
+    public AddAccountDialog(SettingsSession session, AiQuotaProviderKind editKind)
+        : this(session, ToService(editKind), false)
+    {
+    }
+
+    private AddAccountDialog(SettingsSession session, AccountService? editService, bool googleScopeMode)
     {
         ArgumentNullException.ThrowIfNull(session);
 
         InitializeComponent();
 
+        _session = session;
+
+        LoadScopeIcons();
         FillServiceBox();
 
-        _session = session;
-        _editKind = editKind;
-
-        SelectService(editKind);
-        UpdateServiceState();
-
-        if (editKind is not null)
+        if (googleScopeMode)
+        {
+            Title = "管理服务";
+            HeaderText.Text = "管理服务";
+            ServiceBox.IsEnabled = false;
+            SelectService(AccountService.Google);
+        }
+        else if (editService is AccountService locked)
         {
             Title = "编辑账号";
             HeaderText.Text = "编辑账号";
             ServiceBox.IsEnabled = false;
+            SelectService(locked);
+        }
+        else
+        {
+            SelectService(AccountService.Google);
         }
 
+        UpdateServiceState();
         _loading = false;
 
         // 配对由脚本在浏览器里完成，桥接服务在配对成功后推一次界面更新；这里跟着它刷新状态条即可。
@@ -66,8 +106,8 @@ internal sealed partial class AddAccountDialog : Window
         UpdatePairState();
     }
 
-    /// <summary>用户确认接入的来源；取消或未保存时为 <see langword="null"/>。</summary>
-    public AiQuotaProviderKind? AddedProvider { get; private set; }
+    /// <summary>本次保存需要首刷的来源；取消或未保存时为空。</summary>
+    public IReadOnlyList<AiQuotaProviderKind> AddedProviders { get; private set; } = [];
 
     /// <inheritdoc />
     protected override void OnClosed(EventArgs e)
@@ -98,29 +138,38 @@ internal sealed partial class AddAccountDialog : Window
         }
     }
 
-    private AiQuotaProviderKind? SelectedProvider
+    /// <summary>弹窗里的服务选项：Google 系合为一项，其余来源各自一项。</summary>
+    private enum AccountService
     {
-        get
-        {
-            if (ServiceBox.SelectedItem is ComboBoxItem { Tag: string tag }
-                && Enum.TryParse(tag, out AiQuotaProviderKind kind))
-            {
-                return kind;
-            }
+        /// <summary>Google 账号（Gemini / Antigravity / Stitch 共享登录态）。</summary>
+        Google,
 
-            return null;
-        }
+        /// <summary>OpenCode Go（个人 API Key）。</summary>
+        OpenCodeGo,
+
+        /// <summary>WorkBuddy 网页。</summary>
+        WorkBuddy,
+
+        /// <summary>DeepSeek 网页。</summary>
+        DeepSeekWeb,
     }
 
-    /// <summary>按来源切换 Key 区与网页引导区，并更新说明、站点提示与按钮。</summary>
+    private AccountService? SelectedService
+        => ServiceBox.SelectedItem is ComboBoxItem { Tag: string tag }
+            && Enum.TryParse(tag, out AccountService service)
+                ? service
+                : null;
+
+    /// <summary>按服务切换 Key 区、网页引导区与 Google 勾选区，并更新说明、站点提示与按钮。</summary>
     private void UpdateServiceState()
     {
-        if (SelectedProvider is not AiQuotaProviderKind kind)
+        if (SelectedService is not AccountService service)
         {
             return;
         }
 
-        bool usesKey = kind == AiQuotaProviderKind.OpenCodeGo;
+        bool usesKey = service == AccountService.OpenCodeGo;
+        bool isGoogle = service == AccountService.Google;
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
         WebPanel.Visibility = usesKey ? Visibility.Collapsed : Visibility.Visible;
@@ -128,10 +177,23 @@ internal sealed partial class AddAccountDialog : Window
         KeyPanel.Visibility = usesKey ? Visibility.Visible : Visibility.Collapsed;
         KeyActions.Visibility = usesKey ? Visibility.Visible : Visibility.Collapsed;
 
-        ServiceDescriptionText.Text = DescriptionOf(kind);
-        SiteHintRun.Text = SiteHintOf(kind);
-        AliasBox.Text = quota.GetAccountLabel(kind);
+        GoogleScopePanel.Visibility = isGoogle ? Visibility.Visible : Visibility.Collapsed;
+        SingleWebGuide.Visibility = isGoogle || usesKey ? Visibility.Collapsed : Visibility.Visible;
+
+        ServiceDescriptionText.Text = DescriptionOf(service);
+        SiteHintRun.Text = SiteHintOf(service);
+        OpenSiteButton.Content = isGoogle ? "打开 Google 登录" : "打开站点登录";
+        PairReadyText.Text = isGoogle
+            ? "篡改猴脚本已配对，保存后将按勾选范围自动同步"
+            : "篡改猴脚本已配对，保存后将自动加入同步队列";
+
+        AliasBox.Text = isGoogle ? quota.GetGoogleAccountLabel() : quota.GetAccountLabel(ToKind(service));
         ApiKeyBox.Clear();
+
+        if (isGoogle)
+        {
+            LoadScopeState();
+        }
 
         if (usesKey)
         {
@@ -149,13 +211,28 @@ internal sealed partial class AddAccountDialog : Window
             return;
         }
 
+        ClearStatus();
         UpdateServiceState();
+    }
+
+    /// <summary>勾选范围变化：用户至少选了一项就把「全未选」的提示收起来。</summary>
+    private void OnScopeChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        if (IsAnyScopeChecked())
+        {
+            ClearStatus();
+        }
     }
 
     /// <summary>按桥接配对状态切换两条状态条：已配对给确认，未配对给安装与一键配对入口。</summary>
     private void UpdatePairState()
     {
-        if (_closed || SelectedProvider is not AiQuotaProviderKind kind || kind == AiQuotaProviderKind.OpenCodeGo)
+        if (_closed || SelectedService is not AccountService service || service == AccountService.OpenCodeGo)
         {
             return;
         }
@@ -204,29 +281,52 @@ internal sealed partial class AddAccountDialog : Window
         UpdatePairState();
     }
 
-    /// <summary>打开该来源的真实登录页，让用户先把浏览器登录态准备好。</summary>
-    private void OnOpenSiteLoginClick(object sender, RoutedEventArgs e)
+    /// <summary>「去开通」：打开对应子服务的用量或设置页，帮用户完成首次访问与协议确认。</summary>
+    private void OnOpenScopeSiteClick(object sender, RoutedEventArgs e)
     {
-        if (SelectedProvider is not AiQuotaProviderKind kind)
+        if (sender is not FrameworkElement { Tag: string url } || url.Length == 0)
         {
             return;
         }
 
-        string url = SiteUrlOf(kind);
+        ShowStatus(SettingsSession.TryOpenUrl(url)
+            ? $"已用默认浏览器打开 {url}，完成首次访问后回到这里勾选该项。"
+            : $"无法自动打开浏览器，请手动访问 {url}");
+    }
+
+    /// <summary>打开该服务统一的登录入口，让用户先把浏览器登录态准备好。</summary>
+    private void OnOpenSiteLoginClick(object sender, RoutedEventArgs e)
+    {
+        if (SelectedService is not AccountService service)
+        {
+            return;
+        }
+
+        string url = SiteUrlOf(service);
 
         ShowStatus(SettingsSession.TryOpenUrl(url)
             ? $"已用默认浏览器打开 {url}，登录后在浏览器里保持该站点可用即可。"
             : $"无法自动打开浏览器，请手动访问 {url}");
     }
 
-    /// <summary>网页源：启用该源、保存备注、排进桥接队列后关闭弹窗。</summary>
+    /// <summary>
+    /// 网页来源：Google 按勾选范围批量接入 / 摘除子产品，其余来源直接启用该源；
+    /// 成功保存后关闭弹窗，并把需要首刷的来源交给设置页。
+    /// </summary>
     private void OnSaveAndEnableClick(object sender, RoutedEventArgs e)
     {
-        if (_saving || SelectedProvider is not AiQuotaProviderKind kind)
+        if (_saving || SelectedService is not AccountService service)
         {
             return;
         }
 
+        if (service == AccountService.Google)
+        {
+            SaveGoogleScopes();
+            return;
+        }
+
+        AiQuotaProviderKind kind = ToKind(service);
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
         quota.SetAccountLabel(kind, AliasBox.Text);
         quota.SetProviderEnabled(kind, true);
@@ -239,20 +339,85 @@ internal sealed partial class AddAccountDialog : Window
             return;
         }
 
-        // 排队交给设置页在弹窗关闭后统一触发：那里会给卡片记下同步版本，按钮状态才不会脱节。
+        AddedProviders = [kind];
         _saving = true;
-        AddedProvider = kind;
         DialogResult = true;
     }
 
-    /// <summary>OpenCode Go：写入 Key（DPAPI）并启用来源。</summary>
+    /// <summary>
+    /// Google 账号：按勾选结果批量接入或摘除子产品，备注写到共享键上，成功后把新接入的子产品交给设置页首刷。
+    /// </summary>
+    private void SaveGoogleScopes()
+    {
+        if (!IsAnyScopeChecked())
+        {
+            ShowStatus("请至少勾选一项已开通的 Google 服务");
+            return;
+        }
+
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        var added = new List<AiQuotaProviderKind>(AiQuotaSettingsText.GoogleProviders.Count);
+        var forgotten = new List<AiQuotaProviderKind>();
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            bool wanted = IsScopeChecked(kind);
+            bool attached = quota.IsProviderAttached(kind);
+            bool enabled = quota.IsProviderEnabled(kind);
+
+            if (wanted)
+            {
+                quota.AttachProvider(kind);
+                quota.SetProviderEnabled(kind, true);
+
+                // 只有「这次才开始同步」的子产品需要首刷：已接入且本来就启用的不必重排。
+                if (!attached || !enabled)
+                {
+                    added.Add(kind);
+                }
+
+                continue;
+            }
+
+            if (!attached)
+            {
+                continue;
+            }
+
+            quota.SetProviderEnabled(kind, false);
+            quota.DetachProvider(kind);
+            forgotten.Add(kind);
+        }
+
+        quota.SetGoogleAccountLabel(AliasBox.Text);
+
+        string? error = _session.SaveAndApply();
+        if (!string.IsNullOrEmpty(error))
+        {
+            ShowStatus(error);
+            return;
+        }
+
+        // 摘掉的子产品连本地额度数据一起丢弃，聚合卡片下一次重建就不会再列出它。
+        foreach (AiQuotaProviderKind kind in forgotten)
+        {
+            _session.Coordinator?.ForgetProvider(kind);
+        }
+
+        AddedProviders = added;
+        _saving = true;
+        DialogResult = true;
+    }
+
+    /// <summary>OpenCode Go：写入 Key（Windows 本地加密）并启用来源。</summary>
     private void OnSaveKeyClick(object sender, RoutedEventArgs e)
     {
-        if (_saving || SelectedProvider is not AiQuotaProviderKind kind)
+        if (_saving || SelectedService is not AccountService service)
         {
             return;
         }
 
+        AiQuotaProviderKind kind = ToKind(service);
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
         string key = ApiKeyBox.Password.Trim();
 
@@ -296,8 +461,8 @@ internal sealed partial class AddAccountDialog : Window
             return;
         }
 
+        AddedProviders = [kind];
         _saving = true;
-        AddedProvider = kind;
         DialogResult = true;
     }
 
@@ -307,36 +472,30 @@ internal sealed partial class AddAccountDialog : Window
         DialogResult = false;
     }
 
-    /// <summary>按统一的展示名与顺序填充服务下拉框；卡片与灵动岛下拉框用的是同一份文案。</summary>
+    /// <summary>填服务下拉框：Google 系合并为一项，顺序固定为 Google / OpenCode Go / WorkBuddy / DeepSeek。</summary>
     private void FillServiceBox()
     {
         ServiceBox.Items.Clear();
 
-        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        foreach (AccountService service in ServiceOrder)
         {
             ServiceBox.Items.Add(new ComboBoxItem
             {
-                Content = AiQuotaSettingsText.ProviderName(kind),
-                Tag = kind.ToString(),
+                Content = ServiceNameOf(service),
+                Tag = service.ToString(),
             });
         }
     }
 
-    /// <summary>选中指定来源；为 <see langword="null"/> 时停在第一项（新增账号的默认）。</summary>
-    private void SelectService(AiQuotaProviderKind? kind)
+    /// <summary>选中指定服务；找不到时退回第一项。</summary>
+    private void SelectService(AccountService service)
     {
-        if (kind is not AiQuotaProviderKind target)
-        {
-            ServiceBox.SelectedIndex = 0;
-            return;
-        }
-
         foreach (object item in ServiceBox.Items)
         {
             if (item is ComboBoxItem combo
                 && combo.Tag is string tag
-                && Enum.TryParse(tag, out AiQuotaProviderKind candidate)
-                && candidate == target)
+                && Enum.TryParse(tag, out AccountService candidate)
+                && candidate == service)
             {
                 ServiceBox.SelectedItem = combo;
                 return;
@@ -345,6 +504,74 @@ internal sealed partial class AddAccountDialog : Window
 
         ServiceBox.SelectedIndex = 0;
     }
+
+    /// <summary>
+    /// 按当前配置预填 Google 勾选范围：已接入的子产品照原样勾上；
+    /// 一个都没接入时默认勾 Gemini，让用户有个能直接保存的起点。
+    /// </summary>
+    private void LoadScopeState()
+    {
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        bool wasLoading = _loading;
+
+        _loading = true;
+
+        bool anyAttached = quota.HasAnyAttachedGoogleProvider();
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            ScopeCheckBoxOf(kind).IsChecked = anyAttached
+                ? quota.IsProviderAttached(kind)
+                : kind == AiQuotaProviderKind.GeminiWeb;
+        }
+
+        _loading = wasLoading;
+    }
+
+    /// <summary>把三个子服务图标的路径数据填进弹窗行内的小图标。</summary>
+    private void LoadScopeIcons()
+    {
+        GeminiScopeIcon.Data = Geometry.Parse(ProviderIcons.Gemini);
+        AntigravityScopeIcon.Data = Geometry.Parse(ProviderIcons.Antigravity);
+        StitchScopeIcon.Data = Geometry.Parse(ProviderIcons.Stitch);
+    }
+
+    private bool IsAnyScopeChecked() => AiQuotaSettingsText.GoogleProviders.Any(IsScopeChecked);
+
+    private bool IsScopeChecked(AiQuotaProviderKind kind) => ScopeCheckBoxOf(kind).IsChecked == true;
+
+    private CheckBox ScopeCheckBoxOf(AiQuotaProviderKind kind) => kind switch
+    {
+        AiQuotaProviderKind.GeminiWeb => GeminiScopeCheck,
+        AiQuotaProviderKind.AntigravityWeb => AntigravityScopeCheck,
+        AiQuotaProviderKind.StitchWeb => StitchScopeCheck,
+        _ => GeminiScopeCheck,
+    };
+
+    private static AccountService ToService(AiQuotaProviderKind kind) => kind switch
+    {
+        AiQuotaProviderKind.GeminiWeb or AiQuotaProviderKind.AntigravityWeb or AiQuotaProviderKind.StitchWeb
+            => AccountService.Google,
+        AiQuotaProviderKind.WorkBuddy => AccountService.WorkBuddy,
+        AiQuotaProviderKind.DeepSeekWeb => AccountService.DeepSeekWeb,
+        _ => AccountService.OpenCodeGo,
+    };
+
+    /// <summary>把非 Google 服务换回来源枚举；Google 不是单一来源，调用方需先分流。</summary>
+    private static AiQuotaProviderKind ToKind(AccountService service) => service switch
+    {
+        AccountService.WorkBuddy => AiQuotaProviderKind.WorkBuddy,
+        AccountService.DeepSeekWeb => AiQuotaProviderKind.DeepSeekWeb,
+        _ => AiQuotaProviderKind.OpenCodeGo,
+    };
+
+    private static string ServiceNameOf(AccountService service) => service switch
+    {
+        AccountService.Google => "Google 账号（Gemini / Antigravity / Stitch）",
+        AccountService.OpenCodeGo => "OpenCode Go",
+        AccountService.WorkBuddy => "WorkBuddy",
+        _ => "DeepSeek",
+    };
 
     private bool HasSavedKey()
     {
@@ -375,33 +602,26 @@ internal sealed partial class AddAccountDialog : Window
         StatusText.Visibility = Visibility.Collapsed;
     }
 
-    private static string DescriptionOf(AiQuotaProviderKind kind) => kind switch
+    private static string DescriptionOf(AccountService service) => service switch
     {
-        AiQuotaProviderKind.GeminiWeb => "读取 Gemini 网页的 5 小时与每周额度。",
-        AiQuotaProviderKind.OpenCodeGo => "用个人 API Key 读取滚动、每周与每月额度，不需要浏览器。",
-        AiQuotaProviderKind.AntigravityWeb => "读取 Antigravity 网页的 5 小时与每周额度。",
-        AiQuotaProviderKind.WorkBuddy => "读取 WorkBuddy 网页的积分余额与赠分状态。",
-        AiQuotaProviderKind.DeepSeekWeb => "读取 DeepSeek 网页的账户余额与时段用量。",
-        AiQuotaProviderKind.StitchWeb => "读取 Google Stitch 网页的今日积分与每日上限。",
-        _ => string.Empty,
+        AccountService.Google => "统一读取该 Google 账号下已勾选服务的额度",
+        AccountService.OpenCodeGo => "用个人 API Key 读取滚动、每周与每月额度，不需要浏览器。",
+        AccountService.WorkBuddy => "读取 WorkBuddy 网页的积分余额与赠分状态。",
+        _ => "读取 DeepSeek 网页的账户余额与时段用量。",
     };
 
     /// <summary>第 1 步里补的那句站点条件：只对有两个入口或令牌藏得深的来源补充说明。</summary>
-    private static string SiteHintOf(AiQuotaProviderKind kind) => kind switch
+    private static string SiteHintOf(AccountService service) => service switch
     {
-        AiQuotaProviderKind.AntigravityWeb => "（需至少访问过一次 antigravity.google.com 或 gemini.google.com）",
-        AiQuotaProviderKind.DeepSeekWeb => "（需访问过一次 platform.deepseek.com）",
+        AccountService.DeepSeekWeb => "（需访问过一次 platform.deepseek.com）",
         _ => string.Empty,
     };
 
-    /// <summary>「打开站点登录」的目标地址：统一的真实登录与用量页，主域一律用 .cn。</summary>
-    private static string SiteUrlOf(AiQuotaProviderKind kind) => kind switch
+    /// <summary>「打开站点登录」的目标地址：Google 走统一登录页，其余用真实登录与用量页（主域一律用 .cn）。</summary>
+    private static string SiteUrlOf(AccountService service) => service switch
     {
-        AiQuotaProviderKind.GeminiWeb => "https://gemini.google.com/usage",
-        AiQuotaProviderKind.AntigravityWeb => "https://antigravity.google.com/remote",
-        AiQuotaProviderKind.WorkBuddy => "https://www.workbuddy.cn/profile/plans-usage#usage-detail",
-        AiQuotaProviderKind.DeepSeekWeb => "https://platform.deepseek.com/usage",
-        AiQuotaProviderKind.StitchWeb => "https://stitch.google.com/settings",
-        _ => "https://www.workbuddy.cn",
+        AccountService.Google => GoogleSignInUrl,
+        AccountService.WorkBuddy => "https://www.workbuddy.cn/profile/plans-usage#usage-detail",
+        _ => "https://platform.deepseek.com/usage",
     };
 }

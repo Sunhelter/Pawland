@@ -286,6 +286,169 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
+    public void FormatGoogleTitle_UsesSharedLabelWhenPresent()
+    {
+        Assert.Equal(AiQuotaSettingsText.GoogleAccountTitle, AiQuotaSettingsText.FormatGoogleTitle(null));
+        Assert.Equal(AiQuotaSettingsText.GoogleAccountTitle, AiQuotaSettingsText.FormatGoogleTitle("   "));
+        Assert.Equal("Google 账号 · 个人", AiQuotaSettingsText.FormatGoogleTitle(" 个人 "));
+    }
+
+    [Fact]
+    public void FormatGoogleScope_ListsAttachedSubProvidersInDisplayOrder()
+    {
+        // 传入顺序与杂乱来源都不影响输出：只看 Google 家族，并按展示顺序归一。
+        Assert.Equal(
+            "已接入 Gemini / Antigravity / Stitch",
+            AiQuotaSettingsText.FormatGoogleScope(
+            [
+                AiQuotaProviderKind.StitchWeb,
+                AiQuotaProviderKind.WorkBuddy,
+                AiQuotaProviderKind.GeminiWeb,
+                AiQuotaProviderKind.AntigravityWeb,
+                AiQuotaProviderKind.GeminiWeb,
+            ]));
+
+        Assert.Equal(
+            "已接入 Gemini / Stitch",
+            AiQuotaSettingsText.FormatGoogleScope([AiQuotaProviderKind.StitchWeb, AiQuotaProviderKind.GeminiWeb]));
+
+        // 一个都没接入时不能产出「已接入 」这样的半截文案。
+        Assert.Equal("尚未接入子服务", AiQuotaSettingsText.FormatGoogleScope([]));
+        Assert.Equal("尚未接入子服务", AiQuotaSettingsText.FormatGoogleScope([AiQuotaProviderKind.DeepSeekWeb]));
+    }
+
+    [Fact]
+    public void FormatGoogleSubtitle_SummarizesEachAttachedProvider()
+    {
+        // Gemini 两个窗口按接口顺序给出已用比例；Stitch 补一段「65 / 400」积分明细。
+        var snapshots = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>
+        {
+            [AiQuotaProviderKind.GeminiWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.GeminiWeb,
+                Windows =
+                [
+                    new QuotaWindow { Label = "5 小时", RemainingPercent = 36 },
+                    new QuotaWindow { Label = "每周", RemainingPercent = 8 },
+                    new QuotaWindow { Label = "每月", RemainingPercent = 90 },
+                ],
+            },
+            [AiQuotaProviderKind.StitchWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.StitchWeb,
+                Windows =
+                [
+                    new QuotaWindow
+                    {
+                        Label = "今日积分",
+                        RemainingPercent = 83.75,
+                        UsedAmount = 65,
+                        TotalAmount = 400,
+                        Unit = "积分",
+                    },
+                ],
+            },
+        };
+
+        Assert.Equal(
+            "Gemini 64% / 92% · Stitch 16%（65 / 400）",
+            AiQuotaSettingsText.FormatGoogleSubtitle(
+                [AiQuotaProviderKind.StitchWeb, AiQuotaProviderKind.GeminiWeb],
+                snapshots));
+    }
+
+    [Fact]
+    public void FormatGoogleSubtitle_FallsBackToScopeWithoutUsableValues()
+    {
+        // 一个快照都没有：退回接入范围，而不是留一行空白。
+        Assert.Equal(
+            "已接入 Gemini / Antigravity",
+            AiQuotaSettingsText.FormatGoogleSubtitle(
+                [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.AntigravityWeb],
+                null));
+
+        // 快照在但没有可用数值（采集失败、空窗口）同样退回接入范围。
+        var empty = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>
+        {
+            [AiQuotaProviderKind.GeminiWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.GeminiWeb,
+                Succeeded = false,
+                Windows = [],
+            },
+        };
+
+        Assert.Equal(
+            "已接入 Gemini",
+            AiQuotaSettingsText.FormatGoogleSubtitle([AiQuotaProviderKind.GeminiWeb], empty));
+
+        // 只给了余额窗口没有百分比的快照也不进副标题。
+        var amountOnly = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>
+        {
+            [AiQuotaProviderKind.GeminiWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.GeminiWeb,
+                Windows = [new QuotaWindow { Label = "余额", RemainingAmount = 12, Unit = "CNY" }],
+            },
+        };
+
+        Assert.Equal(
+            "已接入 Gemini",
+            AiQuotaSettingsText.FormatGoogleSubtitle([AiQuotaProviderKind.GeminiWeb], amountOnly));
+    }
+
+    [Fact]
+    public void FormatGoogleFooter_PicksLatestSyncAcrossSubProviders()
+    {
+        var snapshots = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>
+        {
+            [AiQuotaProviderKind.GeminiWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.GeminiWeb,
+                FetchedAt = LocalSyncAt.AddHours(-2),
+            },
+            [AiQuotaProviderKind.StitchWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.StitchWeb,
+                FetchedAt = LocalSyncAt,
+            },
+        };
+
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        string footer = AiQuotaSettingsText.FormatGoogleFooter(
+            [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
+            snapshots);
+
+        Assert.Equal($"接入范围：Gemini / Stitch · 最近同步 {clock}", footer);
+        Assert.Equal(LocalSyncAt, AiQuotaSettingsText.FindLatestGoogleSync(
+            [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
+            snapshots));
+
+        // 还没同步过：保留接入范围，明说尚未同步。
+        Assert.Equal(
+            "接入范围：Gemini / Stitch · 尚未同步",
+            AiQuotaSettingsText.FormatGoogleFooter(
+                [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
+                null));
+        Assert.Null(AiQuotaSettingsText.FindLatestGoogleSync([AiQuotaProviderKind.GeminiWeb], null));
+
+        // 未接入的子产品即使有更新的快照也不参与「最近同步」：这里只剩 Gemini 自己的 13:42。
+        string geminiClock = LocalSyncAt.AddHours(-2).ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        Assert.Equal(
+            $"接入范围：Gemini · 最近同步 {geminiClock}",
+            AiQuotaSettingsText.FormatGoogleFooter(
+                [AiQuotaProviderKind.GeminiWeb],
+                snapshots));
+
+        // 接入的子产品全都没有快照时才是「尚未同步」。
+        Assert.Equal(
+            "接入范围：Gemini · 尚未同步",
+            AiQuotaSettingsText.FormatGoogleFooter(
+                [AiQuotaProviderKind.GeminiWeb],
+                new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>()));
+    }
+
+    [Fact]
     public void FormatWindowDetail_AppendsPrecisionAwareCountdown()
     {
         var window = new QuotaWindow
