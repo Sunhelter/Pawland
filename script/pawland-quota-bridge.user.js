@@ -82,7 +82,6 @@
     workbuddyHost: 'pawland.workbuddyHost',
     stitchAt: 'pawland.stitchAt',
     lastPlanAt: 'pawland.lastPlanAt',
-    lastPlanNote: 'pawland.lastPlanNote',
     leases: 'pawland.leases',
     logs: 'pawland.logs',
   };
@@ -506,13 +505,8 @@
     }, currentPollSeconds() * 1000);
   }
 
-  function setPlanNote(note) {
-    writeValue(KEY.lastPlanNote, note);
-  }
-
   function markUnpaired() {
     deleteValue(KEY.token);
-    setPlanNote('配对已失效，请在 Pawland 设置页重新配对。');
   }
 
   function describeError(error) {
@@ -567,7 +561,6 @@
       }
     } catch (error) {
       // 未运行、超时或接口异常一律安静忽略，不在页面上留下任何痕迹。
-      setPlanNote('本轮计划检查未完成：' + describeError(error));
     } finally {
       scheduleNext();
     }
@@ -603,7 +596,6 @@
         timeout: 8000,
       });
     } catch (error) {
-      setPlanNote('Pawland 未运行或端口 ' + port + ' 无响应。');
       return;
     }
 
@@ -613,7 +605,6 @@
     }
 
     if (response.status !== 200) {
-      setPlanNote('计划接口返回 HTTP ' + response.status + '。');
       return;
     }
 
@@ -621,19 +612,11 @@
     try {
       plan = JSON.parse(response.responseText);
     } catch (error) {
-      setPlanNote('计划响应无法解析。');
       return;
     }
 
     const tasks = plan && Array.isArray(plan.tasks) ? plan.tasks : [];
     const due = tasks.filter((task) => task && task.provider && task.due === true);
-
-    const manual = due.filter((task) => task.manual === true).length;
-    const summary = due.length > 0
-      ? '本轮派发 ' + due.length + ' 个来源' + (manual > 0 ? '（含 ' + manual + ' 个手动）' : '') + '。'
-      : '本轮无待同步来源。';
-
-    setPlanNote('上次计划检查 ' + new Date(now).toLocaleTimeString() + '：' + summary);
 
     for (let index = 0; index < due.length; index += 1) {
       const task = due[index];
@@ -1097,7 +1080,6 @@
 
     writeValue(KEY.token, payload.token);
     writeValue(KEY.port, Number(payload.port) || Number(port));
-    setPlanNote('已配对（脚本 ' + SCRIPT_VERSION + '）。');
 
     const version = payload.appVersion ? '，Pawland ' + payload.appVersion : '';
     setPairState(
@@ -1301,7 +1283,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     const pollField = fieldBlock(
       '脚本轮询间隔（秒）',
-      '脚本向本机 Pawland 查询同步计划的间隔，也是点「立即刷新」后的最长等待时间。',
+      '脚本向本机 Pawland 查询同步计划的间隔，也是点击「立即刷新」后的最长等待时间。',
       [pollInput, pollSave]);
     const pollHint = hintNode('可调范围 ' + POLL_MIN_SECONDS + '–' + POLL_MAX_SECONDS + ' 秒，默认 ' + POLL_FALLBACK_SECONDS + ' 秒。');
     pollField.appendChild(pollHint);
@@ -1323,11 +1305,11 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     section.appendChild(portField);
     consoleState.els.portHint = portHint;
 
-    // 页面端口来自地址栏，脚本保存的端口可能还是旧值：不提示一下，用户会以为已经切过去了。
+    // 页面端口来自地址栏，脚本保存的端口可能还是旧值：不提示一下，用户会以为已经切换过去了。
     if (consoleState.port !== currentPort()) {
       setHint(
         portHint,
-        '脚本当前保存的是 ' + currentPort() + ' 端口，与本页不一致；点「保存」才会切过去。',
+        '脚本当前保存的端口为 ' + currentPort() + '，与本页不一致；点击「保存」后切换至当前端口。',
         'bad');
     }
 
@@ -1374,6 +1356,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     section.appendChild(consoleState.els.accountNote);
 
     consoleState.els.syncAll = syncAll;
+    consoleState.els.reload = reload;
     return section;
   }
 
@@ -1461,7 +1444,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
 
     if (!consoleState.paired) {
-      list.appendChild(emptyNode('尚未配对，请回 Pawland 设置页「模型用量」点击「一键配对」。'));
+      list.appendChild(emptyNode('尚未配对，请返回 Pawland 设置页「模型用量」点击「一键配对」。'));
       updateAccountButtons();
       return;
     }
@@ -1521,6 +1504,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     top.appendChild(info);
 
     const action = button(enabled ? '立即同步' : '已暂停', 'pw-btn' + (enabled ? ' pw-btn-primary' : ''));
+    action.dataset.enabled = enabled ? '1' : '0';
     action.disabled = !enabled || consoleState.busy;
     action.addEventListener('click', () => {
       void syncAccount(account, action);
@@ -1552,6 +1536,17 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       consoleState.els.syncAll.disabled = consoleState.busy
         || !consoleState.paired
         || consoleState.accounts.filter((account) => account.enabled !== false).length === 0;
+    }
+
+    if (consoleState.els.reload) {
+      consoleState.els.reload.disabled = consoleState.busy;
+    }
+
+    if (consoleState.els.accountList) {
+      const buttons = consoleState.els.accountList.querySelectorAll('button');
+      buttons.forEach((btn) => {
+        btn.disabled = btn.dataset.enabled !== '1' || consoleState.busy;
+      });
     }
   }
 
@@ -1616,6 +1611,50 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
   }
 
+  function applyUnpairedState(note) {
+    markUnpaired();
+    consoleState.paired = false;
+    consoleState.accounts = [];
+    consoleState.updateIntervalMinutes = null;
+    consoleState.lastAccountsError = '';
+    consoleState.bridgeText = '配对已失效';
+    consoleState.bridgeOk = false;
+
+    if (note) {
+      setAccountNote(note, 'bad');
+    }
+
+    renderStatus();
+    renderAccounts();
+  }
+
+  function applyAccountsResponse(responseText) {
+    let payload;
+    try {
+      payload = JSON.parse(responseText);
+    } catch (error) {
+      consoleState.accounts = [];
+      consoleState.lastAccountsError = '账号清单响应无法解析。';
+      consoleState.bridgeText = '连接异常';
+      consoleState.bridgeOk = false;
+      renderStatus();
+      renderAccounts();
+      return false;
+    }
+
+    consoleState.paired = true;
+    consoleState.accounts = payload && Array.isArray(payload.accounts) ? payload.accounts : [];
+    const interval = Number(payload && payload.updateIntervalMinutes);
+    consoleState.updateIntervalMinutes = Number.isFinite(interval) && interval > 0 ? Math.round(interval) : null;
+    consoleState.lastAccountsError = '';
+    consoleState.bridgeText = '已连接 127.0.0.1:' + consoleState.port;
+    consoleState.bridgeOk = true;
+
+    renderStatus();
+    renderAccounts();
+    return true;
+  }
+
   async function refreshAccounts() {
     if (!currentToken()) {
       consoleState.paired = false;
@@ -1649,16 +1688,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
 
     if (response.status === 401) {
-      markUnpaired();
-      consoleState.paired = false;
-      consoleState.accounts = [];
-      consoleState.updateIntervalMinutes = null;
-      consoleState.lastAccountsError = '';
-      consoleState.bridgeText = '配对已失效';
-      consoleState.bridgeOk = false;
-      setAccountNote('配对已失效，请返回 Pawland 设置页点击「一键配对」。', 'bad');
-      renderStatus();
-      renderAccounts();
+      applyUnpairedState('配对已失效，请返回 Pawland 设置页点击「一键配对」。');
       return;
     }
 
@@ -1672,28 +1702,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       return;
     }
 
-    let payload;
-    try {
-      payload = JSON.parse(response.responseText);
-    } catch (error) {
-      consoleState.accounts = [];
-      consoleState.lastAccountsError = '账号清单响应无法解析。';
-      consoleState.bridgeText = '连接异常';
-      consoleState.bridgeOk = false;
-      renderStatus();
-      renderAccounts();
-      return;
-    }
-
-    consoleState.accounts = payload && Array.isArray(payload.accounts) ? payload.accounts : [];
-    const interval = Number(payload && payload.updateIntervalMinutes);
-    consoleState.updateIntervalMinutes = Number.isFinite(interval) && interval > 0 ? Math.round(interval) : null;
-    consoleState.lastAccountsError = '';
-    consoleState.bridgeText = '已连接 127.0.0.1:' + consoleState.port;
-    consoleState.bridgeOk = true;
-
-    renderStatus();
-    renderAccounts();
+    applyAccountsResponse(response.responseText);
   }
 
   /* ------------------------------------------------------ 设置页：主动操作 */
@@ -1734,10 +1743,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       });
 
       if (response.status === 401) {
-        markUnpaired();
-        consoleState.paired = false;
-        renderStatus();
-        renderAccounts();
+        applyUnpairedState('配对已失效，请返回 Pawland 设置页点击「一键配对」。');
         setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，但配对已失效，请重新配对。', 'bad');
         return;
       }
@@ -1747,8 +1753,11 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
         return;
       }
 
-      setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，已同步至 Pawland。', 'ok');
-      void refreshAccounts();
+      if (applyAccountsResponse(response.responseText)) {
+        setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，已同步至 Pawland。', 'ok');
+      } else {
+        setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，但账号清单响应无法解析。', 'bad');
+      }
     } catch (error) {
       setHint(
         consoleState.els.pollHint,
@@ -1841,6 +1850,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
 
     consoleState.busy = true;
+    updateAccountButtons();
     if (buttonNode) {
       buttonNode.disabled = true;
       buttonNode.textContent = '同步中…';
@@ -1858,7 +1868,11 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     } finally {
       consoleState.busy = false;
       renderLogs();
-      await refreshAccounts();
+      if (currentToken()) {
+        await refreshAccounts();
+      } else {
+        applyUnpairedState('配对已失效，请返回 Pawland 设置页点击「一键配对」。');
+      }
     }
   }
 
@@ -1875,8 +1889,10 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
 
     consoleState.busy = true;
+    updateAccountButtons();
     if (buttonNode) {
       buttonNode.disabled = true;
+      buttonNode.textContent = '同步中…';
     }
 
     let succeeded = 0;
@@ -1905,11 +1921,15 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
         }
       }
 
-      setAccountNote(
-        failed === 0
-          ? '已完成 ' + succeeded + ' 个账号的主动同步。'
-          : '同步完成 ' + succeeded + ' 个，失败 ' + failed + ' 个。',
-        failed === 0 ? 'ok' : 'bad');
+      if (!currentToken()) {
+        setAccountNote('配对已失效，请返回 Pawland 设置页点击「一键配对」。', 'bad');
+      } else {
+        setAccountNote(
+          failed === 0
+            ? '已完成 ' + succeeded + ' 个账号的主动同步。'
+            : '同步完成 ' + succeeded + ' 个，失败 ' + failed + ' 个。',
+          failed === 0 ? 'ok' : 'bad');
+      }
     } finally {
       consoleState.busy = false;
       if (buttonNode) {
@@ -1917,7 +1937,11 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       }
 
       renderLogs();
-      await refreshAccounts();
+      if (currentToken()) {
+        await refreshAccounts();
+      } else {
+        applyUnpairedState('配对已失效，请返回 Pawland 设置页点击「一键配对」。');
+      }
     }
   }
 

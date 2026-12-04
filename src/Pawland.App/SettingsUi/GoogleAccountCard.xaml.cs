@@ -19,11 +19,11 @@ namespace Pawland.App.SettingsUi;
 /// <para>Gemini / Antigravity / Stitch 共享 <c>.google.com</c> 登录态，设置页因此只留一个账号入口与一张卡片：
 /// 标题行是 Google 四色图标、共享备注、已接入子服务的额度摘要、Google 总开关与展开箭头；
 /// 展开后按 <see cref="AiQuotaSettingsText.GoogleProviders"/> 顺序列出当前已接入的子产品分块，
-/// 每块各自带开关、额度进度条与同步状态，可以单独暂停某一个子产品。</para>
+/// 每块各自带开关与额度进度条，可以单独暂停某一个子产品。</para>
 /// <para>总开关关闭只是暂停同步：卡片以过期样式（0.45 透明度）留在列表里，数据不清空；
 /// 「移除账号」才会停用并摘掉全部子产品、丢弃各自的本地额度数据。</para>
 /// <para>网页源的数据由篡改猴脚本推送，「立即刷新」只把已启用的子产品排进手动更新队列，
-/// 按钮随即置灰显示「已加入更新队列」，等结果回来或租约到期后自动恢复。</para>
+/// 按钮随即置灰并显示排队倒计时，等结果回来或租约到期后自动恢复。</para>
 /// </remarks>
 internal sealed partial class GoogleAccountCard : UserControl
 {
@@ -100,6 +100,11 @@ internal sealed partial class GoogleAccountCard : UserControl
             ? "关闭后暂停同步整个 Google 账号，卡片保留上次数据"
             : "打开后按子产品开关恢复同步";
 
+        if (_bridgeDown && _session.Coordinator?.BridgeServer is { IsRunning: true })
+        {
+            _bridgeDown = false;
+        }
+
         UpdateActionState(attached, enabled);
         UpdateQueueButtonCountdown();
         PublishNotice(_bridgeDown ? BridgeDownNotice : BuildNotice(attached, snapshots));
@@ -175,7 +180,7 @@ internal sealed partial class GoogleAccountCard : UserControl
     }
 
     /// <summary>
-    /// 按已接入范围重建子产品分块：每块是「图标 + 名称 + 独立开关」，下面接额度明细与该子产品的同步状态行。
+    /// 按已接入范围重建子产品分块：每块是「图标 + 名称 + 独立开关」，下面接额度明细。
     /// </summary>
     private void BuildProviderBlocks(
         IReadOnlyList<AiQuotaProviderKind> attached,
@@ -416,7 +421,13 @@ internal sealed partial class GoogleAccountCard : UserControl
 
     private void OnCountdownTick(object? sender, EventArgs e)
     {
-        if (_session.IsClosed || !IsPending)
+        if (_session.IsClosed)
+        {
+            StopQueueButtonCountdown();
+            return;
+        }
+
+        if (!IsPending)
         {
             StopQueueButtonCountdown();
             Refresh();
@@ -429,10 +440,21 @@ internal sealed partial class GoogleAccountCard : UserControl
     private void StopQueueButtonCountdown() => _countdownTimer?.Stop();
 
     private string BuildQueueButtonText()
-        => AiQuotaSettingsText.FormatBridgeQueueButton(
+    {
+        bool awaitingPlan = _pendingRevisions.Keys.Any(
+            kind => IsProviderPending(kind)
+                && (_session.Coordinator?.IsBridgeRefreshAwaitingPlan(kind) ?? false));
+
+        if (!awaitingPlan)
+        {
+            return AiQuotaSettingsText.QueueButtonDispatched;
+        }
+
+        return AiQuotaSettingsText.FormatBridgeQueueButton(
             _session.Coordinator?.BridgeServer?.LastPlanCheckAt,
             _session.Coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
             DateTimeOffset.Now);
+    }
 
     /// <summary>展开 / 收起明细：标题行始终可见，明细默认收起。</summary>
     private void OnExpandClick(object sender, RoutedEventArgs e)
@@ -586,7 +608,7 @@ internal sealed partial class GoogleAccountCard : UserControl
     /// <summary>
     /// 把指定子产品排进桥接的手动更新队列并记下同步版本。
     /// </summary>
-    /// <returns>桥接正在运行时为 <see langword="true"/>；没跑起来时不排队，由卡片底部给出原因。</returns>
+    /// <returns>桥接正在运行时为 <see langword="true"/>；未运行时不排队，由窗口顶部浮层提示原因。</returns>
     private bool QueueRefresh(IEnumerable<AiQuotaProviderKind> kinds)
     {
         if (_session.Coordinator is not { BridgeServer: { IsRunning: true } } coordinator)

@@ -325,6 +325,9 @@ public static class AiQuotaSettingsText
     /// <summary>按钮在排队但算不出触发时刻时的写法。</summary>
     public const string QueueButtonWaiting = "已加入更新队列";
 
+    /// <summary>手动任务已被脚本取走、等待回包时的按钮文案。</summary>
+    public const string QueueButtonDispatched = "等待脚本同步…";
+
     /// <summary>
     /// 格式化「浏览器同步脚本」卡片首行的状态行（ADR-0008）。
     /// </summary>

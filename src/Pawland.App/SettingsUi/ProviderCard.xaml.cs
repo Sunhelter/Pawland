@@ -21,7 +21,7 @@ namespace Pawland.App.SettingsUi;
 /// <para>凭据区只给操作不给明文：OpenCode Go 只有「清空 Key」，网页源只有「移除账号」，
 /// 点击后清空凭据、关掉开关并把该账号从列表里删掉；重新配置走「添加账号」弹窗。</para>
 /// <para>网页源的数据由篡改猴脚本推送（ADR-0008）：「立即刷新」只把该来源排进手动更新队列，
-/// 按钮随即置灰显示「已加入更新队列」，不发起任何 HTTP 请求；状态行的口径也是脚本同步。</para>
+/// 按钮随即置灰并显示排队倒计时，不发起任何 HTTP 请求。</para>
 /// <para>标题行的开关只管是否参与更新：打开时正常同步与手动刷新，关闭时停止更新，
 /// 卡片保留并整体按过期样式呈现，不冒充最新数据。</para>
 /// </remarks>
@@ -33,7 +33,7 @@ internal sealed partial class ProviderCard : UserControl
     private readonly SettingsSession _session;
     private readonly AiQuotaProviderKind _kind;
 
-    /// <summary>点击「立即刷新」时记下的同步版本；数据回来后版本变化，按钮与状态行随之恢复。</summary>
+    /// <summary>点击「立即刷新」时记下的同步版本；数据回来后版本变化，按钮随之恢复。</summary>
     private long? _pendingRevision;
 
     /// <summary>排队期间在「立即刷新」按钮上按秒倒计时。</summary>
@@ -119,7 +119,7 @@ internal sealed partial class ProviderCard : UserControl
     /// <returns>刷新任务；网页源只是排队，立即完成。</returns>
     /// <remarks>
     /// OpenCode Go 直接请求接口；网页源只把该来源排进手动更新队列，由脚本下一次计划请求带走，
-    /// 应用侧不发任何请求。失败原因只写在卡片状态行，不自动弹窗。
+    /// 应用侧不发任何请求。失败原因统一送往窗口顶部浮层，不弹窗打断操作。
     /// </remarks>
     public async Task RefreshAsync()
     {
@@ -170,7 +170,7 @@ internal sealed partial class ProviderCard : UserControl
         _refreshing = true;
         _pendingRevision = coordinator.GetSyncRevision(_kind);
         UpdateActionState();
-        PublishNotice("正在用已保存的 Key 查询额度…");
+        PublishNotice("正在用已保存的 Key 查询额度…", force: true);
 
         try
         {
@@ -184,7 +184,7 @@ internal sealed partial class ProviderCard : UserControl
         {
             if (!_session.IsClosed)
             {
-                PublishNotice($"刷新失败：{ex.Message}");
+                PublishNotice($"刷新失败：{ex.Message}", force: true);
             }
         }
         finally
@@ -216,7 +216,7 @@ internal sealed partial class ProviderCard : UserControl
 
     /// <summary>
     /// 点击「立即刷新」之后是否还没拿到本轮结果：同步版本没动就算「进行中」，
-    /// 数据一回来（成功或失败）版本变化，按钮与状态行自动恢复。
+    /// 数据一回来（成功或失败）版本变化，按钮自动恢复。
     /// </summary>
     /// <remarks>
     /// 网页源再叠加一层桥接侧判断：脚本迟迟不回包时，租约到期后按钮会恢复可点，
@@ -387,8 +387,14 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnCountdownTick(object? sender, EventArgs e)
     {
+        if (_session.IsClosed)
+        {
+            StopQueueButtonCountdown();
+            return;
+        }
+
         // 租约到期或结果已回来：恢复按钮文案并停表。
-        if (_session.IsClosed || !IsPending)
+        if (!IsPending)
         {
             StopQueueButtonCountdown();
             UpdateActionState();
@@ -401,10 +407,17 @@ internal sealed partial class ProviderCard : UserControl
     private void StopQueueButtonCountdown() => _countdownTimer?.Stop();
 
     private string BuildQueueButtonText()
-        => AiQuotaSettingsText.FormatBridgeQueueButton(
+    {
+        if (_session.Coordinator?.IsBridgeRefreshAwaitingPlan(_kind) != true)
+        {
+            return AiQuotaSettingsText.QueueButtonDispatched;
+        }
+
+        return AiQuotaSettingsText.FormatBridgeQueueButton(
             _session.Coordinator?.BridgeServer?.LastPlanCheckAt,
             _session.Coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
             DateTimeOffset.Now);
+    }
 
     /// <summary>
     /// 卡片上的开关：打开即恢复参与更新并立刻拉一次，关闭即停止更新并保留过期数据展示。
@@ -454,7 +467,7 @@ internal sealed partial class ProviderCard : UserControl
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                PublishNotice($"清空失败：{ex.Message}");
+                PublishNotice($"清空失败：{ex.Message}", force: true);
                 return;
             }
         }

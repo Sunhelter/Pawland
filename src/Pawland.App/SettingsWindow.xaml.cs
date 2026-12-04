@@ -109,6 +109,8 @@ internal sealed partial class SettingsWindow : Window
     /// <remarks>淡出期间若来了新提示，计时器会重新启动，旧的收起动作不再把新提示带走。</remarks>
     private void HideHint()
     {
+        _hintTimer.Stop();
+
         if (HintToast.Visibility != Visibility.Visible)
         {
             return;
@@ -133,8 +135,9 @@ internal sealed partial class SettingsWindow : Window
             return;
         }
 
-        entry.Page.Refresh();
+        // 先挂进窗口内容宿主再刷新，使页面和卡片在 Refresh 时即可经 Window.GetWindow 找到所属窗口。
         ContentHost.Content = entry.Page;
+        entry.Page.Refresh();
         ContentScroll.ScrollToTop();
     }
 

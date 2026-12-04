@@ -182,6 +182,11 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <returns>仍在等待时为 <see langword="true"/>；桥接未运行时为 <see langword="false"/>。</returns>
     public bool IsBridgeRefreshQueued(AiQuotaProviderKind kind) => _bridge?.IsRefreshQueued(kind) ?? false;
 
+    /// <summary>某个网页源是否仍在手动队列中等待脚本下次计划请求取走。</summary>
+    /// <param name="kind">要查询的来源。</param>
+    /// <returns>仍在待取队列时为 <see langword="true"/>；已派发等待回包或桥接未运行时为 <see langword="false"/>。</returns>
+    public bool IsBridgeRefreshAwaitingPlan(AiQuotaProviderKind kind) => _bridge?.IsRefreshAwaitingPlan(kind) ?? false;
+
     /// <summary>清空手动更新队列，供「重置配对」使用：脚本需要重新配对，排队中的任务不会再被执行。</summary>
     public void ClearBridgeRefreshQueue() => _bridge?.ClearRefreshQueue();
 
