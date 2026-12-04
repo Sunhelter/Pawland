@@ -140,6 +140,7 @@ public sealed class UserscriptQuotaIngestor
         AiQuotaProviderKind.AntigravityWeb => ParseAntigravity(request, status, fetchedAt),
         AiQuotaProviderKind.WorkBuddy => ParseWorkBuddy(request, status, fetchedAt),
         AiQuotaProviderKind.DeepSeekWeb => ParseDeepSeek(request, status, fetchedAt),
+        AiQuotaProviderKind.StitchWeb => ParseStitch(request, status, fetchedAt),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "未知的额度来源。"),
     };
 
@@ -240,6 +241,21 @@ public sealed class UserscriptQuotaIngestor
             request.AmountBody,
             request.CostBody,
             fetchedAt);
+    }
+
+    /// <summary>Stitch：状态码与结构判定都交给解析器，它自己会给出登录失效 / 未开通 / 改版的中文原因。</summary>
+    /// <returns>快照；2xx 但没有正文时为 <see langword="null"/>。</returns>
+    private static AiQuotaSnapshot? ParseStitch(
+        QuotaBridgeIngestRequest request,
+        HttpStatusCode status,
+        DateTimeOffset fetchedAt)
+    {
+        if (IsSuccess(status) && !HasText(request.Body))
+        {
+            return null;
+        }
+
+        return StitchWebQuotaProvider.ParseBatchExecuteResponse(request.Body, status, fetchedAt);
     }
 
     /// <summary>把 HTTP 状态码翻译成失败快照；2xx 返回 <see langword="null"/> 表示可以继续解析。</summary>

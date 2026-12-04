@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      0.1.2
+// @version      0.2.0
 // @description  在浏览器内按需采集已登录站点的 AI 额度并推送到 Pawland 灵动岛。Cookie 与会话令牌不离开浏览器。
 // @author       Sunhelter
 // @license      MIT
@@ -9,6 +9,7 @@
 // @noframes
 // @match        https://gemini.google.com/*
 // @match        https://antigravity.google.com/*
+// @match        https://stitch.google.com/*
 // @match        https://www.workbuddy.cn/*
 // @match        https://*.codebuddy.cn/*
 // @match        https://platform.deepseek.com/*
@@ -16,6 +17,7 @@
 // @connect      127.0.0.1
 // @connect      gemini.google.com
 // @connect      aicode.clients6.google.com
+// @connect      stitch.google.com
 // @connect      workbuddy.cn
 // @connect      codebuddy.cn
 // @connect      platform.deepseek.com
@@ -33,10 +35,12 @@
  *    计划由 Pawland 生成，脚本不自己决定刷新节奏，也不硬编码任何定时刷新。
  * 2. 只对 due === true 的来源发起只读接口请求，把原始响应正文与状态码推回 POST /v1/bridge/ingest，
  *    解析全部在 Pawland 侧完成，脚本不解释额度数据。
- * 3. Cookie、SAPISID、localStorage.userToken 只用于向各自站点发起请求，
+ * 3. Cookie、SAPISID、localStorage.userToken 与 Stitch 设置页令牌只用于向各自站点发起请求，
  *    绝不写入发往 127.0.0.1 的请求体，也不经由本脚本输出到控制台。
  * 4. 运行逻辑不绑定域名：用户可在篡改猴扩展的「用户匹配」里加上自己常开的网页，
  *    这样即使一天没打开 AI 站点，也能在该网页标签页里按需同步。
+ * 5. Stitch 与 Gemini / Antigravity 共享同一个 Google 登录态：缺令牌时脚本自己拉一次设置页、
+ *    取 Wiz XSRF 令牌（SNlM0e）后请求额度接口；遇到 400 / 401 / 403 会刷新令牌并最多重试一次。
  */
 (() => {
   'use strict';
@@ -46,9 +50,9 @@
     try {
       const info = typeof GM_info !== 'undefined' ? GM_info : null;
       const version = info && info.script ? info.script.version : '';
-      return String(version || '0.1.2');
+      return String(version || '0.2.0');
     } catch (error) {
-      return '0.1.2';
+      return '0.2.0';
     }
   })();
   const DEFAULT_PORT = 19820;
@@ -65,6 +69,7 @@
     accountHint: 'pawland.accountHint',
     deepseekToken: 'pawland.deepseekToken',
     workbuddyHost: 'pawland.workbuddyHost',
+    stitchAt: 'pawland.stitchAt',
     lastPlanAt: 'pawland.lastPlanAt',
     lastPlanNote: 'pawland.lastPlanNote',
     leases: 'pawland.leases',
@@ -94,7 +99,16 @@
   const DEEPSEEK_AMOUNT_PATH = '/api/v0/usage/by_api_key/amount';
   const DEEPSEEK_COST_PATH = '/api/v0/usage/by_api_key/cost';
 
-  const PROVIDER_NAMES = ['GeminiWeb', 'AntigravityWeb', 'WorkBuddy', 'DeepSeekWeb'];
+  // 与 StitchWebQuotaProvider 的常量逐项对齐：同一份地址、同一个 RPC 标识。
+  const STITCH_HOST = 'stitch.google.com';
+  const STITCH_ORIGIN = 'https://stitch.google.com';
+  const STITCH_SETTINGS_PATH = '/settings';
+  const STITCH_BATCH_URL =
+    STITCH_ORIGIN + '/_/Nemo/data/batchexecute?rpcids=N5xENe&source-path=%2Fsettings&rt=c';
+  const STITCH_RPC_ID = 'N5xENe';
+  const STITCH_FREQ = '[[["N5xENe","[]",null,"generic"]]]';
+
+  const PROVIDER_NAMES = ['GeminiWeb', 'AntigravityWeb', 'StitchWeb', 'WorkBuddy', 'DeepSeekWeb'];
 
   let pollSeconds = POLL_FALLBACK_SECONDS;
   let pollTimer = null;
@@ -291,6 +305,57 @@
   }
 
   /**
+   * 从设置页 HTML 里取 Wiz XSRF 令牌（SNlM0e）与可选的构建标识（cfb2h）。
+   *
+   * 只做正则取值，不渲染、不缓存整页正文；拿到的令牌仅用于发起本页面的额度请求。
+   */
+  function extractStitchAuth(html) {
+    const source = String(html || '');
+    const token = source.match(/"SNlM0e"\s*:\s*"([^"]+)"/);
+    const build = source.match(/"cfb2h"\s*:\s*"([^"]+)"/);
+
+    return {
+      token: token ? token[1] : '',
+      bl: build ? build[1] : '',
+    };
+  }
+
+  /**
+   * 在 Stitch 页面里直接读 `window.WIZ_global_data.SNlM0e`；取不到时退回扫内联脚本。
+   *
+   * 只扫 `<script>` 的文本，不读页面可见正文，也不改动页面。
+   */
+  function readPageStitchToken() {
+    try {
+      const data = window.WIZ_global_data;
+      if (data && typeof data.SNlM0e === 'string' && data.SNlM0e) {
+        return data.SNlM0e;
+      }
+    } catch (error) {
+      // 页面没暴露 WIZ_global_data：继续走脚本扫描。
+    }
+
+    try {
+      const scripts = document.querySelectorAll('script');
+      for (let index = 0; index < scripts.length; index += 1) {
+        const text = scripts[index].textContent || '';
+        if (text.indexOf('SNlM0e') < 0) {
+          continue;
+        }
+
+        const parsed = extractStitchAuth(text);
+        if (parsed.token) {
+          return parsed.token;
+        }
+      }
+    } catch (error) {
+      // 页面结构异常时按「没读到」处理，缺令牌的那次同步会自己拉一次设置页。
+    }
+
+    return '';
+  }
+
+  /**
    * 打开对应站点页面时顺手刷新篡改猴私有缓存；缓存只留在扩展存储里，不进入任何请求体。
    */
   function cacheSiteCredentials() {
@@ -314,6 +379,13 @@
       const token = readDeepSeekToken();
       if (token) {
         writeValue(KEY.deepseekToken, token);
+      }
+    }
+
+    if (host === STITCH_HOST) {
+      const stitchToken = readPageStitchToken();
+      if (stitchToken) {
+        writeValue(KEY.stitchAt, stitchToken);
       }
     }
 
@@ -501,6 +573,8 @@
         await syncGemini(token, port, accountId);
       } else if (provider === 'AntigravityWeb') {
         await syncAntigravity(token, port, accountId);
+      } else if (provider === 'StitchWeb') {
+        await syncStitch(token, port, accountId);
       } else if (provider === 'WorkBuddy') {
         await syncWorkBuddy(token, port, accountId);
       } else if (provider === 'DeepSeekWeb') {
@@ -633,6 +707,104 @@
     });
 
     recordStatus('AntigravityWeb', message);
+  }
+
+  /**
+   * 拉一次 Stitch 设置页，取出 Wiz XSRF 令牌。
+   *
+   * 拿不到令牌时把状态码与正文原样带回：200 但是登录页时同样回正文，由 Pawland 判成「登录已失效」。
+   */
+  async function fetchStitchAuth() {
+    const response = await request({
+      url: STITCH_ORIGIN + STITCH_SETTINGS_PATH,
+      headers: { Accept: 'text/html,application/xhtml+xml' },
+      timeout: 20000,
+    });
+
+    const parsed = extractStitchAuth(response.responseText);
+
+    if (response.status === 200 && parsed.token) {
+      writeValue(KEY.stitchAt, parsed.token);
+      return { token: parsed.token, bl: parsed.bl, status: response.status, body: '' };
+    }
+
+    return { token: '', bl: '', status: response.status, body: response.responseText };
+  }
+
+  /** 用 Wiz 令牌请求 Stitch 的额度接口；表单是 f.req + at（可选 bl），不需要 SAPISIDHASH。 */
+  function postStitchBatch(auth) {
+    let data = 'f.req=' + encodeURIComponent(STITCH_FREQ) + '&at=' + encodeURIComponent(auth.token);
+    if (auth.bl) {
+      data += '&bl=' + encodeURIComponent(auth.bl);
+    }
+
+    return request({
+      method: 'POST',
+      url: STITCH_BATCH_URL,
+      data: data,
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        Referer: STITCH_ORIGIN + STITCH_SETTINGS_PATH,
+        Accept: '*/*',
+      },
+      timeout: 25000,
+    });
+  }
+
+  /** 令牌过期或接口没回目标 RPC 时需要刷新一次令牌再重试。 */
+  function needsStitchRetry(response) {
+    if (!response) {
+      return true;
+    }
+
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      return true;
+    }
+
+    return String(response.responseText || '').indexOf(STITCH_RPC_ID) < 0;
+  }
+
+  async function syncStitch(token, port, accountId) {
+    // Stitch 与 Gemini / Antigravity 共用 Google 登录态，只多一个短命的 Wiz XSRF 令牌。
+    let auth = { token: String(readValue(KEY.stitchAt, '') || ''), bl: '', status: 0, body: '' };
+
+    if (!auth.token) {
+      auth = await fetchStitchAuth();
+    }
+
+    if (!auth.token) {
+      // 连设置页都拿不到令牌：把这次 GET 的结果原样推回，比静默跳过更能说明问题。
+      const message = await pushSnapshot(port, token, {
+        accountId: accountId,
+        provider: 'StitchWeb',
+        statusCode: auth.status,
+        body: auth.body,
+      });
+
+      recordStatus('StitchWeb', message);
+      return;
+    }
+
+    let response = await postStitchBatch(auth);
+
+    if (needsStitchRetry(response)) {
+      // 令牌大概已经轮换：清掉旧值，重拉一次设置页，只重试一次。
+      deleteValue(KEY.stitchAt);
+      const refreshed = await fetchStitchAuth();
+
+      response = refreshed.token
+        ? await postStitchBatch(refreshed)
+        : { status: refreshed.status, responseText: refreshed.body };
+    }
+
+    const message = await pushSnapshot(port, token, {
+      accountId: accountId,
+      provider: 'StitchWeb',
+      statusCode: response.status,
+      body: response.responseText,
+    });
+
+    recordStatus('StitchWeb', message);
   }
 
   async function syncWorkBuddy(token, port, accountId) {
@@ -843,6 +1015,7 @@
     const statuses = readMap(KEY.statuses);
     const sapisidReady = Boolean(readValue(KEY.sapisid, ''));
     const deepSeekReady = Boolean(readValue(KEY.deepseekToken, ''));
+    const stitchReady = Boolean(readValue(KEY.stitchAt, ''));
 
     const lines = [
       'Pawland 额度同步脚本 ' + SCRIPT_VERSION,
@@ -863,6 +1036,7 @@
     lines.push('');
     lines.push('Antigravity 需要先打开一次 antigravity.google.com 或 gemini.google.com：' + (sapisidReady ? '已缓存 SAPISID' : '尚未缓存'));
     lines.push('DeepSeek 需要先打开一次 platform.deepseek.com：' + (deepSeekReady ? '已缓存登录令牌' : '尚未缓存'));
+    lines.push('Stitch 与 Gemini / Antigravity 共享 Google 登录态：' + (stitchReady ? '已缓存设置页令牌' : '首次同步时自动获取（需该 Google 账号已开通 Stitch）'));
     lines.push('');
     lines.push('常驻站点（可选）：在篡改猴扩展里打开「设置 → 包括/排除 → 用户匹配」，');
     lines.push('添加自己每天都会开着的网页（例如 https://www.bilibili.com/*），');
@@ -893,7 +1067,7 @@
 
   function clearPairing() {
     const confirmed = window.confirm(
-      '将清除本地配对令牌、SAPISID 与 DeepSeek 登录令牌缓存、同步状态。清除后需要重新配对，确定继续？'
+      '将清除本地配对令牌、SAPISID、DeepSeek 登录令牌、Stitch 设置页令牌缓存与同步状态。清除后需要重新配对，确定继续？'
     );
 
     if (!confirmed) {
@@ -906,6 +1080,7 @@
       KEY.accountHint,
       KEY.deepseekToken,
       KEY.workbuddyHost,
+      KEY.stitchAt,
       KEY.lastPlanAt,
       KEY.lastPlanNote,
       KEY.leases,

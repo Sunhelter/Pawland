@@ -382,6 +382,7 @@ internal sealed partial class AddAccountDialog : Window
         AiQuotaProviderKind.AntigravityWeb => "读取 Antigravity 网页的 5 小时与每周额度。",
         AiQuotaProviderKind.WorkBuddy => "读取 WorkBuddy 网页的积分余额与赠分状态。",
         AiQuotaProviderKind.DeepSeekWeb => "读取 DeepSeek 网页的账户余额与时段用量。",
+        AiQuotaProviderKind.StitchWeb => "读取 Google Stitch 网页的今日积分与每日上限。",
         _ => string.Empty,
     };
 
@@ -400,6 +401,7 @@ internal sealed partial class AddAccountDialog : Window
         AiQuotaProviderKind.AntigravityWeb => "https://antigravity.google.com/remote",
         AiQuotaProviderKind.WorkBuddy => "https://www.workbuddy.cn/profile/plans-usage#usage-detail",
         AiQuotaProviderKind.DeepSeekWeb => "https://platform.deepseek.com/usage",
+        AiQuotaProviderKind.StitchWeb => "https://stitch.google.com/settings",
         _ => "https://www.workbuddy.cn",
     };
 }

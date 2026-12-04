@@ -63,6 +63,7 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.False(quota.OpenCodeGoEnabled);
         Assert.False(quota.AntigravityWebEnabled);
         Assert.False(quota.DeepSeekWebEnabled);
+        Assert.False(quota.StitchWebEnabled);
         Assert.Empty(quota.AccountLabels);
         Assert.Equal(AiQuotaSettings.DefaultRefreshIntervalMinutes, quota.RefreshIntervalMinutes);
         Assert.Equal(AiQuotaSettings.DefaultBridgePort, quota.BridgePort);
@@ -94,6 +95,7 @@ public sealed class CapsuleSettingsTests : IDisposable
                     WorkBuddyEnabled = false,
                     OpenCodeGoEnabled = true,
                     AntigravityWebEnabled = true,
+                    StitchWebEnabled = true,
                     RefreshIntervalMinutes = 15,
                 },
             },
@@ -116,6 +118,7 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.False(actual.Island.AiQuota.WorkBuddyEnabled);
         Assert.True(actual.Island.AiQuota.OpenCodeGoEnabled);
         Assert.True(actual.Island.AiQuota.AntigravityWebEnabled);
+        Assert.True(actual.Island.AiQuota.StitchWebEnabled);
         Assert.Equal(15, actual.Island.AiQuota.RefreshIntervalMinutes);
     }
 
@@ -241,6 +244,136 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.True(reloaded.DetachProvider(AiQuotaProviderKind.WorkBuddy));
         store.Save(reloadedRoot);
         Assert.False(store.Load().Island.AiQuota.IsProviderAttached(AiQuotaProviderKind.WorkBuddy));
+    }
+
+    [Fact]
+    public void Load_LegacyJsonWithoutStitchField_DefaultsToDisabled()
+    {
+        // Stitch 是 PR A 新增的来源：旧 settings.json 没有这个字段，必须无损加载并按「未接入」处理。
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": {
+                "aiQuota": {
+                  "geminiWebEnabled": true,
+                  "antigravityWebEnabled": true,
+                  "attachedProviders": ["GeminiWeb", "AntigravityWeb"]
+                }
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        AiQuotaSettings quota = store.Load().Island.AiQuota;
+
+        Assert.False(quota.StitchWebEnabled);
+        Assert.False(quota.IsProviderEnabled(AiQuotaProviderKind.StitchWeb));
+        Assert.False(quota.IsProviderAttached(AiQuotaProviderKind.StitchWeb));
+        Assert.True(quota.IsProviderEnabled(AiQuotaProviderKind.GeminiWeb));
+        Assert.False(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void GoogleHelpers_TrackAttachedAndEnabledSubProviders()
+    {
+        var quota = new AiQuotaSettings();
+
+        Assert.False(quota.HasAnyAttachedGoogleProvider());
+        Assert.False(quota.HasAnyEnabledGoogleProvider());
+
+        quota.AttachProvider(AiQuotaProviderKind.GeminiWeb);
+        quota.SetProviderEnabled(AiQuotaProviderKind.GeminiWeb, true);
+
+        Assert.True(quota.HasAnyAttachedGoogleProvider());
+        Assert.True(quota.HasAnyEnabledGoogleProvider());
+
+        quota.SetProviderEnabled(AiQuotaProviderKind.GeminiWeb, false);
+        Assert.True(quota.HasAnyAttachedGoogleProvider());
+        Assert.False(quota.HasAnyEnabledGoogleProvider());
+
+        // 非 Google 来源不影响家族判定。
+        quota.AttachProvider(AiQuotaProviderKind.WorkBuddy);
+        quota.SetProviderEnabled(AiQuotaProviderKind.WorkBuddy, true);
+        Assert.False(quota.HasAnyEnabledGoogleProvider());
+    }
+
+    [Fact]
+    public void SetGoogleProvidersEnabled_OnlyTouchesAttachedSubProviders()
+    {
+        var quota = new AiQuotaSettings();
+        quota.AttachProvider(AiQuotaProviderKind.GeminiWeb);
+        quota.AttachProvider(AiQuotaProviderKind.StitchWeb);
+
+        // Antigravity 没添加过：总开关不该把它悄悄启起来。
+        Assert.True(quota.SetGoogleProvidersEnabled(true));
+        Assert.True(quota.GeminiWebEnabled);
+        Assert.True(quota.StitchWebEnabled);
+        Assert.False(quota.AntigravityWebEnabled);
+
+        Assert.True(quota.SetGoogleProvidersEnabled(false));
+        Assert.False(quota.GeminiWebEnabled);
+        Assert.False(quota.StitchWebEnabled);
+
+        // 已经是目标状态时不再算改动。
+        Assert.False(quota.SetGoogleProvidersEnabled(false));
+    }
+
+    [Fact]
+    public void GoogleLabel_ReadsLegacyPerProviderLabelAndWritesSharedKey()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        var settings = new PawlandSettings();
+
+        // 旧配置只把备注写在一张 Gemini 卡上：聚合卡片要能直接沿用。
+        settings.Island.AiQuota.SetAccountLabel(AiQuotaProviderKind.GeminiWeb, "主力号");
+        Assert.Equal("主力号", settings.Island.AiQuota.GetGoogleAccountLabel());
+
+        settings.Island.AiQuota.SetGoogleAccountLabel("家庭号");
+        Assert.Equal("家庭号", settings.Island.AiQuota.GetGoogleAccountLabel());
+        Assert.Equal(string.Empty, settings.Island.AiQuota.GetAccountLabel(AiQuotaProviderKind.GeminiWeb));
+        Assert.True(settings.Island.AiQuota.AccountLabels.ContainsKey(AiQuotaSettings.GoogleAccountLabelKey));
+
+        store.Save(settings);
+        AiQuotaSettings reloaded = store.Load().Island.AiQuota;
+        Assert.Equal("家庭号", reloaded.GetGoogleAccountLabel());
+
+        // 清空共享备注后不再回落到任何子产品备注。
+        reloaded.SetGoogleAccountLabel("  ");
+        Assert.Equal(string.Empty, reloaded.GetGoogleAccountLabel());
+        Assert.False(reloaded.AccountLabels.ContainsKey(AiQuotaSettings.GoogleAccountLabelKey));
+    }
+
+    [Fact]
+    public void DetachAllGoogleProviders_ClearsFlagsAttachmentAndLabels()
+    {
+        var quota = new AiQuotaSettings();
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            quota.AttachProvider(kind);
+            quota.SetProviderEnabled(kind, true);
+            quota.SetAccountLabel(kind, "备用号");
+        }
+
+        quota.SetGoogleAccountLabel("家庭号");
+
+        Assert.True(quota.DetachAllGoogleProviders());
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            Assert.False(quota.IsProviderEnabled(kind));
+            Assert.False(quota.IsProviderAttached(kind));
+            Assert.Equal(string.Empty, quota.GetAccountLabel(kind));
+        }
+
+        Assert.Equal(string.Empty, quota.GetGoogleAccountLabel());
+        Assert.False(quota.HasAnyAttachedGoogleProvider());
+
+        // 都已经清理干净：再调一次不再算改动。
+        Assert.False(quota.DetachAllGoogleProviders());
     }
 
     [Fact]

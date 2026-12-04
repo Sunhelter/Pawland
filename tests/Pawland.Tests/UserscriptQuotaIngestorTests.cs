@@ -5,7 +5,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 篡改猴脚本推送的分发器测试（ADR-0008）：四个来源的原始响应都交给既有静态解析器，
+/// 篡改猴脚本推送的分发器测试（ADR-0008）：五个来源的原始响应都交给既有静态解析器，
 /// HTTP 状态码按脚本方案的语义翻译（401 / 403 引导回浏览器重新登录，429 提示限流），
 /// 未知来源与 OpenCode Go 明确拒绝。样本与既有解析器单测同一组脱敏数据。
 /// </summary>
@@ -39,6 +39,15 @@ public sealed class UserscriptQuotaIngestorTests
 
     private const string DeepSeekCostBody =
         """{"code":0,"msg":"","data":{"biz_code":0,"biz_msg":"","biz_data":{"start":1795622400,"end":1796227200,"bucket":86400,"models":["deepseek-flash"],"functions":[],"data":[{"currency":"CNY","series":[{"api_key":{"tracking_id":"redacted","name":"redacted","sensitive_id":"","valid":true,"key_type":"DSH"},"model":"deepseek-flash","buckets":[{"time":1795881600,"cost":"1.3120576400000000"}]}],"function_series":[]}]}}}""";
+
+    /// <summary>Stitch 的真实脱敏分片：索引 8 为今日已用 65，索引 9 为每日上限 400。</summary>
+    private const string StitchBody =
+        """
+        )]}'
+
+        123
+        [["wrb.fr","N5xENe","[null,null,null,null,null,null,null,null,65,400,null,10000000,null,null,null,null,1,1]",null,null,null,"generic"]]
+        """;
 
     private readonly UserscriptQuotaIngestor _ingestor = new();
 
@@ -158,6 +167,7 @@ public sealed class UserscriptQuotaIngestorTests
     [InlineData("WorkBuddy", 403)]
     [InlineData("AntigravityWeb", 401)]
     [InlineData("DeepSeekWeb", 403)]
+    [InlineData("StitchWeb", 401)]
     public void Dispatch_SessionRejectedStatus_GuidesUserBackToBrowser(string provider, int statusCode)
     {
         UserscriptQuotaIngestResult result = _ingestor.Dispatch(
@@ -185,6 +195,7 @@ public sealed class UserscriptQuotaIngestorTests
     [InlineData("AntigravityWeb")]
     [InlineData("WorkBuddy")]
     [InlineData("DeepSeekWeb")]
+    [InlineData("StitchWeb")]
     public void Dispatch_RateLimitedStatus_ReportsRetryLater(string provider)
     {
         UserscriptQuotaIngestResult result = _ingestor.Dispatch(
@@ -215,6 +226,64 @@ public sealed class UserscriptQuotaIngestorTests
         Assert.True(result.Accepted);
         Assert.False(result.Succeeded);
         Assert.Contains("HTTP 500", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Dispatch_StitchWeb_ReusesBatchExecuteParser()
+    {
+        UserscriptQuotaIngestResult result = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "StitchWeb",
+                Body = StitchBody,
+                AccountHint = "demo.user@gmail.com",
+            },
+            Now);
+
+        Assert.True(result.Accepted);
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal("StitchWeb", result.Provider);
+
+        AiQuotaSnapshot snapshot = Assert.IsType<AiQuotaSnapshot>(result.Snapshot);
+        Assert.Equal(AiQuotaProviderKind.StitchWeb, snapshot.Provider);
+        Assert.Equal("Stitch", snapshot.DisplayName);
+
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal("今日积分", window.Label);
+        Assert.Equal(83.75, window.RemainingPercent!.Value, 6);
+        Assert.Equal(65.0, window.UsedAmount!.Value, 6);
+        Assert.Equal(400.0, window.TotalAmount!.Value, 6);
+        Assert.Contains("已同步", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Dispatch_StitchWeb401_UsesProviderExpiredWording()
+    {
+        UserscriptQuotaIngestResult result = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest { Provider = "StitchWeb", StatusCode = 401, Body = "{}" },
+            Now);
+
+        Assert.True(result.Accepted);
+        Assert.False(result.Succeeded);
+
+        string message = Assert.IsType<AiQuotaSnapshot>(result.Snapshot).ErrorMessage!;
+        Assert.Contains("stitch.google.com", message, StringComparison.Ordinal);
+        Assert.Contains("重新登录", message, StringComparison.Ordinal);
+        Assert.Contains("Stitch", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("StitchWeb", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("CDP", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Dispatch_StitchWebMissingBody_IsRejected()
+    {
+        UserscriptQuotaIngestResult result = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest { Provider = "StitchWeb", Body = "   " },
+            Now);
+
+        Assert.False(result.Accepted);
+        Assert.Null(result.Snapshot);
+        Assert.Contains("body", result.Message, StringComparison.Ordinal);
     }
 
     [Theory]

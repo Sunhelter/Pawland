@@ -17,4 +17,7 @@ public enum AiQuotaProviderKind
 
     /// <summary>DeepSeek Web 的用量页（账户余额与时段用量，由篡改猴脚本同步）。</summary>
     DeepSeekWeb = 4,
+
+    /// <summary>Google Stitch 设置页的今日积分额度（由篡改猴脚本同步）。</summary>
+    StitchWeb = 5,
 }

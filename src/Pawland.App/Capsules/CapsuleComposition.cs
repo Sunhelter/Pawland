@@ -144,6 +144,7 @@ internal sealed class CapsuleComposition : IDisposable
         new WorkBuddyQuotaProvider(),
         new OpenCodeGoQuotaProvider(Secrets, _httpClient),
         new AntigravityWebQuotaProvider(),
+        new StitchWebQuotaProvider(),
         new DeepSeekWebQuotaProvider(),
     ];
 

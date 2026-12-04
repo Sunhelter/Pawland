@@ -92,6 +92,7 @@ public static class CapsuleSummary
         AiQuotaProviderKind.OpenCodeGo => "OpenCode Go",
         AiQuotaProviderKind.AntigravityWeb => "Antigravity",
         AiQuotaProviderKind.DeepSeekWeb => "DeepSeek",
+        AiQuotaProviderKind.StitchWeb => "Stitch",
         _ => "AI 额度",
     };
 
@@ -104,6 +105,7 @@ public static class CapsuleSummary
         AiQuotaProviderKind.OpenCodeGo => "OC",
         AiQuotaProviderKind.AntigravityWeb => "AG",
         AiQuotaProviderKind.DeepSeekWeb => "DS",
+        AiQuotaProviderKind.StitchWeb => "ST",
         _ => "AI",
     };
 
