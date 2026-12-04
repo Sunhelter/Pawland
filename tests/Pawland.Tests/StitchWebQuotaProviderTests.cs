@@ -306,13 +306,12 @@ public sealed class StitchWebQuotaProviderTests
     public void Provider_IsBridgePushWithoutFetching()
     {
         var provider = new StitchWebQuotaProvider();
-        IAiQuotaProvider contract = provider;
 
         Assert.Equal(AiQuotaProviderKind.StitchWeb, provider.Kind);
         Assert.Equal("Stitch", provider.DisplayName);
 
         // 网页源不实现主动拉取：默认通道就是桥接推送，应用不会替它发请求。
-        Assert.Equal(AiQuotaProviderTransport.BridgePush, contract.Transport);
+        Assert.Equal(AiQuotaProviderTransport.BridgePush, ((IAiQuotaProvider)provider).Transport);
     }
 
     [Fact]
