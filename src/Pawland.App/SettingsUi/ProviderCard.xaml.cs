@@ -87,7 +87,8 @@ internal sealed partial class ProviderCard : UserControl
 
         AiQuotaSnapshot? snapshot = FindSnapshot();
 
-        UpdatedText.Text = AiQuotaSettingsText.FormatSnapshotTime(snapshot);
+        // 同步方式与更新时间合并成一句：标题下那行摘要只留额度数值，卡片不再出现两处时间。
+        UpdatedText.Text = AiQuotaSettingsText.FormatSyncFooter(_kind, snapshot);
         SubtitleText.Text = BuildSubtitle(snapshot);
 
         // 开关关掉表示停止更新：上次数据留在卡片上，但整块按过期样式变淡，
@@ -232,13 +233,12 @@ internal sealed partial class ProviderCard : UserControl
         => _kind == AiQuotaProviderKind.OpenCodeGo ? "正在用已保存的 Key 查询额度…" : AiQuotaSettingsText.BridgeQueued;
 
     /// <summary>
-    /// 状态行的口径：网页源讲「篡改猴脚本同步」，OpenCode Go 仍讲采集结果（ADR-0008）。
+    /// 状态行的口径：只讲问题（失败原因、缓存时刻、尚未同步），成功时留空，
+    /// 更新时间统一放在卡片底部的「经…同步 · 更新于…」里（ADR-0008）。
     /// </summary>
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
     private string BuildStatusText(AiQuotaSnapshot? snapshot)
-        => _kind == AiQuotaProviderKind.OpenCodeGo
-            ? AiQuotaSettingsText.FormatSnapshotStatus(snapshot)
-            : AiQuotaSettingsText.FormatBridgeSnapshotStatus(snapshot);
+        => AiQuotaSettingsText.FormatSyncStatus(_kind, snapshot);
 
     /// <summary>标题后接用户填的备注别名，用间隔号分隔，用于区分同名账号。</summary>
     private string BuildTitle(string title)
@@ -249,18 +249,14 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     /// <summary>标题下的一行摘要：各窗口已用比例；没有数据时退回来源类型。</summary>
+    /// <remarks>同步方式统一写在底部的时间行里，这里不再重复「API Key」。</remarks>
     private string BuildSubtitle(AiQuotaSnapshot? snapshot)
     {
         string summary = AiQuotaSettingsText.FormatWindowSummary(snapshot);
 
-        if (summary.Length == 0)
-        {
-            return CapsuleSummary.IsBalanceProvider(_kind) ? "余额 / 积分" : "额度百分比";
-        }
-
-        return _kind == AiQuotaProviderKind.OpenCodeGo
-            ? string.Concat("API Key · ", summary)
-            : summary;
+        return summary.Length > 0
+            ? summary
+            : CapsuleSummary.IsBalanceProvider(_kind) ? "余额 / 积分" : "额度百分比";
     }
 
     /// <summary>展开 / 收起明细：标题行始终可见，明细默认收起。</summary>

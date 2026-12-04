@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using Pawland.Core.AiQuota;
 
@@ -26,6 +26,15 @@ public static class AiQuotaSettingsText
 
     /// <summary>篡改猴脚本已配对但本轮还没同步过时的状态行。</summary>
     public const string BridgeWaiting = "等待篡改猴脚本同步…";
+
+    /// <summary>OpenCode Go 的同步方式展示名：个人 API Key 直连接口，不经过篡改猴脚本。</summary>
+    public const string SyncMethodApiKey = "API Key";
+
+    /// <summary>网页源的同步方式展示名：篡改猴脚本在浏览器内读取后经本机桥接推送。</summary>
+    public const string SyncMethodUserscript = "篡改猴脚本";
+
+    /// <summary>从来没有同步过（或本机没有缓存）时的更新时间写法。</summary>
+    public const string NoSyncRecord = "尚无同步记录";
 
     /// <summary>已排进手动更新队列、等脚本下一次计划请求带走时的状态行。</summary>
     public const string BridgeQueued = "已加入更新队列，篡改猴脚本下一次计划请求会带上它。";
@@ -186,8 +195,8 @@ public static class AiQuotaSettingsText
     /// <param name="attached">已接入的 Google 子产品。</param>
     /// <param name="snapshots">各来源的最新快照，缺项按「没有数据」处理。</param>
     /// <returns>
-    /// 形如 <c>接入范围：Gemini / Stitch · 最近同步 15:42</c>；
-    /// 还没有任何同步记录时为 <c>接入范围：Gemini / Stitch · 尚未同步</c>。
+    /// 形如 <c>接入范围：Gemini / Stitch · 经篡改猴脚本同步 · 更新于 15:42</c>；
+    /// 还没有任何同步记录时为 <c>接入范围：Gemini / Stitch · 等待篡改猴脚本同步…</c>。
     /// </returns>
     public static string FormatGoogleFooter(
         IEnumerable<AiQuotaProviderKind> attached,
@@ -199,12 +208,12 @@ public static class AiQuotaSettingsText
 
         if (FindLatestGoogleSync(attached, snapshots) is not DateTimeOffset latest)
         {
-            return string.Concat("接入范围：", names, " · 尚未同步");
+            return string.Concat("接入范围：", names, " · ", BridgeWaiting);
         }
 
         string time = latest.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
 
-        return string.Concat("接入范围：", names, " · 最近同步 ", time);
+        return string.Concat("接入范围：", names, " · 经", SyncMethodUserscript, "同步 · 更新于 ", time);
     }
 
     /// <summary>
@@ -577,11 +586,11 @@ public static class AiQuotaSettingsText
     }
 
     /// <summary>
-    /// 格式化网页源卡片的状态行：口径是「篡改猴脚本同步」，不再提浏览器会话或重新连接（ADR-0008）。
+    /// 格式化网页源的状态行：口径是「篡改猴脚本同步」，不再提浏览器会话或重新连接（ADR-0008）。
     /// </summary>
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
     /// <returns>
-    /// 有新鲜数据时形如 <c>经篡改猴脚本同步 · 15:42 更新</c>；尚未同步时为
+    /// 有新鲜数据时只给 <c>更新于 15:42</c>（同步方式由卡片底部统一说明）；尚未同步时为
     /// <c>等待篡改猴脚本同步…</c>；失效时给出回浏览器重新登录的引导。
     /// </returns>
     public static string FormatBridgeSnapshotStatus(AiQuotaSnapshot? snapshot)
@@ -621,8 +630,68 @@ public static class AiQuotaSettingsText
         }
 
         return time.Length == 0
-            ? "经篡改猴脚本同步"
-            : string.Create(CultureInfo.InvariantCulture, $"经篡改猴脚本同步 · {time} 更新");
+            ? string.Empty
+            : string.Create(CultureInfo.InvariantCulture, $"更新于 {time}");
+    }
+
+    /// <summary>
+    /// 卡片底部统一的更新时间行：「经 &lt;更新方式&gt; 同步 · 更新于 &lt;时刻&gt;」。
+    /// </summary>
+    /// <param name="kind">AI 额度来源，决定更新方式文案。</param>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    /// <returns>
+    /// OpenCode Go 形如 <c>经 API Key 同步 · 更新于 20:36</c>，网页源形如
+    /// <c>经篡改猴脚本同步 · 更新于 20:34</c>；没有同步记录时为
+    /// <c>经 API Key 同步 · 尚无同步记录</c>。
+    /// </returns>
+    /// <remarks>
+    /// 卡片里原来分两处写「经…同步」与「更新于…」，读起来像两条互不相干的信息；
+    /// 现在合并成同一句，标题下那行摘要也只留额度数值。
+    /// </remarks>
+    public static string FormatSyncFooter(AiQuotaProviderKind kind, AiQuotaSnapshot? snapshot)
+    {
+        string method = SyncMethodOf(kind);
+        string prefix = char.IsAscii(method[0]) ? string.Concat("经 ", method, " 同步") : string.Concat("经", method, "同步");
+
+        return string.Concat(
+            prefix,
+            " · ",
+            FormatSnapshotTime(snapshot) is string time && time.Length > 0 ? time : NoSyncRecord);
+    }
+
+    /// <summary>取来源的同步方式展示名，供卡片文案与测试共用。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>OpenCode Go 为 <c>API Key</c>，其余网页源为 <c>篡改猴脚本</c>。</returns>
+    public static string SyncMethodOf(AiQuotaProviderKind kind)
+        => kind == AiQuotaProviderKind.OpenCodeGo ? SyncMethodApiKey : SyncMethodUserscript;
+
+    /// <summary>
+    /// 卡片中间那行状态提示：只讲问题（失败原因、缓存时刻、尚未同步），
+    /// 同步成功时返回空串——更新时间统一由 <see cref="FormatSyncFooter"/> 在底部给。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    /// <returns>需要提示时的中文文案；一切正常时为空串。</returns>
+    public static string FormatSyncStatus(AiQuotaProviderKind kind, AiQuotaSnapshot? snapshot)
+        => kind == AiQuotaProviderKind.OpenCodeGo
+            ? FormatSnapshotStatus(snapshot)
+            : FormatBridgeIssueStatus(snapshot);
+
+    /// <summary>
+    /// 网页源的状态提示，同步成功时返回空串（不再复述「经篡改猴脚本同步」）。
+    /// </summary>
+    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    /// <returns>尚未同步时为等待提示；失败与过期沿用 <see cref="FormatBridgeSnapshotStatus"/> 的口径。</returns>
+    public static string FormatBridgeIssueStatus(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return BridgeWaiting;
+        }
+
+        return !snapshot.Succeeded || snapshot.IsStale
+            ? FormatBridgeSnapshotStatus(snapshot)
+            : string.Empty;
     }
 
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>

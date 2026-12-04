@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
@@ -98,10 +98,23 @@ public sealed class SettingsPanelTextTests
             Windows = [new QuotaWindow { Label = "本周", RemainingPercent = 60.0 }],
         };
 
+        // 成功时只给更新时间：同步方式统一写在卡片底部的 FormatSyncFooter 里，不再重复。
         string synced = AiQuotaSettingsText.FormatBridgeSnapshotStatus(fresh);
         string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
-        Assert.Equal($"经篡改猴脚本同步 · {clock} 更新", synced);
+        Assert.Equal($"更新于 {clock}", synced);
+        Assert.DoesNotContain("篡改猴脚本同步", synced, StringComparison.Ordinal);
         Assert.DoesNotContain("会话", synced, StringComparison.Ordinal);
+
+        // 卡片中间那行只讲问题：成功留空，失败 / 过期照旧给原因。
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatBridgeIssueStatus(fresh));
+        Assert.Equal(AiQuotaSettingsText.BridgeWaiting, AiQuotaSettingsText.FormatBridgeIssueStatus(null));
+        Assert.Contains("重新登录", AiQuotaSettingsText.FormatBridgeIssueStatus(
+            new AiQuotaSnapshot
+            {
+                Provider = AiQuotaProviderKind.StitchWeb,
+                Succeeded = false,
+                ErrorMessage = "Stitch 网页登录已失效，请在浏览器中重新登录 stitch.google.com 后重新同步。",
+            }), StringComparison.Ordinal);
 
         var expired = new AiQuotaSnapshot
         {
@@ -286,6 +299,78 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
+    public void FormatSyncFooter_MergesSyncMethodAndUpdateTime()
+    {
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        var web = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            FetchedAt = LocalSyncAt,
+            Succeeded = true,
+        };
+
+        var apiKey = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.OpenCodeGo,
+            FetchedAt = LocalSyncAt,
+            Succeeded = true,
+        };
+
+        // 两条来源只差更新方式：网页源讲篡改猴脚本，OpenCode Go 讲 API Key。
+        Assert.Equal($"经篡改猴脚本同步 · 更新于 {clock}", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, web));
+        Assert.Equal($"经 API Key 同步 · 更新于 {clock}", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.OpenCodeGo, apiKey));
+        Assert.Equal("篡改猴脚本", AiQuotaSettingsText.SyncMethodOf(AiQuotaProviderKind.StitchWeb));
+        Assert.Equal("API Key", AiQuotaSettingsText.SyncMethodOf(AiQuotaProviderKind.OpenCodeGo));
+
+        // 没有快照或时间戳缺失时明确写「尚无同步记录」，不冒充刚同步过。
+        Assert.Equal(
+            "经篡改猴脚本同步 · 尚无同步记录",
+            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.GeminiWeb, null));
+        Assert.Equal(
+            "经 API Key 同步 · 尚无同步记录",
+            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.OpenCodeGo, new AiQuotaSnapshot()));
+    }
+
+    [Fact]
+    public void FormatSyncStatus_ReportsProblemsOnly()
+    {
+        var fresh = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.OpenCodeGo,
+            FetchedAt = LocalSyncAt,
+            Succeeded = true,
+        };
+
+        // 成功不留状态行：时间已经写在底部那句里，重复一遍只会让卡片显得啰嗦。
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSyncStatus(AiQuotaProviderKind.OpenCodeGo, fresh));
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSyncStatus(
+            AiQuotaProviderKind.GeminiWeb,
+            new AiQuotaSnapshot { Provider = AiQuotaProviderKind.GeminiWeb, FetchedAt = LocalSyncAt, Succeeded = true }));
+
+        // 失败仍然把原因写在卡片中间，不能因为收掉成功文案就一起吞掉。
+        Assert.Equal(
+            "OpenCode Go 额度接口返回 HTTP 500，请稍后重试。",
+            AiQuotaSettingsText.FormatSyncStatus(
+                AiQuotaProviderKind.OpenCodeGo,
+                new AiQuotaSnapshot
+                {
+                    Provider = AiQuotaProviderKind.OpenCodeGo,
+                    Succeeded = false,
+                    ErrorMessage = "OpenCode Go 额度接口返回 HTTP 500，请稍后重试。",
+                }));
+
+        Assert.Equal(
+            AiQuotaSettingsText.BridgeWaiting,
+            AiQuotaSettingsText.FormatSyncStatus(AiQuotaProviderKind.GeminiWeb, null));
+
+        // OpenCode Go 还没采集过时保留原来的引导语，不提浏览器与脚本。
+        string apiKeyEmpty = AiQuotaSettingsText.FormatSyncStatus(AiQuotaProviderKind.OpenCodeGo, null);
+        Assert.Contains("下方", apiKeyEmpty, StringComparison.Ordinal);
+        Assert.DoesNotContain("篡改猴", apiKeyEmpty, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void FormatGoogleTitle_UsesSharedLabelWhenPresent()
     {
         Assert.Equal(AiQuotaSettingsText.GoogleAccountTitle, AiQuotaSettingsText.FormatGoogleTitle(null));
@@ -419,30 +504,30 @@ public sealed class SettingsPanelTextTests
             [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
             snapshots);
 
-        Assert.Equal($"接入范围：Gemini / Stitch · 最近同步 {clock}", footer);
+        Assert.Equal($"接入范围：Gemini / Stitch · 经篡改猴脚本同步 · 更新于 {clock}", footer);
         Assert.Equal(LocalSyncAt, AiQuotaSettingsText.FindLatestGoogleSync(
             [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
             snapshots));
 
-        // 还没同步过：保留接入范围，明说尚未同步。
+        // 还没同步过：保留接入范围，明说等待脚本同步。
         Assert.Equal(
-            "接入范围：Gemini / Stitch · 尚未同步",
+            $"接入范围：Gemini / Stitch · {AiQuotaSettingsText.BridgeWaiting}",
             AiQuotaSettingsText.FormatGoogleFooter(
                 [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
                 null));
         Assert.Null(AiQuotaSettingsText.FindLatestGoogleSync([AiQuotaProviderKind.GeminiWeb], null));
 
-        // 未接入的子产品即使有更新的快照也不参与「最近同步」：这里只剩 Gemini 自己的 13:42。
+        // 未接入的子产品即使有更新的快照也不参与底部时间：这里只剩 Gemini 自己的 13:42。
         string geminiClock = LocalSyncAt.AddHours(-2).ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
         Assert.Equal(
-            $"接入范围：Gemini · 最近同步 {geminiClock}",
+            $"接入范围：Gemini · 经篡改猴脚本同步 · 更新于 {geminiClock}",
             AiQuotaSettingsText.FormatGoogleFooter(
                 [AiQuotaProviderKind.GeminiWeb],
                 snapshots));
 
-        // 接入的子产品全都没有快照时才是「尚未同步」。
+        // 接入的子产品全都没有快照时退回等待脚本同步。
         Assert.Equal(
-            "接入范围：Gemini · 尚未同步",
+            $"接入范围：Gemini · {AiQuotaSettingsText.BridgeWaiting}",
             AiQuotaSettingsText.FormatGoogleFooter(
                 [AiQuotaProviderKind.GeminiWeb],
                 new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>()));
