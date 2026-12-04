@@ -101,6 +101,16 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <summary>被宿主「手动刷新」标记为立即到期的来源；该来源下一次摄入后清除。</summary>
     private readonly ConcurrentDictionary<AiQuotaProviderKind, byte> _forcedRefresh = new();
 
+    /// <summary>
+    /// 各来源最近一次被下发到脚本的时刻，作为队列的轮转位。
+    /// </summary>
+    /// <remarks>
+    /// 脚本在缺缓存、算不出 <c>SAPISIDHASH</c>、站点请求失败等情况下不会回 <c>POST /v1/bridge/ingest</c>，
+    /// 只靠「摄入时刻」排序会让这类来源永远停在队首，把其余来源饿死。因此排序键取
+    /// 「上次同步」与「上次派发」中较晚的一个：派出去就算让位，下一轮自然轮到别人。
+    /// </remarks>
+    private readonly ConcurrentDictionary<AiQuotaProviderKind, DateTimeOffset> _lastDispatchedAt = new();
+
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptTask;
@@ -721,11 +731,13 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     }
 
     /// <summary>校验令牌，按已启用网页源给出「这一轮该刷哪一个」。</summary>
-    /// <param name="request">已解析的请求，用于取 <c>X-Pawland-Token</c>。</param>
+    /// <param name="request">已解析的请求，用于取 <c>X-Pawland-Token</c> 与可选的 <c>force</c>。</param>
     /// <remarks>
-    /// 计划一次只下发一条：脚本刷完它，下一轮自然轮到队列里的下一个，不会在一次请求里把四个来源全抛出去。
+    /// <para>计划一次只下发一条：脚本刷完它，下一轮自然轮到队列里的下一个，不会在一次请求里把四个来源全抛出去。
     /// 候选是已启用且到期的网页源，同一来源天然只排一次；被 <see cref="RequestRefresh"/> 标记的排最前，
-    /// 其余按上次同步时刻从早到晚（从未同步过的最先）。不带凭据、不带额度数据，未启用来源与 OpenCode Go 一律不出现。
+    /// 其余按「上次同步 / 上次派发」中较晚的那个从早到晚（都没记过的最先）。</para>
+    /// <para>带 <c>force=1</c> 时忽略冷却期，直接在全部已启用来源里派最久没被照顾的那个，供脚本菜单
+    /// 「立即同步」在队列为空时也能刷一次。响应不带凭据与额度数据，未启用来源与 OpenCode Go 一律不出现。</para>
     /// </remarks>
     private BridgeResponse HandlePlan(BridgeRequest request)
     {
@@ -738,8 +750,13 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         DateTimeOffset now = _clock();
         int refreshIntervalSeconds = Math.Max(1, (int)_capsules.RefreshInterval.TotalSeconds);
 
+        // 脚本菜单「立即同步」带 force=1：只在这一次请求里放宽冷却期，不改变正常轮询的节奏。
+        bool force = string.Equals(QueryValue(request.Query, "force"), "1", StringComparison.Ordinal);
+
         QuotaBridgePlanTask? next = null;
+        AiQuotaProviderKind nextKind = default;
         bool nextForced = false;
+        bool nextServed = false;
         DateTimeOffset nextRank = DateTimeOffset.MinValue;
         int enabledCount = 0;
         int waiting = 0;
@@ -757,18 +774,23 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             DateTimeOffset? lastSyncAt = ResolveLastSyncAt(kind, stamp);
             bool forced = _forcedRefresh.ContainsKey(kind);
 
-            if (!forced && lastSyncAt is DateTimeOffset synced && now < synced.AddSeconds(refreshIntervalSeconds))
+            if (!forced && !force && lastSyncAt is DateTimeOffset synced && now < synced.AddSeconds(refreshIntervalSeconds))
             {
                 continue;
             }
 
             waiting++;
 
-            // 排序键就是「上次同步时刻」，从未同步过按最久远处理；强制刷新的先插队。
-            DateTimeOffset rank = lastSyncAt ?? DateTimeOffset.MinValue;
+            // 排序键取「上次同步」与「上次派发」中较晚的一个：派出去就算让位，缺缓存或请求失败的
+            // 来源不会永远占着队首把其余来源饿死；强制刷新的仍然先插队。
+            // 时刻完全相同时（同一轮里刚刷完的批量同步）再按「还没派过」优先，保证队列仍会轮转。
+            DateTimeOffset rank = QueueRank(kind, lastSyncAt);
+            bool served = _lastDispatchedAt.ContainsKey(kind);
+
             bool preferred = next is null
                 || (forced && !nextForced)
-                || (forced == nextForced && rank < nextRank);
+                || (forced == nextForced
+                    && (rank < nextRank || (rank == nextRank && !served && nextServed)));
 
             if (!preferred)
             {
@@ -784,13 +806,17 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 NextRefreshAt = lastSyncAt is DateTimeOffset last ? last.AddSeconds(refreshIntervalSeconds) : now,
                 Due = true,
             };
+            nextKind = kind;
             nextForced = forced;
+            nextServed = served;
             nextRank = rank;
         }
 
         var tasks = new List<QuotaBridgePlanTask>(1);
         if (next is not null)
         {
+            // 派发即记账：脚本有没有回包都不影响下一轮轮到别人。
+            _lastDispatchedAt[nextKind] = now;
             tasks.Add(next);
         }
 
@@ -809,9 +835,24 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             LogScope,
             next is null
                 ? $"计划下发：没有到期来源（已启用 {enabledCount} 个）。"
-                : $"计划下发：{next.Provider}，另有 {waiting - 1} 个来源排队（已启用 {enabledCount} 个）。");
+                : $"计划下发{(force ? "（强制）" : string.Empty)}：{next.Provider}，另有 {waiting - 1} 个来源排队（已启用 {enabledCount} 个）。");
 
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePlanResponse);
+    }
+
+    /// <summary>队列排序键：上次同步与上次派发里较晚的一个；两者都没有时按最久远处理。</summary>
+    /// <param name="kind">来源。</param>
+    /// <param name="lastSyncAt">上次同步时刻，可能为 <see langword="null"/>。</param>
+    private DateTimeOffset QueueRank(AiQuotaProviderKind kind, DateTimeOffset? lastSyncAt)
+    {
+        DateTimeOffset rank = lastSyncAt ?? DateTimeOffset.MinValue;
+
+        if (_lastDispatchedAt.TryGetValue(kind, out DateTimeOffset dispatched) && dispatched > rank)
+        {
+            rank = dispatched;
+        }
+
+        return rank;
     }
 
     /// <summary>取某来源最近一次同步时刻：优先桥接摄入记录，其次胶囊里上次成功的采集时刻。</summary>

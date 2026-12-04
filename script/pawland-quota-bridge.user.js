@@ -424,7 +424,8 @@
 
     try {
       response = await request({
-        url: bridgeUrl(port, '/v1/bridge/plan'),
+        // 手动「立即同步」带 force=1：让服务端忽略冷却期，队列为空时也能刷到最久没照顾的那个来源。
+        url: bridgeUrl(port, '/v1/bridge/plan') + (forceAll ? '?force=1' : ''),
         headers: bridgeHeaders(token),
         timeout: 8000,
       });
@@ -458,10 +459,13 @@
     const tasks = plan && Array.isArray(plan.tasks) ? plan.tasks : [];
     const due = tasks.filter((task) => task && task.provider && (forceAll || task.due === true));
 
-    setPlanNote(
-      '上次计划检查 ' + new Date(now).toLocaleTimeString() +
-      '：' + tasks.length + ' 个已启用来源，' + due.length + ' 个待同步。'
-    );
+    // 计划一次只派一条，状态文案按单条语义写：拿不到任务时只说「本轮无待同步来源」，
+    // 不能报「0 个已启用来源」，否则看起来像 Pawland 里把来源全关了。
+    const summary = due.length > 0
+      ? '本轮派发 ' + String(due[0].provider) + '。'
+      : (forceAll ? '本轮没有可刷的来源，请确认 Pawland 里已启用至少一个网页源。' : '本轮无待同步来源。');
+
+    setPlanNote('上次计划检查 ' + new Date(now).toLocaleTimeString() + '：' + summary);
 
     for (let index = 0; index < due.length; index += 1) {
       const task = due[index];

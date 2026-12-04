@@ -329,6 +329,68 @@ public sealed class QuotaBridgePlanTests
         Assert.False(task.TryGetProperty("lastSyncAt", out _));
     }
 
+    [Fact]
+    public async Task Plan_RotatesWhenDispatchedSourceNeverReports()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+
+        // 四个来源都没同步过：首轮派 Gemini，但脚本不回包（缺缓存、算不出哈希、站点超时都走这条）。
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
+
+        // 下一轮必须轮到别人，不能又把 Gemini 抛出来把后面三个饿死。
+        host.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
+
+        host.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(AiQuotaProviderKind.WorkBuddy, await host.ReadSingleProviderAsync(token));
+
+        host.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(AiQuotaProviderKind.DeepSeekWeb, await host.ReadSingleProviderAsync(token));
+
+        // 轮完一圈回到最早派出去、至今没有回包的那个。
+        host.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
+    }
+
+    [Fact]
+    public async Task Plan_ForceDispatchesEvenWhenEverythingIsCoolingDown()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+
+        foreach (AiQuotaProviderKind kind in PlanHost.WebKinds)
+        {
+            await host.SyncAsync(kind, token);
+        }
+
+        // 正常轮询：全在冷却期，队列为空。
+        Assert.Empty(await host.ReadTaskListAsync(token));
+
+        // 脚本菜单「立即同步」带的 force=1 要能突破冷却期，派出最久没被照顾的那一个。
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token, force: true));
+        Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token, force: true));
+        Assert.Equal(AiQuotaProviderKind.WorkBuddy, await host.ReadSingleProviderAsync(token, force: true));
+        Assert.Equal(AiQuotaProviderKind.DeepSeekWeb, await host.ReadSingleProviderAsync(token, force: true));
+
+        // force 只影响选择范围，不算同步：四个来源仍在冷却期。
+        Assert.Empty(await host.ReadTaskListAsync(token));
+    }
+
+    [Fact]
+    public async Task Plan_ForceWithoutEnabledSourceReturnsEmptyQueue()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+
+        host.Settings.GeminiWebEnabled = false;
+        host.Settings.AntigravityWebEnabled = false;
+        host.Settings.WorkBuddyEnabled = false;
+        host.Settings.DeepSeekWebEnabled = false;
+
+        Assert.Empty(await host.ReadTaskListAsync(token, force: true));
+    }
+
     /// <summary>一套独立运行的测试宿主：可控时钟、真实服务端与直连客户端。</summary>
     private sealed class PlanHost : IAsyncDisposable
     {
@@ -459,9 +521,13 @@ public sealed class QuotaBridgePlanTests
             return document.RootElement.GetProperty("token").GetString()!;
         }
 
-        public Task<HttpResponseMessage> GetPlanAsync(string? token)
+        public Task<HttpResponseMessage> GetPlanAsync(string? token, bool force = false)
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.PlanPath);
+            string path = force
+                ? string.Concat(QuotaBridgeServer.PlanPath, "?force=1")
+                : QuotaBridgeServer.PlanPath;
+
+            var request = new HttpRequestMessage(HttpMethod.Get, path);
 
             if (token is not null)
             {
@@ -491,9 +557,10 @@ public sealed class QuotaBridgePlanTests
 
         /// <summary>读本轮计划的任务列表；正常最多一条。</summary>
         /// <param name="token">持久令牌。</param>
-        public async Task<JsonElement[]> ReadTaskListAsync(string token)
+        /// <param name="force">是否带 <c>force=1</c>（脚本菜单「立即同步」）。</param>
+        public async Task<JsonElement[]> ReadTaskListAsync(string token, bool force = false)
         {
-            using HttpResponseMessage response = await GetPlanAsync(token);
+            using HttpResponseMessage response = await GetPlanAsync(token, force);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
             using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestRuntime.Token));
@@ -502,18 +569,20 @@ public sealed class QuotaBridgePlanTests
 
         /// <summary>读本轮唯一的那条任务；队列为空时直接失败。</summary>
         /// <param name="token">持久令牌。</param>
-        public async Task<JsonElement> ReadSingleTaskAsync(string token)
+        /// <param name="force">是否带 <c>force=1</c>（脚本菜单「立即同步」）。</param>
+        public async Task<JsonElement> ReadSingleTaskAsync(string token, bool force = false)
         {
-            JsonElement[] tasks = await ReadTaskListAsync(token);
+            JsonElement[] tasks = await ReadTaskListAsync(token, force);
             Assert.Single(tasks);
             return tasks[0];
         }
 
         /// <summary>读本轮下发任务的来源。</summary>
         /// <param name="token">持久令牌。</param>
-        public async Task<AiQuotaProviderKind> ReadSingleProviderAsync(string token)
+        /// <param name="force">是否带 <c>force=1</c>（脚本菜单「立即同步」）。</param>
+        public async Task<AiQuotaProviderKind> ReadSingleProviderAsync(string token, bool force = false)
         {
-            string name = (await ReadSingleTaskAsync(token)).GetProperty("provider").GetString()!;
+            string name = (await ReadSingleTaskAsync(token, force)).GetProperty("provider").GetString()!;
             Assert.True(QuotaBridgeProtocol.TryParseProvider(name, out AiQuotaProviderKind kind), $"未知来源：{name}");
             return kind;
         }

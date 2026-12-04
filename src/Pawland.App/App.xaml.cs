@@ -175,7 +175,7 @@ public partial class App : Application
                 "quota/bridge",
                 process is null ? "默认浏览器启动返回空句柄，配对页可能未打开。" : "已把配对页交给默认浏览器打开。");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             log?.Write(DateTimeOffset.Now, LogLevel.Warning, "quota/bridge", string.Concat("打开配对页失败：", ex.Message));
         }
