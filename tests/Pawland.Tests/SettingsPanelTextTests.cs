@@ -159,6 +159,133 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
+    public void FormatWindowCaption_AppendsUsedAndTotalForProgressWindows()
+    {
+        // Stitch 今日积分：65 / 400，已用 16%，标签后补一段整数明细。
+        var stitch = new QuotaWindow
+        {
+            Label = "今日积分",
+            RemainingPercent = 83.75,
+            UsedAmount = 65,
+            TotalAmount = 400,
+            RemainingAmount = 335,
+            Unit = "积分",
+        };
+
+        Assert.Equal("今日积分 · 65 / 400", AiQuotaSettingsText.FormatWindowCaption(stitch, Now));
+
+        // 有重置时刻时明细在前、时刻在后。
+        stitch.ResetsAt = Now.AddHours(3).AddMinutes(50);
+        stitch.ResetPrecision = ResetTimePrecision.Minute;
+
+        string caption = AiQuotaSettingsText.FormatWindowCaption(stitch, Now);
+        Assert.StartsWith("今日积分 · 65 / 400 · ", caption, StringComparison.Ordinal);
+        Assert.EndsWith(" 重置", caption, StringComparison.Ordinal);
+
+        // 右侧数值仍是百分比口径。
+        Assert.Equal("16%", AiQuotaSettingsText.FormatWindowValue(stitch));
+
+        // 缺任一项明细就不补，保持原来的纯标签形态。
+        Assert.Equal(
+            "今日积分",
+            AiQuotaSettingsText.FormatWindowCaption(
+                new QuotaWindow { Label = "今日积分", RemainingPercent = 83.75, UsedAmount = 65 },
+                Now));
+        Assert.Equal(
+            "今日积分",
+            AiQuotaSettingsText.FormatWindowCaption(
+                new QuotaWindow { Label = "今日积分", RemainingPercent = 83.75, TotalAmount = 400 },
+                Now));
+        Assert.Equal(
+            "今日积分",
+            AiQuotaSettingsText.FormatWindowCaption(
+                new QuotaWindow { Label = "今日积分", RemainingPercent = 83.75, UsedAmount = 65, TotalAmount = 0 },
+                Now));
+
+        // 手改缓存可能造出负数：不展示「-1 / 400」这种明细。
+        Assert.Equal(
+            "今日积分",
+            AiQuotaSettingsText.FormatWindowCaption(
+                new QuotaWindow { Label = "今日积分", RemainingPercent = 83.75, UsedAmount = -1, TotalAmount = 400 },
+                Now));
+
+        // 没有百分比的余额窗口不是进度条窗口，不拼「已用 / 上限」。
+        Assert.Equal(
+            "余额",
+            AiQuotaSettingsText.FormatWindowCaption(
+                new QuotaWindow { Label = "余额", RemainingAmount = 12, UsedAmount = 65, TotalAmount = 400 },
+                Now));
+    }
+
+    [Fact]
+    public void FormatWindowSummary_EmbedsUsedAndTotalCompactly()
+    {
+        AiQuotaSnapshot snapshot = new()
+        {
+            Provider = AiQuotaProviderKind.StitchWeb,
+            DisplayName = "Stitch",
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = "今日积分",
+                    RemainingPercent = 83.75,
+                    UsedAmount = 65,
+                    TotalAmount = 400,
+                    Unit = "积分",
+                },
+            ],
+        };
+
+        Assert.Equal("今日积分 16%（65 / 400）", AiQuotaSettingsText.FormatWindowSummary(snapshot));
+
+        // 没有明细字段时保持原来的「标签 百分比」。
+        AiQuotaSnapshot plain = new()
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 64 }],
+        };
+
+        Assert.Equal("5 小时 36%", AiQuotaSettingsText.FormatWindowSummary(plain));
+    }
+
+    [Fact]
+    public void ProviderMetadata_CoversStitchAndGoogleFamily()
+    {
+        Assert.Equal("Stitch", AiQuotaSettingsText.ProviderName(AiQuotaProviderKind.StitchWeb));
+        Assert.Equal("Stitch", CapsuleSummary.DisplayNameOf(AiQuotaProviderKind.StitchWeb));
+        Assert.Equal("ST", CapsuleSummary.MonogramOf(AiQuotaProviderKind.StitchWeb));
+
+        // Stitch 按百分比参与双环与三档色，不做余额类主指标。
+        Assert.False(CapsuleSummary.IsBalanceProvider(AiQuotaProviderKind.StitchWeb));
+
+        int stitch = IndexOf(AiQuotaSettingsText.ProviderDisplayOrder, AiQuotaProviderKind.StitchWeb);
+        int antigravity = IndexOf(AiQuotaSettingsText.ProviderDisplayOrder, AiQuotaProviderKind.AntigravityWeb);
+        Assert.True(stitch > antigravity, "Stitch 应排在 Antigravity 之后");
+
+        Assert.Equal(
+            [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.AntigravityWeb, AiQuotaProviderKind.StitchWeb],
+            AiQuotaSettingsText.GoogleProviders);
+        Assert.All(AiQuotaSettingsText.GoogleProviders, kind => Assert.True(AiQuotaSettingsText.IsGoogleProvider(kind)));
+        Assert.False(AiQuotaSettingsText.IsGoogleProvider(AiQuotaProviderKind.WorkBuddy));
+        Assert.False(AiQuotaSettingsText.IsGoogleProvider(AiQuotaProviderKind.DeepSeekWeb));
+        Assert.False(AiQuotaSettingsText.IsGoogleProvider(AiQuotaProviderKind.OpenCodeGo));
+    }
+
+    private static int IndexOf(IReadOnlyList<AiQuotaProviderKind> order, AiQuotaProviderKind kind)
+    {
+        for (int index = 0; index < order.Count; index++)
+        {
+            if (order[index] == kind)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    [Fact]
     public void FormatWindowDetail_AppendsPrecisionAwareCountdown()
     {
         var window = new QuotaWindow

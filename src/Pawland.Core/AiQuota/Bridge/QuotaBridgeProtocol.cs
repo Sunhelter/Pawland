@@ -75,6 +75,7 @@ public static class QuotaBridgeProtocol
         AiQuotaProviderKind.AntigravityWeb => "Antigravity",
         AiQuotaProviderKind.WorkBuddy => "WorkBuddy",
         AiQuotaProviderKind.DeepSeekWeb => "DeepSeek",
+        AiQuotaProviderKind.StitchWeb => "Stitch",
         AiQuotaProviderKind.OpenCodeGo => "OpenCode Go",
         _ => kind.ToString(),
     };

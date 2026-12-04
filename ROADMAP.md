@@ -40,7 +40,7 @@
 
 - [ ] **IP 自动定位 → 坐标与天气闭环**：基于已落地的 `ItdogIpCityLookup` 出口 IP 城市名，接通 Open-Meteo / 和风城市地理编码与自动刷新闭环（含匹配失败回退与缓存）
 - [x] **AI 额度篡改猴脚本桥接与去 CDP 化（ADR-0008）**：在独立 `script/` 目录发布篡改猴脚本（默认仅匹配 4 个 AI 站点 + 本地配对页，支持用户在篡改猴「用户匹配」中添加哔哩哔哩等常驻网页触发；脚本每分钟轮询本地 `GET /v1/bridge/plan` 按需刷新并预留 `accountId` 兼容多账号，根治 Google `SIDTS` 过期且零 Cookie 导出）；三步小 PR 已全部落地：① Core 本地回环桥接与快照摄入（PR #13） → ② Core 刷新计划端点 + `script/` 脚本 + App 宿主联调并发布 GreasyFork（PR #14，脚本地址 `https://greasyfork.org/zh-CN/scripts/608986`） → ③ 设置页改为篡改猴安装/一键配对/端口与状态展示，并彻底删除 CDP 代码与网页 Cookie 外部复放链路（PR #15）
-- [ ] **统一 Google 会话聚合与接入 Google Stitch（ADR-0008 演进）**：基于 `.google.com` 同域共享登录态，将 Gemini / Antigravity / Stitch 统一为单一「Google」账号入口与聚合卡片（引导勾选已开通服务），并新增 Google Stitch 今日积分额度监控；分两步推进：① Core 层 `StitchWeb` 解析器、Google 家族辅助与篡改猴脚本 `0.2.0` → ② App 设置页统一 Google 添加弹窗与聚合卡片、Stitch/Google 图标与灵动岛适配
+- [ ] **统一 Google 会话聚合与接入 Google Stitch（ADR-0008 演进）**：基于 `.google.com` 同域共享登录态，将 Gemini / Antigravity / Stitch 统一为单一「Google」账号入口与聚合卡片（引导勾选已开通服务），并新增 Google Stitch 今日积分额度监控；分两步推进：① Core 层 `StitchWeb` 解析器、Google 家族辅助与篡改猴脚本 `0.2.0`（已完成） → ② App 设置页统一 Google 添加弹窗与聚合卡片、Stitch/Google 图标与灵动岛适配
 - [ ] **灵动岛收起态视觉定型与细节打磨**：敲定收起态最终形态（维持当前「平台图标 + 百分比」或按 ADR-0006 切换为 22px 双环）并统一文档与实现口径；补齐高 DPI 与多场景边界交互打磨
 
 ## Phase 3：小猫本体实现（v0.3.0）

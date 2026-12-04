@@ -20,6 +20,17 @@ public sealed class QuotaWindow
     /// <summary>剩余数值，配合 <see cref="Unit"/> 使用；只提供百分比时为 <see langword="null"/>。</summary>
     public double? RemainingAmount { get; set; }
 
+    /// <summary>
+    /// 已用数额，例如今日积分「已用 65」；接口只给百分比或余额时为 <see langword="null"/>。
+    /// </summary>
+    /// <remarks>与 <see cref="TotalAmount"/> 一起出现时，界面会在标签后补一段「已用 / 上限」明细。</remarks>
+    public double? UsedAmount { get; set; }
+
+    /// <summary>
+    /// 总额度上限，例如今日积分「上限 400」；没有上限概念时为 <see langword="null"/>。
+    /// </summary>
+    public double? TotalAmount { get; set; }
+
     /// <summary>数值额度的单位，例如「次」「积分」；百分比窗口为空串。</summary>
     public string Unit { get; set; } = string.Empty;
 

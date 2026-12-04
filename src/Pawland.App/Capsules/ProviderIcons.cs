@@ -65,6 +65,8 @@ internal static class ProviderIcons
         AiQuotaProviderKind.OpenCodeGo => OpenCodeGo,
         AiQuotaProviderKind.AntigravityWeb => Antigravity,
         AiQuotaProviderKind.DeepSeekWeb => DeepSeek,
+        // Stitch 的完整矢量图标随「统一 Google 账号」UI 一起补（ADR-0008 演进），先用默认图形占位。
+        AiQuotaProviderKind.StitchWeb => OpenCodeGo,
         _ => OpenCodeGo,
     };
 }

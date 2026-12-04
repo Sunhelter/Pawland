@@ -43,6 +43,16 @@ public sealed class AiQuotaSettings
     /// <summary>账号备注别名的最大字符数。</summary>
     public const int MaxAccountLabelLength = 24;
 
+    /// <summary>
+    /// Google 家族共享备注在 <see cref="AccountLabels"/> 里的键名。
+    /// </summary>
+    /// <remarks>
+    /// 聚合卡片只有一处备注可填，因此 Google 子产品不再各存一份，统一写在 <c>Google</c> 名下；
+    /// 旧配置里写在 <c>GeminiWeb</c> / <c>AntigravityWeb</c> 上的备注由
+    /// <see cref="GetGoogleAccountLabel"/> 兼容读取。
+    /// </remarks>
+    public const string GoogleAccountLabelKey = "Google";
+
     /// <summary>篡改猴脚本本地回环桥接服务的默认端口（ADR-0008）。</summary>
     public const int DefaultBridgePort = 19820;
 
@@ -68,6 +78,10 @@ public sealed class AiQuotaSettings
 
     /// <summary>是否启用 DeepSeek Web 额度源（免填 API Key，由篡改猴脚本同步）。</summary>
     public bool DeepSeekWebEnabled { get; set; }
+
+    /// <summary>是否启用 Google Stitch 网页额度源（今日积分，由篡改猴脚本同步）。</summary>
+    /// <remarks>默认关闭：旧版 <c>settings.json</c> 没有这个字段，加载后按「未接入」处理。</remarks>
+    public bool StitchWebEnabled { get; set; }
 
     /// <summary>
     /// 已接入（添加过账号）的来源，元素为 <see cref="AiQuotaProviderKind"/> 的枚举名。
@@ -119,6 +133,7 @@ public sealed class AiQuotaSettings
         AiQuotaProviderKind.OpenCodeGo => OpenCodeGoEnabled,
         AiQuotaProviderKind.AntigravityWeb => AntigravityWebEnabled,
         AiQuotaProviderKind.DeepSeekWeb => DeepSeekWebEnabled,
+        AiQuotaProviderKind.StitchWeb => StitchWebEnabled,
         _ => false,
     };
 
@@ -147,6 +162,9 @@ public sealed class AiQuotaSettings
                 return true;
             case AiQuotaProviderKind.DeepSeekWeb:
                 DeepSeekWebEnabled = enabled;
+                return true;
+            case AiQuotaProviderKind.StitchWeb:
+                StitchWebEnabled = enabled;
                 return true;
             default:
                 return false;
@@ -182,9 +200,7 @@ public sealed class AiQuotaSettings
     /// <summary>读取某个来源的备注别名；没有填过时返回空串。</summary>
     /// <param name="kind">AI 额度来源。</param>
     /// <returns>用户在「添加账号」里填的备注，未填写时为空串。</returns>
-    public string GetAccountLabel(AiQuotaProviderKind kind) => AccountLabels.TryGetValue(kind.ToString(), out string? label)
-        ? label
-        : string.Empty;
+    public string GetAccountLabel(AiQuotaProviderKind kind) => ReadLabel(kind.ToString());
 
     /// <summary>写入或清除某个来源的备注别名。</summary>
     /// <param name="kind">AI 额度来源。</param>
@@ -204,6 +220,105 @@ public sealed class AiQuotaSettings
             ? trimmed[..MaxAccountLabelLength]
             : trimmed;
     }
+
+    /// <summary>Google 家族里是否有任一子产品已接入（添加过账号）。</summary>
+    /// <returns>至少一个子产品在已接入清单里时为 <see langword="true"/>。</returns>
+    /// <remarks>聚合卡片的去留看这个方法：关掉子产品开关只是暂停更新，卡片不该因此消失。</remarks>
+    public bool HasAnyAttachedGoogleProvider() => AiQuotaSettingsText.GoogleProviders.Any(IsProviderAttached);
+
+    /// <summary>Google 家族里是否有任一子产品处于启用状态。</summary>
+    /// <returns>至少一个子产品参与更新时为 <see langword="true"/>。</returns>
+    public bool HasAnyEnabledGoogleProvider() => AiQuotaSettingsText.GoogleProviders.Any(IsProviderEnabled);
+
+    /// <summary>读取 Google 家族共享备注。</summary>
+    /// <returns>聚合卡片上应显示的备注；都没填过时为空串。</returns>
+    /// <remarks>
+    /// 先读共享键，再按展示顺序回退到子产品各自的备注，兼容旧配置把备注写在一张卡上的情形。
+    /// </remarks>
+    public string GetGoogleAccountLabel()
+    {
+        string shared = ReadLabel(GoogleAccountLabelKey);
+        if (shared.Length > 0)
+        {
+            return shared;
+        }
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            string label = GetAccountLabel(kind);
+            if (label.Length > 0)
+            {
+                return label;
+            }
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>写入或清除 Google 家族共享备注。</summary>
+    /// <param name="label">备注别名；空白表示清除。</param>
+    /// <remarks>同时清掉子产品上的旧备注，避免两处说法不一致。</remarks>
+    public void SetGoogleAccountLabel(string? label)
+    {
+        string trimmed = label?.Trim() ?? string.Empty;
+
+        if (trimmed.Length == 0)
+        {
+            AccountLabels.Remove(GoogleAccountLabelKey);
+        }
+        else
+        {
+            AccountLabels[GoogleAccountLabelKey] = trimmed.Length > MaxAccountLabelLength
+                ? trimmed[..MaxAccountLabelLength]
+                : trimmed;
+        }
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            AccountLabels.Remove(kind.ToString());
+        }
+    }
+
+    /// <summary>批量启停 Google 家族里已接入的子产品，供聚合卡片的总开关使用。</summary>
+    /// <param name="enabled">要切换到的状态。</param>
+    /// <returns>确实改动了配置时为 <see langword="true"/>。</returns>
+    /// <remarks>只动已接入的子产品：没添加过的来源不该因为一次总开关就被悄悄启用。</remarks>
+    public bool SetGoogleProvidersEnabled(bool enabled)
+    {
+        bool changed = false;
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            if (IsProviderAttached(kind))
+            {
+                changed |= SetProviderEnabled(kind, enabled);
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>统一移除全部 Google 子产品：停用、退出已接入清单并清掉备注。</summary>
+    /// <returns>确实改动了配置时为 <see langword="true"/>。</returns>
+    public bool DetachAllGoogleProviders()
+    {
+        bool changed = false;
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            changed |= SetProviderEnabled(kind, false);
+            changed |= DetachProvider(kind);
+            changed |= AccountLabels.Remove(kind.ToString());
+        }
+
+        changed |= AccountLabels.Remove(GoogleAccountLabelKey);
+        return changed;
+    }
+
+    /// <summary>读取备注键对应的清洗过的值；没有记录时为空串。</summary>
+    /// <param name="key">备注键，通常是枚举名或 <see cref="GoogleAccountLabelKey"/>。</param>
+    private string ReadLabel(string key)
+        => AccountLabels.TryGetValue(key, out string? label) ? label?.Trim() ?? string.Empty : string.Empty;
 
     /// <summary>
     /// 修正反序列化后的非法取值：未定义的枚举退回各自默认值，所有间隔裁剪到合法区间。

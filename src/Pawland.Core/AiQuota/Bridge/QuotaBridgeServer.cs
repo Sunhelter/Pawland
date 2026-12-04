@@ -58,6 +58,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     [
         AiQuotaProviderKind.GeminiWeb,
         AiQuotaProviderKind.AntigravityWeb,
+        AiQuotaProviderKind.StitchWeb,
         AiQuotaProviderKind.WorkBuddy,
         AiQuotaProviderKind.DeepSeekWeb,
     ];

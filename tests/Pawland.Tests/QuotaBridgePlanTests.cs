@@ -68,7 +68,7 @@ public sealed class QuotaBridgePlanTests
         await using PlanHost host = await PlanHost.StartAsync();
         string token = await host.PairAsync();
 
-        // 只留 Gemini 与 WorkBuddy；Antigravity、DeepSeek 关闭，OpenCode Go 即使启用也不该出现。
+        // 只留 Gemini / Stitch / WorkBuddy；Antigravity、DeepSeek 关闭，OpenCode Go 即使启用也不该出现。
         host.Settings.AntigravityWebEnabled = false;
         host.Settings.DeepSeekWebEnabled = false;
         host.Settings.OpenCodeGoEnabled = true;
@@ -91,7 +91,7 @@ public sealed class QuotaBridgePlanTests
         // 一次只下发一条，且必须是已启用来源。
         Assert.Single(providers);
         Assert.True(
-            providers[0] is "GeminiWeb" or "WorkBuddy",
+            providers[0] is "GeminiWeb" or "StitchWeb" or "WorkBuddy",
             $"计划里出现了不该出现的来源：{providers[0]}");
         Assert.DoesNotContain("OpenCodeGo", providers);
 
@@ -141,6 +141,11 @@ public sealed class QuotaBridgePlanTests
 
         await host.SyncAsync(AiQuotaProviderKind.AntigravityWeb, token);
         Assert.Equal(
+            AiQuotaProviderKind.StitchWeb,
+            await host.ReadSingleProviderAsync(token));
+
+        await host.SyncAsync(AiQuotaProviderKind.StitchWeb, token);
+        Assert.Equal(
             AiQuotaProviderKind.WorkBuddy,
             await host.ReadSingleProviderAsync(token));
     }
@@ -177,7 +182,7 @@ public sealed class QuotaBridgePlanTests
         await using PlanHost host = await PlanHost.StartAsync();
         string token = await host.PairAsync();
 
-        // 四个来源都没同步过：常规任务按固定顺序先派 Gemini；手动任务排在它后面。
+        // 五个来源都没同步过：常规任务按固定顺序先派 Gemini；手动任务排在它后面。
         host.Server.RequestRefresh(AiQuotaProviderKind.DeepSeekWeb);
 
         JsonElement[] tasks = await host.ReadTaskListAsync(token);
@@ -239,7 +244,7 @@ public sealed class QuotaBridgePlanTests
 
         Assert.Empty(await host.ReadTaskListAsync(token));
 
-        // 「全部刷新」把四个已启用网页源一起排进手动队列，一次计划全部带走。
+        // 「全部刷新」把五个已启用网页源一起排进手动队列，一次计划全部带走。
         host.Server.RequestRefresh();
 
         JsonElement[] tasks = await host.ReadTaskListAsync(token);
@@ -430,12 +435,15 @@ public sealed class QuotaBridgePlanTests
         await using PlanHost host = await PlanHost.StartAsync();
         string token = await host.PairAsync();
 
-        // 四个来源都没同步过：首轮派 Gemini，但脚本不回包（缺缓存、算不出哈希、站点超时都走这条）。
+        // 五个来源都没同步过：首轮派 Gemini，但脚本不回包（缺缓存、算不出哈希、站点超时都走这条）。
         Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
 
-        // 下一轮必须轮到别人，不能又把 Gemini 抛出来把后面三个饿死。
+        // 下一轮必须轮到别人，不能又把 Gemini 抛出来把后面几个饿死。
         host.Advance(TimeSpan.FromSeconds(60));
         Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
+
+        host.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(AiQuotaProviderKind.StitchWeb, await host.ReadSingleProviderAsync(token));
 
         host.Advance(TimeSpan.FromSeconds(60));
         Assert.Equal(AiQuotaProviderKind.WorkBuddy, await host.ReadSingleProviderAsync(token));
@@ -498,17 +506,18 @@ public sealed class QuotaBridgePlanTests
         Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
 
         host.Advance(DefaultInterval);
-        Assert.Equal(AiQuotaProviderKind.WorkBuddy, await host.ReadSingleProviderAsync(token));
+        Assert.Equal(AiQuotaProviderKind.StitchWeb, await host.ReadSingleProviderAsync(token));
     }
 
     /// <summary>一套独立运行的测试宿主：可控时钟、真实服务端与直连客户端。</summary>
     private sealed class PlanHost : IAsyncDisposable
     {
-        /// <summary>参与计划的四个网页源。</summary>
+        /// <summary>参与计划的五个网页源。</summary>
         public static readonly AiQuotaProviderKind[] WebKinds =
         [
             AiQuotaProviderKind.GeminiWeb,
             AiQuotaProviderKind.AntigravityWeb,
+            AiQuotaProviderKind.StitchWeb,
             AiQuotaProviderKind.WorkBuddy,
             AiQuotaProviderKind.DeepSeekWeb,
         ];
@@ -548,7 +557,7 @@ public sealed class QuotaBridgePlanTests
         /// <summary>当前的可控时刻。</summary>
         public DateTimeOffset Now => _clock.Now;
 
-        /// <summary>起一套服务：四个网页源与 OpenCode Go 全部启用，端口 0 由系统分配。</summary>
+        /// <summary>起一套服务：五个网页源与 OpenCode Go 全部启用，端口 0 由系统分配。</summary>
         public static Task<PlanHost> StartAsync()
         {
             string directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
@@ -558,6 +567,7 @@ public sealed class QuotaBridgePlanTests
             {
                 GeminiWebEnabled = true,
                 AntigravityWebEnabled = true,
+                StitchWebEnabled = true,
                 WorkBuddyEnabled = true,
                 DeepSeekWebEnabled = true,
                 OpenCodeGoEnabled = true,
@@ -567,6 +577,7 @@ public sealed class QuotaBridgePlanTests
             [
                 new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini"),
                 new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity"),
+                new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch"),
                 new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy"),
                 new FakeAiQuotaProvider(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek"),
                 new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go"),
@@ -602,12 +613,13 @@ public sealed class QuotaBridgePlanTests
         /// <param name="delta">要前进的时长。</param>
         public void Advance(TimeSpan delta) => _clock.Now = _clock.Now.Add(delta);
 
-        /// <summary>只留一个网页源启用，其余三个关掉，把队列收缩成单元素便于断言。</summary>
+        /// <summary>只留一个网页源启用，其余关掉，把队列收缩成单元素便于断言。</summary>
         /// <param name="kind">要保留的来源。</param>
         public void EnableOnly(AiQuotaProviderKind kind)
         {
             Settings.GeminiWebEnabled = kind == AiQuotaProviderKind.GeminiWeb;
             Settings.AntigravityWebEnabled = kind == AiQuotaProviderKind.AntigravityWeb;
+            Settings.StitchWebEnabled = kind == AiQuotaProviderKind.StitchWeb;
             Settings.WorkBuddyEnabled = kind == AiQuotaProviderKind.WorkBuddy;
             Settings.DeepSeekWebEnabled = kind == AiQuotaProviderKind.DeepSeekWeb;
         }

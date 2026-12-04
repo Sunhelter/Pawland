@@ -42,6 +42,7 @@ public static class AiQuotaSettingsText
         AiQuotaProviderKind.AntigravityWeb => "Antigravity",
         AiQuotaProviderKind.WorkBuddy => "WorkBuddy",
         AiQuotaProviderKind.DeepSeekWeb => "DeepSeek",
+        AiQuotaProviderKind.StitchWeb => "Stitch",
         _ => kind.ToString(),
     };
 
@@ -53,9 +54,28 @@ public static class AiQuotaSettingsText
         AiQuotaProviderKind.GeminiWeb,
         AiQuotaProviderKind.OpenCodeGo,
         AiQuotaProviderKind.AntigravityWeb,
+        AiQuotaProviderKind.StitchWeb,
         AiQuotaProviderKind.WorkBuddy,
         AiQuotaProviderKind.DeepSeekWeb,
     ];
+
+    /// <summary>
+    /// Google 家族的子产品（ADR-0008 演进）：三者共享 <c>.google.com</c> 登录态，
+    /// 设置页据此合并为一张聚合卡片与一个统一入口。
+    /// </summary>
+    /// <remarks>顺序即聚合卡片内子产品的展示顺序，新增 Google 子产品时只改这一处。</remarks>
+    public static IReadOnlyList<AiQuotaProviderKind> GoogleProviders { get; } =
+    [
+        AiQuotaProviderKind.GeminiWeb,
+        AiQuotaProviderKind.AntigravityWeb,
+        AiQuotaProviderKind.StitchWeb,
+    ];
+
+    /// <summary>判断某个来源是否属于共享 Google 登录态的家族。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>Gemini / Antigravity / Stitch 返回 <see langword="true"/>。</returns>
+    public static bool IsGoogleProvider(AiQuotaProviderKind kind)
+        => GoogleProviders.Contains(kind);
 
     /// <summary>格式化 API Key 的可见状态，永不包含密钥内容。</summary>
     /// <param name="configured">凭据槽位里是否已保存 Key。</param>
@@ -147,7 +167,18 @@ public static class AiQuotaSettingsText
 
             if (window.RemainingPercent is double percent && double.IsFinite(percent))
             {
-                parts.Add(string.Concat(label, " ", CapsuleSummary.FormatPercent(QuotaUsage.UsedPercent(percent))));
+                string summary = string.Concat(
+                    label,
+                    " ",
+                    CapsuleSummary.FormatPercent(QuotaUsage.UsedPercent(percent)));
+
+                // 带「已用 / 上限」的窗口补一段紧凑明细，例如「今日积分 16%（65 / 400）」。
+                if (FormatUsedTotal(window) is string pair)
+                {
+                    summary = string.Concat(summary, "（", pair, "）");
+                }
+
+                parts.Add(summary);
                 continue;
             }
 
@@ -195,7 +226,10 @@ public static class AiQuotaSettingsText
     /// <summary>格式化进度条上方那一行：窗口标签 + 绝对重置时刻。</summary>
     /// <param name="window">额度窗口。</param>
     /// <param name="now">当前时刻，用于决定显示时分、周几还是日期。</param>
-    /// <returns>形如 <c>5 小时 · 20:15 重置</c>；没有重置时刻时只有标签。</returns>
+    /// <returns>
+    /// 形如 <c>5 小时 · 20:15 重置</c>；带「已用 / 上限」明细时形如
+    /// <c>今日积分 · 65 / 400 · 20:15 重置</c>；没有重置时刻时只有标签。
+    /// </returns>
     public static string FormatWindowCaption(QuotaWindow window, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(window);
@@ -206,10 +240,48 @@ public static class AiQuotaSettingsText
             label = string.Concat(window.Group, " · ", label);
         }
 
+        if (FormatUsedTotal(window) is string pair)
+        {
+            label = string.Concat(label, " · ", pair);
+        }
+
         string reset = FormatResetPoint(window, now);
 
         return reset.Length == 0 ? label : string.Concat(label, " · ", reset);
     }
+
+    /// <summary>
+    /// 把窗口的「已用 / 上限」拼成一段明细文本，只对同时带合法数值的进度条窗口生效。
+    /// </summary>
+    /// <param name="window">额度窗口。</param>
+    /// <returns>形如 <c>65 / 400</c>；缺字段、非有限数、负数或上限不为正时为 <see langword="null"/>。</returns>
+    /// <remarks>整数不带小数：积分这类计数保留 <c>65</c> 比 <c>65.00</c> 更贴近页面原文。</remarks>
+    private static string? FormatUsedTotal(QuotaWindow window)
+    {
+        if (window.RemainingPercent is not double percent || !double.IsFinite(percent))
+        {
+            return null;
+        }
+
+        if (window.UsedAmount is not double used || !double.IsFinite(used) || used < 0.0)
+        {
+            return null;
+        }
+
+        if (window.TotalAmount is not double total || !double.IsFinite(total) || total <= 0.0)
+        {
+            return null;
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{FormatCount(used)} / {FormatCount(total)}");
+    }
+
+    /// <summary>把计数值格式化成不带小数的文本。</summary>
+    /// <param name="value">已确认是有限数的计数值。</param>
+    private static string FormatCount(double value)
+        => Math.Round(value, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
 
     /// <summary>把重置时刻格式化成「当天只给时分，七天内给周几，再远给日期」。</summary>
     private static string FormatResetPoint(QuotaWindow window, DateTimeOffset now)

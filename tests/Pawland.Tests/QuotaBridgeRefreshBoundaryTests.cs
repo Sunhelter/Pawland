@@ -6,7 +6,7 @@ using Pawland.Core.Settings;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 刷新边界（ADR-0008）：应用只对主动 HTTP 拉取源发请求，四个网页源的快照只能由篡改猴脚本推送，
+/// 刷新边界（ADR-0008）：应用只对主动 HTTP 拉取源发请求，五个网页源的快照只能由篡改猴脚本推送，
 /// 后台刷新不得用一次空采集把它们覆盖掉。
 /// </summary>
 public sealed class QuotaBridgeRefreshBoundaryTests : IDisposable
@@ -126,6 +126,61 @@ public sealed class QuotaBridgeRefreshBoundaryTests : IDisposable
         Succeeded = true,
         Windows = [new QuotaWindow { Label = "本周", RemainingPercent = remaining }],
     };
+
+    /// <summary>
+    /// Stitch 与其余网页源同一口径：只接受脚本推送的快照，应用自己的刷新不会去拉它。
+    /// </summary>
+    [Fact]
+    public async Task StitchWeb_IsBridgePushOnly_AndKeepsIngestedSnapshot()
+    {
+        var settings = new AiQuotaSettings
+        {
+            StitchWebEnabled = true,
+            RefreshIntervalMinutes = 5,
+        };
+
+        var stitch = new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch")
+        {
+            Transport = AiQuotaProviderTransport.BridgePush,
+        };
+
+        var service = new AiQuotaCapsuleService(
+            settings,
+            [stitch],
+            new JsonFileCache<AiQuotaCacheState>(_cachePath, CapsulesJsonContext.Default.AiQuotaCacheState),
+            _clock.Read);
+
+        AiQuotaSnapshot pushed = new()
+        {
+            Provider = AiQuotaProviderKind.StitchWeb,
+            DisplayName = "Stitch",
+            FetchedAt = _clock.Now,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = "今日积分",
+                    RemainingPercent = 83.75,
+                    UsedAmount = 65,
+                    TotalAmount = 400,
+                    RemainingAmount = 335,
+                    Unit = "积分",
+                },
+            ],
+        };
+
+        Assert.True(service.IngestSnapshot(pushed).Applied);
+
+        await service.RefreshAsync(force: true, TestRuntime.Token).WaitAsync(TestRuntime.Token);
+        await service
+            .RefreshProviderAsync(AiQuotaProviderKind.StitchWeb, force: true, TestRuntime.Token)
+            .WaitAsync(TestRuntime.Token);
+
+        Assert.Equal(0, stitch.CallCount);
+        Assert.Same(pushed, service.FindSnapshot(AiQuotaProviderKind.StitchWeb));
+        Assert.False(service.UsesHttpPull(AiQuotaProviderKind.StitchWeb));
+    }
 
     private AiQuotaCapsuleService CreateService()
         => new(
