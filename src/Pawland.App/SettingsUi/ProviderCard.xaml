@@ -75,10 +75,7 @@
                 <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
 
                 <Border Padding="16,12">
-                    <StackPanel>
-                        <StackPanel x:Name="QuotaPanel" />
-                        <TextBlock x:Name="StatusText" Style="{StaticResource SettingsHintStyle}" />
-                    </StackPanel>
+                    <StackPanel x:Name="QuotaPanel" />
                 </Border>
 
                 <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
@@ -98,6 +95,7 @@
                         <Button x:Name="RefreshButton"
                                 Grid.Column="1"
                                 Height="34"
+                                MinWidth="176"
                                 Padding="12,3"
                                 VerticalAlignment="Center"
                                 Click="OnRefreshClick"

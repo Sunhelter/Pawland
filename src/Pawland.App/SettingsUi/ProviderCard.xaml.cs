@@ -6,7 +6,6 @@ using System.Windows.Threading;
 using Pawland.App.Capsules;
 using Pawland.App.Shell;
 using Pawland.Core.AiQuota;
-using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
@@ -37,8 +36,11 @@ internal sealed partial class ProviderCard : UserControl
     /// <summary>点击「立即刷新」时记下的同步版本；数据回来后版本变化，按钮与状态行随之恢复。</summary>
     private long? _pendingRevision;
 
-    /// <summary>排队倒计时计时器（1 秒），仅在排队期间运行。</summary>
+    /// <summary>排队期间在「立即刷新」按钮上按秒倒计时。</summary>
     private DispatcherTimer? _countdownTimer;
+
+    /// <summary>上一次推送过的提示文本，用来避免同一句话在每轮重绘时反复弹出。</summary>
+    private string? _lastNotice;
 
     private bool _loading = true;
     private bool _refreshing;
@@ -96,13 +98,9 @@ internal sealed partial class ProviderCard : UserControl
         UpdatedText.Text = AiQuotaSettingsText.FormatSyncFooter(_kind, snapshot);
         SubtitleText.Text = BuildSubtitle(snapshot);
 
-        // 开关关掉表示停止更新：上次数据留在卡片上，但整块按过期样式变淡，
-        // 状态行明确写「已暂停更新」，不让旧数值看起来像刚刷新过。
-        // 点过「立即刷新」还没拿到本轮结果时，状态行也按进行中写，免得刚点完就显示上一次的同步时刻。
-        StatusText.Text = !enabled
-            ? AiQuotaSettingsText.FormatPausedStatus(snapshot)
-            : IsPending ? BuildPendingStatusText() : BuildStatusText(snapshot);
-        StatusText.Visibility = StatusText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        // 开关关掉表示停止更新：上次数据留在卡片上，但整块按过期样式变淡。
+        // 卡片内不再写状态行：暂停由开关与样式表达，排队由按钮倒计时表达，其余提示走窗口浮层。
+        PublishNotice(enabled ? BuildNotice(snapshot) : string.Empty);
 
         double staleOpacity = enabled ? 1.0 : PausedOpacity;
         QuotaPanel.Opacity = staleOpacity;
@@ -112,7 +110,7 @@ internal sealed partial class ProviderCard : UserControl
 
         BuildQuotaRows(snapshot);
         UpdateActionState();
-        UpdateQueueCountdown(enabled && IsPending);
+        UpdateQueueButtonCountdown();
 
         _loading = wasLoading;
     }
@@ -147,11 +145,10 @@ internal sealed partial class ProviderCard : UserControl
             return;
         }
 
-        // 桥接没跑起来时排队没有意义：脚本根本连不上，直接把原因写在卡片上。
+        // 桥接没跑起来时排队没有意义：脚本根本连不上，直接把原因写进浮层。
         if (coordinator.BridgeServer is not { IsRunning: true })
         {
-            StatusText.Text = "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。";
-            StatusText.Visibility = Visibility.Visible;
+            PublishNotice("本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。");
             return;
         }
 
@@ -171,8 +168,7 @@ internal sealed partial class ProviderCard : UserControl
         _refreshing = true;
         _pendingRevision = coordinator.GetSyncRevision(_kind);
         UpdateActionState();
-        StatusText.Text = "正在用已保存的 Key 查询额度…";
-        StatusText.Visibility = Visibility.Visible;
+        PublishNotice("正在用已保存的 Key 查询额度…");
 
         try
         {
@@ -186,7 +182,7 @@ internal sealed partial class ProviderCard : UserControl
         {
             if (!_session.IsClosed)
             {
-                StatusText.Text = $"刷新失败：{ex.Message}";
+                PublishNotice($"刷新失败：{ex.Message}");
             }
         }
         finally
@@ -205,7 +201,7 @@ internal sealed partial class ProviderCard : UserControl
     /// <summary>解绑并清空持有状态，窗口关闭时调用。</summary>
     public void Detach()
     {
-        StopQueueCountdown();
+        StopQueueButtonCountdown();
 
         if (_countdownTimer is not null)
         {
@@ -242,69 +238,32 @@ internal sealed partial class ProviderCard : UserControl
         }
     }
 
-    private string BuildPendingStatusText()
-        => _kind == AiQuotaProviderKind.OpenCodeGo
-            ? "正在用已保存的 Key 查询额度…"
-            : AiQuotaSettingsText.FormatBridgeQueueStatus(
-                _session.Coordinator?.BridgeServer?.LastPlanCheckAt,
-                _session.Coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
-                DateTimeOffset.Now);
-
-    /// <summary>按排队状态启停每秒倒计时并更新状态文本；无法推算触发时刻时停止计时。</summary>
-    private void UpdateQueueCountdown(bool pending)
+    /// <summary>把一句提示送到窗口浮层；与上一次相同时跳过，避免每轮重绘反复弹。</summary>
+    private void PublishNotice(string notice)
     {
-        if (!pending || _kind == AiQuotaProviderKind.OpenCodeGo)
+        if (string.Equals(notice, _lastNotice, StringComparison.Ordinal))
         {
-            StopQueueCountdown();
             return;
         }
 
-        string text = BuildPendingStatusText();
+        _lastNotice = notice;
 
-        if (string.Equals(text, AiQuotaSettingsText.BridgeQueueWaiting, StringComparison.Ordinal))
+        if (notice.Length > 0 && Window.GetWindow(this) is SettingsWindow window)
         {
-            StopQueueCountdown();
-            return;
-        }
-
-        StatusText.Text = text;
-        StatusText.Visibility = Visibility.Visible;
-
-        if (_countdownTimer is null)
-        {
-            _countdownTimer = new DispatcherTimer(DispatcherPriority.Background)
-            {
-                Interval = TimeSpan.FromSeconds(1),
-            };
-            _countdownTimer.Tick += OnCountdownTick;
-        }
-
-        if (!_countdownTimer.IsEnabled)
-        {
-            _countdownTimer.Start();
+            window.ShowHint(notice);
         }
     }
-
-    private void OnCountdownTick(object? sender, EventArgs e)
-    {
-        if (_session.IsClosed || !IsPending)
-        {
-            StopQueueCountdown();
-            return;
-        }
-
-        UpdateQueueCountdown(true);
-    }
-
-    private void StopQueueCountdown() => _countdownTimer?.Stop();
 
     /// <summary>
-    /// 状态行的口径：只讲问题（失败原因、缓存时刻、尚未同步），成功时留空，
-    /// 更新时间统一放在卡片底部的「经…同步 · 更新于…」里（ADR-0008）。
+    /// 只把真正的异常送进浮层：同步失败，或过期但仍带失败原因。
+    /// 启动时从缓存恢复的「过期但无错误」不算异常，否则会误报成脚本没在跑。
     /// </summary>
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
-    private string BuildStatusText(AiQuotaSnapshot? snapshot)
-        => AiQuotaSettingsText.FormatSyncStatus(_kind, snapshot);
+    private string BuildNotice(AiQuotaSnapshot? snapshot)
+        => snapshot is not null
+            && (!snapshot.Succeeded || (snapshot.IsStale && !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)))
+            ? AiQuotaSettingsText.FormatSyncStatus(_kind, snapshot)
+            : string.Empty;
 
     /// <summary>标题后接用户填的备注别名，用间隔号分隔，用于区分同名账号。</summary>
     private string BuildTitle(string title)
@@ -385,10 +344,55 @@ internal sealed partial class ProviderCard : UserControl
 
         RefreshButton.IsEnabled = enabled && !_refreshing && !pending && _session.Coordinator is not null;
         RefreshButton.Content = pending && _kind != AiQuotaProviderKind.OpenCodeGo
-            ? "已加入更新队列"
+            ? BuildQueueButtonText()
             : _refreshing ? "刷新中…" : "立即刷新";
         CredentialButton.IsEnabled = !_refreshing && _session.Composition is not null;
     }
+
+    /// <summary>排队期间按秒刷新按钮上的倒计时；不再排队时停表。</summary>
+    private void UpdateQueueButtonCountdown()
+    {
+        if (!IsPending || _kind == AiQuotaProviderKind.OpenCodeGo)
+        {
+            StopQueueButtonCountdown();
+            return;
+        }
+
+        if (_countdownTimer is null)
+        {
+            _countdownTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(1),
+            };
+            _countdownTimer.Tick += OnCountdownTick;
+        }
+
+        if (!_countdownTimer.IsEnabled)
+        {
+            _countdownTimer.Start();
+        }
+    }
+
+    private void OnCountdownTick(object? sender, EventArgs e)
+    {
+        // 租约到期或结果已回来：恢复按钮文案并停表。
+        if (_session.IsClosed || !IsPending)
+        {
+            StopQueueButtonCountdown();
+            UpdateActionState();
+            return;
+        }
+
+        RefreshButton.Content = BuildQueueButtonText();
+    }
+
+    private void StopQueueButtonCountdown() => _countdownTimer?.Stop();
+
+    private string BuildQueueButtonText()
+        => AiQuotaSettingsText.FormatBridgeQueueButton(
+            _session.Coordinator?.BridgeServer?.LastPlanCheckAt,
+            _session.Coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
+            DateTimeOffset.Now);
 
     /// <summary>
     /// 卡片上的开关：打开即恢复参与更新并立刻拉一次，关闭即停止更新并保留过期数据展示。
@@ -438,8 +442,7 @@ internal sealed partial class ProviderCard : UserControl
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                StatusText.Text = $"清空失败：{ex.Message}";
-                StatusText.Visibility = Visibility.Visible;
+                PublishNotice($"清空失败：{ex.Message}");
                 return;
             }
         }

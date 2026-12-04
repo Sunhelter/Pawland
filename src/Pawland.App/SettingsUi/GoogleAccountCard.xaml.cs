@@ -35,11 +35,11 @@ internal sealed partial class GoogleAccountCard : UserControl
     /// <summary>点击「立即刷新」时各子产品记下的同步版本；数据回来（成功或失败）版本变化即恢复按钮。</summary>
     private readonly Dictionary<AiQuotaProviderKind, long> _pendingRevisions = [];
 
-    /// <summary>排队中的子产品状态文本块，供倒计时直接更新。</summary>
-    private readonly List<(AiQuotaProviderKind Kind, TextBlock Block)> _pendingStatusBlocks = [];
-
-    /// <summary>排队倒计时计时器（1 秒），仅在排队期间运行。</summary>
+    /// <summary>排队期间在「立即刷新」按钮上按秒倒计时。</summary>
     private DispatcherTimer? _countdownTimer;
+
+    /// <summary>上一次推送过的提示文本，用来避免同一句话在每轮重绘时反复弹出。</summary>
+    private string? _lastNotice;
 
     private bool _loading = true;
     private bool _expanded;
@@ -98,7 +98,10 @@ internal sealed partial class GoogleAccountCard : UserControl
             : "打开后按子产品开关恢复同步";
 
         UpdateActionState(attached, enabled);
-        UpdateQueueCountdown();
+        UpdateQueueButtonCountdown();
+        PublishNotice(_bridgeDown
+            ? "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。"
+            : BuildNotice(attached, snapshots));
 
         _loading = wasLoading;
     }
@@ -106,7 +109,7 @@ internal sealed partial class GoogleAccountCard : UserControl
     /// <summary>解绑并清空持有状态，窗口关闭时调用。</summary>
     public void Detach()
     {
-        StopQueueCountdown();
+        StopQueueButtonCountdown();
 
         if (_countdownTimer is not null)
         {
@@ -114,7 +117,6 @@ internal sealed partial class GoogleAccountCard : UserControl
             _countdownTimer = null;
         }
 
-        _pendingStatusBlocks.Clear();
         ProviderPanel.Children.Clear();
         _pendingRevisions.Clear();
     }
@@ -173,7 +175,6 @@ internal sealed partial class GoogleAccountCard : UserControl
         Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots)
     {
         ProviderPanel.Children.Clear();
-        _pendingStatusBlocks.Clear();
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
@@ -202,28 +203,6 @@ internal sealed partial class GoogleAccountCard : UserControl
             }
 
             block.Children.Add(quotaPanel);
-
-            // 三个状态互斥：暂停更新 / 已排进队列等脚本回来 / 正常给同步时刻。
-            bool pending = enabled && IsProviderPending(kind);
-            var status = new TextBlock
-            {
-                Text = !enabled
-                    ? AiQuotaSettingsText.FormatPausedStatus(snapshot)
-                    : pending
-                        ? BuildQueueStatusText()
-                        : AiQuotaSettingsText.FormatBridgeSnapshotStatus(snapshot),
-                FontSize = 11,
-                Margin = new Thickness(0, 2, 0, 0),
-                TextWrapping = TextWrapping.Wrap,
-            };
-            status.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush");
-            status.Visibility = status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            block.Children.Add(status);
-
-            if (pending)
-            {
-                _pendingStatusBlocks.Add((kind, status));
-            }
 
             ProviderPanel.Children.Add(block);
         }
@@ -330,43 +309,73 @@ internal sealed partial class GoogleAccountCard : UserControl
         }
     }
 
-    private string BuildQueueStatusText()
-        => AiQuotaSettingsText.FormatBridgeQueueStatus(
-            _session.Coordinator?.BridgeServer?.LastPlanCheckAt,
-            _session.Coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
-            DateTimeOffset.Now);
-
-    /// <summary>按排队状态启停每秒倒计时并更新状态文本；无法推算触发时刻时停止计时。</summary>
-    private void UpdateQueueCountdown()
+    private void UpdateActionState(IReadOnlyList<AiQuotaProviderKind> attached, bool enabled)
     {
-        if (_pendingStatusBlocks.Count == 0)
+        // 记账只对仍在接入清单、且仍启用的子产品有效；关掉开关的、被摘掉的先清掉再来判断。
+        PrunePendingRevisions();
+
+        bool pending = IsPending;
+
+        if (!pending)
         {
-            StopQueueCountdown();
-            return;
+            _pendingRevisions.Clear();
         }
 
-        bool counting = false;
+        RefreshButton.IsEnabled = enabled && !pending && _session.Coordinator is not null;
+        RefreshButton.Content = pending ? BuildQueueButtonText() : "立即刷新";
+        RemoveButton.IsEnabled = attached.Count > 0;
+    }
 
-        foreach ((AiQuotaProviderKind kind, TextBlock block) in _pendingStatusBlocks)
+    /// <summary>取第一条需要提示的子产品问题；正常同步、首次等待都不打扰。</summary>
+    private string BuildNotice(
+        IReadOnlyList<AiQuotaProviderKind> attached,
+        Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots)
+    {
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+
+        foreach (AiQuotaProviderKind kind in attached)
         {
-            if (!IsProviderPending(kind))
+            if (!quota.IsProviderEnabled(kind)
+                || IsProviderPending(kind)
+                || !snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot)
+                || (snapshot.Succeeded && (!snapshot.IsStale || string.IsNullOrWhiteSpace(snapshot.ErrorMessage))))
             {
                 continue;
             }
 
-            string text = BuildQueueStatusText();
-            block.Text = text;
-            block.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            string text = AiQuotaSettingsText.FormatBridgeSnapshotStatus(snapshot);
 
-            if (!string.Equals(text, AiQuotaSettingsText.BridgeQueueWaiting, StringComparison.Ordinal))
+            if (text.Length > 0)
             {
-                counting = true;
+                return text;
             }
         }
 
-        if (!counting)
+        return string.Empty;
+    }
+
+    /// <summary>把一句提示送到窗口浮层；与上一次相同时跳过，避免每轮重绘反复弹。</summary>
+    private void PublishNotice(string notice)
+    {
+        if (string.Equals(notice, _lastNotice, StringComparison.Ordinal))
         {
-            StopQueueCountdown();
+            return;
+        }
+
+        _lastNotice = notice;
+
+        if (notice.Length > 0 && Window.GetWindow(this) is SettingsWindow window)
+        {
+            window.ShowHint(notice);
+        }
+    }
+
+    /// <summary>排队期间按秒刷新按钮上的倒计时；不再排队时停表。</summary>
+    private void UpdateQueueButtonCountdown()
+    {
+        if (!IsPending)
+        {
+            StopQueueButtonCountdown();
             return;
         }
 
@@ -389,34 +398,21 @@ internal sealed partial class GoogleAccountCard : UserControl
     {
         if (_session.IsClosed || !IsPending)
         {
-            StopQueueCountdown();
+            StopQueueButtonCountdown();
+            Refresh();
             return;
         }
 
-        UpdateQueueCountdown();
+        RefreshButton.Content = BuildQueueButtonText();
     }
 
-    private void StopQueueCountdown() => _countdownTimer?.Stop();
+    private void StopQueueButtonCountdown() => _countdownTimer?.Stop();
 
-    private void UpdateActionState(IReadOnlyList<AiQuotaProviderKind> attached, bool enabled)
-    {
-        // 记账只对仍在接入清单、且仍启用的子产品有效；关掉开关的、被摘掉的先清掉再来判断。
-        PrunePendingRevisions();
-
-        bool pending = IsPending;
-
-        if (!pending)
-        {
-            _pendingRevisions.Clear();
-        }
-
-        RefreshButton.IsEnabled = enabled && !pending && _session.Coordinator is not null;
-        RefreshButton.Content = pending ? "已加入更新队列" : "立即刷新";
-        RemoveButton.IsEnabled = attached.Count > 0;
-
-        HintText.Text = _bridgeDown ? "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。" : string.Empty;
-        HintText.Visibility = HintText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-    }
+    private string BuildQueueButtonText()
+        => AiQuotaSettingsText.FormatBridgeQueueButton(
+            _session.Coordinator?.BridgeServer?.LastPlanCheckAt,
+            _session.Coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
+            DateTimeOffset.Now);
 
     /// <summary>展开 / 收起明细：标题行始终可见，明细默认收起。</summary>
     private void OnExpandClick(object sender, RoutedEventArgs e)

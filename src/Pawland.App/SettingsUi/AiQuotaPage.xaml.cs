@@ -141,8 +141,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     /// </remarks>
     private void UpdateBridgeStatus()
     {
-        // 状态刷新即代表上一句一次性提示已经过时（配对完成、同步回来、端口换好）。
-        ShowBridgeAction(null);
+        // 一次性提示改由窗口浮层自己计时收起：状态行每轮同步都会重绘，
+        // 再在这里清提示会把刚弹出的浮层提前打断。
 
         QuotaBridgeAuth? auth = _session.Coordinator?.BridgeAuth;
         QuotaBridgeServer? bridge = _session.Coordinator?.BridgeServer;
@@ -177,12 +177,15 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         ScriptSettingsButton.IsEnabled = _session.Coordinator?.BridgeSettingsUri is not null;
     }
 
-    /// <summary>显示一句一次性提示（配对失败、已重置配对等），下一次刷新状态时清掉。</summary>
-    /// <param name="text">中文提示；为空时隐藏。</param>
+    /// <summary>显示一句一次性提示（配对失败、已重置配对等），交由窗口底部的浮层呈现。</summary>
+    /// <param name="text">中文提示；为空时收起当前提示。</param>
+    /// <remarks>浮层独立于页面内容，出现与消失都不改变卡片高度，页面不会随点击跳动。</remarks>
     private void ShowBridgeAction(string? text)
     {
-        BridgeActionText.Text = text ?? string.Empty;
-        BridgeActionText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        if (Window.GetWindow(this) is SettingsWindow window)
+        {
+            window.ShowHint(text);
+        }
     }
 
     /// <summary>
@@ -191,7 +194,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private void OnInstallScriptClick(object sender, RoutedEventArgs e)
     {
         ShowBridgeAction(TryOpenUrl(ScriptInstallUrl)
-            ? "已用默认浏览器打开脚本安装页。"
+            ? "已用默认浏览器打开脚本安装页"
             : $"无法自动打开浏览器，请手动访问 {ScriptInstallUrl}");
     }
 
@@ -202,12 +205,12 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         if (uri is null)
         {
-            ShowBridgeAction("本地桥接服务未运行，无法打开脚本设置页。请检查端口是否被占用后重试。");
+            ShowBridgeAction("本地桥接服务未运行，无法打开脚本设置页；请检查端口是否被占用后重试");
             return;
         }
 
         ShowBridgeAction(TryOpenUrl(uri.AbsoluteUri)
-            ? "已用默认浏览器打开脚本设置页。"
+            ? "已用默认浏览器打开脚本设置页"
             : $"无法自动打开浏览器，请手动访问 {uri.AbsoluteUri}");
     }
 
@@ -275,13 +278,13 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         if (uri is null)
         {
-            ShowBridgeAction("本地桥接服务未运行，无法生成配对页。请检查端口是否被占用后重试。");
+            ShowBridgeAction("本地桥接服务未运行，无法生成配对页；请检查端口是否被占用后重试");
             return;
         }
 
         ShowBridgeAction(TryOpenUrl(uri.AbsoluteUri)
-            ? "已打开配对页，篡改猴脚本会自动读取配对码完成配对。"
-            : "无法自动打开浏览器，请检查默认浏览器设置后重试。");
+            ? "已打开配对页，篡改猴脚本会自动读取配对码完成配对"
+            : "无法自动打开浏览器，请检查默认浏览器设置后重试");
     }
 
     /// <summary>取消配对：吊销本地令牌，脚本下次请求会被拒并自行清掉本地令牌。</summary>
@@ -289,7 +292,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     {
         if (_session.Coordinator?.BridgeAuth is not { } auth)
         {
-            ShowBridgeAction("本次会话未装载桥接状态机，无法取消配对。");
+            ShowBridgeAction("本次会话未装载桥接状态机，无法取消配对");
             return;
         }
 
@@ -308,7 +311,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         _googleCard?.Refresh();
 
         // 服务端已吊销令牌，脚本下一轮请求会收到 401 并自己清掉本地配对，不必让用户去脚本菜单手动操作。
-        ShowBridgeAction("已取消配对，脚本下次请求将提示重新配对；点击「一键配对」即可重新接入。");
+        ShowBridgeAction("已取消配对，脚本下次请求将提示重新配对；点击「一键配对」即可重新接入");
     }
 
     /// <summary>
@@ -328,7 +331,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         {
             BridgePortBox.Text = quota.BridgePort.ToString(CultureInfo.InvariantCulture);
             ShowBridgeAction(
-                $"端口须为 {AiQuotaSettings.MinBridgePort}–{AiQuotaSettings.MaxBridgePort} 之间的整数。");
+                $"端口须为 {AiQuotaSettings.MinBridgePort}–{AiQuotaSettings.MaxBridgePort} 之间的整数");
             return;
         }
 
@@ -353,8 +356,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         // 新端口没绑上时状态行已经在报原因，别再说「已改用端口」，两句话会互相打脸。
         ShowBridgeAction(_session.Coordinator?.BridgeServer is { IsRunning: true }
-            ? $"本地桥接端口已修改为 {port.ToString(CultureInfo.InvariantCulture)}，请在脚本设置页同步修改端口。"
-            : "新端口未能启动监听，请检查是否被其他程序占用。");
+            ? $"本地桥接端口已修改为 {port.ToString(CultureInfo.InvariantCulture)}，请在脚本设置页同步修改端口"
+            : "新端口未能启动监听，请检查是否被其他程序占用");
     }
 
     /// <summary>

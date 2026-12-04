@@ -331,6 +331,23 @@ public static class AiQuotaSettingsText
             : BridgeQueueWaiting;
 
     /// <summary>
+    /// 「立即刷新」按钮在排队期间的文案：能推算触发时刻时附带剩余秒数。
+    /// </summary>
+    /// <param name="lastPlanCheckAt">最近一次通过鉴权的计划检查时刻。</param>
+    /// <param name="scriptPollIntervalSeconds">脚本上报的轮询间隔（秒）。</param>
+    /// <param name="now">当前时刻。</param>
+    public static string FormatBridgeQueueButton(
+        DateTimeOffset? lastPlanCheckAt,
+        int? scriptPollIntervalSeconds,
+        DateTimeOffset now)
+        => ComputeBridgeQueueCountdown(lastPlanCheckAt, scriptPollIntervalSeconds, now) is int seconds
+            ? string.Create(CultureInfo.InvariantCulture, $"已加入更新队列（{seconds} 秒）")
+            : QueueButtonWaiting;
+
+    /// <summary>按钮在排队但算不出触发时刻时的写法。</summary>
+    public const string QueueButtonWaiting = "已加入更新队列";
+
+    /// <summary>
     /// 格式化「浏览器同步脚本」卡片首行的状态行（ADR-0008）。
     /// </summary>
     /// <param name="paired">是否已配对（本地存有有效令牌）。</param>
