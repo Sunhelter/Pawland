@@ -221,12 +221,13 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     /// </summary>
     private void OnUpdateIntervalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        UpdateUpdateIntervalText();
-
+        // XAML 载入期间也会触发一次：此时右侧文本与提示还没建出来，直接忽略，稍后由 Refresh 填齐文案。
         if (_loading)
         {
             return;
         }
+
+        UpdateUpdateIntervalText();
 
         _session.Settings.Island.AiQuota.StaggeredPollIntervalMinutes =
             (int)Math.Round(e.NewValue);
