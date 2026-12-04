@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows.Threading;
 using Pawland.Core.AiQuota;
+using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
@@ -43,7 +44,9 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     private WeatherCapsuleService _weather;
     private AiQuotaCapsuleService _quota;
+    private QuotaBridgeServer? _bridge;
     private string _weatherSignature;
+    private int _bridgePort;
 
     private CancellationTokenSource? _session;
     private Task? _weatherTask;
@@ -69,6 +72,13 @@ internal sealed class CapsuleCoordinator : IDisposable
         _quota = composition.CreateAiQuotaService();
         _carousel = new AiQuotaCarouselState(settings.Island.AiQuota);
 
+        // 桥接服务从启动起就监听，不随小猫隐藏、吸附成岛或设置窗口开关而停：
+        // 配对与脚本同步在任何形态下都要能用（ADR-0008）。
+        _bridgePort = settings.Island.AiQuota.BridgePort;
+        _bridge = composition.CreateBridgeServer(_quota);
+        _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
+        _bridge.Start();
+
         _carouselTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = CarouselInterval,
@@ -85,6 +95,34 @@ internal sealed class CapsuleCoordinator : IDisposable
     public WeatherCapsuleService Weather => _weather;
 
     public AiQuotaCapsuleService Quota => _quota;
+
+    /// <summary>桥接配对状态机，供设置页展示配对与吊销令牌（ADR-0008）。</summary>
+    public QuotaBridgeAuth BridgeAuth => _composition.BridgeAuth;
+
+    /// <summary>当前的本地回环桥接服务；释放后为 <see langword="null"/>。</summary>
+    public QuotaBridgeServer? BridgeServer => _bridge;
+
+    /// <summary>
+    /// 生成一枚一次性配对码并返回配对页地址，供设置页「一键配对脚本」直接用默认浏览器打开。
+    /// </summary>
+    /// <returns>配对页地址；桥接服务未运行（例如端口被占用）时为 <see langword="null"/>。</returns>
+    /// <remarks>配对码 120 秒有效、单次使用即作废；重复调用会覆盖尚未使用的旧码。</remarks>
+    public Uri? IssueBridgePairingUri()
+    {
+        if (_bridge is not QuotaBridgeServer bridge || !bridge.IsRunning)
+        {
+            return null;
+        }
+
+        string code = BridgeAuth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+
+        return new Uri(string.Concat(
+            "http://127.0.0.1:",
+            bridge.BoundPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            QuotaBridgeServer.PairPagePath,
+            "?code=",
+            code));
+    }
 
     /// <summary>收起态当前轮播到的来源；没有可用来源时为 <see langword="null"/>。</summary>
     public AiQuotaProviderKind? CurrentProviderKind
@@ -249,6 +287,12 @@ internal sealed class CapsuleCoordinator : IDisposable
             _weather.RestoreFromCache();
         }
 
+        // 桥接端口变化要重建监听：旧端口的监听必须先停，否则新服务会因独占绑定失败。
+        if (_settings.Island.AiQuota.BridgePort != _bridgePort)
+        {
+            RebuildBridgeServer();
+        }
+
         // 这里不再「先停会话再恢复」：两条循环每轮都会重新读开关与间隔，天气服务也是每次刷新时现取，
         // 取消会话只会白白让在途的 PeriodicTimer 等待抛一批 OperationCanceledException
         // （调试器里表现为满屏「操作已取消」），还会把已经发出的请求作废。
@@ -295,6 +339,10 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         if (_settings.Island.AiQuotaCapsuleEnabled)
         {
+            // 已配对的脚本在下一轮计划轮询里会立刻补刷：应用自身的纯 HTTP 刷新对 Google 系来源
+            // 仍可能因短期 Cookie 轮换失败，这条通道是手动刷新真正可靠的那一半。
+            // 只随 AI 胶囊开关走：只开天气时不该去标记额度来源。
+            _bridge?.RequestRefresh();
             tasks.Add(RefreshAiQuotaAsync(force: true, token));
         }
 
@@ -331,6 +379,9 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         BeginRefresh();
+
+        // 让脚本在下一轮轮询里同步这个来源，与手动刷新同向。
+        _bridge?.RequestRefresh(kind);
 
         try
         {
@@ -372,6 +423,16 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
 
         _disposed = true;
+
+        // 桥接服务与脚本的请求线程独立于 UI：先解绑事件再把释放交给后台线程，
+        // 避免 StopAsync 在 UI 线程上等待在途连接时把窗口关闭卡住。
+        QuotaBridgeServer? bridge = _bridge;
+        _bridge = null;
+        if (bridge is not null)
+        {
+            bridge.SnapshotIngested -= OnBridgeSnapshotIngested;
+            _ = Task.Run(() => DisposeBridgeServer(bridge));
+        }
 
         // 先取消：定时器等待与在途请求都会立即返回，随后循环自然结束。
         _lifetime.Cancel();
@@ -607,6 +668,75 @@ internal sealed class CapsuleCoordinator : IDisposable
                 : snapshot.ErrorMessage;
 
             Diagnostics.Write(now, LogLevel.Warning, string.Concat(scope, "/", snapshot.Provider), message);
+        }
+    }
+
+    /// <summary>
+    /// 脚本推来一份新快照后立即对齐轮播并在 UI 线程重绘灵动岛与设置页。
+    /// </summary>
+    /// <param name="sender">桥接服务。</param>
+    /// <param name="e">本次生效的快照与运行态。</param>
+    /// <remarks>处理器跑在桥接服务的连接线程上，因此只碰轮播状态机，界面通知统一走 <see cref="PublishUpdated"/>。</remarks>
+    private void OnBridgeSnapshotIngested(object? sender, QuotaBridgeSnapshotEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        lock (_carouselGate)
+        {
+            _carousel.OnProviderRefreshed(_quota.CurrentSnapshots, e.Snapshot.Provider, DateTimeOffset.Now);
+        }
+
+        PublishUpdated();
+    }
+
+    /// <summary>
+    /// 按新端口重建桥接服务：先彻底停掉旧监听再绑定新端口，避免两个实例抢同一个端口。
+    /// </summary>
+    /// <remarks>
+    /// 只有设置页改端口这一条路径会走到这里，为一次明确的用户操作；旧实例必须同步释放，
+    /// 否则端口可能还没放开就尝试绑定新监听。这里的等待上限是单连接 5 秒超时，不会无限卡住。
+    /// </remarks>
+    private void RebuildBridgeServer()
+    {
+        int port = _settings.Island.AiQuota.BridgePort;
+        QuotaBridgeServer? previous = _bridge;
+
+        _bridge = null;
+        if (previous is not null)
+        {
+            previous.SnapshotIngested -= OnBridgeSnapshotIngested;
+            DisposeBridgeServer(previous);
+        }
+
+        _bridgePort = port;
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        var replacement = _composition.CreateBridgeServer(_quota);
+        replacement.SnapshotIngested += OnBridgeSnapshotIngested;
+
+        // 绑定失败由服务自身记 Warning 并暴露 FailureReason，这里不重复记日志，也不阻断设置流程。
+        replacement.Start();
+        _bridge = replacement;
+    }
+
+    /// <summary>释放一个桥接服务；失败只记日志，不影响宿主退出或重建。</summary>
+    /// <param name="bridge">要释放的服务。</param>
+    private void DisposeBridgeServer(QuotaBridgeServer bridge)
+    {
+        try
+        {
+            bridge.Dispose();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "quota/bridge/dispose", ex);
         }
     }
 

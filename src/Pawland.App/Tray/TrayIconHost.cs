@@ -43,6 +43,9 @@ internal sealed class TrayIconHost : IDisposable
 
     public event EventHandler? OpenSettingsRequested;
 
+    /// <summary>临时测试入口：打开油猴脚本配对页（ADR-0008）。</summary>
+    public event EventHandler? PairScriptRequested;
+
     public event EventHandler? ExitRequested;
 
     /// <summary>把图标登记到通知区域。</summary>
@@ -125,12 +128,14 @@ internal sealed class TrayIconHost : IDisposable
         uint selected;
         uint toggleCommand;
         uint settingsCommand;
+        uint pairCommand;
         uint exitCommand;
 
         using (var menu = new TrayContextMenu())
         {
             toggleCommand = menu.AddItem(_petVisible ? "隐藏小猫" : "显示小猫");
             settingsCommand = menu.AddItem("设置…");
+            pairCommand = menu.AddItem("配对油猴脚本（测试）");
             menu.AddSeparator();
             exitCommand = menu.AddItem("退出 Pawland");
 
@@ -150,6 +155,10 @@ internal sealed class TrayIconHost : IDisposable
         else if (selected == settingsCommand)
         {
             Dispatch(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
+        }
+        else if (selected == pairCommand)
+        {
+            Dispatch(() => PairScriptRequested?.Invoke(this, EventArgs.Empty));
         }
         else if (selected == exitCommand)
         {
