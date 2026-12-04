@@ -141,9 +141,11 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
                 ? "QuotaToneCautionBrush"
                 : paired ? "QuotaToneSuccessBrush" : "TextFillColorTertiaryBrush");
 
-        // 桥接未启动时配对页根本打不开，按钮直接置灰，避免点了没反应。
-        PairScriptButton.IsEnabled = bridge is { IsRunning: true } && auth is not null;
-        ResetPairingButton.IsEnabled = auth is not null;
+        // 同一个位置只露当前能做的动作：未配对是「一键配对」，已配对是「取消配对」。
+        // 桥接未启动时配对页根本打不开，配对按钮直接置灰，避免点了没反应。
+        PairingActionButton.Content = paired ? "取消配对" : "一键配对";
+        PairingActionButton.IsEnabled = auth is not null
+            && (paired || bridge is { IsRunning: true });
     }
 
     /// <summary>显示一句一次性提示（配对失败、已重置配对等），下一次刷新状态时清掉。</summary>
@@ -165,9 +167,24 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>
+    /// 配对动作：未配对时签发配对码并打开配对页，已配对时吊销令牌。
+    /// </summary>
+    /// <remarks>按钮文案由 <see cref="UpdateBridgeStatus"/> 按状态切换，这里再按状态兜一次底。</remarks>
+    private void OnPairingActionClick(object sender, RoutedEventArgs e)
+    {
+        if (_session.Coordinator?.BridgeAuth is { IsPaired: true })
+        {
+            OnResetPairing();
+            return;
+        }
+
+        OnPairScript();
+    }
+
+    /// <summary>
     /// 一键配对：签发一次性配对码并打开本地配对页，脚本读到 <c>code</c> 后自动完成配对。
     /// </summary>
-    private void OnPairScriptClick(object sender, RoutedEventArgs e)
+    private void OnPairScript()
     {
         Uri? uri = _session.Coordinator?.IssueBridgePairingUri();
 
@@ -182,12 +199,12 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             : "无法自动打开浏览器，请检查默认浏览器设置后重试。");
     }
 
-    /// <summary>重置配对：吊销本地令牌，脚本需要重新走一次一键配对。</summary>
-    private void OnResetPairingClick(object sender, RoutedEventArgs e)
+    /// <summary>取消配对：吊销本地令牌，脚本下次请求会被拒并自行清掉本地令牌。</summary>
+    private void OnResetPairing()
     {
         if (_session.Coordinator?.BridgeAuth is not { } auth)
         {
-            ShowBridgeAction("本次会话未装载桥接状态机，无法重置配对。");
+            ShowBridgeAction("本次会话未装载桥接状态机，无法取消配对。");
             return;
         }
 
@@ -205,7 +222,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         // 聚合卡片的「已加入更新队列」也靠租约/版本恢复：清队列后必须立刻重绘，按钮才不会继续灰着。
         _googleCard?.Refresh();
 
-        ShowBridgeAction("已重置配对。请在篡改猴脚本菜单里清除本地配对，然后重新一键配对。");
+        // 服务端已吊销令牌，脚本下一轮请求会收到 401 并自己清掉本地配对，不必让用户去脚本菜单手动操作。
+        ShowBridgeAction("已取消配对，脚本下次请求会提示重新配对；在这里点「一键配对」即可再次接入。");
     }
 
     /// <summary>

@@ -504,14 +504,15 @@ public sealed class SettingsPanelTextTests
             [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
             snapshots);
 
-        Assert.Equal($"接入范围：Gemini / Stitch · 经篡改猴脚本同步 · 更新于 {clock}", footer);
+        // 接入范围已在摘要与子产品分块里说过，底部只留同步方式与时间。
+        Assert.Equal($"经篡改猴脚本同步 · 更新于 {clock}", footer);
         Assert.Equal(LocalSyncAt, AiQuotaSettingsText.FindLatestGoogleSync(
             [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
             snapshots));
 
-        // 还没同步过：保留接入范围，明说等待脚本同步。
+        // 还没同步过：只给等待提示，不再重复接入范围。
         Assert.Equal(
-            $"接入范围：Gemini / Stitch · {AiQuotaSettingsText.BridgeWaiting}",
+            AiQuotaSettingsText.BridgeWaiting,
             AiQuotaSettingsText.FormatGoogleFooter(
                 [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
                 null));
@@ -520,14 +521,14 @@ public sealed class SettingsPanelTextTests
         // 未接入的子产品即使有更新的快照也不参与底部时间：这里只剩 Gemini 自己的 13:42。
         string geminiClock = LocalSyncAt.AddHours(-2).ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
         Assert.Equal(
-            $"接入范围：Gemini · 经篡改猴脚本同步 · 更新于 {geminiClock}",
+            $"经篡改猴脚本同步 · 更新于 {geminiClock}",
             AiQuotaSettingsText.FormatGoogleFooter(
                 [AiQuotaProviderKind.GeminiWeb],
                 snapshots));
 
         // 接入的子产品全都没有快照时退回等待脚本同步。
         Assert.Equal(
-            $"接入范围：Gemini · {AiQuotaSettingsText.BridgeWaiting}",
+            AiQuotaSettingsText.BridgeWaiting,
             AiQuotaSettingsText.FormatGoogleFooter(
                 [AiQuotaProviderKind.GeminiWeb],
                 new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>()));

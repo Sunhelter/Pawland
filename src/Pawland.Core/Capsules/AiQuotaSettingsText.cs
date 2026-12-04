@@ -191,29 +191,31 @@ public static class AiQuotaSettingsText
         return latest;
     }
 
-    /// <summary>格式化 Google 聚合卡片底部的接入范围与最近同步时刻。</summary>
+    /// <summary>格式化 Google 聚合卡片底部的最近同步时刻。</summary>
     /// <param name="attached">已接入的 Google 子产品。</param>
     /// <param name="snapshots">各来源的最新快照，缺项按「没有数据」处理。</param>
     /// <returns>
-    /// 形如 <c>接入范围：Gemini / Stitch · 经篡改猴脚本同步 · 更新于 15:42</c>；
-    /// 还没有任何同步记录时为 <c>接入范围：Gemini / Stitch · 等待篡改猴脚本同步…</c>。
+    /// 形如 <c>经篡改猴脚本同步 · 更新于 15:42</c>；
+    /// 还没有任何同步记录时为 <c>等待篡改猴脚本同步…</c>。
     /// </returns>
+    /// <remarks>
+    /// 接入范围已经由标题下的额度摘要和各子产品分块说清了，底部不再重复「接入范围：…」，
+    /// 这里只留同步方式与时间，与单来源卡片保持同一句式。
+    /// </remarks>
     public static string FormatGoogleFooter(
         IEnumerable<AiQuotaProviderKind> attached,
         IReadOnlyDictionary<AiQuotaProviderKind, AiQuotaSnapshot>? snapshots)
     {
         ArgumentNullException.ThrowIfNull(attached);
 
-        string names = FormatGoogleScopeNames(attached);
-
         if (FindLatestGoogleSync(attached, snapshots) is not DateTimeOffset latest)
         {
-            return string.Concat("接入范围：", names, " · ", BridgeWaiting);
+            return BridgeWaiting;
         }
 
         string time = latest.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
 
-        return string.Concat("接入范围：", names, " · 经", SyncMethodUserscript, "同步 · 更新于 ", time);
+        return string.Concat("经", SyncMethodUserscript, "同步 · 更新于 ", time);
     }
 
     /// <summary>
