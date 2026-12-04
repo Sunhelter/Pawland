@@ -189,8 +189,9 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <remarks>
     /// <para>供宿主的「手动刷新」使用：应用自身的纯 HTTP 刷新对 Google 系来源可能因短期 Cookie
     /// 轮换而失败，标记到期后脚本会在下一轮（默认 60 秒内）用浏览器原生会话补一次。</para>
-    /// <para>标记只影响计划里的 <c>due</c>，不写入任何持久状态；该来源下一次被接受摄入后自动清除，
-    /// 因此脚本没在跑时也不会留下永久到期的任务。未定义的来源忽略。</para>
+    /// <para>标记只影响计划里的 <c>due</c>，不写入任何持久状态；该来源被派发一次后自动清除，
+    /// 因此「插队」只发生一次——脚本当次没回包也不会让它永远霸占队首，脚本没在跑时同样不会留下
+    /// 永久到期的任务。未定义的来源忽略。</para>
     /// </remarks>
     public void RequestRefresh(AiQuotaProviderKind? kind = null)
     {
@@ -817,6 +818,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         {
             // 派发即记账：脚本有没有回包都不影响下一轮轮到别人。
             _lastDispatchedAt[nextKind] = now;
+
+            // 强制标记只保证「插队一次」：派出去就消费掉。若脚本当次没回包（缺缓存、超时），
+            // 该来源仍在普通到期队列里按派发时刻轮转，不会每分钟抢占队首把其余来源饿死。
+            _forcedRefresh.TryRemove(nextKind, out _);
+
             tasks.Add(next);
         }
 

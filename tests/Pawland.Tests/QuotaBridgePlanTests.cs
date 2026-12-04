@@ -391,6 +391,31 @@ public sealed class QuotaBridgePlanTests
         Assert.Empty(await host.ReadTaskListAsync(token, force: true));
     }
 
+    [Fact]
+    public async Task Plan_ForcedSourceThatNeverReportsDoesNotStarveOthers()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+
+        foreach (AiQuotaProviderKind kind in PlanHost.WebKinds)
+        {
+            await host.SyncAsync(kind, token);
+        }
+
+        host.Advance(DefaultInterval);
+        host.Server.RequestRefresh(AiQuotaProviderKind.DeepSeekWeb);
+
+        // 强制标记只保证一次插队派发；这一轮派给 DeepSeek，但脚本没回包。
+        Assert.Equal(AiQuotaProviderKind.DeepSeekWeb, await host.ReadSingleProviderAsync(token));
+
+        // 后续轮询恢复正常到期顺序，不会被这个一直不回包的来源反复挤下去。
+        host.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
+
+        host.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
+    }
+
     /// <summary>一套独立运行的测试宿主：可控时钟、真实服务端与直连客户端。</summary>
     private sealed class PlanHost : IAsyncDisposable
     {
