@@ -177,7 +177,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         ScriptSettingsButton.IsEnabled = _session.Coordinator?.BridgeSettingsUri is not null;
     }
 
-    /// <summary>显示一句一次性提示（配对失败、已重置配对等），交由窗口底部的浮层呈现。</summary>
+    /// <summary>显示一句一次性提示（配对失败、已重置配对等），交由窗口顶部的浮层呈现。</summary>
     /// <param name="text">中文提示；为空时收起当前提示。</param>
     /// <remarks>浮层独立于页面内容，出现与消失都不改变卡片高度，页面不会随点击跳动。</remarks>
     private void ShowBridgeAction(string? text)
@@ -378,8 +378,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         if (_session.Settings.Island.AiQuota.HasAnyAttachedGoogleProvider())
         {
             GoogleAccountCard google = GetOrCreateGoogleCard();
-            google.Refresh();
+
+            // 先挂进可视树再刷新：提示浮层要经 Window.GetWindow 找到窗口才能弹。
             ProviderPanel.Children.Add(google);
+            google.Refresh();
             added++;
         }
 
@@ -391,8 +393,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             }
 
             ProviderCard card = GetOrCreateCard(kind);
-            card.Refresh();
             ProviderPanel.Children.Add(card);
+            card.Refresh();
             added++;
         }
 

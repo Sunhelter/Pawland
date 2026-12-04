@@ -1323,6 +1323,14 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     section.appendChild(portField);
     consoleState.els.portHint = portHint;
 
+    // 页面端口来自地址栏，脚本保存的端口可能还是旧值：不提示一下，用户会以为已经切过去了。
+    if (consoleState.port !== currentPort()) {
+      setHint(
+        portHint,
+        '脚本当前保存的是 ' + currentPort() + ' 端口，与本页不一致；点「保存」才会切过去。',
+        'bad');
+    }
+
     const clear = button('清空无效凭据与缓存', 'pw-btn');
     clear.addEventListener('click', () => {
       void clearStaleCredentials(clear);
@@ -1670,6 +1678,8 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     } catch (error) {
       consoleState.accounts = [];
       consoleState.lastAccountsError = '账号清单响应无法解析。';
+      consoleState.bridgeText = '连接异常';
+      consoleState.bridgeOk = false;
       renderStatus();
       renderAccounts();
       return;
@@ -1688,7 +1698,11 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
   /* ------------------------------------------------------ 设置页：主动操作 */
 
-  /** 保存轮询间隔并立即发起一次计划请求以同步至 Pawland。 */
+  /**
+   * 保存轮询间隔并上报至 Pawland。
+   *
+   * 上报走只读的账号清单端点：计划端点会消费手动队列并占用一次错峰门控，只为上报间隔去调它会白白丢一轮派发。
+   */
   async function savePollSeconds(input) {
     const value = Number(String(input.value || '').trim());
 
@@ -1703,7 +1717,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     writeValue(KEY.pollSeconds, value);
     input.value = String(value);
-    setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，正在同步至 Pawland…');
 
     const token = currentToken();
     if (!token) {
@@ -1711,14 +1724,14 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       return;
     }
 
+    setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，正在同步至 Pawland…');
+
     try {
       const response = await request({
-        url: bridgeUrl(consoleState.port, '/v1/bridge/plan'),
+        url: bridgeUrl(consoleState.port, '/v1/bridge/accounts'),
         headers: bridgeHeaders(token, null, value),
         timeout: 8000,
       });
-
-      writeValue(KEY.lastPlanAt, Date.now());
 
       if (response.status === 401) {
         markUnpaired();
@@ -1735,6 +1748,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       }
 
       setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，已同步至 Pawland。', 'ok');
+      void refreshAccounts();
     } catch (error) {
       setHint(
         consoleState.els.pollHint,
@@ -1755,6 +1769,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     writeValue(KEY.port, value);
     consoleState.port = value;
     input.value = String(value);
+    void refreshAccounts();
 
     if (value === DEFAULT_PORT) {
       setHint(consoleState.els.portHint, '已保存默认端口 ' + DEFAULT_PORT + '，无需额外配置匹配规则。', 'ok');
@@ -1864,18 +1879,37 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       buttonNode.disabled = true;
     }
 
+    let succeeded = 0;
+    let failed = 0;
+
     try {
       for (let index = 0; index < targets.length; index += 1) {
         const account = targets[index];
         setAccountNote('正在同步 ' + providerLabel(account.provider) + '（' + (index + 1) + '/' + targets.length + '）…');
-        await syncTask(
+
+        const result = await syncTask(
           { provider: account.provider, accountId: account.accountId },
           currentToken(),
           consoleState.port,
           'manual');
+
+        if (result.ok) {
+          succeeded += 1;
+        } else {
+          failed += 1;
+        }
+
+        // 令牌失效后余下账号必然全部失败，继续跑只会刷出一串 401 日志。
+        if (!currentToken()) {
+          break;
+        }
       }
 
-      setAccountNote('已完成 ' + targets.length + ' 个账号的主动同步。', 'ok');
+      setAccountNote(
+        failed === 0
+          ? '已完成 ' + succeeded + ' 个账号的主动同步。'
+          : '同步完成 ' + succeeded + ' 个，失败 ' + failed + ' 个。',
+        failed === 0 ? 'ok' : 'bad');
     } finally {
       consoleState.busy = false;
       if (buttonNode) {

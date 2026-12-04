@@ -30,6 +30,9 @@ internal sealed partial class GoogleAccountCard : UserControl
     /// <summary>停止更新后旧数据的不透明度：明显变淡，但仍可读。</summary>
     private const double PausedOpacity = 0.45;
 
+    /// <summary>桥接服务未运行时的统一提示。</summary>
+    private const string BridgeDownNotice = "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。";
+
     private readonly SettingsSession _session;
 
     /// <summary>点击「立即刷新」时各子产品记下的同步版本；数据回来（成功或失败）版本变化即恢复按钮。</summary>
@@ -99,9 +102,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         UpdateActionState(attached, enabled);
         UpdateQueueButtonCountdown();
-        PublishNotice(_bridgeDown
-            ? "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。"
-            : BuildNotice(attached, snapshots));
+        PublishNotice(_bridgeDown ? BridgeDownNotice : BuildNotice(attached, snapshots));
 
         _loading = wasLoading;
     }
@@ -128,6 +129,12 @@ internal sealed partial class GoogleAccountCard : UserControl
         ArgumentNullException.ThrowIfNull(kinds);
 
         _bridgeDown = !QueueRefresh(kinds);
+
+        if (_bridgeDown)
+        {
+            ReportBridgeDown();
+        }
+
         Refresh();
     }
 
@@ -355,20 +362,33 @@ internal sealed partial class GoogleAccountCard : UserControl
     }
 
     /// <summary>把一句提示送到窗口浮层；与上一次相同时跳过，避免每轮重绘反复弹。</summary>
-    private void PublishNotice(string notice)
+    /// <param name="notice">提示文本；为空表示本轮没有异常。</param>
+    /// <param name="force">用户主动操作触发的提示，绕过与上一次的比对。</param>
+    private void PublishNotice(string notice, bool force = false)
     {
-        if (string.Equals(notice, _lastNotice, StringComparison.Ordinal))
+        if (!force && string.Equals(notice, _lastNotice, StringComparison.Ordinal))
         {
             return;
         }
 
-        _lastNotice = notice;
-
-        if (notice.Length > 0 && Window.GetWindow(this) is SettingsWindow window)
+        if (notice.Length == 0)
         {
-            window.ShowHint(notice);
+            _lastNotice = string.Empty;
+            return;
         }
+
+        // 卡片被摘下可视树时（重建列表、构造期）取不到窗口，此时不记账，等挂回去再弹。
+        if (Window.GetWindow(this) is not SettingsWindow window)
+        {
+            return;
+        }
+
+        window.ShowHint(notice);
+        _lastNotice = notice;
     }
+
+    /// <summary>桥接未运行时的统一提示，用户主动点击时强制弹出。</summary>
+    private void ReportBridgeDown() => PublishNotice(BridgeDownNotice, force: true);
 
     /// <summary>排队期间按秒刷新按钮上的倒计时；不再排队时停表。</summary>
     private void UpdateQueueButtonCountdown()
@@ -478,6 +498,11 @@ internal sealed partial class GoogleAccountCard : UserControl
         _bridgeDown = enabled
             && !QueueRefresh(AiQuotaSettingsText.GoogleProviders.Where(quota.IsProviderEnabled));
 
+        if (_bridgeDown)
+        {
+            ReportBridgeDown();
+        }
+
         Refresh();
         EnabledChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -506,6 +531,11 @@ internal sealed partial class GoogleAccountCard : UserControl
         _session.SaveAndApply();
 
         _bridgeDown = enabled && !QueueRefresh([kind]);
+
+        if (_bridgeDown)
+        {
+            ReportBridgeDown();
+        }
 
         // 子开关会改变总开关的呈现（全部暂停时总开关也该关掉），所以整卡重绘一次。
         Refresh();
@@ -544,6 +574,12 @@ internal sealed partial class GoogleAccountCard : UserControl
         }
 
         _bridgeDown = !QueueRefresh(enabled);
+
+        if (_bridgeDown)
+        {
+            ReportBridgeDown();
+        }
+
         Refresh();
     }
 

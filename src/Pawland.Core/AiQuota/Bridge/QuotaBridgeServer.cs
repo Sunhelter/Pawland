@@ -896,6 +896,12 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             return Error(401, "配对令牌无效或已失效，请重新配对。");
         }
 
+        // 脚本改完轮询间隔后走这里上报：账号清单是只读端点，没有计划检查的派发副作用。
+        if (RememberScriptPoll(request.Header(QuotaBridgeProtocol.PollSecondsHeaderName)))
+        {
+            RaisePlanChecked();
+        }
+
         var accounts = new List<QuotaBridgeAccountItem>(WebProviderKinds.Length);
 
         foreach (AiQuotaProviderKind kind in WebProviderKinds)
@@ -1115,19 +1121,25 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
     /// <summary>记下脚本上报的轮询间隔；非法或非正整数值直接忽略，保留上一次的有效值。</summary>
     /// <param name="raw">请求头 <c>X-Pawland-Poll-Seconds</c> 的原文。</param>
-    private void RememberScriptPoll(string? raw)
+    /// <summary>记录脚本上报的轮询间隔，供状态行与排队倒计时使用。</summary>
+    /// <param name="raw">请求头里的秒数原文。</param>
+    /// <returns>间隔发生变化时为 <see langword="true"/>，调用方据此通知界面刷新。</returns>
+    private bool RememberScriptPoll(string? raw)
     {
         if (!QuotaBridgeProtocol.TryParsePollIntervalSeconds(raw, out int seconds))
         {
-            return;
+            return false;
         }
 
         lock (_stateGate)
         {
-            if (_state.ScriptPollIntervalSeconds != seconds)
+            if (_state.ScriptPollIntervalSeconds == seconds)
             {
-                _state = _state with { ScriptPollIntervalSeconds = seconds };
+                return false;
             }
+
+            _state = _state with { ScriptPollIntervalSeconds = seconds };
+            return true;
         }
     }
 

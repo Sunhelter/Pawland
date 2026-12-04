@@ -148,7 +148,9 @@ internal sealed partial class ProviderCard : UserControl
         // 桥接没跑起来时排队没有意义：脚本根本连不上，直接把原因写进浮层。
         if (coordinator.BridgeServer is not { IsRunning: true })
         {
-            PublishNotice("本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。");
+            PublishNotice(
+                "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。",
+                force: true);
             return;
         }
 
@@ -239,19 +241,29 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     /// <summary>把一句提示送到窗口浮层；与上一次相同时跳过，避免每轮重绘反复弹。</summary>
-    private void PublishNotice(string notice)
+    /// <param name="notice">提示文本；为空表示本轮没有异常。</param>
+    /// <param name="force">用户主动操作触发的提示，绕过与上一次的比对。</param>
+    private void PublishNotice(string notice, bool force = false)
     {
-        if (string.Equals(notice, _lastNotice, StringComparison.Ordinal))
+        if (!force && string.Equals(notice, _lastNotice, StringComparison.Ordinal))
         {
             return;
         }
 
-        _lastNotice = notice;
-
-        if (notice.Length > 0 && Window.GetWindow(this) is SettingsWindow window)
+        if (notice.Length == 0)
         {
-            window.ShowHint(notice);
+            _lastNotice = string.Empty;
+            return;
         }
+
+        // 卡片被摘下可视树时（重建列表、构造期）取不到窗口，此时不记账，等挂回去再弹。
+        if (Window.GetWindow(this) is not SettingsWindow window)
+        {
+            return;
+        }
+
+        window.ShowHint(notice);
+        _lastNotice = notice;
     }
 
     /// <summary>

@@ -37,12 +37,6 @@ public static class AiQuotaSettingsText
     /// <summary>从来没有同步过（或本机没有缓存）时的更新时间写法。</summary>
     public const string NoSyncRecord = "尚无同步记录";
 
-    /// <summary>已排进手动更新队列、等待脚本下一次轮询时同步的状态行。</summary>
-    public const string BridgeQueued = "已加入更新队列，将在篡改猴脚本下一次轮询时同步。";
-
-    /// <summary>无法推算脚本下一次轮询触发时刻时的排队提示。</summary>
-    public const string BridgeQueueWaiting = "已加入更新队列（等待浏览器脚本轮询…）";
-
     /// <summary>Google 聚合卡片的标题。</summary>
     public const string GoogleAccountTitle = "Google 账号";
 
@@ -313,22 +307,6 @@ public static class AiQuotaSettingsText
 
         return (int)Math.Ceiling((triggerAt - now).TotalSeconds);
     }
-
-    /// <summary>格式化排队状态行：能推算出生效时刻时给出倒计时，否则说明在等脚本唤醒。</summary>
-    /// <param name="lastPlanCheckAt">脚本最近一次通过鉴权的计划检查时刻。</param>
-    /// <param name="scriptPollIntervalSeconds">脚本上报的轮询间隔，未上报时按默认 60 秒。</param>
-    /// <param name="now">当前时刻。</param>
-    /// <returns>
-    /// 形如 <c>已加入更新队列（约 23 秒后触发）</c>；无法推算时为
-    /// <see cref="BridgeQueueWaiting"/>。
-    /// </returns>
-    public static string FormatBridgeQueueStatus(
-        DateTimeOffset? lastPlanCheckAt,
-        int? scriptPollIntervalSeconds,
-        DateTimeOffset now)
-        => ComputeBridgeQueueCountdown(lastPlanCheckAt, scriptPollIntervalSeconds, now) is int seconds
-            ? string.Create(CultureInfo.InvariantCulture, $"已加入更新队列（约 {seconds} 秒后触发）")
-            : BridgeQueueWaiting;
 
     /// <summary>
     /// 「立即刷新」按钮在排队期间的文案：能推算触发时刻时附带剩余秒数。
@@ -659,24 +637,6 @@ public static class AiQuotaSettingsText
         return string.Create(
             CultureInfo.InvariantCulture,
             $"显示 {time} 的缓存数据");
-    }
-
-    /// <summary>
-    /// 来源开关被关掉后的状态提示：明确说明已经停止更新，并给上次数据的时刻，
-    /// 避免把旧数据当成刚拉到的新结果。
-    /// </summary>
-    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
-    /// <returns>形如 <c>已暂停更新，显示 14:05 的数据</c>；从未采集过时为 <c>已暂停更新</c>。</returns>
-    public static string FormatPausedStatus(AiQuotaSnapshot? snapshot)
-    {
-        if (snapshot is null || snapshot.FetchedAt == default)
-        {
-            return "已暂停更新，打开开关后重新采集。";
-        }
-
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"已暂停更新，显示 {snapshot.FetchedAt.ToLocalTime():HH:mm} 的数据");
     }
 
     /// <summary>

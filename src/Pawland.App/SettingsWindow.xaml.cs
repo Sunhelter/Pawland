@@ -65,7 +65,7 @@ internal sealed partial class SettingsWindow : Window
     /// <param name="visible">小猫当前是否显示。</param>
     public void UpdatePetState(bool visible) => _session.NotifyPetVisibility(visible);
 
-    /// <summary>在窗口底部浮出一条一次性提示，3 秒后自动淡出。</summary>
+    /// <summary>在窗口顶部浮出一条一次性提示，3 秒后自动淡出。</summary>
     /// <param name="text">提示文本；为空时立即收起当前提示。</param>
     /// <remarks>浮层独立于滚动内容，弹出与收起都不改变任何卡片的尺寸与位置。</remarks>
     internal void ShowHint(string? text)
