@@ -14,6 +14,16 @@ public sealed class SettingsPanelTextTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 2, 14, 0, 0, TimeSpan.FromHours(8));
 
+    /// <summary>桥接状态行按本机时区格式化时刻，用当日本地时刻构造样本才不会随 CI 时区漂移。</summary>
+    private static readonly DateTimeOffset LocalSyncAt = new(
+        2026,
+        12,
+        4,
+        15,
+        42,
+        0,
+        TimeZoneInfo.Local.GetUtcOffset(new DateTime(2026, 12, 4, 0, 0, 0, DateTimeKind.Unspecified)));
+
     [Fact]
     public void FormatApiKeyState_NeverEchoesTheKey()
     {
@@ -49,11 +59,12 @@ public sealed class SettingsPanelTextTests
             true,
             19820,
             null,
-            new DateTimeOffset(2026, 12, 4, 15, 42, 0, TimeSpan.FromHours(8)),
+            LocalSyncAt,
             AiQuotaProviderKind.GeminiWeb,
             "0.1.0");
 
-        Assert.Equal("已配对 · 运行在 127.0.0.1:19820 · 最近同步 15:42（Gemini · v0.1.0）", synced);
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        Assert.Equal($"已配对 · 运行在 127.0.0.1:19820 · 最近同步 {clock}（Gemini · v0.1.0）", synced);
     }
 
     [Fact]
@@ -65,13 +76,14 @@ public sealed class SettingsPanelTextTests
         {
             Provider = AiQuotaProviderKind.GeminiWeb,
             DisplayName = "Gemini",
-            FetchedAt = new DateTimeOffset(2026, 12, 4, 15, 42, 0, TimeSpan.FromHours(8)),
+            FetchedAt = LocalSyncAt,
             Succeeded = true,
             Windows = [new QuotaWindow { Label = "本周", RemainingPercent = 60.0 }],
         };
 
         string synced = AiQuotaSettingsText.FormatBridgeSnapshotStatus(fresh);
-        Assert.Equal("经篡改猴脚本同步 · 15:42 更新", synced);
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        Assert.Equal($"经篡改猴脚本同步 · {clock} 更新", synced);
         Assert.DoesNotContain("会话", synced, StringComparison.Ordinal);
 
         var expired = new AiQuotaSnapshot
@@ -97,7 +109,7 @@ public sealed class SettingsPanelTextTests
 
         string pending = AiQuotaSettingsText.FormatBridgeSnapshotStatus(stale);
         Assert.StartsWith(AiQuotaSettingsText.BridgeWaiting, pending, StringComparison.Ordinal);
-        Assert.Contains("15:42", pending, StringComparison.Ordinal);
+        Assert.Contains(clock, pending, StringComparison.Ordinal);
     }
 
     [Fact]
