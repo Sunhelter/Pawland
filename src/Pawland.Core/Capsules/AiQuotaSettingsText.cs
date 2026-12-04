@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Pawland.Core.AiQuota;
+using Pawland.Core.AiQuota.Bridge;
 
 namespace Pawland.Core.Capsules;
 
@@ -38,6 +39,9 @@ public static class AiQuotaSettingsText
 
     /// <summary>已排进手动更新队列、等脚本下一次计划请求带走时的状态行。</summary>
     public const string BridgeQueued = "已加入更新队列，篡改猴脚本下一次计划请求会带上它。";
+
+    /// <summary>排队任务什么时候会被脚本唤醒还不确定时的提示。</summary>
+    public const string BridgeQueueWaiting = "已加入更新队列（等待浏览器脚本唤醒…）";
 
     /// <summary>Google 聚合卡片的标题。</summary>
     public const string GoogleAccountTitle = "Google 账号";
@@ -268,6 +272,63 @@ public static class AiQuotaSettingsText
     /// <param name="configured">凭据槽位里是否已保存 Key。</param>
     /// <returns>「已配置（Windows 本地加密）」或「未配置」。</returns>
     public static string FormatApiKeyState(bool configured) => configured ? ApiKeyConfigured : ApiKeyMissing;
+
+    /// <summary>
+    /// 计算「立即刷新」排队任务预计还要等多少秒才会被篡改猴脚本带走。
+    /// </summary>
+    /// <param name="lastPlanCheckAt">脚本最近一次通过鉴权的计划检查时刻；从未检查过时为 <see langword="null"/>。</param>
+    /// <param name="scriptPollIntervalSeconds">
+    /// 脚本上报的轮询间隔；未上报（<see langword="null"/>）时按
+    /// <see cref="QuotaBridgeProtocol.DefaultPollIntervalSeconds"/> 计，越界值按上下限裁剪。
+    /// </param>
+    /// <param name="now">当前时刻。</param>
+    /// <returns>
+    /// 向上取整的剩余秒数；从未检查过、或预计触发时刻已过（脚本该来没来）时为 <see langword="null"/>，
+    /// 由调用方退回「等待浏览器脚本唤醒」的说法。
+    /// </returns>
+    /// <remarks>
+    /// 脚本按自己的间隔轮询计划，排队中的来源只有在下一次计划请求里才会被带走；
+    /// 这里只做纯时间推算，不启动任何计时器，界面按需调用即可。
+    /// </remarks>
+    public static int? ComputeBridgeQueueCountdown(
+        DateTimeOffset? lastPlanCheckAt,
+        int? scriptPollIntervalSeconds,
+        DateTimeOffset now)
+    {
+        if (lastPlanCheckAt is not DateTimeOffset checkedAt)
+        {
+            return null;
+        }
+
+        int interval = Math.Clamp(
+            scriptPollIntervalSeconds ?? QuotaBridgeProtocol.DefaultPollIntervalSeconds,
+            QuotaBridgeProtocol.MinPollIntervalSeconds,
+            QuotaBridgeProtocol.MaxPollIntervalSeconds);
+
+        DateTimeOffset triggerAt = checkedAt.AddSeconds(interval);
+        if (triggerAt <= now)
+        {
+            return null;
+        }
+
+        return (int)Math.Ceiling((triggerAt - now).TotalSeconds);
+    }
+
+    /// <summary>格式化排队状态行：能推算出生效时刻时给出倒计时，否则说明在等脚本唤醒。</summary>
+    /// <param name="lastPlanCheckAt">脚本最近一次通过鉴权的计划检查时刻。</param>
+    /// <param name="scriptPollIntervalSeconds">脚本上报的轮询间隔，未上报时按默认 60 秒。</param>
+    /// <param name="now">当前时刻。</param>
+    /// <returns>
+    /// 形如 <c>已加入更新队列（约 23 秒后触发）</c>；无法推算时为
+    /// <see cref="BridgeQueueWaiting"/>。
+    /// </returns>
+    public static string FormatBridgeQueueStatus(
+        DateTimeOffset? lastPlanCheckAt,
+        int? scriptPollIntervalSeconds,
+        DateTimeOffset now)
+        => ComputeBridgeQueueCountdown(lastPlanCheckAt, scriptPollIntervalSeconds, now) is int seconds
+            ? string.Create(CultureInfo.InvariantCulture, $"已加入更新队列（约 {seconds} 秒后触发）")
+            : BridgeQueueWaiting;
 
     /// <summary>
     /// 格式化「浏览器同步脚本」卡片首行的状态行（ADR-0008）。

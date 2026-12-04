@@ -142,6 +142,25 @@ public sealed class AiQuotaCapsuleService
     public bool IsEnabled(AiQuotaProviderKind kind) => _settings.IsProviderEnabled(kind);
 
     /// <summary>
+    /// 判断某个来源是否已接入（添加过账号）；关掉开关只表示暂停更新，不影响这个结论。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>添加过账号时为 <see langword="true"/>。</returns>
+    /// <remarks>网页源的账号清单（<c>GET /v1/bridge/accounts</c>）据此决定卡片去留。</remarks>
+    public bool IsAttached(AiQuotaProviderKind kind) => _settings.IsProviderAttached(kind);
+
+    /// <summary>
+    /// 读取某个来源的备注别名，供账号清单与脚本设置页区分同名账号。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>用户填的备注；Google 子产品读共享备注，都没填过时为空串。</returns>
+    /// <remarks>三个 Google 子产品共享同一套登录态与备注，各自回读会让同一账号显示出三种说法。</remarks>
+    public string GetAccountLabel(AiQuotaProviderKind kind)
+        => AiQuotaSettingsText.IsGoogleProvider(kind)
+            ? _settings.GetGoogleAccountLabel()
+            : _settings.GetAccountLabel(kind);
+
+    /// <summary>
     /// 判断某个来源是否由应用主动发 HTTP 请求；为 <see langword="false"/> 时数据只能等篡改猴脚本推送。
     /// </summary>
     /// <param name="kind">AI 额度来源。</param>

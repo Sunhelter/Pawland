@@ -103,6 +103,10 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <summary>当前的本地回环桥接服务；释放后为 <see langword="null"/>。</summary>
     public QuotaBridgeServer? BridgeServer => _bridge;
 
+    /// <summary>本地脚本设置壳页地址，供设置页「脚本设置」入口用默认浏览器打开（ADR-0008 演进）。</summary>
+    /// <returns>桥接未运行时为 <see langword="null"/>，调用方据此禁用入口。</returns>
+    public Uri? BridgeSettingsUri => _bridge?.BuildSettingsUri();
+
     /// <summary>
     /// 生成一枚一次性配对码并返回配对页地址，供设置页「一键配对脚本」直接用默认浏览器打开。
     /// </summary>

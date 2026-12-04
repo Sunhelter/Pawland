@@ -157,3 +157,69 @@ public sealed class QuotaBridgeErrorResponse
     /// <summary>中文错误说明，不含令牌、配对码或响应正文。</summary>
     public string Error { get; set; } = string.Empty;
 }
+
+/// <summary>
+/// 脚本设置页用的只读账号清单（ADR-0008 演进）：当前已接入的网页源与各自最近一次同步摘要。
+/// </summary>
+/// <remarks>
+/// 永不包含配对令牌、Cookie、原始响应正文或调用凭据：脚本只拿这份清单渲染卡片，
+/// 真正的额度请求仍由它在浏览器里现场发起。
+/// </remarks>
+public sealed class QuotaBridgeAccountsResponse
+{
+    /// <summary>协议版本。</summary>
+    public int Protocol { get; set; } = QuotaBridgeProtocol.Version;
+
+    /// <summary>服务端当前时刻，脚本用它对齐本地时钟偏差。</summary>
+    public DateTimeOffset ServerTime { get; set; }
+
+    /// <summary>
+    /// 常规任务的轮转间隔（分钟），取自「模型用量」里的更新间隔
+    /// （<see cref="Settings.AiQuotaSettings.StaggeredPollIntervalMinutes"/>）。
+    /// </summary>
+    /// <remarks>
+    /// 它描述的是后台轮转节奏（每隔这么久派发一条常规任务），不是「立即同步」的等待上限——
+    /// 后者由脚本自己的轮询间隔（<see cref="QuotaBridgePlanResponse.PollIntervalSeconds"/>）决定。
+    /// </remarks>
+    public int UpdateIntervalMinutes { get; set; }
+
+    /// <summary>已接入的网页源，按计划轮转顺序排列；未接入来源与 OpenCode Go 不会出现。</summary>
+    public List<QuotaBridgeAccountItem> Accounts { get; set; } = [];
+}
+
+/// <summary>账号清单里的单个已接入网页源。</summary>
+public sealed class QuotaBridgeAccountItem
+{
+    /// <summary>账号标识；单账号阶段固定为 <see cref="QuotaBridgeProtocol.DefaultAccountId"/>，为 Phase 4 多账号预留。</summary>
+    public string AccountId { get; set; } = QuotaBridgeProtocol.DefaultAccountId;
+
+    /// <summary>来源名，取 <see cref="Capsules.AiQuotaProviderKind"/> 的枚举名。</summary>
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>面向用户的来源名，与设置页、灵动岛同一套文案。</summary>
+    public string DisplayName { get; set; } = string.Empty;
+
+    /// <summary>用户填的备注；Google 子产品读共享备注，没填过时为空串。</summary>
+    public string Label { get; set; } = string.Empty;
+
+    /// <summary>该来源是否参与更新；用户暂停（关掉开关）但没移除时为 <see langword="false"/>。</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>最近一次同步时刻，取胶囊里该来源快照的采集时刻；从未同步过时序列化时省略。</summary>
+    public DateTimeOffset? LastSyncAt { get; set; }
+
+    /// <summary>
+    /// 最近一次同步是否成功；从未同步过时序列化时省略。
+    /// </summary>
+    /// <remarks>
+    /// 失败后仍保留历史窗口时，胶囊里的快照会带着旧数据标过期（<c>IsStale</c>），
+    /// 这里按「有失败原因就算失败」给 <see langword="false"/>，避免脚本设置页把失效账号显示成正常。
+    /// </remarks>
+    public bool? Succeeded { get; set; }
+
+    /// <summary>额度摘要，与设置页标题下的那行同口径；没有快照时为空串。</summary>
+    public string Summary { get; set; } = string.Empty;
+
+    /// <summary>失败或数据过期时的中文原因；正常时为空串。</summary>
+    public string ErrorMessage { get; set; } = string.Empty;
+}
