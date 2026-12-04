@@ -149,3 +149,15 @@ Phase 2 通过「添加账号一次性 CDP 采集 Cookie + 后台纯 HTTP 刷新
   - **手动刷新的兜底**：桥接侧新增「派发租约」（`_manualDispatchedAt`，3 分钟）。脚本缺缓存或网络失败时不回 `ingest`，`IsRefreshQueued(kind)` 在租约内仍为真（按钮保持置灰），租约到期后恢复可点，不必关掉设置窗重开；同端口重建桥接实例时状态自然清空。`ProviderCard` 的置灰条件改为「同步版本未变 **且** 桥接仍认为在排队/在途」。
   - **端口绑定失败不再自相矛盾**：设置页改端口后检查 `BridgeServer.IsRunning`，未启动时只提示「新端口未能启动监听」，不再同时显示「已改用端口 X」。
   - **脚本文案与版本**：`SCRIPT_VERSION` 改为优先读 `GM_info.script.version`（回退 `0.1.2`），避免 `@version` 升级后上报旧版本；网页源「过期 + 失效原因」的状态行补分号（`……重新同步；当前显示 15:42 的同步数据。`），桥接未运行（`port <= 0`）时不再拼同步时刻；`RefreshProviderAsync` 里 `HttpPull` 分支多余的 `RequestRefresh` 调用删除；设置页的一次性提示在状态刷新时清空。
+
+- 2026-12-04（规划演进：统一 Google 会话聚合与接入 Google Stitch）：
+  - **共享会话实测结论**：`gemini.google.com`、`antigravity.google.com`、`stitch.google.com` 均位于 `.google.com` 同站域下，共享同一套浏览器登录态（`__Secure-1PSID` / `SAPISID` / `SIDTS` 等），用户登录一次 Google 即可覆盖全部 Google 子产品。
+  - **Stitch 协议事实**：`POST https://stitch.google.com/_/Nemo/data/batchexecute?rpcids=N5xENe&source-path=%2Fsettings&rt=c`，表单为 `f.req=[[["N5xENe","[]",null,"generic"]]]&at=<SNlM0e>`（无需 `SAPISIDHASH`）。`SNlM0e`（Wiz XSRF token）由脚本按需 `GET https://stitch.google.com/settings` 提取并仅存篡改猴私有存储（`GM_setValue`，清配对时一并清空、不发往 `127.0.0.1`、不输出控制台）；遇到 400/401/403 或登录页时自动重拉一次 `SNlM0e` 并重试一次，仍失败则原样推回由 Core 判定失效。响应体 `)]}'` + Wiz 分片内 `wrb.fr` / `N5xENe` 的内层 JSON 数组索引 `8` 为今日已用 credits、索引 `9` 为每日上限（例如 `65 / 400`），Core 层计算已用百分比用于进度条/灵动岛双环与三档语义色，同时保留 `65 / 400` 今日积分明细。
+  - **设置页方案 A（统一 Google 账号入口 + 聚合卡片）**：
+    - Core 与灵动岛仍保持各子产品独立的 `AiQuotaProviderKind`（新增 `StitchWeb = 5`）与独立快照，便于灵动岛分别轮播/固定展示与各自入队刷新；Core 提供 Google 家族元数据（`GeminiWeb`、`AntigravityWeb`、`StitchWeb`）供批量启停、聚合判断与计划联动。
+    - 设置页「添加账号」将 Google 系合并为一个 **`Google`** 入口，弹窗内仅引导一次 Google 登录，并用复选框让用户自由勾选子产品（`Gemini` / `Antigravity` / `Stitch`），同时**明确提醒用户仅勾选该 Google 账号已开通并访问过的服务**（并附对应服务开通链接）。
+    - 「已接入账号」将已接入的 Google 子产品聚合为**一张「Google」聚合卡片**：卡片头承载 Google 图标、共享备注与 Google 总开关（一键暂停/恢复整个 Google 账号）；展开后按子产品分块展示独立复选框、额度进度条/明细与同步状态；底部「立即刷新」批量排入已启用的 Google 子产品，「移除账号」统一清理全部 Google 子产品。旧配置中已单独接入 Gemini 或 Antigravity 的用户自动无缝合并为一张 Google 聚合卡片。
+  - **两步 PR 拆分**：
+    1. **PR A（`feat/google-stitch-quota-core`）**：Core 层 `StitchWeb`（枚举、纯函数解析器 `StitchWebQuotaProvider`、桥接协议/摄入/计划、`AiQuotaSettings` 与 `AiQuotaSettingsText` Google 家族辅助与 Stitch 格式化）+ 篡改猴脚本 `0.2.0`（新增 `stitch.google.com` 与 `syncStitch`）+ 完整单元测试。
+    2. **PR B（`feat/google-unified-account-ui`）**：App UI 层统一 Google 添加弹窗、`GoogleAccountCard` 聚合卡片、Stitch/Google 矢量图标、灵动岛与旧配置迁移兼容。
+
