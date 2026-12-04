@@ -69,6 +69,27 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Refresh_AdvancesSyncRevisionPerAppliedResult()
+    {
+        // 设置页的「立即刷新」靠版本号收尾：每应用一轮结果（含失败）都要前进，
+        // 否则按钮会一直停在「刷新中」。
+        AiQuotaCapsuleService service = CreateService();
+        long initial = service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb);
+
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        long afterSuccess = service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb);
+        Assert.True(afterSuccess > initial);
+
+        _gemini.Throw = true;
+        await service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token);
+
+        Assert.True(service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb) > afterSuccess);
+
+        // 未启用的来源不参与刷新，版本号不动。
+        Assert.Equal(0, service.GetSyncRevision(AiQuotaProviderKind.AntigravityWeb));
+    }
+
+    [Fact]
     public async Task Refresh_IsolatesSingleSourceFailure()
     {
         _gemini.Throw = true;

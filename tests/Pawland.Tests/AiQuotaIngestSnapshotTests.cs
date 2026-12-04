@@ -155,6 +155,27 @@ public sealed class AiQuotaIngestSnapshotTests : IDisposable
     }
 
     [Fact]
+    public void Ingest_AdvancesSyncRevisionEvenWhenFailed()
+    {
+        AiQuotaCapsuleService service = CreateService();
+        long initial = service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb);
+
+        service.IngestSnapshot(Snapshot(AiQuotaProviderKind.GeminiWeb, remaining: 64.0));
+        long afterSuccess = service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb);
+        Assert.True(afterSuccess > initial);
+
+        // 失败同样算「这一轮有结果」：按钮据此恢复，不必等下一次成功。
+        service.IngestSnapshot(new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            Succeeded = false,
+            ErrorMessage = "Gemini 网页登录已失效。",
+        });
+
+        Assert.True(service.GetSyncRevision(AiQuotaProviderKind.GeminiWeb) > afterSuccess);
+    }
+
+    [Fact]
     public void Ingest_RaisesEventWithEffectiveSnapshot()
     {
         AiQuotaCapsuleService service = CreateService();

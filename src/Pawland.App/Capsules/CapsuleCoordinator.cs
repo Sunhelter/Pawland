@@ -163,11 +163,18 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>
-    /// 把某个网页源标记为「桥接队列插队」，让已配对的篡改猴脚本在下一轮立即同步它。
+    /// 把某个网页源加入手动更新队列，让已配对的篡改猴脚本在下一次计划请求里带上它。
     /// </summary>
     /// <param name="kind">要同步的来源。</param>
     /// <remarks>只影响脚本下一次计划下发，不发起任何网络请求；桥接未运行时什么也不做。</remarks>
     public void RequestBridgeRefresh(AiQuotaProviderKind kind) => _bridge?.RequestRefresh(kind);
+
+    /// <summary>
+    /// 某个来源「已应用结果」的版本号：设置页在点击「立即刷新」时记下它，数字变化即代表数据已更新。
+    /// </summary>
+    /// <param name="kind">要查询的来源。</param>
+    /// <returns>从未应用过结果时为 0。</returns>
+    public long GetSyncRevision(AiQuotaProviderKind kind) => _quota.GetSyncRevision(kind);
 
     /// <summary>收起态 AI 槽位当前展示的快照；没有可用来源时为 <see langword="null"/>。</summary>
     public AiQuotaSnapshot? CurrentAiSnapshot
@@ -325,7 +332,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// 手动刷新全部已开启的胶囊，忽略刷新间隔。供卡片上的刷新按钮使用。
     /// </summary>
     /// <remarks>
-    /// 刷新路径只对主动 HTTP 拉取源（OpenCode Go）发请求；四个网页源由篡改猴脚本经桥接推送，
+    /// 刷新路径只对主动 HTTP 拉取源（OpenCode Go）发请求；网页源由篡改猴脚本经桥接推送，
     /// 这里只给桥接下发「立即到期」，让已配对的脚本在下一轮计划里补刷。
     /// </remarks>
     /// <returns>刷新任务；两个胶囊都关闭时立即完成。</returns>
@@ -346,7 +353,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         if (_settings.Island.AiQuotaCapsuleEnabled)
         {
-            // 网页源唯一的刷新通道是篡改猴脚本：这里让它把四个来源都标记为立即到期，
+            // 网页源唯一的刷新通道是篡改猴脚本：这里把所有已启用的网页源都标记为立即到期，
             // 脚本在下一轮计划轮询里按队首顺序补刷。只随 AI 胶囊开关走：只开天气时不该标记额度来源。
             _bridge?.RequestRefresh();
             tasks.Add(RefreshAiQuotaAsync(force: true, token));
@@ -377,7 +384,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <param name="kind">要刷新的来源。</param>
     /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
     /// <remarks>
-    /// 网页源不发 HTTP：只把该来源标记为「桥接队列插队」，等篡改猴脚本下一次轮询来取。
+    /// 网页源不发 HTTP：只把该来源排进桥接服务的手动更新队列，等篡改猴脚本下一次计划请求来取。
     /// 主动拉取源（OpenCode Go）照常走一次强制刷新。
     /// </remarks>
     public async Task RefreshProviderAsync(AiQuotaProviderKind kind, CancellationToken cancellationToken = default)
@@ -387,7 +394,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        // 网页源只有篡改猴脚本这一条通道：标记队列插队后直接返回，不发无效的 HTTP 请求，
+        // 网页源只有篡改猴脚本这一条通道：排进手动更新队列后直接返回，不发无效的 HTTP 请求，
         // 也就不会用一次空采集覆盖脚本刚推来的快照。
         if (!_quota.UsesHttpPull(kind))
         {

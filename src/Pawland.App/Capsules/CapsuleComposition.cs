@@ -19,7 +19,7 @@ namespace Pawland.App.Capsules;
 /// <remarks>
 /// <para>凭据只经 <see cref="DpapiSecretStore"/> 落在 <see cref="PawlandPaths.CredentialsDirectory"/>，
 /// 本类不接触明文配置文件；缓存统一落在 <see cref="PawlandPaths.CacheDirectory"/>。</para>
-/// <para>天气数据源可以在运行期切换，因此服务按需重建；AI 额度来源固定五个，只受开关控制。</para>
+/// <para>天气数据源可以在运行期切换，因此服务按需重建；AI 额度来源只受各自开关控制。</para>
 /// <para>本类由 <see cref="App"/> 持有，Phase 2C 的设置窗口复用同一组实例与桥接状态机。</para>
 /// </remarks>
 internal sealed class CapsuleComposition : IDisposable
@@ -75,7 +75,7 @@ internal sealed class CapsuleComposition : IDisposable
 
     public QuotaBridgeAuth BridgeAuth { get; }
 
-    /// <summary>脚本原始响应到快照的分发器；四个网页源共用同一份纯函数解析（ADR-0008）。</summary>
+    /// <summary>脚本原始响应到快照的分发器；网页源共用同一份纯函数解析（ADR-0008）。</summary>
     public UserscriptQuotaIngestor BridgeIngestor { get; }
 
     public Log Diagnostics { get; }
@@ -136,7 +136,7 @@ internal sealed class CapsuleComposition : IDisposable
     }
 
     /// <remarks>
-    /// 四个网页源不持有凭据与 HttpClient：数据由篡改猴脚本推送，实例只承载纯函数解析与来源元信息。
+    /// 网页源不持有凭据与 HttpClient：数据由篡改猴脚本推送，实例只承载纯函数解析与来源元信息。
     /// </remarks>
     private IAiQuotaProvider[] CreateAiQuotaProviders() =>
     [

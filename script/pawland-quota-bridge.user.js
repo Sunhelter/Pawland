@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      0.1.1
+// @version      0.1.2
 // @description  在浏览器内按需采集已登录站点的 AI 额度并推送到 Pawland 灵动岛。Cookie 与会话令牌不离开浏览器。
 // @author       Sunhelter
 // @license      MIT
@@ -400,10 +400,11 @@
   }
 
   /**
-   * 拉取计划并按需同步。
-   * @param {boolean} forceAll 为 true 时忽略 due，同步计划里全部已启用任务（菜单「立即同步」）。
+   * 拉取计划并按需同步。额度刷新只有这一个入口：脚本自己从不直接刷任何来源，
+   * 一律按服务端计划下发的内容执行（常规任务至多一条 + 设置页手动排队的若干条）。
+   * @param {boolean} immediate 为 true 时跳过跨标签页节流，立刻请求一次（菜单「立即同步」）。
    */
-  async function checkPlan(forceAll) {
+  async function checkPlan(immediate) {
     const token = currentToken();
     if (!token) {
       return;
@@ -412,8 +413,8 @@
     const now = Date.now();
     const last = Number(readValue(KEY.lastPlanAt, 0)) || 0;
 
-    // 多开标签页时全浏览器每分钟只查询一次计划；手动触发不受这个窗口限制。
-    if (!forceAll && now - last < Math.max(15, pollSeconds) * 900) {
+    // 多开标签页时全浏览器每分钟只查询一次计划；菜单「立即同步」不受这个窗口限制。
+    if (!immediate && now - last < Math.max(15, pollSeconds) * 900) {
       return;
     }
 
@@ -424,8 +425,7 @@
 
     try {
       response = await request({
-        // 手动「立即同步」带 force=1：让服务端忽略冷却期，队列为空时也能刷到最久没照顾的那个来源。
-        url: bridgeUrl(port, '/v1/bridge/plan') + (forceAll ? '?force=1' : ''),
+        url: bridgeUrl(port, '/v1/bridge/plan'),
         headers: bridgeHeaders(token),
         timeout: 8000,
       });
@@ -457,13 +457,14 @@
     }
 
     const tasks = plan && Array.isArray(plan.tasks) ? plan.tasks : [];
-    const due = tasks.filter((task) => task && task.provider && (forceAll || task.due === true));
+    const due = tasks.filter((task) => task && task.provider && task.due === true);
 
-    // 计划一次只派一条，状态文案按单条语义写：拿不到任务时只说「本轮无待同步来源」，
+    // 常规任务至多一条，其后可能跟若干条设置页手动排队的任务；拿不到任务时只说「本轮无待同步来源」，
     // 不能报「0 个已启用来源」，否则看起来像 Pawland 里把来源全关了。
+    const manual = due.filter((task) => task.manual === true).length;
     const summary = due.length > 0
-      ? '本轮派发 ' + String(due[0].provider) + '。'
-      : (forceAll ? '本轮没有可刷的来源，请确认 Pawland 里已启用至少一个网页源。' : '本轮无待同步来源。');
+      ? '本轮派发 ' + due.length + ' 个来源' + (manual > 0 ? '（含 ' + manual + ' 个手动）' : '') + '。'
+      : '本轮无待同步来源。';
 
     setPlanNote('上次计划检查 ' + new Date(now).toLocaleTimeString() + '：' + summary);
 
@@ -906,12 +907,13 @@
   }
 
   function registerMenus() {
-    GM_registerMenuCommand('立即同步到期/全部额度', () => {
+    GM_registerMenuCommand('立即同步', () => {
       if (!currentToken()) {
         window.alert('尚未配对，请先在 Pawland 设置页点击「一键配对脚本」。');
         return;
       }
 
+      // 只立刻问一次计划：刷哪些来源由 Pawland 决定，脚本不自行挑选。
       void checkPlan(true);
     });
 

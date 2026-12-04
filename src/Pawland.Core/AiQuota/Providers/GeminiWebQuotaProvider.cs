@@ -34,7 +34,7 @@ public readonly record struct GeminiGraphQlResult(AiQuotaSnapshot Snapshot, Gemi
 /// <remarks>
 /// <para>数据由篡改猴脚本在浏览器内请求 <c>GEMINI_WEB_GRAPHQL</c> 的 <c>executeQuery</c> 后推来，
 /// 应用不再持 Cookie、不连浏览器、不发任何外部请求；本类因此没有任何实例状态，只作为解析器与常量宿主，
-/// 同时作为「Gemini 是四个网页源之一」的注册项。</para>
+/// 同时作为「Gemini 是网页源之一」的注册项。</para>
 /// <para>接口方案参考 <c>xiaotang-daozai</c>（MIT）的 Gemini Web GraphQL 用法，出处见
 /// <c>THIRD_PARTY_NOTICES.md</c>；本仓库只复用「接口地址 + 查询签名 + 字段路径」这类协议事实，
 /// 不含对方的源码。</para>

@@ -8,7 +8,7 @@
         分组五：模型用量（ADR-0006、ADR-0007、ADR-0008）。对照 docs/design/03-5-settings-model-usage.html：
         总开关置顶，关闭时整块配置隐藏（与天气页同一口径）；下面是「浏览器同步脚本」卡片、
         「已接入账号」列表与添加账号入口。
-        四个网页源的数据由篡改猴脚本经本机 127.0.0.1 桥接推送，页面上只留安装/配对/端口与结果，不留任何调试入口。
+        网页源的数据由篡改猴脚本经本机 127.0.0.1 桥接推送，页面上只留安装/配对/端口与结果，不留任何调试入口。
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="模型用量" />
@@ -88,7 +88,7 @@
                            VerticalAlignment="Center"
                            FontSize="12"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                           Text="4 个网页源共用篡改猴脚本原位同步，Cookie 与令牌不离开浏览器" />
+                           Text="通过篡改猴脚本在浏览器内同步，Cookie 与令牌不离开浏览器" />
             </Grid>
 
             <Border Style="{StaticResource SettingsCardStyle}">
@@ -199,7 +199,7 @@
                                        FontSize="12"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                        TextWrapping="Wrap">
-                                <Run Text="默认仅在打开 4 个 AI 页面时触发。若希望不打开 AI 页也能定时同步，可在篡改猴扩展「设置 → 包括/排除 → 用户匹配」中添加常开网址（例如 " />
+                                <Run Text="默认只在脚本支持的页面打开时触发。若希望不打开这些页面也能定时同步，可在篡改猴扩展「设置 → 包括/排除 → 用户匹配」中添加常开网址（例如 " />
                                 <Run FontFamily="{DynamicResource AppMonoFontFamily}" Text="https://www.bilibili.com/*" />
                                 <Run Text="），脚本更新不会覆盖该列表。" />
                             </TextBlock>

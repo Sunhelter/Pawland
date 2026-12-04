@@ -8,7 +8,7 @@ namespace Pawland.Core.Settings;
 /// <see cref="Pawland.Core.Security.ISecretStore"/>，都不落这里。
 /// </summary>
 /// <remarks>
-/// 五个来源默认全部未接入：设置页「已接入账号」初始为空，用户添加账号时才启用对应来源，
+/// 各来源默认全部未接入：设置页「已接入账号」初始为空，用户添加账号时才启用对应来源，
 /// 后台错峰轮询也只刷新已接入的来源（ADR-0007 变更记录）。
 /// </remarks>
 public sealed class AiQuotaSettings
@@ -28,7 +28,7 @@ public sealed class AiQuotaSettings
     /// <summary>错峰轮询间隔上限（分钟）。</summary>
     public const int MaxStaggeredPollIntervalMinutes = 60;
 
-    /// <summary>默认错峰轮询间隔（分钟），五个来源全轮完一轮约十分钟。</summary>
+    /// <summary>默认错峰轮询间隔（分钟）：每次只刷新一个已接入来源，按接入数量依次轮转。</summary>
     public const int DefaultStaggeredPollIntervalMinutes = 2;
 
     /// <summary>收起态自定义轮播间隔下限（秒）。</summary>

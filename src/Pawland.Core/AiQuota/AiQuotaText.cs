@@ -6,7 +6,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.AiQuota;
 
 /// <summary>
-/// 额度解析用的文本与 JSON 取值助手。四个 Web 源的页面文案、接口字段名都不统一，
+/// 额度解析用的文本与 JSON 取值助手。各网页源的页面文案、接口字段名都不统一，
 /// 这里统一处理「百分比 / 剩余与已用的方向 / 重置倒计时 / 邮箱脱敏」这类公共判断。
 /// </summary>
 /// <remarks>

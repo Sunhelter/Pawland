@@ -239,7 +239,7 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="错峰轮询间隔" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="每隔这么久只刷新一个来源，五个来源轮流，避免同时打扰站点。" />
+                                           Text="每隔这么久只刷新一个来源，已接入的来源轮流，避免同时打扰站点。" />
                             </StackPanel>
 
                             <Slider x:Name="StaggeredIntervalSlider"

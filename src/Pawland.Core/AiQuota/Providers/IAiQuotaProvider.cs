@@ -18,7 +18,7 @@ public enum AiQuotaProviderTransport
 /// 单个 AI 额度来源的契约（ADR-0007、ADR-0008）。
 /// </summary>
 /// <remarks>
-/// <para>四个网页源只保留「静态解析器 + 来源元信息」，数据一律由篡改猴脚本经
+/// <para>网页源只保留「静态解析器 + 来源元信息」，数据一律由篡改猴脚本经
 /// <c>QuotaBridgeServer</c> 推送；它们不会实现 <see cref="FetchAsync"/>，也不持有任何凭据或
 /// <see cref="HttpClient"/>。只有 <see cref="AiQuotaProviderTransport.HttpPull"/> 的来源
 /// （OpenCode Go）才由应用主动请求接口。</para>

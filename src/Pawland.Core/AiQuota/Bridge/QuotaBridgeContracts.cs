@@ -58,9 +58,13 @@ public sealed class QuotaBridgePlanResponse
     public DateTimeOffset ServerTime { get; set; }
 
     /// <summary>
-    /// 本轮要刷的任务，最多一条：脚本刷完它，下一次轮询再取下一个；没有到期来源时为空数组。
+    /// 本轮要刷的任务：至多一条常规任务，其后是宿主排队的手动任务；没有可刷来源时为空数组。
     /// 未启用的来源与 OpenCode Go 不会出现。
     /// </summary>
+    /// <remarks>
+    /// 常规任务按冷却期从队列里选一条；手动任务来自用户在设置页点「立即刷新」，
+    /// 只追加在常规任务之后，且同一来源不会被同时派两次。
+    /// </remarks>
     public List<QuotaBridgePlanTask> Tasks { get; set; } = [];
 }
 
@@ -84,6 +88,14 @@ public sealed class QuotaBridgePlanTask
 
     /// <summary>下发给脚本的任务恒为应当立刻同步的那一条，因此这里固定为 <see langword="true"/>。</summary>
     public bool Due { get; set; }
+
+    /// <summary>
+    /// 是否由用户在设置页手动触发（「立即刷新」）：为 <see langword="true"/> 时代码追加在常规任务之后。
+    /// 为 <see langword="false"/> 时不写该字段，脚本据此区分本轮手动排队的来源。
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Manual { get; set; }
 }
 
 /// <summary>脚本推送一次额度快照的请求。</summary>

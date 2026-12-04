@@ -29,7 +29,7 @@ public sealed record UserscriptQuotaIngestResult(
 /// 篡改猴脚本推送的原始响应 → 额度快照的纯函数分发器（ADR-0008）。
 /// </summary>
 /// <remarks>
-/// <para>脚本只搬运只读接口的原始正文与状态码，解析全部复用既有四个静态解析器，
+/// <para>脚本只搬运只读接口的原始正文与状态码，解析全部复用各来源既有的静态解析器，
 /// 不在 JS 与 C# 之间维护两套口径：Gemini 走 <see cref="GeminiWebQuotaProvider.ParseGraphQlResponse"/>，
 /// Antigravity / WorkBuddy / DeepSeek 各自走自己的 <c>Parse*</c>。</para>
 /// <para>HTTP 状态码在进解析器之前统一翻译：401 / 403 提示用户回浏览器重新登录该站点（脚本方案下

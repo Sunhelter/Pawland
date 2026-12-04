@@ -17,7 +17,7 @@ namespace Pawland.Core.AiQuota;
 /// 与 <see cref="AiQuotaSnapshot.ErrorMessage"/> 的旧快照，或带失败原因的占位快照。</para>
 /// <para>本服务只管主动 HTTP 拉取源（ADR-0008）：全量、单源与后台错峰三条刷新路径都只对
 /// <see cref="AiQuotaProviderTransport.HttpPull"/> 的来源发请求（当前只有 OpenCode Go，用个人 API Key）。
-/// 四个网页源的数据由篡改猴脚本经本地回环桥接推送，刷新路径对它们只标记「队列插队」，
+/// 网页源的数据由篡改猴脚本经本地回环桥接推送，刷新路径对它们只做「排进手动更新队列」，
 /// 绝不用一次空采集覆盖脚本刚推来的快照。</para>
 /// </remarks>
 public sealed class AiQuotaCapsuleService
@@ -37,6 +37,12 @@ public sealed class AiQuotaCapsuleService
 
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _snapshots = [];
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _lastSuccess = [];
+
+    /// <summary>
+    /// 每个来源「应用过多少轮结果」的计数：成功、失败、外部摄入都会加一。
+    /// 设置页据此判断点击「立即刷新」之后到底有没有新结果回来，避免用定时器空转。
+    /// </summary>
+    private readonly Dictionary<AiQuotaProviderKind, long> _syncRevisions = [];
 
     private readonly Dictionary<RefreshScope, PendingRefresh> _pending = [];
     private DateTimeOffset? _lastAttemptAt;
@@ -142,6 +148,20 @@ public sealed class AiQuotaCapsuleService
     /// <returns>主动 HTTP 拉取源（OpenCode Go）为 <see langword="true"/>。</returns>
     public bool UsesHttpPull(AiQuotaProviderKind kind)
         => FindProvider(kind)?.Transport == AiQuotaProviderTransport.HttpPull;
+
+    /// <summary>
+    /// 取某个来源「已应用结果」的版本号：每应用一轮结果（成功、失败或外部摄入）加一。
+    /// </summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>从未应用过结果时为 0。</returns>
+    /// <remarks>设置页在点击「立即刷新」时记下当前版本，等这个数字变化即代表本轮已有结果回来。</remarks>
+    public long GetSyncRevision(AiQuotaProviderKind kind)
+    {
+        lock (_gate)
+        {
+            return _syncRevisions.TryGetValue(kind, out long revision) ? revision : 0;
+        }
+    }
 
     /// <summary>
     /// 取某个来源的当前快照，不区分开关状态：关掉开关的来源不再参与刷新，
@@ -683,6 +703,9 @@ public sealed class AiQuotaCapsuleService
         DateTimeOffset now,
         List<AiQuotaSnapshot> cacheCandidates)
     {
+        // 无论成功还是失败，只要这一轮结果被应用就记一次版本：界面的「刷新中」状态据此收尾。
+        _syncRevisions[provider.Kind] = GetSyncRevisionCore(provider.Kind) + 1;
+
         if (result.Succeeded)
         {
             result.Provider = provider.Kind;
@@ -767,6 +790,10 @@ public sealed class AiQuotaCapsuleService
             }
         }
     }
+
+    /// <summary>不加锁地读版本号，供已持有 <see cref="_gate"/> 的调用方使用。</summary>
+    private long GetSyncRevisionCore(AiQuotaProviderKind kind)
+        => _syncRevisions.TryGetValue(kind, out long revision) ? revision : 0;
 
     /// <summary>按注册顺序取已启用来源的当前快照（不加锁，供已持锁的调用方使用）。</summary>
     private List<AiQuotaSnapshot> BuildCurrentCore()
