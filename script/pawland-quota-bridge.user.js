@@ -87,6 +87,25 @@
     logs: 'pawland.logs',
   };
 
+  /**
+   * 脚本在浏览器侧缓存的站点凭据，provider 是这份缓存服务的来源。
+   *
+   * 账号从 Pawland 移除后缓存就没有使用者了，「清空无效凭据与缓存」据此判定哪些该删；
+   * name 用于账号卡片上的缓存状态徽章。
+   */
+  const CREDENTIAL_CACHE = [
+    { key: KEY.sapisid, name: 'SAPISID', provider: 'AntigravityWeb' },
+    { key: KEY.accountHint, name: '登录账号', provider: 'GeminiWeb' },
+    { key: KEY.deepseekToken, name: '登录令牌', provider: 'DeepSeekWeb' },
+    { key: KEY.stitchAt, name: '设置页令牌', provider: 'StitchWeb' },
+    { key: KEY.workbuddyHost, name: '站点域名', provider: 'WorkBuddy' },
+  ];
+
+  /** 取某来源对应的本地缓存项；没有对应缓存时返回 undefined。 */
+  function credentialCacheOf(provider) {
+    return CREDENTIAL_CACHE.find((entry) => entry.provider === provider);
+  }
+
   // 与 Pawland.Core 里各 Provider 的常量逐项对齐，改动接口时要同步这两处。
   const GEMINI_ORIGIN = 'https://gemini.google.com';
   const GEMINI_PATH = '/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery';
@@ -135,8 +154,6 @@
     schedule: '定时计划',
     manual: '手动直连',
   };
-
-  const RESIDENT_SAMPLE = 'https://www.bilibili.com/*';
 
   let pollTimer = null;
 
@@ -1163,7 +1180,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 .pw-root{width:100%;max-width:780px;display:flex;flex-direction:column;gap:16px;padding:0;background:transparent;border:none;border-radius:0;}
 .pw-header{padding:0 4px;}
 .pw-title{margin:0;font-size:24px;font-weight:600;}
-.pw-sub{margin:6px 0 0;font-size:13px;color:var(--pw-muted);}
 .pw-card{padding:20px 22px;background:var(--pw-card);border:1px solid var(--pw-line);border-radius:14px;}
 .pw-h2{margin:0 0 12px;font-size:15px;font-weight:600;}
 .pw-desc{margin:0 0 12px;font-size:12px;line-height:1.8;color:var(--pw-faint);}
@@ -1177,7 +1193,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 .pw-field:last-child{border-bottom:none;}
 .pw-field-label{margin:0 0 4px;font-size:13px;font-weight:600;}
 .pw-subhead{margin:16px 0 4px;font-size:13px;font-weight:600;}
-.pw-gap-sm{margin-top:10px;}
 .pw-field-desc{margin:0 0 10px;font-size:12px;line-height:1.8;color:var(--pw-faint);}
 .pw-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
 .pw-input{width:130px;padding:7px 10px;border:1px solid var(--pw-line);border-radius:8px;background:var(--pw-input);color:var(--pw-text);font-size:13px;font-family:inherit;}
@@ -1186,7 +1201,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 .pw-btn:hover:not(:disabled){border-color:var(--pw-accent);}
 .pw-btn:disabled{opacity:.45;cursor:default;}
 .pw-btn-primary{border-color:var(--pw-accent);background:var(--pw-accent);color:var(--pw-accent-text);font-weight:600;}
-.pw-btn-danger{color:var(--pw-bad);border-color:var(--pw-bad);}
 .pw-hint{margin:8px 0 0;font-size:12px;line-height:1.8;color:var(--pw-faint);}
 .pw-hint-bad{color:var(--pw-bad);}
 .pw-hint-ok{color:var(--pw-ok);}
@@ -1209,7 +1223,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 .pw-log-bad{flex:0 0 34px;color:var(--pw-bad);}
 .pw-log-text{flex:1 1 auto;line-height:1.7;word-break:break-word;}
 .pw-empty{margin:12px 0 0;font-size:12px;line-height:1.8;color:var(--pw-faint);}
-.pw-foot{margin:0 0 8px;padding:0 4px;font-size:11px;line-height:1.8;color:var(--pw-faint);}
 `;
 
     document.head.appendChild(style);
@@ -1288,7 +1301,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     const pollField = fieldBlock(
       '脚本轮询间隔（秒）',
-      '脚本向本机 Pawland 查询同步计划的间隔时间，也决定设置页点击「立即刷新」后的最长等待时间（仅访问本机服务，不会频繁请求 AI 站点）。',
+      '脚本向本机 Pawland 查询同步计划的间隔，也是点「立即刷新」后的最长等待时间。',
       [pollInput, pollSave]);
     const pollHint = hintNode('可调范围 ' + POLL_MIN_SECONDS + '–' + POLL_MAX_SECONDS + ' 秒，默认 ' + POLL_FALLBACK_SECONDS + ' 秒。');
     pollField.appendChild(pollHint);
@@ -1305,18 +1318,21 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       '本地桥接端口',
       '需与 Pawland 设置页「模型用量 → 浏览器同步脚本」中的本地桥接端口保持一致，默认 ' + DEFAULT_PORT + '。',
       [portInput, portSave]);
-    const portHint = hintNode('仅访问本机 127.0.0.1，Cookie 与会话令牌不会离开浏览器。');
+    const portHint = hintNode('');
     portField.appendChild(portHint);
     section.appendChild(portField);
     consoleState.els.portHint = portHint;
 
-    const clear = button('清除本地配对与缓存', 'pw-btn pw-btn-danger');
-    clear.addEventListener('click', clearLocalState);
+    const clear = button('清空无效凭据与缓存', 'pw-btn');
+    clear.addEventListener('click', () => {
+      void clearStaleCredentials(clear);
+    });
     const clearField = fieldBlock(
-      '清除本地配对与缓存',
-      '清除浏览器脚本中保存的配对令牌、站点令牌缓存与同步日志；清除后需返回 Pawland 设置页重新配对。',
+      '清空无效凭据与缓存',
+      '清除已从 Pawland 断开连接的账号留下的凭据缓存。',
       [clear]);
-    consoleState.els.clearHint = hintNode('如需同时吊销 Pawland 侧令牌，请在 Pawland 设置页点击「取消配对」。');
+    consoleState.els.clearHint = hintNode(
+      '如需解除与 Pawland 的配对，请在 Pawland 设置页「模型用量 → 浏览器同步脚本」点击「取消配对」。');
     clearField.appendChild(consoleState.els.clearHint);
     section.appendChild(clearField);
 
@@ -1343,11 +1359,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     head.appendChild(actions);
     section.appendChild(head);
 
-    section.appendChild(create(
-      'p',
-      'pw-desc',
-      '点击同步按钮将直接向对应站点发起只读额度请求并推送至 Pawland，无需等待后台轮询队列。'));
-
     consoleState.els.accountList = create('div', 'pw-accounts');
     section.appendChild(consoleState.els.accountList);
 
@@ -1360,22 +1371,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
   function buildResidentSection() {
     const section = create('section', 'pw-card');
-    section.appendChild(create('h2', 'pw-h2', '常驻网页后台同步与缓存状态'));
-
-    const cacheTitle = create('p', 'pw-field-label', '本地缓存令牌');
-    section.appendChild(cacheTitle);
-
-    const cacheTags = create('div', 'pw-tags');
-    [
-      ['Antigravity · SAPISID', Boolean(readValue(KEY.sapisid, ''))],
-      ['DeepSeek · 登录令牌', Boolean(readValue(KEY.deepseekToken, ''))],
-      ['Stitch · 设置页令牌', Boolean(readValue(KEY.stitchAt, ''))],
-    ].forEach(([label, ready]) => {
-      cacheTags.appendChild(create('span', 'pw-badge' + (ready ? ' pw-badge-ok' : ''), label + '：' + (ready ? '已就绪' : '未缓存')));
-    });
-    section.appendChild(cacheTags);
-    section.appendChild(hintNode(
-      '缓存仅保存在篡改猴扩展私有存储中，不会发送至 Pawland，也不写入日志；重新登录对应站点后将自动更新。'));
+    section.appendChild(create('h2', 'pw-h2', '常驻网页后台同步'));
 
     section.appendChild(create('p', 'pw-subhead', '已配置的常驻网页'));
 
@@ -1392,19 +1388,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     section.appendChild(hintNode(
       '点击浏览器右上角篡改猴图标，展开「Pawland 额度同步桥接」右侧箭头并点击「编辑」，切换至脚本编辑器顶部的「设置」页签，' +
       '在「包括/排除 → 用户匹配」中添加常用网址并保存（脚本更新不会覆盖此列表）。'));
-
-    const copyRow = create('div', 'pw-controls pw-gap-sm');
-    copyRow.appendChild(copyButton(RESIDENT_SAMPLE, '复制示例 ' + RESIDENT_SAMPLE));
-
-    const copySettings = button('复制设置页地址', 'pw-btn');
-    copySettings.addEventListener('click', () => {
-      void copyText(settingsMatchPattern(), copySettings);
-    });
-    copyRow.appendChild(copySettings);
-    section.appendChild(copyRow);
-
-    section.appendChild(hintNode(
-      '常驻网页仅用于维持脚本后台运行：脚本不读取或修改页面内容，仅在该标签页环境中执行定时同步。'));
 
     return section;
   }
@@ -1428,7 +1411,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     section.appendChild(create(
       'p',
       'pw-desc',
-      '本地最多保留 ' + LOG_LIMIT + ' 条记录，按时间倒序展示最近 ' + LOG_VIEW_LIMIT + ' 条，仅记录时间、来源、触发方式与状态说明。'));
+      '保留最近 ' + LOG_LIMIT + ' 条，显示最新 ' + LOG_VIEW_LIMIT + ' 条。'));
 
     consoleState.els.logList = create('div', 'pw-logs');
     section.appendChild(consoleState.els.logList);
@@ -1457,10 +1440,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
         ? '每 ' + consoleState.updateIntervalMinutes + ' 分钟（轮流更新）'
         : '—';
     }
-
-    if (els.subtitle) {
-      els.subtitle.textContent = '脚本 ' + SCRIPT_VERSION + ' · ' + (consoleState.paired ? '已配对' : '未配对');
-    }
   }
 
   function renderAccounts() {
@@ -1474,7 +1453,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
 
     if (!consoleState.paired) {
-      list.appendChild(emptyNode('尚未配对。请返回 Pawland 设置页「模型用量 → 浏览器同步脚本」，点击「一键配对」。'));
+      list.appendChild(emptyNode('尚未配对，请回 Pawland 设置页「模型用量」点击「一键配对」。'));
       updateAccountButtons();
       return;
     }
@@ -1486,7 +1465,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
 
     if (consoleState.accounts.length === 0) {
-      list.appendChild(emptyNode('Pawland 尚未接入任何网页来源，请先在设置页点击「添加账号」进行配置。'));
+      list.appendChild(emptyNode('Pawland 尚未接入任何网页来源，请先在设置页添加账号。'));
       updateAccountButtons();
       return;
     }
@@ -1514,6 +1493,17 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     info.appendChild(create('p', 'pw-account-name', name));
 
     const tags = create('div', 'pw-tags');
+
+    // 本地缓存状态放在启用状态前面：先看这份站点的凭据在不在，再看账号是否参与同步。
+    const cache = credentialCacheOf(account.provider);
+    if (cache) {
+      const cached = Boolean(readValue(cache.key, ''));
+      tags.appendChild(create(
+        'span',
+        'pw-badge' + (cached ? ' pw-badge-ok' : ''),
+        cache.name + (cached ? ' 已缓存' : ' 未缓存')));
+    }
+
     tags.appendChild(create('span', 'pw-badge' + (enabled ? ' pw-badge-ok' : ''), enabled ? '已启用' : '已暂停'));
     if (account.succeeded === false) {
       tags.appendChild(create('span', 'pw-badge pw-badge-bad', '同步失败'));
@@ -1616,10 +1606,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     } catch (error) {
       return null;
     }
-  }
-
-  function settingsMatchPattern() {
-    return 'http://127.0.0.1:' + consoleState.port + '/settings*';
   }
 
   async function refreshAccounts() {
@@ -1782,40 +1768,50 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       'bad');
   }
 
-  function clearLocalState() {
-    const confirmed = window.confirm(
-      '将清除本地配对令牌、SAPISID、DeepSeek 登录令牌、Stitch 设置页令牌缓存与同步日志。' +
-      '清除后需返回 Pawland 设置页重新配对，是否继续？');
+  /**
+   * 清空已从 Pawland 断开连接的账号所对应的本地凭据缓存。
+   *
+   * 判定依据是 Pawland 的账号清单：某份缓存服务的来源已不在清单里，就视为失效。
+   * 仍在使用的账号、配对令牌、端口与轮询间隔都不动；解除配对请到 Pawland 设置页操作。
+   */
+  async function clearStaleCredentials(buttonNode) {
+    if (buttonNode) {
+      buttonNode.disabled = true;
+    }
 
-    if (!confirmed) {
+    // 先拉一次最新清单，避免按上一次渲染时的账号列表误删。
+    try {
+      await refreshAccounts();
+    } finally {
+      if (buttonNode) {
+        buttonNode.disabled = false;
+      }
+    }
+
+    if (!consoleState.paired) {
+      setHint(consoleState.els.clearHint, '尚未与 Pawland 建立连接，无法判断哪些凭据已失效。', 'bad');
       return;
     }
 
-    [
-      KEY.token,
-      KEY.sapisid,
-      KEY.accountHint,
-      KEY.deepseekToken,
-      KEY.workbuddyHost,
-      KEY.stitchAt,
-      KEY.lastPlanAt,
-      KEY.leases,
-      KEY.logs,
-    ].forEach((key) => deleteValue(key));
+    // 清单拉取失败时 accounts 也是空的，直接判失效会把缓存全删掉，必须先确认读到的是真实结果。
+    if (!consoleState.bridgeOk) {
+      setHint(consoleState.els.clearHint, '未能读取 Pawland 的账号清单，请确认本机服务正在运行后重试。', 'bad');
+      return;
+    }
 
-    setPlanNote('已清除本地配对与缓存，请在 Pawland 设置页重新配对。');
+    const active = new Set(consoleState.accounts.map((account) => String(account.provider || '')));
+    const stale = CREDENTIAL_CACHE.filter(
+      (entry) => Boolean(readValue(entry.key, '')) && !active.has(entry.provider));
 
-    consoleState.paired = false;
-    consoleState.accounts = [];
-    consoleState.updateIntervalMinutes = null;
-    consoleState.lastAccountsError = '';
-    consoleState.bridgeOk = false;
-    consoleState.bridgeText = '尚未配对';
+    if (stale.length === 0) {
+      setHint(consoleState.els.clearHint, '没有失效凭据：本地缓存都对应仍在 Pawland 中的账号。', 'ok');
+      return;
+    }
 
-    renderStatus();
+    // 失效缓存没有展示入口，属于单纯的垃圾数据，清掉即可，不必再让用户确认。
+    stale.forEach((entry) => deleteValue(entry.key));
     renderAccounts();
-    renderLogs();
-    setHint(consoleState.els.clearHint, '已清除本地配对与缓存，请返回 Pawland 设置页点击「一键配对」。', 'ok');
+    setHint(consoleState.els.clearHint, '已清除 ' + stale.length + ' 项失效凭据缓存。', 'ok');
   }
 
   /** 对单个账号直接发起站点请求并推送至 Pawland。 */
@@ -1891,49 +1887,6 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     }
   }
 
-  async function copyText(text, buttonNode) {
-    let ok = false;
-
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-        ok = true;
-      }
-    } catch (error) {
-      ok = false;
-    }
-
-    if (!ok) {
-      try {
-        const holder = document.createElement('textarea');
-        holder.value = text;
-        holder.setAttribute('readonly', 'readonly');
-        holder.style.position = 'fixed';
-        holder.style.opacity = '0';
-        document.body.appendChild(holder);
-        holder.select();
-        ok = document.execCommand('copy');
-        document.body.removeChild(holder);
-      } catch (error) {
-        ok = false;
-      }
-    }
-
-    const original = buttonNode.textContent;
-    buttonNode.textContent = ok ? '已复制' : '复制失败';
-    window.setTimeout(() => {
-      buttonNode.textContent = original;
-    }, 1500);
-  }
-
-  function copyButton(text, label) {
-    const node = button(label, 'pw-btn');
-    node.addEventListener('click', () => {
-      void copyText(text, node);
-    });
-    return node;
-  }
-
   /* ------------------------------------------------------ 设置页：装载 */
 
   /** 接管 /settings 壳页并渲染脚本设置界面（不启动后台定时轮询）。 */
@@ -1954,19 +1907,12 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     const header = create('header', 'pw-header');
     header.appendChild(create('h1', 'pw-title', 'Pawland 额度同步'));
-    consoleState.els.subtitle = create('p', 'pw-sub', '脚本 ' + SCRIPT_VERSION);
-    header.appendChild(consoleState.els.subtitle);
     root.appendChild(header);
 
     root.appendChild(buildConnectionSection());
     root.appendChild(buildAccountsSection());
     root.appendChild(buildResidentSection());
     root.appendChild(buildLogSection());
-
-    root.appendChild(create(
-      'p',
-      'pw-foot',
-      '本页由本机 Pawland 服务提供并由篡改猴脚本渲染，仅监听 127.0.0.1；页面与日志均不包含 Cookie、配对令牌或站点令牌原文。'));
 
     document.title = 'Pawland 额度同步 · 脚本设置';
 
