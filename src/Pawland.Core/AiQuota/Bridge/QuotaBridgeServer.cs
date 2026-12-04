@@ -831,10 +831,6 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         AiQuotaSnapshot snapshot = result.Snapshot;
         AiQuotaIngestResult applied = _capsules.IngestSnapshot(snapshot);
 
-        // 计划侧记账：只要请求被接受就算「同步过一次」。失败也照样记时刻并清掉强制标记，
-        // 否则 401 的来源会被脚本每分钟重试，反倒把站点打得更狠。
-        RecordSync(result.Provider, ingest.AccountId, now);
-
         if (!applied.Applied)
         {
             return Json(
@@ -848,6 +844,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 },
                 BridgeJsonContext.Default.QuotaBridgeIngestResponse);
         }
+
+        // 计划侧记账：只对真正生效的摄入记时刻（含生效的失败快照）。
+        // 未生效（来源已关闭）的请求若也记账，重新开启后会被判成「未到期」而空等一整轮。
+        // 失败同样记账并清掉强制标记，否则 401 的来源会被脚本每分钟重试，反倒把站点打得更狠。
+        RecordSync(result.Provider, ingest.AccountId, now);
 
         string? scriptVersion = SanitizeScriptVersion(ingest.ScriptVersion);
         var state = new QuotaBridgeRuntimeState(now, scriptVersion, applied.Snapshot.Provider);

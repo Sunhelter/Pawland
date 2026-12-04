@@ -332,10 +332,6 @@ internal sealed class CapsuleCoordinator : IDisposable
         CancellationToken token = _lifetime.Token;
         var tasks = new List<Task>(2);
 
-        // 已配对的脚本在下一轮计划轮询里会立刻补刷：应用自身的纯 HTTP 刷新对 Google 系来源
-        // 仍可能因短期 Cookie 轮换失败，这条通道是手动刷新真正可靠的那一半。
-        _bridge?.RequestRefresh();
-
         if (_settings.Island.WeatherCapsuleEnabled)
         {
             tasks.Add(RefreshWeatherAsync(force: true, token));
@@ -343,6 +339,10 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         if (_settings.Island.AiQuotaCapsuleEnabled)
         {
+            // 已配对的脚本在下一轮计划轮询里会立刻补刷：应用自身的纯 HTTP 刷新对 Google 系来源
+            // 仍可能因短期 Cookie 轮换失败，这条通道是手动刷新真正可靠的那一半。
+            // 只随 AI 胶囊开关走：只开天气时不该去标记额度来源。
+            _bridge?.RequestRefresh();
             tasks.Add(RefreshAiQuotaAsync(force: true, token));
         }
 

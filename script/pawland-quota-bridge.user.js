@@ -16,7 +16,7 @@
 // @connect      127.0.0.1
 // @connect      gemini.google.com
 // @connect      aicode.clients6.google.com
-// @connect      www.workbuddy.cn
+// @connect      workbuddy.cn
 // @connect      codebuddy.cn
 // @connect      platform.deepseek.com
 // @grant        GM_xmlhttpRequest
@@ -208,9 +208,27 @@
   }
 
   /**
-   * 读取 Gemini 页面上的登录邮箱，仅用作 Gemini 接口的 authuser 与账号提示。
+   * 判断当前页面是否为 Gemini 用量页（含 /u/<数字>/usage 多账号形态）。
+   * 只有这里才会出现账号邮箱，聊天页一律不读正文。
+   */
+  function isGeminiUsagePage() {
+    const path = String(location.pathname || '');
+    return path === '/usage'
+      || path === '/usage/'
+      || /^\/u\/\d+\/usage\/?$/.test(path);
+  }
+
+  /**
+   * 从 Gemini 用量页读取登录邮箱，仅用作 Gemini 接口的 authuser 与账号提示。
+   *
+   * 只在这一页读：`/app/*` 聊天页的正文里可能出现其他人的邮箱，扫全文既会读到聊天内容，
+   * 也会把 `authuser` 指向错误账号。非用量页返回空串，调用方保留原缓存不变。
    */
   function readAccountEmail() {
+    if (!isGeminiUsagePage()) {
+      return '';
+    }
+
     try {
       const link = document.querySelector('a[href^="mailto:"]');
       let email = link ? String(link.getAttribute('href') || '') : '';
@@ -322,10 +340,13 @@
   }
 
   /**
-   * 单任务的跨标签页租约：同一任务在租约期内不会被另一个标签页重复抓取。
+   * 单任务的跨标签页租约：同一任务正在被某个标签页抓取时，其他标签页不重复发起。
+   *
+   * 租约在同步结束（成功或失败）后立刻释放，45 秒只是标签页崩溃、请求悬挂时的兜底过期时间；
+   * 否则它就会退化成冷却期，让手动刷新在几十秒内毫无反应。
    */
   function acquireLease(task) {
-    const key = String(task.accountId || 'default') + '|' + String(task.provider || '');
+    const key = leaseKey(task);
     const now = Date.now();
     const map = readMap(KEY.leases);
 
@@ -343,6 +364,20 @@
     map[key] = now + LEASE_MS;
     writeMap(KEY.leases, map);
     return true;
+  }
+
+  function leaseKey(task) {
+    return String(task.accountId || 'default') + '|' + String(task.provider || '');
+  }
+
+  function releaseLease(task) {
+    const key = leaseKey(task);
+    const map = readMap(KEY.leases);
+
+    if (Object.prototype.hasOwnProperty.call(map, key)) {
+      delete map[key];
+      writeMap(KEY.leases, map);
+    }
   }
 
   function recordStatus(provider, message) {
@@ -434,7 +469,12 @@
         continue;
       }
 
-      await syncTask(task, token, port);
+      try {
+        await syncTask(task, token, port);
+      } finally {
+        // 同步一结束就交还租约：下一次手动刷新或下一轮计划不必再等 45 秒。
+        releaseLease(task);
+      }
     }
   }
 
@@ -848,6 +888,11 @@
 
   function registerMenus() {
     GM_registerMenuCommand('立即同步到期/全部额度', () => {
+      if (!currentToken()) {
+        window.alert('尚未配对，请先在 Pawland 设置页点击「一键配对脚本」。');
+        return;
+      }
+
       void checkPlan(true);
     });
 

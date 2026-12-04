@@ -242,6 +242,55 @@ public sealed class QuotaBridgePlanTests
         Assert.Equal(Start, task.GetProperty("lastSyncAt").GetDateTimeOffset());
     }
 
+    [Fact]
+    public async Task Plan_UsesLaterSuccessfulCapsuleSnapshotAsLastSync()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+
+        // 桥接先同步一次，记为 T0。
+        await host.SyncAsync(AiQuotaProviderKind.GeminiWeb, token);
+
+        // 应用自身（未经桥接摄入）在 60 秒后写入一份成功快照，计划应以这个更晚的时刻为准。
+        host.Advance(TimeSpan.FromSeconds(60));
+        AiQuotaIngestResult applied = host.Capsules.IngestSnapshot(new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            DisplayName = "Gemini",
+            FetchedAt = host.Now,
+            Succeeded = true,
+            Windows = [],
+        });
+
+        Assert.True(applied.Applied);
+
+        JsonElement task = await host.ReadTaskAsync(token, AiQuotaProviderKind.GeminiWeb);
+        Assert.Equal(host.Now, task.GetProperty("lastSyncAt").GetDateTimeOffset());
+        Assert.Equal(host.Now + DefaultInterval, task.GetProperty("nextRefreshAt").GetDateTimeOffset());
+        Assert.False(task.GetProperty("due").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Plan_IngestForDisabledSourceDoesNotRecordSync()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+
+        host.Settings.WorkBuddyEnabled = false;
+
+        using HttpResponseMessage ignored = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest { Provider = "WorkBuddy", StatusCode = 401 },
+            token);
+        Assert.Equal(HttpStatusCode.OK, ignored.StatusCode);
+
+        // 关掉的来源即使收到在途摄入也不该记账：否则重新启用后会被判成「未到期」而空等一轮。
+        host.Settings.WorkBuddyEnabled = true;
+
+        JsonElement task = await host.ReadTaskAsync(token, AiQuotaProviderKind.WorkBuddy);
+        Assert.True(task.GetProperty("due").GetBoolean());
+        Assert.False(task.TryGetProperty("lastSyncAt", out _));
+    }
+
     private static JsonElement FindTask(JsonElement root, AiQuotaProviderKind kind)
     {
         string name = QuotaBridgeProtocol.ProviderName(kind);
@@ -278,7 +327,8 @@ public sealed class QuotaBridgePlanTests
             QuotaBridgeAuth auth,
             AiQuotaSettings settings,
             HttpClient client,
-            HostClock clock)
+            HostClock clock,
+            AiQuotaCapsuleService capsules)
         {
             _directory = directory;
             _clock = clock;
@@ -286,6 +336,7 @@ public sealed class QuotaBridgePlanTests
             Auth = auth;
             Settings = settings;
             Client = client;
+            Capsules = capsules;
         }
 
         public QuotaBridgeServer Server { get; }
@@ -295,6 +346,12 @@ public sealed class QuotaBridgePlanTests
         public AiQuotaSettings Settings { get; }
 
         public HttpClient Client { get; }
+
+        /// <summary>胶囊服务，用于模拟「应用自身（未经桥接）刷新成功」这类旁路写入。</summary>
+        public AiQuotaCapsuleService Capsules { get; }
+
+        /// <summary>当前的可控时刻。</summary>
+        public DateTimeOffset Now => _clock.Now;
 
         /// <summary>起一套服务：四个网页源与 OpenCode Go 全部启用，端口 0 由系统分配。</summary>
         public static Task<PlanHost> StartAsync()
@@ -343,7 +400,7 @@ public sealed class QuotaBridgePlanTests
                 Timeout = TimeSpan.FromSeconds(15),
             };
 
-            return Task.FromResult(new PlanHost(directory, server, auth, settings, client, clock));
+            return Task.FromResult(new PlanHost(directory, server, auth, settings, client, clock, capsules));
         }
 
         /// <summary>推进可控时钟；服务的 <c>serverTime</c>、到期判定与快照时刻都跟着走。</summary>
