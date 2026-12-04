@@ -105,6 +105,16 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     private readonly ConcurrentDictionary<AiQuotaProviderKind, DateTimeOffset> _manualQueue = new();
 
     /// <summary>
+    /// 手动任务已派发但脚本还没回包的时刻，仅用于界面判断「还在等结果」。
+    /// 脚本缺缓存或网络失败时不会回 <c>POST /v1/bridge/ingest</c>，超过
+    /// <see cref="ManualDispatchLease"/> 就让按钮恢复可点，用户可以再试一次。
+    /// </summary>
+    private readonly ConcurrentDictionary<AiQuotaProviderKind, DateTimeOffset> _manualDispatchedAt = new();
+
+    /// <summary>手动任务派发后等待结果的租约：超时后允许用户重新发起。</summary>
+    private static readonly TimeSpan ManualDispatchLease = TimeSpan.FromMinutes(3);
+
+    /// <summary>
     /// 各来源最近一次被下发到脚本的时刻，作为队列的轮转位。
     /// </summary>
     /// <remarks>
@@ -164,6 +174,12 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <summary>快照摄入事件：请求被接受且写入胶囊服务后触发，供宿主即时重绘与设置页展示。</summary>
     public event EventHandler<QuotaBridgeSnapshotEventArgs>? SnapshotIngested;
 
+    /// <summary>
+    /// 脚本成功兑换配对令牌后触发，供设置页把「未配对」状态刷新成「已配对」。
+    /// </summary>
+    /// <remarks>在桥接请求线程上触发，订阅方需要自行切回 UI 线程（宿主统一走它自己的调度器）。</remarks>
+    public event EventHandler? Paired;
+
     /// <summary>服务是否已经绑定端口并在接受连接。</summary>
     public bool IsRunning => Volatile.Read(ref _listener) is not null;
 
@@ -194,6 +210,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// 只排队，真正采集仍由脚本在浏览器里完成。</para>
     /// <para>手动任务追加在常规任务之后，不抢占队列；同一来源重复点击只保留一条。
     /// 标记只存在于内存，派发一次即消费；该来源被正常摄入时同样清除。未定义的来源忽略。</para>
+    /// <para>排队与派发后的等待状态都可以用 <see cref="IsRefreshQueued"/> 查询，设置页据此给按钮置灰。</para>
     /// </remarks>
     public void RequestRefresh(AiQuotaProviderKind? kind = null)
     {
@@ -216,6 +233,45 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 _manualQueue[candidate] = now;
             }
         }
+    }
+
+    /// <summary>清空手动更新队列与在途等待状态；重置配对后脚本暂时连不上，排队已经没有意义。</summary>
+    public void ClearRefreshQueue()
+    {
+        _manualQueue.Clear();
+        _manualDispatchedAt.Clear();
+    }
+
+    /// <summary>
+    /// 某个网页源是否还「没有结果」：排在手动队列里，或刚派发出去还没回包（租约内）。
+    /// </summary>
+    /// <param name="kind">要查询的来源。</param>
+    /// <returns>桥接未运行或该来源既不排队也不在途时为 <see langword="false"/>。</returns>
+    /// <remarks>设置页用它给「立即刷新」按钮做兜底：脚本迟迟不回包时，租约到期后按钮可以重试。</remarks>
+    public bool IsRefreshQueued(AiQuotaProviderKind kind)
+    {
+        if (!IsRunning || !IsWebProvider(kind))
+        {
+            return false;
+        }
+
+        if (_manualQueue.ContainsKey(kind))
+        {
+            return true;
+        }
+
+        if (!_manualDispatchedAt.TryGetValue(kind, out DateTimeOffset dispatchedAt))
+        {
+            return false;
+        }
+
+        if (_clock() - dispatchedAt <= ManualDispatchLease)
+        {
+            return true;
+        }
+
+        _manualDispatchedAt.TryRemove(kind, out _);
+        return false;
     }
 
     /// <summary>
@@ -735,7 +791,29 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             LogScope,
             $"脚本配对成功：端口 {BoundPort}，应用版本 {_appVersion}。");
 
+        // 配对发生在脚本那侧，界面只能靠这个事件把「未配对」刷成「已配对」。
+        RaisePaired();
+
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePairResponse);
+    }
+
+    /// <summary>触发 <see cref="Paired"/>；订阅方抛异常只丢弃，不影响配对结果。</summary>
+    private void RaisePaired()
+    {
+        EventHandler? handler = Paired;
+        if (handler is null)
+        {
+            return;
+        }
+
+        try
+        {
+            handler(this, EventArgs.Empty);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // 订阅方（界面刷新）出错不该让配对请求变成 500，令牌已经生效。
+        }
     }
 
     /// <summary>校验令牌，按已启用网页源给出这一轮该刷哪些来源。</summary>
@@ -816,9 +894,17 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         foreach (AiQuotaProviderKind kind in PendingManualKinds())
         {
             _manualQueue.TryRemove(kind, out _);
+        _manualDispatchedAt.TryRemove(kind, out _);
 
-            if (!_capsules.IsEnabled(kind) || (regular is not null && kind == regularKind))
+            if (!_capsules.IsEnabled(kind))
             {
+                continue;
+            }
+
+            // 常规任务已经覆盖它时不再重复下发，但仍算「本轮已响应」，界面继续等结果。
+            if (regular is not null && kind == regularKind)
+            {
+                _manualDispatchedAt[kind] = now;
                 continue;
             }
 
@@ -827,6 +913,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
             tasks.Add(BuildPlanTask(kind, stamp, lastSyncAt, refreshIntervalSeconds, now, manual: true));
             _lastDispatchedAt[kind] = now;
+            _manualDispatchedAt[kind] = now;
             manualCount++;
         }
 
@@ -1066,6 +1153,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         _syncStamps[kind] = new SyncStamp(now, NormalizeAccountId(accountId));
         _manualQueue.TryRemove(kind, out _);
+        _manualDispatchedAt.TryRemove(kind, out _);
     }
 
     /// <summary>判断来源是否属于参与脚本同步的网页源。</summary>

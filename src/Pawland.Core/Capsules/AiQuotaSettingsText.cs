@@ -90,7 +90,8 @@ public static class AiQuotaSettingsText
             ? string.Create(CultureInfo.InvariantCulture, $"已配对 · 运行在 127.0.0.1:{port}")
             : BridgeUnpaired;
 
-        if (!paired || lastSyncAt is not DateTimeOffset synced)
+        // 端口为 0 说明桥接没跑起来，baseText 已经退回「未配对」，后面不能再接同步时刻。
+        if (!paired || port <= 0 || lastSyncAt is not DateTimeOffset synced)
         {
             return baseText;
         }
@@ -356,13 +357,19 @@ public static class AiQuotaSettingsText
 
         if (snapshot.IsStale)
         {
-            string reason = string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-                ? BridgeWaiting
-                : snapshot.ErrorMessage!.TrimEnd('。', ' ', '\r', '\n');
+            if (string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
+            {
+                return time.Length == 0
+                    ? BridgeWaiting
+                    : string.Create(CultureInfo.InvariantCulture, $"{BridgeWaiting}当前显示 {time} 的同步数据。");
+            }
+
+            // 与 FormatSnapshotStatus 同口径：去掉句号后用分号接上「当前显示…」，避免两句粘在一起。
+            string reason = snapshot.ErrorMessage!.TrimEnd('。', ' ', '\r', '\n');
 
             return time.Length == 0
                 ? reason
-                : string.Create(CultureInfo.InvariantCulture, $"{reason}当前显示 {time} 的同步数据。");
+                : string.Create(CultureInfo.InvariantCulture, $"{reason}；当前显示 {time} 的同步数据。");
         }
 
         return time.Length == 0

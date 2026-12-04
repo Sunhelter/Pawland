@@ -1,3 +1,4 @@
+using Pawland.Core.Capsules;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 
@@ -192,6 +193,54 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.Equal(19999, settings.Island.AiQuota.BridgePort);
         Assert.Equal(9, settings.Island.AiQuota.RefreshIntervalMinutes);
         Assert.False(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void AttachedProviders_MigrateEnabledSourcesOnLoad()
+    {
+        // 旧配置没有 attachedProviders：已启用的来源要自动补进清单，关掉开关后卡片才不会消失。
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": { "aiQuota": { "geminiWebEnabled": true, "deepSeekWebEnabled": true } }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        AiQuotaSettings quota = store.Load().Island.AiQuota;
+
+        Assert.True(quota.IsProviderAttached(AiQuotaProviderKind.GeminiWeb));
+        Assert.True(quota.IsProviderAttached(AiQuotaProviderKind.DeepSeekWeb));
+        Assert.False(quota.IsProviderAttached(AiQuotaProviderKind.WorkBuddy));
+        Assert.False(quota.IsProviderAttached(AiQuotaProviderKind.OpenCodeGo));
+    }
+
+    [Fact]
+    public void AttachedProviders_SurviveDisabledAndDropOnDetach()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        var settings = new PawlandSettings();
+        AiQuotaSettings quota = settings.Island.AiQuota;
+
+        Assert.True(quota.AttachProvider(AiQuotaProviderKind.WorkBuddy));
+        Assert.False(quota.AttachProvider(AiQuotaProviderKind.WorkBuddy));
+        quota.SetProviderEnabled(AiQuotaProviderKind.WorkBuddy, true);
+        quota.SetProviderEnabled(AiQuotaProviderKind.WorkBuddy, false);
+
+        store.Save(settings);
+        PawlandSettings reloadedRoot = store.Load();
+        AiQuotaSettings reloaded = reloadedRoot.Island.AiQuota;
+
+        // 关掉开关只是暂停更新：来源仍在已接入清单里。
+        Assert.False(reloaded.IsProviderEnabled(AiQuotaProviderKind.WorkBuddy));
+        Assert.True(reloaded.IsProviderAttached(AiQuotaProviderKind.WorkBuddy));
+
+        Assert.True(reloaded.DetachProvider(AiQuotaProviderKind.WorkBuddy));
+        store.Save(reloadedRoot);
+        Assert.False(store.Load().Island.AiQuota.IsProviderAttached(AiQuotaProviderKind.WorkBuddy));
     }
 
     [Fact]

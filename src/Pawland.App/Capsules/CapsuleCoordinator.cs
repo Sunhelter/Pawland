@@ -77,6 +77,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         _bridgePort = settings.Island.AiQuota.BridgePort;
         _bridge = composition.CreateBridgeServer(_quota);
         _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
+        _bridge.Paired += OnBridgePaired;
         _bridge.Start();
 
         _carouselTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -168,6 +169,16 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <param name="kind">要同步的来源。</param>
     /// <remarks>只影响脚本下一次计划下发，不发起任何网络请求；桥接未运行时什么也不做。</remarks>
     public void RequestBridgeRefresh(AiQuotaProviderKind kind) => _bridge?.RequestRefresh(kind);
+
+    /// <summary>
+    /// 某个网页源是否还在等结果：排在手动队列里，或刚派发出去还没回包（桥接侧有租约）。
+    /// </summary>
+    /// <param name="kind">要查询的来源。</param>
+    /// <returns>仍在等待时为 <see langword="true"/>；桥接未运行时为 <see langword="false"/>。</returns>
+    public bool IsBridgeRefreshQueued(AiQuotaProviderKind kind) => _bridge?.IsRefreshQueued(kind) ?? false;
+
+    /// <summary>清空手动更新队列，供「重置配对」使用：脚本需要重新配对，排队中的任务不会再被执行。</summary>
+    public void ClearBridgeRefreshQueue() => _bridge?.ClearRefreshQueue();
 
     /// <summary>
     /// 某个来源「已应用结果」的版本号：设置页在点击「立即刷新」时记下它，数字变化即代表数据已更新。
@@ -406,9 +417,6 @@ internal sealed class CapsuleCoordinator : IDisposable
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         BeginRefresh();
 
-        // 让脚本在下一轮轮询里同步这个来源，与手动刷新同向。
-        _bridge?.RequestRefresh(kind);
-
         try
         {
             IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
@@ -457,6 +465,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         if (bridge is not null)
         {
             bridge.SnapshotIngested -= OnBridgeSnapshotIngested;
+            bridge.Paired -= OnBridgePaired;
             _ = Task.Run(() => DisposeBridgeServer(bridge));
         }
 
@@ -715,6 +724,17 @@ internal sealed class CapsuleCoordinator : IDisposable
         PublishUpdated();
     }
 
+    /// <summary>脚本完成配对后把界面刷新一次，让设置页的「未配对」立刻变成「已配对」。</summary>
+    /// <param name="sender">桥接服务。</param>
+    /// <param name="e">事件参数。</param>
+    private void OnBridgePaired(object? sender, EventArgs e)
+    {
+        if (!_disposed)
+        {
+            PublishUpdated();
+        }
+    }
+
     /// <summary>
     /// 按新端口重建桥接服务：先彻底停掉旧监听再绑定新端口，避免两个实例抢同一个端口。
     /// </summary>
@@ -731,6 +751,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         if (previous is not null)
         {
             previous.SnapshotIngested -= OnBridgeSnapshotIngested;
+            previous.Paired -= OnBridgePaired;
             DisposeBridgeServer(previous);
         }
 
@@ -743,6 +764,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         var replacement = _composition.CreateBridgeServer(_quota);
         replacement.SnapshotIngested += OnBridgeSnapshotIngested;
+        replacement.Paired += OnBridgePaired;
 
         // 绑定失败由服务自身记 Warning 并暴露 FailureReason，这里不重复记日志，也不阻断设置流程。
         replacement.Start();

@@ -70,6 +70,16 @@ public sealed class AiQuotaSettings
     public bool DeepSeekWebEnabled { get; set; }
 
     /// <summary>
+    /// 已接入（添加过账号）的来源，元素为 <see cref="AiQuotaProviderKind"/> 的枚举名。
+    /// </summary>
+    /// <remarks>
+    /// <para>网页源没有本地凭据可以判断「账号是否还在」，因此单独记一份已接入清单：关掉卡片开关只是
+    /// 「暂停更新」，来源仍留在这里，卡片不会因为它被关掉就从列表里消失。</para>
+    /// <para>旧版 <c>settings.json</c> 没有这个字段，加载时把已启用的来源补进来（<see cref="Normalize"/>）。</para>
+    /// </remarks>
+    public List<string> AttachedProviders { get; set; } = [];
+
+    /// <summary>
     /// 各来源的备注别名，键为 <see cref="AiQuotaProviderKind"/> 的枚举名，值为用户填的简短备注。
     /// 只用于界面区分同名账号，不属于敏感信息，因此与开关一起落 <c>settings.json</c>。
     /// </summary>
@@ -143,6 +153,32 @@ public sealed class AiQuotaSettings
         }
     }
 
+    /// <summary>判断某个来源是否已接入（添加过账号）；关掉开关不影响这个结论。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>添加过账号时为 <see langword="true"/>。</returns>
+    public bool IsProviderAttached(AiQuotaProviderKind kind)
+        => Enum.IsDefined(kind) && AttachedProviders.Contains(kind.ToString(), StringComparer.Ordinal);
+
+    /// <summary>把来源记入已接入清单，供「添加账号」保存时调用。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>确实新增了记录时为 <see langword="true"/>；重复添加或未定义的来源返回 <see langword="false"/>。</returns>
+    public bool AttachProvider(AiQuotaProviderKind kind)
+    {
+        if (!Enum.IsDefined(kind) || IsProviderAttached(kind))
+        {
+            return false;
+        }
+
+        AttachedProviders.Add(kind.ToString());
+        return true;
+    }
+
+    /// <summary>从已接入清单里移除来源，供「移除账号 / 清空 Key」调用。</summary>
+    /// <param name="kind">AI 额度来源。</param>
+    /// <returns>确实删掉了记录时为 <see langword="true"/>。</returns>
+    public bool DetachProvider(AiQuotaProviderKind kind)
+        => Enum.IsDefined(kind) && AttachedProviders.Remove(kind.ToString());
+
     /// <summary>读取某个来源的备注别名；没有填过时返回空串。</summary>
     /// <param name="kind">AI 额度来源。</param>
     /// <returns>用户在「添加账号」里填的备注，未填写时为空串。</returns>
@@ -185,6 +221,12 @@ public sealed class AiQuotaSettings
         {
             FixedCarouselProvider = AiQuotaProviderKind.GeminiWeb;
         }
+
+        // 已接入清单来自手改或旧版配置：只保留定义过的来源，并把「已启用」的补进来（旧配置迁移）。
+        AttachedProviders = [.. Enum.GetValues<AiQuotaProviderKind>()
+            .Where(kind => IsProviderEnabled(kind)
+                || (AttachedProviders?.Contains(kind.ToString(), StringComparer.Ordinal) ?? false))
+            .Select(kind => kind.ToString())];
 
         // 备注别名来自手改配置，可能为空、带空白或超长：逐条清洗，空值直接丢弃。
         if (AccountLabels is null)

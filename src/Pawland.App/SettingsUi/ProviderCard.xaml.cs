@@ -147,6 +147,14 @@ internal sealed partial class ProviderCard : UserControl
             return;
         }
 
+        // 桥接没跑起来时排队没有意义：脚本根本连不上，直接把原因写在卡片上。
+        if (coordinator.BridgeServer is not { IsRunning: true })
+        {
+            StatusText.Text = "本地桥接服务未运行，暂时无法排队；请查看上方「浏览器同步脚本」里的失败原因。";
+            StatusText.Visibility = Visibility.Visible;
+            return;
+        }
+
         _pendingRevision = coordinator.GetSyncRevision(_kind);
         coordinator.RequestBridgeRefresh(_kind);
         Refresh();
@@ -204,10 +212,27 @@ internal sealed partial class ProviderCard : UserControl
     /// 点击「立即刷新」之后是否还没拿到本轮结果：同步版本没动就算「进行中」，
     /// 数据一回来（成功或失败）版本变化，按钮与状态行自动恢复。
     /// </summary>
+    /// <remarks>
+    /// 网页源再叠加一层桥接侧判断：脚本迟迟不回包时，租约到期后按钮会恢复可点，
+    /// 不用关掉设置窗再重开才能重试。
+    /// </remarks>
     private bool IsPending
-        => _pendingRevision is long baseline
-            && _session.Coordinator is { } coordinator
-            && coordinator.GetSyncRevision(_kind) == baseline;
+    {
+        get
+        {
+            if (_pendingRevision is not long baseline || _session.Coordinator is not { } coordinator)
+            {
+                return false;
+            }
+
+            if (coordinator.GetSyncRevision(_kind) != baseline)
+            {
+                return false;
+            }
+
+            return _kind == AiQuotaProviderKind.OpenCodeGo || coordinator.IsBridgeRefreshQueued(_kind);
+        }
+    }
 
     /// <summary>进行中的状态行：网页源讲排队，OpenCode Go 讲正在查询。</summary>
     private string BuildPendingStatusText()
@@ -483,9 +508,11 @@ internal sealed partial class ProviderCard : UserControl
                 return;
             }
         }
-        // 删账号：不再参与更新、清掉备注别名，并丢弃这条来源的本地额度数据；网页源没有本地凭据可清。
+        // 删账号：不再参与更新、从已接入清单里摘掉、清掉备注别名，并丢弃这条来源的本地额度数据；
+        // 网页源没有本地凭据可清。
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
         quota.SetProviderEnabled(_kind, false);
+        quota.DetachProvider(_kind);
         quota.SetAccountLabel(_kind, null);
         _session.SaveAndApply();
 

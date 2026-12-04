@@ -1,7 +1,6 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Threading;
 using Pawland.App.Shell;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
@@ -26,12 +25,8 @@ internal sealed partial class AddAccountDialog : Window
     /// <summary>篡改猴脚本在 GreasyFork 上的正式地址。</summary>
     private const string ScriptInstallUrl = "https://greasyfork.org/zh-CN/scripts/608986";
 
-    /// <summary>配对状态轻检间隔：脚本在另一个进程里完成配对，界面靠轮询感知。</summary>
-    private static readonly TimeSpan PairCheckInterval = TimeSpan.FromSeconds(2);
-
     private readonly SettingsSession _session;
     private readonly AiQuotaProviderKind? _editKind;
-    private readonly DispatcherTimer _pairTimer;
 
     private bool _loading = true;
     private bool _saving;
@@ -65,13 +60,8 @@ internal sealed partial class AddAccountDialog : Window
 
         _loading = false;
 
-        // 配对结果来自另一个进程：窗口激活时立刻核对一次，其余时间每 2 秒轻检一次。
-        _pairTimer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = PairCheckInterval,
-        };
-        _pairTimer.Tick += OnPairTimerTick;
-        _pairTimer.Start();
+        // 配对由脚本在浏览器里完成，桥接服务在配对成功后推一次界面更新；这里跟着它刷新状态条即可。
+        _session.Updated += OnSessionUpdated;
 
         UpdatePairState();
     }
@@ -83,8 +73,7 @@ internal sealed partial class AddAccountDialog : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
-        _pairTimer.Stop();
-        _pairTimer.Tick -= OnPairTimerTick;
+        _session.Updated -= OnSessionUpdated;
         ApiKeyBox.Clear();
 
         base.OnClosed(e);
@@ -177,7 +166,14 @@ internal sealed partial class AddAccountDialog : Window
         PairMissingBar.Visibility = paired ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void OnPairTimerTick(object? sender, EventArgs e) => UpdatePairState();
+    /// <summary>配对完成或脚本上报了新状态：刷新配对状态条。</summary>
+    private void OnSessionUpdated(object? sender, EventArgs e)
+    {
+        if (!_closed)
+        {
+            UpdatePairState();
+        }
+    }
 
     /// <summary>安装脚本：打开 GreasyFork 正式发布页，交给篡改猴扩展接管安装。</summary>
     private void OnInstallScriptClick(object sender, RoutedEventArgs e)
@@ -234,6 +230,7 @@ internal sealed partial class AddAccountDialog : Window
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
         quota.SetAccountLabel(kind, AliasBox.Text);
         quota.SetProviderEnabled(kind, true);
+        quota.AttachProvider(kind);
 
         string? error = _session.SaveAndApply();
         if (!string.IsNullOrEmpty(error))
@@ -242,11 +239,8 @@ internal sealed partial class AddAccountDialog : Window
             return;
         }
 
+        // 排队交给设置页在弹窗关闭后统一触发：那里会给卡片记下同步版本，按钮状态才不会脱节。
         _saving = true;
-
-        // 网页源没有本地凭据可写：保存即「排进桥接队列」，脚本下一次轮询就会带上它。
-        _session.Coordinator?.RequestBridgeRefresh(kind);
-
         AddedProvider = kind;
         DialogResult = true;
     }
@@ -293,6 +287,7 @@ internal sealed partial class AddAccountDialog : Window
 
         quota.SetAccountLabel(kind, AliasBox.Text);
         quota.SetProviderEnabled(kind, true);
+        quota.AttachProvider(kind);
 
         string? error = _session.SaveAndApply();
         if (!string.IsNullOrEmpty(error))

@@ -41,7 +41,16 @@
 (() => {
   'use strict';
 
-  const SCRIPT_VERSION = '0.1.0';
+  // 优先读扩展里登记的真实版本，避免 @version 升了这里忘了改，把旧版本上报给 Pawland。
+  const SCRIPT_VERSION = (() => {
+    try {
+      const info = typeof GM_info !== 'undefined' ? GM_info : null;
+      const version = info && info.script ? info.script.version : '';
+      return String(version || '0.1.2');
+    } catch (error) {
+      return '0.1.2';
+    }
+  })();
   const DEFAULT_PORT = 19820;
   const TOKEN_HEADER = 'X-Pawland-Token';
   const POLL_FALLBACK_SECONDS = 60;

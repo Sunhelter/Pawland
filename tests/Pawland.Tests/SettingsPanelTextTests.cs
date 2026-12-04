@@ -68,6 +68,21 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
+    public void FormatBridgeStatus_OmitsSyncTimeWhenBridgeIsDown()
+    {
+        // 端口为 0 表示桥接没起来：状态行只能是「未配对」，不能接一段上一次的同步时刻。
+        Assert.Equal(
+            AiQuotaSettingsText.BridgeUnpaired,
+            AiQuotaSettingsText.FormatBridgeStatus(
+                paired: true,
+                port: 0,
+                failureReason: null,
+                LocalSyncAt,
+                AiQuotaProviderKind.GeminiWeb,
+                "0.1.2"));
+    }
+
+    [Fact]
     public void FormatBridgeSnapshotStatus_UsesScriptSyncWording()
     {
         Assert.Equal(AiQuotaSettingsText.BridgeWaiting, AiQuotaSettingsText.FormatBridgeSnapshotStatus(null));
@@ -110,6 +125,20 @@ public sealed class SettingsPanelTextTests
         string pending = AiQuotaSettingsText.FormatBridgeSnapshotStatus(stale);
         Assert.StartsWith(AiQuotaSettingsText.BridgeWaiting, pending, StringComparison.Ordinal);
         Assert.Contains(clock, pending, StringComparison.Ordinal);
+
+        // 带失效原因时用分号接「当前显示…」，避免两句话粘成一句。
+        var staleWithReason = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            FetchedAt = LocalSyncAt,
+            Succeeded = true,
+            IsStale = true,
+            ErrorMessage = "Gemini 网页登录已失效，请在浏览器中重新登录 gemini.google.com 后重新同步。",
+            Windows = fresh.Windows,
+        };
+
+        string withReason = AiQuotaSettingsText.FormatBridgeSnapshotStatus(staleWithReason);
+        Assert.Contains("后重新同步；当前显示", withReason, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -104,6 +104,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     /// </remarks>
     private void UpdateBridgeStatus()
     {
+        // 状态刷新即代表上一句一次性提示已经过时（配对完成、同步回来、端口换好）。
+        ShowBridgeAction(null);
+
         QuotaBridgeAuth? auth = _session.Coordinator?.BridgeAuth;
         QuotaBridgeServer? bridge = _session.Coordinator?.BridgeServer;
 
@@ -178,6 +181,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
 
         auth.ResetToken();
+
+        // 重置后脚本连不上，排队中的手动任务也不会再执行：一并清掉，按钮才不会一直灰着。
+        _session.Coordinator?.ClearBridgeRefreshQueue();
         UpdateBridgeStatus();
         ShowBridgeAction("已重置配对。请在篡改猴脚本菜单里清除本地配对，然后重新一键配对。");
     }
@@ -218,10 +224,14 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             return;
         }
 
-        // 重建监听是同步完成的（旧监听先停再绑新端口），这里立刻就能读到新端口。
+        // 重建监听是同步完成的（旧监听先停再绑新端口），这里立刻就能读到结果。
         BridgePortBox.Text = port.ToString(CultureInfo.InvariantCulture);
         UpdateBridgeStatus();
-        ShowBridgeAction($"已改用端口 {port.ToString(CultureInfo.InvariantCulture)}，记得在脚本菜单里同步端口。");
+
+        // 新端口没绑上时状态行已经在报原因，别再说「已改用端口」，两句话会互相打脸。
+        ShowBridgeAction(_session.Coordinator?.BridgeServer is { IsRunning: true }
+            ? $"已改用端口 {port.ToString(CultureInfo.InvariantCulture)}，记得在脚本菜单里同步端口。"
+            : "新端口未能启动监听，请检查是否被其他程序占用。");
     }
 
     /// <summary>
@@ -251,12 +261,17 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>
-    /// 判断某个来源是否还算「已接入账号」：配置上仍标着启用，或 OpenCode Go 的 API Key 仍在。
-    /// 「移除账号 / 清空 Key」会同时清掉启用标记与凭据，卡片才会真正消失。
+    /// 判断某个来源是否还算「已接入账号」：记在已接入清单里、配置上仍标着启用，或 OpenCode Go 的 Key 仍在。
     /// </summary>
+    /// <remarks>
+    /// 网页源没有本地凭据可判断，靠 <c>AttachedProviders</c> 这份持久清单：关掉卡片开关只是暂停更新，
+    /// 卡片仍按过期样式留在列表里；只有「移除账号 / 清空 Key」才会把它从清单和列表里一起摘掉。
+    /// </remarks>
     private bool HasAccount(AiQuotaProviderKind kind)
     {
-        if (_session.Settings.Island.AiQuota.IsProviderEnabled(kind))
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+
+        if (quota.IsProviderAttached(kind) || quota.IsProviderEnabled(kind))
         {
             return true;
         }

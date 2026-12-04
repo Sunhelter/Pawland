@@ -272,6 +272,56 @@ public sealed class QuotaBridgePlanTests
     }
 
     [Fact]
+    public async Task Plan_ManualTaskStaysPendingUntilIngestArrives()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+        host.EnableOnly(AiQuotaProviderKind.GeminiWeb);
+
+        // 先同步一次让它进冷却期，确保本轮只可能下发手动任务。
+        await host.SyncAsync(AiQuotaProviderKind.GeminiWeb, token);
+        host.Server.RequestRefresh(AiQuotaProviderKind.GeminiWeb);
+        Assert.True(host.Server.IsRefreshQueued(AiQuotaProviderKind.GeminiWeb));
+
+        JsonElement task = Assert.Single(await host.ReadTaskListAsync(token));
+        Assert.True(task.GetProperty("manual").GetBoolean());
+
+        // 派发之后脚本还没回包：界面仍要显示「已加入更新队列」，不能提前恢复按钮。
+        Assert.True(host.Server.IsRefreshQueued(AiQuotaProviderKind.GeminiWeb));
+
+        await host.SyncAsync(AiQuotaProviderKind.GeminiWeb, token);
+        Assert.False(host.Server.IsRefreshQueued(AiQuotaProviderKind.GeminiWeb));
+    }
+
+    [Fact]
+    public async Task Plan_ManualLeaseExpiresWhenScriptNeverReports()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+        host.EnableOnly(AiQuotaProviderKind.GeminiWeb);
+
+        await host.SyncAsync(AiQuotaProviderKind.GeminiWeb, token);
+        host.Server.RequestRefresh(AiQuotaProviderKind.GeminiWeb);
+        await host.ReadTaskListAsync(token);
+
+        // 脚本缺缓存或网络失败时不会回 ingest：租约到期后允许用户重新发起。
+        host.Advance(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(1));
+        Assert.False(host.Server.IsRefreshQueued(AiQuotaProviderKind.GeminiWeb));
+    }
+
+    [Fact]
+    public async Task Pair_RaisesPairedEvent()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        int raised = 0;
+        host.Server.Paired += (_, _) => raised++;
+
+        await host.PairAsync();
+
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
     public async Task Plan_AccountIdEchoesIngestValueOrDefault()
     {
         await using PlanHost host = await PlanHost.StartAsync();
