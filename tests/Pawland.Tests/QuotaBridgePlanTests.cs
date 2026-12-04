@@ -18,9 +18,12 @@ public sealed class QuotaBridgePlanTests
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 4, 10, 0, 0, TimeSpan.FromHours(8));
 
-    /// <summary>默认刷新间隔（5 分钟 = 300 秒），与 <see cref="AiQuotaSettings.DefaultRefreshIntervalMinutes"/> 一致。</summary>
+    /// <summary>
+    /// 常规任务的「更新间隔」（默认 2 分钟 = 120 秒），与
+    /// <see cref="AiQuotaSettings.DefaultStaggeredPollIntervalMinutes"/> 一致：两次常规派发之间至少隔这么久。
+    /// </summary>
     private static readonly TimeSpan DefaultInterval = TimeSpan.FromSeconds(
-        AiQuotaSettings.DefaultRefreshIntervalMinutes * 60);
+        AiQuotaSettings.DefaultStaggeredPollIntervalMinutes * 60);
 
     private const string GeminiBody =
         """
@@ -114,7 +117,7 @@ public sealed class QuotaBridgePlanTests
         Assert.True(task.GetProperty("due").GetBoolean());
         Assert.Equal(QuotaBridgeProtocol.DefaultAccountId, task.GetProperty("accountId").GetString());
         Assert.Equal(
-            AiQuotaSettings.DefaultRefreshIntervalMinutes * 60,
+            AiQuotaSettings.DefaultStaggeredPollIntervalMinutes * 60,
             task.GetProperty("refreshIntervalSeconds").GetInt32());
 
         // 从未同步过：lastSyncAt 不出现，nextRefreshAt 就是服务端当前时刻。
@@ -133,18 +136,21 @@ public sealed class QuotaBridgePlanTests
             AiQuotaProviderKind.GeminiWeb,
             await host.ReadSingleProviderAsync(token));
 
-        // 刷完 Gemini，它退出队列，下一个轮到 Antigravity；同一轮不会一起抛出来。
+        // 刷完 Gemini，它退出队列；常规任务之间至少隔一个更新间隔，下一轮才轮到 Antigravity。
         await host.SyncAsync(AiQuotaProviderKind.GeminiWeb, token);
+        host.Advance(DefaultInterval);
         Assert.Equal(
             AiQuotaProviderKind.AntigravityWeb,
             await host.ReadSingleProviderAsync(token));
 
         await host.SyncAsync(AiQuotaProviderKind.AntigravityWeb, token);
+        host.Advance(DefaultInterval);
         Assert.Equal(
             AiQuotaProviderKind.StitchWeb,
             await host.ReadSingleProviderAsync(token));
 
         await host.SyncAsync(AiQuotaProviderKind.StitchWeb, token);
+        host.Advance(DefaultInterval);
         Assert.Equal(
             AiQuotaProviderKind.WorkBuddy,
             await host.ReadSingleProviderAsync(token));
@@ -194,7 +200,7 @@ public sealed class QuotaBridgePlanTests
         Assert.True(tasks[1].GetProperty("manual").GetBoolean());
 
         // 手动标记派发即消费：下一轮回到正常队列，不会重复派 DeepSeek。
-        host.Advance(TimeSpan.FromSeconds(60));
+        host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
     }
 
@@ -212,7 +218,7 @@ public sealed class QuotaBridgePlanTests
         Assert.False(task.TryGetProperty("manual", out _));
 
         // 常规任务已经覆盖它，标记同样消费掉：下一轮直接轮到下一个来源。
-        host.Advance(TimeSpan.FromSeconds(60));
+        host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
     }
 
@@ -439,20 +445,20 @@ public sealed class QuotaBridgePlanTests
         Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
 
         // 下一轮必须轮到别人，不能又把 Gemini 抛出来把后面几个饿死。
-        host.Advance(TimeSpan.FromSeconds(60));
+        host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
 
-        host.Advance(TimeSpan.FromSeconds(60));
+        host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.StitchWeb, await host.ReadSingleProviderAsync(token));
 
-        host.Advance(TimeSpan.FromSeconds(60));
+        host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.WorkBuddy, await host.ReadSingleProviderAsync(token));
 
-        host.Advance(TimeSpan.FromSeconds(60));
+        host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.DeepSeekWeb, await host.ReadSingleProviderAsync(token));
 
         // 轮完一圈回到最早派出去、至今没有回包的那个。
-        host.Advance(TimeSpan.FromSeconds(60));
+        host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
     }
 
@@ -507,6 +513,68 @@ public sealed class QuotaBridgePlanTests
 
         host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.StitchWeb, await host.ReadSingleProviderAsync(token));
+    }
+
+    [Fact]
+    public async Task Plan_RegularTaskIsGatedByUpdateInterval()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+
+        // 首轮派一条常规任务，门控随即开始计时。
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
+
+        // 差一秒仍未满「更新间隔」：脚本无论问几次都不该再多刷一个来源。
+        host.Advance(DefaultInterval - TimeSpan.FromSeconds(1));
+        Assert.Empty(await host.ReadTaskListAsync(token));
+        Assert.Empty(await host.ReadTaskListAsync(token));
+
+        // 到期后按轮转位轮到下一个来源。
+        host.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
+    }
+
+    [Fact]
+    public async Task Plan_ManualTaskIsNotBlockedByRegularGate()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+
+        Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
+
+        // 门控期内点「立即刷新」：常规任务没有，但手动任务照样立刻下发。
+        host.Advance(TimeSpan.FromSeconds(10));
+        host.Server.RequestRefresh(AiQuotaProviderKind.DeepSeekWeb);
+
+        JsonElement task = Assert.Single(await host.ReadTaskListAsync(token));
+        Assert.Equal("DeepSeekWeb", task.GetProperty("provider").GetString());
+        Assert.True(task.GetProperty("manual").GetBoolean());
+
+        // 手动派发不推进常规门控：满一个间隔后仍按原轮转位派出常规任务。
+        host.Advance(DefaultInterval - TimeSpan.FromSeconds(10));
+        Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
+    }
+
+    [Fact]
+    public async Task Plan_TaskIntervalAndPollIntervalFollowTheirOwnSettings()
+    {
+        await using PlanHost host = await PlanHost.StartAsync();
+        string token = await host.PairAsync();
+
+        // 「更新间隔」改成 5 分钟后，任务里的到期间隔跟着走；脚本轮询间隔仍按默认 60 秒。
+        host.Settings.StaggeredPollIntervalMinutes = 5;
+
+        using HttpResponseMessage response = await host.GetPlanAsync(token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestRuntime.Token));
+        JsonElement root = document.RootElement;
+
+        Assert.Equal(QuotaBridgeProtocol.DefaultPollIntervalSeconds, root.GetProperty("pollIntervalSeconds").GetInt32());
+
+        JsonElement task = Assert.Single(root.GetProperty("tasks").EnumerateArray());
+        Assert.Equal(300, task.GetProperty("refreshIntervalSeconds").GetInt32());
+        Assert.Equal(Start, task.GetProperty("nextRefreshAt").GetDateTimeOffset());
     }
 
     /// <summary>一套独立运行的测试宿主：可控时钟、真实服务端与直连客户端。</summary>

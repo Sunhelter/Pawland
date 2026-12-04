@@ -1,3 +1,4 @@
+using System.Globalization;
 using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota.Bridge;
@@ -28,6 +29,47 @@ public static class QuotaBridgeProtocol
 
     /// <summary>建议脚本轮询本地刷新计划的间隔（秒）。</summary>
     public const int DefaultPollIntervalSeconds = 60;
+
+    /// <summary>脚本在请求头里上报自身轮询间隔用的头名（ADR-0008 演进）。</summary>
+    public const string PollSecondsHeaderName = "X-Pawland-Poll-Seconds";
+
+    /// <summary>脚本轮询间隔的下限（秒）：比这更快只会白刷本地回环。</summary>
+    public const int MinPollIntervalSeconds = 15;
+
+    /// <summary>脚本轮询间隔的上限（秒）：比这更慢时「立即刷新」的等待已经失去意义。</summary>
+    public const int MaxPollIntervalSeconds = 600;
+
+    /// <summary>
+    /// 解析脚本上报的计划轮询间隔，并按 [<see cref="MinPollIntervalSeconds"/>,
+    /// <see cref="MaxPollIntervalSeconds"/>] 裁剪。
+    /// </summary>
+    /// <param name="raw">请求头原文，前后空白会被忽略。</param>
+    /// <param name="seconds">裁剪后的间隔秒数。</param>
+    /// <returns>
+    /// 能解析出正整数时为 <see langword="true"/>；空值、非数字与非正整数（<c>0</c>、负数）为
+    /// <see langword="false"/>，调用方应保留上一次的有效值。
+    /// </returns>
+    /// <remarks>
+    /// 越界但仍合法的整数按边界值处理：脚本把 5 秒或 3600 秒传上来只说明它那侧配置异常，
+    /// 服务端按自己的口径收窄，而不是整条上报作废。
+    /// </remarks>
+    public static bool TryParsePollIntervalSeconds(string? raw, out int seconds)
+    {
+        seconds = 0;
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        if (!int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) || value <= 0)
+        {
+            return false;
+        }
+
+        seconds = Math.Clamp(value, MinPollIntervalSeconds, MaxPollIntervalSeconds);
+        return true;
+    }
 
     /// <summary>判定一个来源名是否受支持，成功时给出对应枚举。</summary>
     /// <param name="name">脚本发来的来源名，前后空白会被忽略。</param>
