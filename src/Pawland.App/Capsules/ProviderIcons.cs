@@ -1,4 +1,4 @@
-﻿using System.Windows.Media;
+using System.Windows.Media;
 using Pawland.Core.Capsules;
 
 namespace Pawland.App.Capsules;

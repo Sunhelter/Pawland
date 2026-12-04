@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -565,9 +565,10 @@ internal sealed partial class AddAccountDialog : Window
         _ => AiQuotaProviderKind.OpenCodeGo,
     };
 
+    /// <summary>下拉框里的服务名。Google 系三个子服务由下方「勾选接入范围」逐条列出，这里只写账号本身。</summary>
     private static string ServiceNameOf(AccountService service) => service switch
     {
-        AccountService.Google => "Google 账号（Gemini / Antigravity / Stitch）",
+        AccountService.Google => "Google 账号",
         AccountService.OpenCodeGo => "OpenCode Go",
         AccountService.WorkBuddy => "WorkBuddy",
         _ => "DeepSeek",

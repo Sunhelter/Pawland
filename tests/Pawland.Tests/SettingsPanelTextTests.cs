@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;

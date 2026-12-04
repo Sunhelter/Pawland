@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -85,6 +85,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         double staleOpacity = enabled ? 1.0 : PausedOpacity;
         SubtitleText.Opacity = staleOpacity;
         GoogleIconCanvas.Opacity = staleOpacity;
+        UpdatedText.Opacity = staleOpacity;
         EnableCheck.ToolTip = enabled
             ? "关闭后暂停同步整个 Google 账号，卡片保留上次数据"
             : "打开后按子产品开关恢复同步";
@@ -265,17 +266,53 @@ internal sealed partial class GoogleAccountCard : UserControl
 
     /// <summary>某个子产品是否还在本轮排队/在途：同步版本没动且桥接仍认为在队列里。</summary>
     /// <param name="kind">Google 子产品。</param>
+    /// <remarks>
+    /// 暂停或摘掉的子产品不会再回包，记账也不再算数：否则它会把整张卡片的「立即刷新」
+    /// 一直按在「已加入更新队列」上，直到租约到期才恢复。
+    /// </remarks>
     private bool IsProviderPending(AiQuotaProviderKind kind)
-        => _pendingRevisions.TryGetValue(kind, out long baseline)
-            && _session.Coordinator is { } coordinator
+    {
+        if (!_pendingRevisions.TryGetValue(kind, out long baseline)
+            || _session.Coordinator is not { } coordinator)
+        {
+            return false;
+        }
+
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+
+        return quota.IsProviderAttached(kind)
+            && quota.IsProviderEnabled(kind)
             && coordinator.GetSyncRevision(kind) == baseline
             && coordinator.IsBridgeRefreshQueued(kind);
+    }
+
+    /// <summary>清掉已暂停、已摘除子产品的待返回记账。</summary>
+    private void PrunePendingRevisions()
+    {
+        if (_pendingRevisions.Count == 0)
+        {
+            return;
+        }
+
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        AiQuotaProviderKind[] stale =
+        [
+            .. _pendingRevisions.Keys.Where(kind => !quota.IsProviderAttached(kind) || !quota.IsProviderEnabled(kind)),
+        ];
+
+        foreach (AiQuotaProviderKind kind in stale)
+        {
+            _pendingRevisions.Remove(kind);
+        }
+    }
 
     private void UpdateActionState(IReadOnlyList<AiQuotaProviderKind> attached, bool enabled)
     {
+        // 记账只对仍在接入清单、且仍启用的子产品有效；关掉开关的、被摘掉的先清掉再来判断。
+        PrunePendingRevisions();
+
         bool pending = IsPending;
 
-        // 待返回的版本记账只对仍在接入清单、且仍启用的子产品有效；其余条目已经过期，清掉即可。
         if (!pending)
         {
             _pendingRevisions.Clear();
@@ -348,13 +385,10 @@ internal sealed partial class GoogleAccountCard : UserControl
         }
 
         _pendingRevisions.Clear();
-        _bridgeDown = false;
         _session.SaveAndApply();
 
-        if (enabled)
-        {
-            QueueRefresh(AiQuotaSettingsText.GoogleProviders.Where(quota.IsProviderEnabled));
-        }
+        _bridgeDown = enabled
+            && !QueueRefresh(AiQuotaSettingsText.GoogleProviders.Where(quota.IsProviderEnabled));
 
         Refresh();
         EnabledChanged?.Invoke(this, EventArgs.Empty);
@@ -375,13 +409,15 @@ internal sealed partial class GoogleAccountCard : UserControl
             return;
         }
 
-        _bridgeDown = false;
+        if (!enabled)
+        {
+            // 停掉的子产品不会再回包，记账跟着作废，卡片才不会一直锁在「已加入更新队列」。
+            _pendingRevisions.Remove(kind);
+        }
+
         _session.SaveAndApply();
 
-        if (enabled)
-        {
-            QueueRefresh([kind]);
-        }
+        _bridgeDown = enabled && !QueueRefresh([kind]);
 
         // 子开关会改变总开关的呈现（全部暂停时总开关也该关掉），所以整卡重绘一次。
         Refresh();

@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -497,19 +497,22 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             dialog.Owner = owner;
         }
 
-        if (dialog.ShowDialog() != true || dialog.AddedProviders.Count == 0)
+        if (dialog.ShowDialog() != true)
         {
             return;
         }
 
+        // 关窗就重绘：只改共享备注、或只摘掉某个子服务时 AddedProviders 是空的，但卡片内容已经变了。
         Refresh();
+
+        var googleAdded = new List<AiQuotaProviderKind>();
 
         // 网页源只是排队，OpenCode Go 才真的发请求：两条路径交给各自的卡片处理。
         foreach (AiQuotaProviderKind kind in dialog.AddedProviders)
         {
             if (AiQuotaSettingsText.IsGoogleProvider(kind))
             {
-                _googleCard?.QueueFirstRefresh([kind]);
+                googleAdded.Add(kind);
                 continue;
             }
 
@@ -517,6 +520,12 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             {
                 _ = card.RefreshAsync();
             }
+        }
+
+        // 一次把 Google 子产品全部排队，不必每项都触发一遍卡片重建。
+        if (googleAdded.Count > 0)
+        {
+            _googleCard?.QueueFirstRefresh(googleAdded);
         }
     }
 
