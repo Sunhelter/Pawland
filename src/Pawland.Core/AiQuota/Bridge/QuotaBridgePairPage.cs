@@ -70,6 +70,7 @@ internal static class QuotaBridgePairPage
                    .state.bad { color: #ffb4a8; }
                    h2 { margin: 26px 0 10px; font-size: 14px; font-weight: 600; color: #d8d8e2; }
                    ol { margin: 0; padding-left: 20px; color: #b9b9c6; font-size: 13px; line-height: 1.9; }
+                   .code-inline { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; color: #9cdcfe; }
                    .note { margin: 22px 0 0; padding-top: 14px; border-top: 1px solid #2c2c35; font-size: 12px; line-height: 1.7; color: #8f8f9e; }
                  </style>
                  </head>
@@ -86,6 +87,7 @@ internal static class QuotaBridgePairPage
                      <li>安装 Pawland 额度同步脚本。</li>
                      <li>保持本页打开，脚本会读取配对码并完成配对。</li>
                      <li>打开任意一个已登录的 AI 站点页面，脚本自动同步一次额度。</li>
+                     <li>想不开 AI 页面也能同步？在油猴扩展「设置 → 包括/排除 → 用户匹配」里加上自己常开的网站（例如 <span class="code-inline">https://www.douyin.com/*</span>），脚本会在后台按需同步剩余站点。</li>
                    </ol>
                    <p class="note">本服务只监听本机回环地址 127.0.0.1，其他设备与普通网页都访问不到；配对令牌经 Windows DPAPI 加密保存，不写入配置文件，也不出现在任何日志里。脚本只读取额度接口的原始响应，不读取聊天内容、不修改页面。</p>
                  </main>

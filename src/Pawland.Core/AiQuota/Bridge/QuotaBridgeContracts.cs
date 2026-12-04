@@ -43,9 +43,55 @@ public sealed class QuotaBridgePairResponse
     public string AppVersion { get; set; } = string.Empty;
 }
 
+/// <summary>
+/// 脚本轮询的服务端按需刷新计划（ADR-0008）：只给「刷谁、何时刷」，不含任何凭据与额度数据。
+/// </summary>
+public sealed class QuotaBridgePlanResponse
+{
+    /// <summary>协议版本。</summary>
+    public int Protocol { get; set; } = QuotaBridgeProtocol.Version;
+
+    /// <summary>建议的本地计划轮询间隔（秒）；脚本据此调整下一轮检查时间。</summary>
+    public int PollIntervalSeconds { get; set; } = QuotaBridgeProtocol.DefaultPollIntervalSeconds;
+
+    /// <summary>服务端当前时刻，脚本用它对齐本地时钟偏差。</summary>
+    public DateTimeOffset ServerTime { get; set; }
+
+    /// <summary>当前已启用的网页源任务，按固定顺序排列；未启用的来源与 OpenCode Go 不会出现。</summary>
+    public List<QuotaBridgePlanTask> Tasks { get; set; } = [];
+}
+
+/// <summary>刷新计划里的单个来源任务。</summary>
+public sealed class QuotaBridgePlanTask
+{
+    /// <summary>账号标识；单账号阶段为 <see cref="QuotaBridgeProtocol.DefaultAccountId"/>，为 Phase 4 多账号预留。</summary>
+    public string AccountId { get; set; } = QuotaBridgeProtocol.DefaultAccountId;
+
+    /// <summary>来源名，取 <see cref="Capsules.AiQuotaProviderKind"/> 的枚举名。</summary>
+    public string Provider { get; set; } = string.Empty;
+
+    /// <summary>该来源的刷新间隔（秒），取自「模型用量」里的刷新间隔配置。</summary>
+    public int RefreshIntervalSeconds { get; set; }
+
+    /// <summary>最近一次同步时刻；从未同步过时为 <see langword="null"/>，序列化时省略该字段。</summary>
+    public DateTimeOffset? LastSyncAt { get; set; }
+
+    /// <summary>下一次到期时刻；从未同步过时等于 <see cref="QuotaBridgePlanResponse.ServerTime"/>。</summary>
+    public DateTimeOffset NextRefreshAt { get; set; }
+
+    /// <summary>此刻是否应当发起一次同步（从未同步、已过刷新间隔或被服务端标记强制刷新）。</summary>
+    public bool Due { get; set; }
+}
+
 /// <summary>脚本推送一次额度快照的请求。</summary>
 public sealed class QuotaBridgeIngestRequest
 {
+    /// <summary>
+    /// 账号标识；单账号阶段可省略，缺省按 <see cref="QuotaBridgeProtocol.DefaultAccountId"/> 处理，
+    /// 为 Phase 4 多账号预留。回传给脚本的计划任务会带上同一个值。
+    /// </summary>
+    public string? AccountId { get; set; }
+
     /// <summary>来源名，取 <see cref="Capsules.AiQuotaProviderKind"/> 的枚举名。</summary>
     public string Provider { get; set; } = string.Empty;
 

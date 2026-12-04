@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using Pawland.Core.AiQuota;
+using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
@@ -68,6 +69,10 @@ internal sealed class CapsuleComposition : IDisposable
         IpCity = new ItdogIpCityLookup(_httpClient);
         BrowserLocator = new ChromiumBrowserLocator();
         EndpointResolver = new NativeChromiumEndpointResolver(settings.Island.AiQuota, BrowserLocator);
+
+        // 桥接的配对状态机与分发器与胶囊服务共用同一份 DPAPI 凭据存储（ADR-0008）。
+        BridgeAuth = new QuotaBridgeAuth(Secrets);
+        BridgeIngestor = new UserscriptQuotaIngestor();
     }
 
     public ISecretStore Secrets { get; }
@@ -82,6 +87,11 @@ internal sealed class CapsuleComposition : IDisposable
     public ChromiumBrowserLocator BrowserLocator { get; }
 
     public NativeChromiumEndpointResolver EndpointResolver { get; }
+
+    public QuotaBridgeAuth BridgeAuth { get; }
+
+    /// <summary>脚本原始响应到快照的分发器；四个来源共用同一份纯函数解析（ADR-0008）。</summary>
+    public UserscriptQuotaIngestor BridgeIngestor { get; }
 
     public Log Diagnostics { get; }
 
@@ -129,6 +139,23 @@ internal sealed class CapsuleComposition : IDisposable
     /// </summary>
     public AiQuotaSessionConnector CreateSessionConnector()
         => new(_settings.Island.AiQuota, CreateAiQuotaProviders(), EndpointResolver, diagnostics: Diagnostics);
+
+    /// <summary>
+    /// 创建本地回环桥接服务（ADR-0008）。端口取自当前配置，运行期改端口由协调器重建本服务。
+    /// </summary>
+    /// <param name="quota">胶囊服务，脚本推来的快照写进它的内存与磁盘缓存。</param>
+    /// <returns>尚未启动的服务实例，调用方负责 <c>Start()</c> 与释放。</returns>
+    public QuotaBridgeServer CreateBridgeServer(AiQuotaCapsuleService quota)
+    {
+        ArgumentNullException.ThrowIfNull(quota);
+
+        return new QuotaBridgeServer(
+            BridgeAuth,
+            BridgeIngestor,
+            quota,
+            _settings.Island.AiQuota.BridgePort,
+            Diagnostics);
+    }
 
     private IAiQuotaProvider[] CreateAiQuotaProviders() =>
     [

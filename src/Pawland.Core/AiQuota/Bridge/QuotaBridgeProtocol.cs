@@ -20,6 +20,15 @@ public static class QuotaBridgeProtocol
     /// <summary>请求头里的配对令牌名。</summary>
     public const string TokenHeaderName = "X-Pawland-Token";
 
+    /// <summary>
+    /// 单账号阶段的账号标识：摄入请求不填 <c>accountId</c> 时按这个值处理，刷新计划也用它回填，
+    /// 为 Phase 4 多账号预留字段而不改变现有协议形状。
+    /// </summary>
+    public const string DefaultAccountId = "default";
+
+    /// <summary>建议脚本轮询本地刷新计划的间隔（秒）。</summary>
+    public const int DefaultPollIntervalSeconds = 60;
+
     /// <summary>判定一个来源名是否受支持，成功时给出对应枚举。</summary>
     /// <param name="name">脚本发来的来源名，前后空白会被忽略。</param>
     /// <param name="kind">解析出的来源。</param>

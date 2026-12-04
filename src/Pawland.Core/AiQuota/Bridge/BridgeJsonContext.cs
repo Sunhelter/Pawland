@@ -17,6 +17,8 @@ namespace Pawland.Core.AiQuota.Bridge;
 [JsonSerializable(typeof(QuotaBridgePairResponse))]
 [JsonSerializable(typeof(QuotaBridgeIngestRequest))]
 [JsonSerializable(typeof(QuotaBridgeIngestResponse))]
+[JsonSerializable(typeof(QuotaBridgePlanResponse))]
+[JsonSerializable(typeof(QuotaBridgePlanTask))]
 [JsonSerializable(typeof(QuotaBridgeErrorResponse))]
 public sealed partial class BridgeJsonContext : JsonSerializerContext
 {
