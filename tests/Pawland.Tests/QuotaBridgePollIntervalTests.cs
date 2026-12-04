@@ -100,18 +100,19 @@ public sealed class QuotaBridgePollIntervalTests
     }
 
     [Fact]
-    public void FormatBridgeQueueStatus_ShowsCountdownOrWaitingText()
+    public void FormatBridgeQueueButton_ShowsSecondsOrPlainQueuedText()
     {
         Assert.Equal(
-            "已加入更新队列（约 23 秒后触发）",
-            AiQuotaSettingsText.FormatBridgeQueueStatus(Now.AddSeconds(-37), 60, Now));
+            "已加入更新队列（23 秒）",
+            AiQuotaSettingsText.FormatBridgeQueueButton(Now.AddSeconds(-37), 60, Now));
 
         Assert.Equal(
-            AiQuotaSettingsText.BridgeQueueWaiting,
-            AiQuotaSettingsText.FormatBridgeQueueStatus(null, 60, Now));
+            AiQuotaSettingsText.QueueButtonWaiting,
+            AiQuotaSettingsText.FormatBridgeQueueButton(null, 60, Now));
 
+        // 已经过了预计触发时刻：给不出可信秒数，退回不带倒计时的写法。
         Assert.Equal(
-            AiQuotaSettingsText.BridgeQueueWaiting,
-            AiQuotaSettingsText.FormatBridgeQueueStatus(Now.AddMinutes(-5), 60, Now));
+            AiQuotaSettingsText.QueueButtonWaiting,
+            AiQuotaSettingsText.FormatBridgeQueueButton(Now.AddMinutes(-5), 60, Now));
     }
 }

@@ -69,11 +69,6 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         WeatherCapsuleCheck.IsChecked = island.WeatherCapsuleEnabled;
         AiQuotaCapsuleCheck.IsChecked = island.AiQuotaCapsuleEnabled;
 
-        StaggeredIntervalSlider.Value = Math.Clamp(
-            quota.StaggeredPollIntervalMinutes,
-            AiQuotaSettings.MinStaggeredPollIntervalMinutes,
-            AiQuotaSettings.MaxStaggeredPollIntervalMinutes);
-
         SelectCarouselMode(quota.CarouselMode);
 
         CarouselIntervalSlider.Value = Math.Clamp(
@@ -161,18 +156,6 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         ApplyNow();
     }
 
-    private void OnStaggeredIntervalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_loading)
-        {
-            return;
-        }
-
-        UpdateIntervalText();
-        _session.Settings.Island.AiQuota.StaggeredPollIntervalMinutes = (int)Math.Round(e.NewValue);
-        ScheduleApply();
-    }
-
     private void OnCarouselModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || CarouselModeBox.SelectedItem is not ComboBoxItem item
@@ -250,10 +233,6 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
 
     private void UpdateIntervalText()
     {
-        StaggeredIntervalText.Text = string.Create(
-            CultureInfo.InvariantCulture,
-            $"{(int)Math.Round(StaggeredIntervalSlider.Value)} 分钟");
-
         CarouselIntervalText.Text = string.Create(
             CultureInfo.InvariantCulture,
             $"{(int)Math.Round(CarouselIntervalSlider.Value)} 秒");

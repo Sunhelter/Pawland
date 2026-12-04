@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
 using Pawland.Native.Windowing;
@@ -20,8 +22,12 @@ namespace Pawland.App;
 /// </remarks>
 internal sealed partial class SettingsWindow : Window
 {
+    /// <summary>提示浮层的停留时长；到期淡出后计时器即停，空闲时不产生任何调度。</summary>
+    private static readonly TimeSpan HintDuration = TimeSpan.FromSeconds(3);
+
     private readonly SettingsSession _session;
     private readonly List<ISettingsPage> _pages = [];
+    private readonly DispatcherTimer _hintTimer;
 
     /// <param name="session">设置会话：配置、存储、胶囊组合根与调度器的共享上下文。</param>
     public SettingsWindow(SettingsSession session)
@@ -31,6 +37,12 @@ internal sealed partial class SettingsWindow : Window
         InitializeComponent();
 
         _session = session;
+
+        _hintTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = HintDuration,
+        };
+        _hintTimer.Tick += OnHintTimerTick;
 
         NavVersionText.Text = $"桌面伴侣 · v{Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1"}";
 
@@ -53,6 +65,25 @@ internal sealed partial class SettingsWindow : Window
     /// <param name="visible">小猫当前是否显示。</param>
     public void UpdatePetState(bool visible) => _session.NotifyPetVisibility(visible);
 
+    /// <summary>在窗口顶部浮出一条一次性提示，3 秒后自动淡出。</summary>
+    /// <param name="text">提示文本；为空时立即收起当前提示。</param>
+    /// <remarks>浮层独立于滚动内容，弹出与收起都不改变任何卡片的尺寸与位置。</remarks>
+    internal void ShowHint(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            HideHint();
+            return;
+        }
+
+        HintToastText.Text = text;
+        HintToast.Visibility = Visibility.Visible;
+        HintToast.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)));
+
+        _hintTimer.Stop();
+        _hintTimer.Start();
+    }
+
     /// <inheritdoc />
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -67,6 +98,36 @@ internal sealed partial class SettingsWindow : Window
         return new NavEntry(title, icon, page);
     }
 
+    /// <summary>提示到期：停表并淡出。</summary>
+    private void OnHintTimerTick(object? sender, EventArgs e)
+    {
+        _hintTimer.Stop();
+        HideHint();
+    }
+
+    /// <summary>淡出并收起浮层。</summary>
+    /// <remarks>淡出期间若来了新提示，计时器会重新启动，旧的收起动作不再把新提示带走。</remarks>
+    private void HideHint()
+    {
+        _hintTimer.Stop();
+
+        if (HintToast.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(160));
+        fade.Completed += (_, _) =>
+        {
+            if (!_hintTimer.IsEnabled)
+            {
+                HintToast.Visibility = Visibility.Collapsed;
+            }
+        };
+
+        HintToast.BeginAnimation(OpacityProperty, fade);
+    }
+
     private void OnNavSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (NavList.SelectedItem is not NavEntry entry)
@@ -74,13 +135,17 @@ internal sealed partial class SettingsWindow : Window
             return;
         }
 
-        entry.Page.Refresh();
+        // 先挂进窗口内容宿主再刷新，使页面和卡片在 Refresh 时即可经 Window.GetWindow 找到所属窗口。
         ContentHost.Content = entry.Page;
+        entry.Page.Refresh();
         ContentScroll.ScrollToTop();
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _hintTimer.Stop();
+        _hintTimer.Tick -= OnHintTimerTick;
+
         // 先解绑页面（清空密码框、停掉滑块延时应用），再让会话取消在途请求。
         foreach (ISettingsPage page in _pages)
         {

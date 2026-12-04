@@ -5,7 +5,7 @@
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
         分组三：灵动岛（ADR-0006、ADR-0007）。对照 docs/design/03-3-settings-dynamic-island.html：
-        先给形态与留白，再给内容模块（天气 / 模型用量），最后是停靠方式与 AI 刷新节奏。
+        先给形态与留白，再给内容模块（天气 / 模型用量），最后是停靠方式与 AI 轮播。
         改动即时写盘并通过 ApplySettings() 驱动岛体生效。
     -->
     <StackPanel Margin="24,20,24,24">
@@ -223,47 +223,11 @@
             </Border>
         </StackPanel>
 
-        <!-- AI 刷新与轮播 -->
+        <!-- AI 轮播 -->
         <StackPanel Style="{StaticResource SettingsSectionStyle}">
-            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="AI 刷新与轮播" />
+            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="AI 轮播" />
             <Border Style="{StaticResource SettingsCardStyle}">
                 <StackPanel>
-                    <Border Style="{StaticResource SettingsRowStyle}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="120" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Margin="0,0,16,0">
-                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="错峰轮询间隔" />
-                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="每隔这么久只刷新一个来源，已接入的来源轮流，避免同时打扰站点。" />
-                            </StackPanel>
-
-                            <Slider x:Name="StaggeredIntervalSlider"
-                                    Grid.Column="1"
-                                    Margin="0,0,12,0"
-                                    VerticalAlignment="Center"
-                                    IsSnapToTickEnabled="True"
-                                    Maximum="60"
-                                    Minimum="1"
-                                    TickFrequency="1"
-                                    ValueChanged="OnStaggeredIntervalChanged" />
-                            <TextBlock x:Name="StaggeredIntervalText"
-                                       Grid.Column="2"
-                                       MinWidth="48"
-                                       VerticalAlignment="Center"
-                                       Style="{StaticResource SettingsNumeralStyle}"
-                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                       Text="2 分钟"
-                                       TextAlignment="Right" />
-                        </Grid>
-                    </Border>
-
-                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
-
                     <Border Style="{StaticResource SettingsRowStyle}">
                         <Grid>
                             <Grid.ColumnDefinitions>

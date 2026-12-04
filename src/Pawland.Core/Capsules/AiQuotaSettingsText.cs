@@ -37,12 +37,6 @@ public static class AiQuotaSettingsText
     /// <summary>从来没有同步过（或本机没有缓存）时的更新时间写法。</summary>
     public const string NoSyncRecord = "尚无同步记录";
 
-    /// <summary>已排进手动更新队列、等脚本下一次计划请求带走时的状态行。</summary>
-    public const string BridgeQueued = "已加入更新队列，篡改猴脚本下一次计划请求会带上它。";
-
-    /// <summary>排队任务什么时候会被脚本唤醒还不确定时的提示。</summary>
-    public const string BridgeQueueWaiting = "已加入更新队列（等待浏览器脚本唤醒…）";
-
     /// <summary>Google 聚合卡片的标题。</summary>
     public const string GoogleAccountTitle = "Google 账号";
 
@@ -314,21 +308,25 @@ public static class AiQuotaSettingsText
         return (int)Math.Ceiling((triggerAt - now).TotalSeconds);
     }
 
-    /// <summary>格式化排队状态行：能推算出生效时刻时给出倒计时，否则说明在等脚本唤醒。</summary>
-    /// <param name="lastPlanCheckAt">脚本最近一次通过鉴权的计划检查时刻。</param>
-    /// <param name="scriptPollIntervalSeconds">脚本上报的轮询间隔，未上报时按默认 60 秒。</param>
+    /// <summary>
+    /// 「立即刷新」按钮在排队期间的文案：能推算触发时刻时附带剩余秒数。
+    /// </summary>
+    /// <param name="lastPlanCheckAt">最近一次通过鉴权的计划检查时刻。</param>
+    /// <param name="scriptPollIntervalSeconds">脚本上报的轮询间隔（秒）。</param>
     /// <param name="now">当前时刻。</param>
-    /// <returns>
-    /// 形如 <c>已加入更新队列（约 23 秒后触发）</c>；无法推算时为
-    /// <see cref="BridgeQueueWaiting"/>。
-    /// </returns>
-    public static string FormatBridgeQueueStatus(
+    public static string FormatBridgeQueueButton(
         DateTimeOffset? lastPlanCheckAt,
         int? scriptPollIntervalSeconds,
         DateTimeOffset now)
         => ComputeBridgeQueueCountdown(lastPlanCheckAt, scriptPollIntervalSeconds, now) is int seconds
-            ? string.Create(CultureInfo.InvariantCulture, $"已加入更新队列（约 {seconds} 秒后触发）")
-            : BridgeQueueWaiting;
+            ? string.Create(CultureInfo.InvariantCulture, $"已加入更新队列（{seconds} 秒）")
+            : QueueButtonWaiting;
+
+    /// <summary>按钮在排队但算不出触发时刻时的写法。</summary>
+    public const string QueueButtonWaiting = "已加入更新队列";
+
+    /// <summary>手动任务已被脚本取走、等待回包时的按钮文案。</summary>
+    public const string QueueButtonDispatched = "等待脚本同步…";
 
     /// <summary>
     /// 格式化「浏览器同步脚本」卡片首行的状态行（ADR-0008）。
@@ -339,15 +337,17 @@ public static class AiQuotaSettingsText
     /// <param name="lastSyncAt">最近一次被接受的脚本同步时刻。</param>
     /// <param name="lastProvider">最近一次同步所属来源。</param>
     /// <param name="scriptVersion">最近一次同步所带脚本版本。</param>
-    /// <returns>形如 <c>已配对 · 运行在 127.0.0.1:19820 · 最近同步 15:42（Gemini · v0.1.0）</c> 的状态行。</returns>
-    /// <remarks>端口被占用等启动失败优先展示原因：此时「已配对」没有意义，脚本根本连不上。</remarks>
+    /// <param name="scriptPollIntervalSeconds">脚本经 <c>X-Pawland-Poll-Seconds</c> 上报的轮询间隔（秒）；未上报或非正数时省略。</param>
+    /// <returns>形如 <c>已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒检查 · 最近同步 15:42（Gemini · v0.3.0）</c> 的状态行。</returns>
+    /// <remarks>端口绑定失败等启动错误优先于配对状态展示；已配对且脚本已上报轮询间隔时附带显示检查频率。</remarks>
     public static string FormatBridgeStatus(
         bool paired,
         int port,
         string? failureReason,
         DateTimeOffset? lastSyncAt,
         AiQuotaProviderKind? lastProvider,
-        string? scriptVersion)
+        string? scriptVersion,
+        int? scriptPollIntervalSeconds = null)
     {
         if (!string.IsNullOrWhiteSpace(failureReason))
         {
@@ -359,9 +359,21 @@ public static class AiQuotaSettingsText
             : BridgeUnpaired;
 
         // 端口为 0 说明桥接没跑起来，baseText 已经退回「未配对」，后面不能再接同步时刻。
-        if (!paired || port <= 0 || lastSyncAt is not DateTimeOffset synced)
+        if (!paired || port <= 0)
         {
             return baseText;
+        }
+
+        var status = new StringBuilder(baseText);
+
+        if (scriptPollIntervalSeconds is int pollSeconds and > 0)
+        {
+            status.Append(CultureInfo.InvariantCulture, $" · 脚本每 {pollSeconds} 秒检查");
+        }
+
+        if (lastSyncAt is not DateTimeOffset synced)
+        {
+            return status.ToString();
         }
 
         string time = synced.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -383,8 +395,8 @@ public static class AiQuotaSettingsText
         }
 
         return detail.Length == 0
-            ? string.Concat(baseText, " · 最近同步 ", time)
-            : string.Concat(baseText, " · 最近同步 ", time, "（", detail, "）");
+            ? string.Concat(status, " · 最近同步 ", time)
+            : string.Concat(status, " · 最近同步 ", time, "（", detail, "）");
     }
 
     /// <summary>判断桥接状态行是否应呈现为告警态（启动失败）。</summary>
@@ -628,24 +640,6 @@ public static class AiQuotaSettingsText
         return string.Create(
             CultureInfo.InvariantCulture,
             $"显示 {time} 的缓存数据");
-    }
-
-    /// <summary>
-    /// 来源开关被关掉后的状态提示：明确说明已经停止更新，并给上次数据的时刻，
-    /// 避免把旧数据当成刚拉到的新结果。
-    /// </summary>
-    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
-    /// <returns>形如 <c>已暂停更新，显示 14:05 的数据</c>；从未采集过时为 <c>已暂停更新</c>。</returns>
-    public static string FormatPausedStatus(AiQuotaSnapshot? snapshot)
-    {
-        if (snapshot is null || snapshot.FetchedAt == default)
-        {
-            return "已暂停更新，打开开关后重新采集。";
-        }
-
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"已暂停更新，显示 {snapshot.FetchedAt.ToLocalTime():HH:mm} 的数据");
     }
 
     /// <summary>

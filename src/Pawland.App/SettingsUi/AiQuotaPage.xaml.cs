@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
@@ -29,6 +30,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private readonly SettingsSession _session;
     private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
 
+    /// <summary>更新间隔滑块防抖计时器。</summary>
+    private readonly DispatcherTimer _updateIntervalTimer;
+
     private GoogleAccountCard? _googleCard;
 
     private bool _loading = true;
@@ -46,6 +50,15 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         // 端口区间与配置层同源：避开需要管理员权限的低端口，也不越过 ushort 上限。
         BridgePortBox.Minimum = AiQuotaSettings.MinBridgePort;
         BridgePortBox.Maximum = AiQuotaSettings.MaxBridgePort;
+
+        UpdateIntervalSlider.Minimum = AiQuotaSettings.MinStaggeredPollIntervalMinutes;
+        UpdateIntervalSlider.Maximum = AiQuotaSettings.MaxStaggeredPollIntervalMinutes;
+
+        _updateIntervalTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(240),
+        };
+        _updateIntervalTimer.Tick += OnUpdateIntervalTick;
 
         Refresh();
         _loading = false;
@@ -65,6 +78,16 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             BridgePortBox.Text = _session.Settings.Island.AiQuota.BridgePort.ToString(CultureInfo.InvariantCulture);
         }
 
+        if (!UpdateIntervalSlider.IsMouseCaptureWithin)
+        {
+            UpdateIntervalSlider.Value = Math.Clamp(
+                _session.Settings.Island.AiQuota.StaggeredPollIntervalMinutes,
+                AiQuotaSettings.MinStaggeredPollIntervalMinutes,
+                AiQuotaSettings.MaxStaggeredPollIntervalMinutes);
+        }
+
+        UpdateUpdateIntervalText();
+
         _loading = wasLoading;
 
         UpdateVisibility();
@@ -76,6 +99,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     public void Detach()
     {
         _session.Updated -= OnSessionUpdated;
+
+        _updateIntervalTimer.Stop();
+        _updateIntervalTimer.Tick -= OnUpdateIntervalTick;
 
         foreach (ProviderCard card in _cards.Values)
         {
@@ -115,8 +141,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     /// </remarks>
     private void UpdateBridgeStatus()
     {
-        // 状态刷新即代表上一句一次性提示已经过时（配对完成、同步回来、端口换好）。
-        ShowBridgeAction(null);
+        // 一次性提示改由窗口浮层自己计时收起：状态行每轮同步都会重绘，
+        // 再在这里清提示会把刚弹出的浮层提前打断。
 
         QuotaBridgeAuth? auth = _session.Coordinator?.BridgeAuth;
         QuotaBridgeServer? bridge = _session.Coordinator?.BridgeServer;
@@ -132,7 +158,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             failure,
             state.LastSyncAt,
             state.LastSyncedProvider,
-            state.LastScriptVersion);
+            state.LastScriptVersion,
+            state.ScriptPollIntervalSeconds);
 
         // 用资源引用而不是一次性取画刷：换深浅色时语义色字典会整体替换，圆点要跟着走。
         BridgeStatusDot.SetResourceReference(
@@ -146,14 +173,19 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         PairingActionButton.Content = paired ? "取消配对" : "一键配对";
         PairingActionButton.IsEnabled = auth is not null
             && (paired || bridge is { IsRunning: true });
+
+        ScriptSettingsButton.IsEnabled = _session.Coordinator?.BridgeSettingsUri is not null;
     }
 
-    /// <summary>显示一句一次性提示（配对失败、已重置配对等），下一次刷新状态时清掉。</summary>
-    /// <param name="text">中文提示；为空时隐藏。</param>
+    /// <summary>显示一句一次性提示（配对失败、已重置配对等），交由窗口顶部的浮层呈现。</summary>
+    /// <param name="text">中文提示；为空时收起当前提示。</param>
+    /// <remarks>浮层独立于页面内容，出现与消失都不改变卡片高度，页面不会随点击跳动。</remarks>
     private void ShowBridgeAction(string? text)
     {
-        BridgeActionText.Text = text ?? string.Empty;
-        BridgeActionText.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        if (Window.GetWindow(this) is SettingsWindow window)
+        {
+            window.ShowHint(text);
+        }
     }
 
     /// <summary>
@@ -162,9 +194,65 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private void OnInstallScriptClick(object sender, RoutedEventArgs e)
     {
         ShowBridgeAction(TryOpenUrl(ScriptInstallUrl)
-            ? "已用默认浏览器打开脚本安装页。"
+            ? "已用默认浏览器打开脚本安装页"
             : $"无法自动打开浏览器，请手动访问 {ScriptInstallUrl}");
     }
+
+    /// <summary>在默认浏览器中打开本地脚本设置页（<c>/settings</c>）。</summary>
+    private void OnScriptSettingsClick(object sender, RoutedEventArgs e)
+    {
+        Uri? uri = _session.Coordinator?.BridgeSettingsUri;
+
+        if (uri is null)
+        {
+            ShowBridgeAction("本地桥接服务未运行，无法打开脚本设置页；请检查端口是否被占用后重试");
+            return;
+        }
+
+        ShowBridgeAction(TryOpenUrl(uri.AbsoluteUri)
+            ? "已用默认浏览器打开脚本设置页"
+            : $"无法自动打开浏览器，请手动访问 {uri.AbsoluteUri}");
+    }
+
+    /// <summary>更新间隔滑块变更：实时更新显示，停止拖动后防抖写盘。</summary>
+    private void OnUpdateIntervalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        // XAML 初始化期间忽略，由 Refresh 统一填充。
+        if (_loading)
+        {
+            return;
+        }
+
+        UpdateUpdateIntervalText();
+
+        _session.Settings.Island.AiQuota.StaggeredPollIntervalMinutes =
+            (int)Math.Round(e.NewValue);
+
+        _updateIntervalTimer.Stop();
+        _updateIntervalTimer.Start();
+    }
+
+    /// <summary>防抖到期后保存并应用更新间隔。</summary>
+    private void OnUpdateIntervalTick(object? sender, EventArgs e)
+    {
+        _updateIntervalTimer.Stop();
+
+        string? error = _session.SaveAndApply();
+        UpdateIntervalHint.Text = string.IsNullOrEmpty(error) ? BuildUpdateIntervalHint() : error;
+    }
+
+    private void UpdateUpdateIntervalText()
+    {
+        UpdateIntervalText.Text = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{(int)Math.Round(UpdateIntervalSlider.Value)} 分钟");
+
+        UpdateIntervalHint.Text = BuildUpdateIntervalHint();
+    }
+
+    private static string BuildUpdateIntervalHint() => string.Create(
+        CultureInfo.InvariantCulture,
+        $"可调范围 {AiQuotaSettings.MinStaggeredPollIntervalMinutes}–{AiQuotaSettings.MaxStaggeredPollIntervalMinutes} 分钟，默认 {AiQuotaSettings.DefaultStaggeredPollIntervalMinutes} 分钟；修改后立即生效。");
 
     /// <summary>
     /// 配对动作：未配对时签发配对码并打开配对页，已配对时吊销令牌。
@@ -190,13 +278,13 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         if (uri is null)
         {
-            ShowBridgeAction("本地桥接服务未运行，无法生成配对页。请检查端口是否被占用后重试。");
+            ShowBridgeAction("本地桥接服务未运行，无法生成配对页；请检查端口是否被占用后重试");
             return;
         }
 
         ShowBridgeAction(TryOpenUrl(uri.AbsoluteUri)
-            ? "已打开配对页，篡改猴脚本会自动读取配对码完成配对。"
-            : "无法自动打开浏览器，请检查默认浏览器设置后重试。");
+            ? "已打开配对页，篡改猴脚本会自动读取配对码完成配对"
+            : "无法自动打开浏览器，请检查默认浏览器设置后重试");
     }
 
     /// <summary>取消配对：吊销本地令牌，脚本下次请求会被拒并自行清掉本地令牌。</summary>
@@ -204,7 +292,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     {
         if (_session.Coordinator?.BridgeAuth is not { } auth)
         {
-            ShowBridgeAction("本次会话未装载桥接状态机，无法取消配对。");
+            ShowBridgeAction("本次会话未装载桥接状态机，无法取消配对");
             return;
         }
 
@@ -223,7 +311,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         _googleCard?.Refresh();
 
         // 服务端已吊销令牌，脚本下一轮请求会收到 401 并自己清掉本地配对，不必让用户去脚本菜单手动操作。
-        ShowBridgeAction("已取消配对，脚本下次请求会提示重新配对；在这里点「一键配对」即可再次接入。");
+        ShowBridgeAction("已取消配对，脚本下次请求将提示重新配对；点击「一键配对」即可重新接入");
     }
 
     /// <summary>
@@ -243,7 +331,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         {
             BridgePortBox.Text = quota.BridgePort.ToString(CultureInfo.InvariantCulture);
             ShowBridgeAction(
-                $"端口需要是 {AiQuotaSettings.MinBridgePort} 到 {AiQuotaSettings.MaxBridgePort} 之间的整数。");
+                $"端口须为 {AiQuotaSettings.MinBridgePort}–{AiQuotaSettings.MaxBridgePort} 之间的整数");
             return;
         }
 
@@ -268,8 +356,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         // 新端口没绑上时状态行已经在报原因，别再说「已改用端口」，两句话会互相打脸。
         ShowBridgeAction(_session.Coordinator?.BridgeServer is { IsRunning: true }
-            ? $"已改用端口 {port.ToString(CultureInfo.InvariantCulture)}，记得在脚本菜单里同步端口。"
-            : "新端口未能启动监听，请检查是否被其他程序占用。");
+            ? $"本地桥接端口已修改为 {port.ToString(CultureInfo.InvariantCulture)}，请在脚本设置页同步修改端口"
+            : "新端口未能启动监听，请检查是否被其他程序占用");
     }
 
     /// <summary>
@@ -290,8 +378,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         if (_session.Settings.Island.AiQuota.HasAnyAttachedGoogleProvider())
         {
             GoogleAccountCard google = GetOrCreateGoogleCard();
-            google.Refresh();
+
+            // 先挂进可视树再刷新：提示浮层要经 Window.GetWindow 找到窗口才能弹。
             ProviderPanel.Children.Add(google);
+            google.Refresh();
             added++;
         }
 
@@ -303,8 +393,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             }
 
             ProviderCard card = GetOrCreateCard(kind);
-            card.Refresh();
             ProviderPanel.Children.Add(card);
+            card.Refresh();
             added++;
         }
 

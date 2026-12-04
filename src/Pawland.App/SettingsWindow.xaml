@@ -124,5 +124,40 @@
                                 HorizontalContentAlignment="Stretch" />
             </Grid>
         </ScrollViewer>
+
+        <!--
+            页内提示浮层：独立于内容层，不参与 ScrollViewer 的布局，
+            出现与消失都不会推动任何卡片，长页面滚动时也固定在内容区顶部。
+            底色取主题的不透明实心底（WPF Fluent 主题未提供 Acrylic 画刷），文字走主题前景色。
+        -->
+        <Border x:Name="HintToast"
+                Grid.Column="1"
+                Panel.ZIndex="100"
+                MaxWidth="560"
+                Margin="24,14,24,0"
+                Padding="16,10"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                IsHitTestVisible="False"
+                Opacity="0"
+                Visibility="Collapsed">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="18"
+                                  Direction="270"
+                                  Opacity="0.32"
+                                  ShadowDepth="3"
+                                  Color="#000000" />
+            </Border.Effect>
+
+            <TextBlock x:Name="HintToastText"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                       TextAlignment="Center"
+                       TextWrapping="Wrap" />
+        </Border>
     </Grid>
 </Window>

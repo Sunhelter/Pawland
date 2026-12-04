@@ -329,6 +329,18 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
+    /// 某个网页源是否仍在手动队列中等待脚本下一次计划请求取走（尚未派发）。
+    /// </summary>
+    /// <param name="kind">要查询的来源。</param>
+    /// <returns>桥接运行中且该来源仍在手动队列里时为 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// 与 <see cref="IsRefreshQueued"/> 的差别在于：任务已被 <c>/v1/bridge/plan</c> 取走、
+    /// 处于等待回包租约内时返回 <see langword="false"/>，避免设置页按钮重新从满周期倒计时。
+    /// </remarks>
+    public bool IsRefreshAwaitingPlan(AiQuotaProviderKind kind)
+        => IsRunning && IsWebProvider(kind) && _manualQueue.ContainsKey(kind);
+
+    /// <summary>
     /// 绑定回环端口并开始接受连接。失败只记录原因，不抛异常。
     /// </summary>
     /// <returns>已处于运行状态（含此前已启动）时为 <see langword="true"/>。</returns>
@@ -896,6 +908,12 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             return Error(401, "配对令牌无效或已失效，请重新配对。");
         }
 
+        // 脚本改完轮询间隔后走这里上报：账号清单是只读端点，没有计划检查的派发副作用。
+        if (RememberScriptPoll(request.Header(QuotaBridgeProtocol.PollSecondsHeaderName)))
+        {
+            RaisePlanChecked();
+        }
+
         var accounts = new List<QuotaBridgeAccountItem>(WebProviderKinds.Length);
 
         foreach (AiQuotaProviderKind kind in WebProviderKinds)
@@ -1113,21 +1131,25 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePlanResponse);
     }
 
-    /// <summary>记下脚本上报的轮询间隔；非法或非正整数值直接忽略，保留上一次的有效值。</summary>
+    /// <summary>记录脚本上报的轮询间隔；非法或非正整数值忽略并保留上次有效值。</summary>
     /// <param name="raw">请求头 <c>X-Pawland-Poll-Seconds</c> 的原文。</param>
-    private void RememberScriptPoll(string? raw)
+    /// <returns>间隔发生变化时为 <see langword="true"/>，调用方据此通知界面刷新。</returns>
+    private bool RememberScriptPoll(string? raw)
     {
         if (!QuotaBridgeProtocol.TryParsePollIntervalSeconds(raw, out int seconds))
         {
-            return;
+            return false;
         }
 
         lock (_stateGate)
         {
-            if (_state.ScriptPollIntervalSeconds != seconds)
+            if (_state.ScriptPollIntervalSeconds == seconds)
             {
-                _state = _state with { ScriptPollIntervalSeconds = seconds };
+                return false;
             }
+
+            _state = _state with { ScriptPollIntervalSeconds = seconds };
+            return true;
         }
     }
 

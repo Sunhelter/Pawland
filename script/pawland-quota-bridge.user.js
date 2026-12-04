@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      0.2.0
-// @description  在浏览器内按需采集已登录站点的 AI 额度并推送到 Pawland 灵动岛。Cookie 与会话令牌不离开浏览器。
+// @version      0.3.0
+// @description  在浏览器内按需采集已登录站点的 AI 额度并推送到 Pawland 灵动岛，并提供可视化脚本设置页。Cookie 与会话令牌不离开浏览器。
 // @author       Sunhelter
 // @license      MIT
 // @run-at       document-idle
@@ -14,6 +14,7 @@
 // @match        https://*.codebuddy.cn/*
 // @match        https://platform.deepseek.com/*
 // @match        http://127.0.0.1:19820/pair*
+// @match        http://127.0.0.1:19820/settings*
 // @connect      127.0.0.1
 // @connect      gemini.google.com
 // @connect      aicode.clients6.google.com
@@ -26,55 +27,83 @@
 // @grant        GM_setValue
 // @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_openInTab
 // ==/UserScript==
 
 /*
  * 工作方式（ADR-0008）
  *
- * 1. 每分钟向本机 Pawland 询问「这一轮该刷谁」：GET http://127.0.0.1:<port>/v1/bridge/plan。
- *    计划由 Pawland 生成，脚本不自己决定刷新节奏，也不硬编码任何定时刷新。
- * 2. 只对 due === true 的来源发起只读接口请求，把原始响应正文与状态码推回 POST /v1/bridge/ingest，
- *    解析全部在 Pawland 侧完成，脚本不解释额度数据。
- * 3. Cookie、SAPISID、localStorage.userToken 与 Stitch 设置页令牌只用于向各自站点发起请求，
- *    绝不写入发往 127.0.0.1 的请求体，也不经由本脚本输出到控制台。
- * 4. 运行逻辑不绑定域名：用户可在篡改猴扩展的「用户匹配」里加上自己常开的网页，
- *    这样即使一天没打开 AI 站点，也能在该网页标签页里按需同步。
- * 5. Stitch 与 Gemini / Antigravity 共享同一个 Google 登录态：缺令牌时脚本自己拉一次设置页、
- *    取 Wiz XSRF 令牌（SNlM0e）后请求额度接口；遇到 400 / 401 / 403 会刷新令牌并最多重试一次。
+ * 1. 按本地配置的轮询间隔（默认 60 秒）向本机 Pawland 请求刷新计划：
+ *    GET http://127.0.0.1:<port>/v1/bridge/plan。刷新计划由 Pawland 统一调度。
+ * 2. 仅对计划下发的来源发起只读接口请求，将原始响应正文与状态码推送至 POST /v1/bridge/ingest，
+ *    业务解析完全由 Pawland 端完成。
+ * 3. Cookie、SAPISID、localStorage.userToken 与 Stitch 令牌仅用于请求对应站点接口，
+ *    不写入发往 127.0.0.1 的请求体，也不输出至控制台。
+ * 4. 逻辑不绑定特定域名，用户可在篡改猴「用户匹配」中添加常用网页以保持后台定时同步。
+ * 5. Stitch 共享 Google 登录态，缺失令牌时自动请求设置页提取 SNlM0e；遇到 400 / 401 / 403 刷新后最多重试一次。
+ * 6. 菜单仅保留「打开脚本设置」，所有配置、账号主动同步与日志集中在 http://127.0.0.1:<port>/settings。
  */
 (() => {
   'use strict';
 
-  // 优先读扩展里登记的真实版本，避免 @version 升了这里忘了改，把旧版本上报给 Pawland。
+  // 优先读取脚本管理器元数据中的版本号。
   const SCRIPT_VERSION = (() => {
     try {
       const info = typeof GM_info !== 'undefined' ? GM_info : null;
       const version = info && info.script ? info.script.version : '';
-      return String(version || '0.2.0');
+      return String(version || '0.3.0');
     } catch (error) {
-      return '0.2.0';
+      return '0.3.0';
     }
   })();
   const DEFAULT_PORT = 19820;
+  const PORT_MIN = 1024;
+  const PORT_MAX = 65535;
   const TOKEN_HEADER = 'X-Pawland-Token';
+  const POLL_HEADER = 'X-Pawland-Poll-Seconds';
   const POLL_FALLBACK_SECONDS = 60;
+  const POLL_MIN_SECONDS = 15;
+  const POLL_MAX_SECONDS = 600;
   const START_DELAY_MS = 1500;
   const LEASE_MS = 45000;
 
-  // 篡改猴扩展私有存储的键名；任何一项都不写入页面存储，也不进日志。
+  const LOG_LIMIT = 30;
+  const LOG_VIEW_LIMIT = 20;
+  const LOG_MESSAGE_LIMIT = 160;
+
+  // 篡改猴扩展私有存储键名（不写入页面存储与日志）。
   const KEY = {
     token: 'pawland.token',
     port: 'pawland.port',
+    pollSeconds: 'pawland.pollSeconds',
     sapisid: 'pawland.sapisid',
     accountHint: 'pawland.accountHint',
     deepseekToken: 'pawland.deepseekToken',
     workbuddyHost: 'pawland.workbuddyHost',
     stitchAt: 'pawland.stitchAt',
     lastPlanAt: 'pawland.lastPlanAt',
-    lastPlanNote: 'pawland.lastPlanNote',
     leases: 'pawland.leases',
-    statuses: 'pawland.statuses',
+    logs: 'pawland.logs',
   };
+
+  /**
+   * 脚本在浏览器侧缓存的站点凭据，provider 是这份缓存服务的来源。
+   *
+   * 账号从 Pawland 移除后缓存就没有使用者了，「清空无效凭据与缓存」据此判定哪些该删；
+   * name 用于账号卡片上的缓存状态徽章。
+   */
+  const CREDENTIAL_CACHE = [
+    { key: KEY.sapisid, name: 'SAPISID', provider: 'AntigravityWeb' },
+    { key: KEY.accountHint, name: '登录账号', provider: 'GeminiWeb' },
+    { key: KEY.deepseekToken, name: '登录令牌', provider: 'DeepSeekWeb' },
+    { key: KEY.stitchAt, name: '设置页令牌', provider: 'StitchWeb' },
+    { key: KEY.workbuddyHost, name: '站点域名', provider: 'WorkBuddy' },
+  ];
+
+  /** 取某来源对应的本地缓存项；没有对应缓存时返回 undefined。 */
+  function credentialCacheOf(provider) {
+    return CREDENTIAL_CACHE.find((entry) => entry.provider === provider);
+  }
 
   // 与 Pawland.Core 里各 Provider 的常量逐项对齐，改动接口时要同步这两处。
   const GEMINI_ORIGIN = 'https://gemini.google.com';
@@ -112,9 +141,19 @@
   const STITCH_LOGIN_MARKER = '<!DOCTYPE html>';
   const STITCH_FAILURE_BODY_LIMIT = 2048;
 
-  const PROVIDER_NAMES = ['GeminiWeb', 'AntigravityWeb', 'StitchWeb', 'WorkBuddy', 'DeepSeekWeb'];
+  const PROVIDER_LABELS = {
+    GeminiWeb: 'Gemini',
+    AntigravityWeb: 'Antigravity',
+    StitchWeb: 'Stitch',
+    WorkBuddy: 'WorkBuddy',
+    DeepSeekWeb: 'DeepSeek',
+  };
 
-  let pollSeconds = POLL_FALLBACK_SECONDS;
+  const TRIGGER_LABELS = {
+    schedule: '定时计划',
+    manual: '手动直连',
+  };
+
   let pollTimer = null;
 
   /* ---------------------------------------------------------------- 存储 */
@@ -163,7 +202,17 @@
 
   function currentPort() {
     const value = Number(readValue(KEY.port, DEFAULT_PORT));
-    return Number.isInteger(value) && value > 0 && value < 65536 ? value : DEFAULT_PORT;
+    return Number.isInteger(value) && value >= PORT_MIN && value <= PORT_MAX ? value : DEFAULT_PORT;
+  }
+
+  /** 读取本地配置的计划轮询间隔（秒），不以服务端返回值覆盖。 */
+  function currentPollSeconds() {
+    const value = Number(readValue(KEY.pollSeconds, POLL_FALLBACK_SECONDS));
+    if (!Number.isFinite(value)) {
+      return POLL_FALLBACK_SECONDS;
+    }
+
+    return Math.min(POLL_MAX_SECONDS, Math.max(POLL_MIN_SECONDS, Math.round(value)));
   }
 
   /* ---------------------------------------------------------------- 请求 */
@@ -196,9 +245,11 @@
     return 'http://127.0.0.1:' + port + path;
   }
 
-  function bridgeHeaders(token, extra) {
+  /** 构造发往本机 Pawland 的公共请求头（含配对令牌与轮询间隔）。 */
+  function bridgeHeaders(token, extra, pollSecondsOverride) {
     const headers = Object.assign({ Accept: 'application/json' }, extra || {});
     headers[TOKEN_HEADER] = token;
+    headers[POLL_HEADER] = String(pollSecondsOverride || currentPollSeconds());
     return headers;
   }
 
@@ -400,6 +451,47 @@
     }
   }
 
+  /* ------------------------------------------------------------ 同步日志 */
+
+  function clampText(value, limit) {
+    const text = String(value === undefined || value === null ? '' : value)
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    return text.length > limit ? text.substring(0, limit) + '…' : text;
+  }
+
+  function readLogs() {
+    try {
+      const parsed = JSON.parse(readValue(KEY.logs, '[]'));
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+
+      return parsed.filter((entry) => entry && typeof entry === 'object' && Number(entry.at) > 0);
+    } catch (error) {
+      return [];
+    }
+  }
+
+  /** 追加一条脱敏同步日志（不含凭据与原始响应正文）。 */
+  function appendLog(entry) {
+    const list = readLogs();
+    list.push({
+      at: Date.now(),
+      provider: clampText(entry.provider, 32),
+      trigger: entry.trigger === 'manual' ? 'manual' : 'schedule',
+      ok: Boolean(entry.ok),
+      message: clampText(entry.message, LOG_MESSAGE_LIMIT),
+    });
+
+    writeValue(KEY.logs, JSON.stringify(list.slice(-LOG_LIMIT)));
+  }
+
+  function clearLogs() {
+    deleteValue(KEY.logs);
+  }
+
   /* ------------------------------------------------------------ 计划轮询 */
 
   function scheduleNext() {
@@ -410,16 +502,11 @@
     pollTimer = window.setTimeout(() => {
       pollTimer = null;
       void runPoll();
-    }, Math.max(15, pollSeconds) * 1000);
-  }
-
-  function setPlanNote(note) {
-    writeValue(KEY.lastPlanNote, note);
+    }, currentPollSeconds() * 1000);
   }
 
   function markUnpaired() {
     deleteValue(KEY.token);
-    setPlanNote('配对已失效，请在 Pawland 设置页重新配对。');
   }
 
   function describeError(error) {
@@ -467,12 +554,6 @@
     }
   }
 
-  function recordStatus(provider, message) {
-    const map = readMap(KEY.statuses);
-    map[provider] = { message: String(message || ''), at: Date.now() };
-    writeMap(KEY.statuses, map);
-  }
-
   async function runPoll() {
     try {
       if (!document.hidden) {
@@ -480,16 +561,14 @@
       }
     } catch (error) {
       // 未运行、超时或接口异常一律安静忽略，不在页面上留下任何痕迹。
-      setPlanNote('本轮计划检查未完成：' + describeError(error));
     } finally {
       scheduleNext();
     }
   }
 
   /**
-   * 拉取计划并按需同步。额度刷新只有这一个入口：脚本自己从不直接刷任何来源，
-   * 一律按服务端计划下发的内容执行（常规任务至多一条 + 设置页手动排队的若干条）。
-   * @param {boolean} immediate 为 true 时跳过跨标签页节流，立刻请求一次（菜单「立即同步」）。
+   * 拉取刷新计划并按计划执行同步。
+   * @param {boolean} immediate 为 true 时跳过跨标签页节流。
    */
   async function checkPlan(immediate) {
     const token = currentToken();
@@ -500,8 +579,8 @@
     const now = Date.now();
     const last = Number(readValue(KEY.lastPlanAt, 0)) || 0;
 
-    // 多开标签页时全浏览器每分钟只查询一次计划；菜单「立即同步」不受这个窗口限制。
-    if (!immediate && now - last < Math.max(15, pollSeconds) * 900) {
+    // 跨标签页节流：全浏览器每个周期仅查询一次计划。
+    if (!immediate && now - last < currentPollSeconds() * 900) {
       return;
     }
 
@@ -517,7 +596,6 @@
         timeout: 8000,
       });
     } catch (error) {
-      setPlanNote('Pawland 未运行或端口 ' + port + ' 无响应。');
       return;
     }
 
@@ -527,7 +605,6 @@
     }
 
     if (response.status !== 200) {
-      setPlanNote('计划接口返回 HTTP ' + response.status + '。');
       return;
     }
 
@@ -535,25 +612,11 @@
     try {
       plan = JSON.parse(response.responseText);
     } catch (error) {
-      setPlanNote('计划响应无法解析。');
       return;
-    }
-
-    if (plan && Number(plan.pollIntervalSeconds) >= 15) {
-      pollSeconds = Number(plan.pollIntervalSeconds);
     }
 
     const tasks = plan && Array.isArray(plan.tasks) ? plan.tasks : [];
     const due = tasks.filter((task) => task && task.provider && task.due === true);
-
-    // 常规任务至多一条，其后可能跟若干条设置页手动排队的任务；拿不到任务时只说「本轮无待同步来源」，
-    // 不能报「0 个已启用来源」，否则看起来像 Pawland 里把来源全关了。
-    const manual = due.filter((task) => task.manual === true).length;
-    const summary = due.length > 0
-      ? '本轮派发 ' + due.length + ' 个来源' + (manual > 0 ? '（含 ' + manual + ' 个手动）' : '') + '。'
-      : '本轮无待同步来源。';
-
-    setPlanNote('上次计划检查 ' + new Date(now).toLocaleTimeString() + '：' + summary);
 
     for (let index = 0; index < due.length; index += 1) {
       const task = due[index];
@@ -562,40 +625,42 @@
       }
 
       try {
-        await syncTask(task, token, port);
+        await syncTask(task, token, port, 'schedule');
       } finally {
-        // 同步一结束就交还租约：下一次手动刷新或下一轮计划不必再等 45 秒。
         releaseLease(task);
       }
     }
   }
 
-  async function syncTask(task, token, port) {
+  /** 执行单源同步并记录日志。 */
+  async function syncTask(task, token, port, trigger) {
     const provider = String(task.provider || '');
     const accountId = String(task.accountId || 'default');
+    let result;
 
     try {
       if (provider === 'GeminiWeb') {
-        await syncGemini(token, port, accountId);
+        result = await syncGemini(token, port, accountId);
       } else if (provider === 'AntigravityWeb') {
-        await syncAntigravity(token, port, accountId);
+        result = await syncAntigravity(token, port, accountId);
       } else if (provider === 'StitchWeb') {
-        await syncStitch(token, port, accountId);
+        result = await syncStitch(token, port, accountId);
       } else if (provider === 'WorkBuddy') {
-        await syncWorkBuddy(token, port, accountId);
+        result = await syncWorkBuddy(token, port, accountId);
       } else if (provider === 'DeepSeekWeb') {
-        await syncDeepSeek(token, port, accountId);
+        result = await syncDeepSeek(token, port, accountId);
       } else {
-        recordStatus(provider, '未知来源，已跳过（请升级脚本）。');
+        result = { ok: false, message: '未知来源，已跳过（请升级脚本）。' };
       }
     } catch (error) {
-      recordStatus(provider, '同步失败：' + describeError(error));
+      result = { ok: false, message: '同步失败：' + describeError(error) };
     }
+
+    appendLog({ provider: provider, trigger: trigger, ok: result.ok, message: result.message });
+    return result;
   }
 
-  /**
-   * 把一次采集结果推回 Pawland。请求体只含原始响应正文与状态码，不含任何凭据。
-   */
+  /** 将采集结果推送至本机 Pawland（请求体不含任何凭据）。 */
   async function pushSnapshot(port, token, payload) {
     const body = Object.assign(
       { scriptVersion: SCRIPT_VERSION, fetchedAt: new Date().toISOString() },
@@ -612,19 +677,19 @@
 
     if (response.status === 401) {
       markUnpaired();
-      return '配对已失效，请重新配对。';
+      return { ok: false, message: '配对已失效，请在 Pawland 设置页重新配对。' };
     }
 
     try {
       const parsed = JSON.parse(response.responseText);
       if (parsed && typeof parsed.message === 'string' && parsed.message) {
-        return parsed.message;
+        return { ok: parsed.succeeded === true, message: parsed.message };
       }
     } catch (error) {
       // 响应不是 JSON 时退回状态码。
     }
 
-    return 'HTTP ' + response.status;
+    return { ok: response.status >= 200 && response.status < 300, message: 'HTTP ' + response.status };
   }
 
   /* ---------------------------------------------------------------- 各来源 */
@@ -648,15 +713,13 @@
       timeout: 25000,
     });
 
-    const message = await pushSnapshot(port, token, {
+    return pushSnapshot(port, token, {
       accountId: accountId,
       provider: 'GeminiWeb',
       statusCode: response.status,
       body: response.responseText,
       accountHint: accountHint || null,
     });
-
-    recordStatus('GeminiWeb', message);
   }
 
   async function syncAntigravity(token, port, accountId) {
@@ -671,8 +734,10 @@
     }
 
     if (!sapisid) {
-      recordStatus('AntigravityWeb', '未缓存 SAPISID：请先打开一次 antigravity.google.com 或 gemini.google.com。');
-      return;
+      return {
+        ok: false,
+        message: '未缓存 SAPISID：请先打开一次 antigravity.google.com 或 gemini.google.com。',
+      };
     }
 
     const timestamp = Math.floor(Date.now() / 1000);
@@ -681,8 +746,7 @@
     try {
       digest = await sha1Hex(timestamp + ' ' + sapisid + ' ' + ANTIGRAVITY_ORIGIN);
     } catch (error) {
-      recordStatus('AntigravityWeb', '当前环境无法计算 SAPISIDHASH：' + describeError(error));
-      return;
+      return { ok: false, message: '当前环境无法计算 SAPISIDHASH：' + describeError(error) };
     }
 
     const authorization =
@@ -705,14 +769,12 @@
       timeout: 25000,
     });
 
-    const message = await pushSnapshot(port, token, {
+    return pushSnapshot(port, token, {
       accountId: accountId,
       provider: 'AntigravityWeb',
       statusCode: response.status,
       body: response.responseText,
     });
-
-    recordStatus('AntigravityWeb', message);
   }
 
   /**
@@ -810,15 +872,12 @@
 
     if (!auth.token) {
       // 连设置页都拿不到令牌：把压短后的结果上报，由 Pawland 给出「登录已失效」之类的明确原因。
-      const message = await pushSnapshot(port, token, {
+      return pushSnapshot(port, token, {
         accountId: accountId,
         provider: 'StitchWeb',
         statusCode: auth.status,
         body: auth.body,
       });
-
-      recordStatus('StitchWeb', message);
-      return;
     }
 
     // 刚拉到的令牌不必再「刷新」：只有用缓存令牌失败时才值得重拉一次。
@@ -833,14 +892,12 @@
         : { status: refreshed.status, responseText: refreshed.body };
     }
 
-    const message = await pushSnapshot(port, token, {
+    return pushSnapshot(port, token, {
       accountId: accountId,
       provider: 'StitchWeb',
       statusCode: response.status,
       body: response.responseText,
     });
-
-    recordStatus('StitchWeb', message);
   }
 
   async function syncWorkBuddy(token, port, accountId) {
@@ -863,14 +920,12 @@
       timeout: 25000,
     });
 
-    const message = await pushSnapshot(port, token, {
+    return pushSnapshot(port, token, {
       accountId: accountId,
       provider: 'WorkBuddy',
       statusCode: response.status,
       body: response.responseText,
     });
-
-    recordStatus('WorkBuddy', message);
   }
 
   async function syncDeepSeek(token, port, accountId) {
@@ -884,8 +939,7 @@
     }
 
     if (!bearer) {
-      recordStatus('DeepSeekWeb', '未缓存 userToken：请先打开一次 platform.deepseek.com。');
-      return;
+      return { ok: false, message: '未缓存 userToken：请先打开一次 platform.deepseek.com。' };
     }
 
     const range = buildDeepSeekRange(new Date());
@@ -902,13 +956,12 @@
     const [summary, amount, cost] = results;
 
     if (!summary || !amount || !cost) {
-      recordStatus('DeepSeekWeb', 'DeepSeek 只读接口请求失败，请检查网络后重试。');
-      return;
+      return { ok: false, message: 'DeepSeek 只读接口请求失败，请检查网络后重试。' };
     }
 
     const statusCode = firstFailureStatus([summary.status, amount.status, cost.status]);
 
-    const message = await pushSnapshot(port, token, {
+    return pushSnapshot(port, token, {
       accountId: accountId,
       provider: 'DeepSeekWeb',
       statusCode: statusCode,
@@ -916,8 +969,6 @@
       amountBody: amount.responseText,
       costBody: cost.responseText,
     });
-
-    recordStatus('DeepSeekWeb', message);
   }
 
   /**
@@ -983,7 +1034,7 @@
     const port = location.port || String(DEFAULT_PORT);
 
     if (!code) {
-      setPairState('没有收到配对码。请回到 Pawland 设置页，点击「一键配对脚本」重新打开本页。', 'bad');
+      setPairState('没有收到配对码。请返回 Pawland 设置页「模型用量」，点击「一键配对」重新打开本页。', 'bad');
       return;
     }
 
@@ -1008,7 +1059,7 @@
 
     if (response.status !== 200) {
       setPairState(
-        '配对失败（HTTP ' + response.status + '）：配对码可能已过期或已被使用，请回 Pawland 设置页重新生成。',
+        '配对失败（HTTP ' + response.status + '）：配对码可能已过期或已被使用，请返回 Pawland 设置页重新生成。',
         'bad'
       );
       return;
@@ -1018,131 +1069,936 @@
     try {
       payload = JSON.parse(response.responseText);
     } catch (error) {
-      setPairState('配对响应无法解析，请回 Pawland 设置页重试。', 'bad');
+      setPairState('配对响应无法解析，请返回 Pawland 设置页重试。', 'bad');
       return;
     }
 
     if (!payload || typeof payload.token !== 'string' || !payload.token) {
-      setPairState('配对响应缺少令牌，请回 Pawland 设置页重试。', 'bad');
+      setPairState('配对响应缺少令牌，请返回 Pawland 设置页重试。', 'bad');
       return;
     }
 
     writeValue(KEY.token, payload.token);
     writeValue(KEY.port, Number(payload.port) || Number(port));
-    setPlanNote('已配对（脚本 ' + SCRIPT_VERSION + '）。');
 
     const version = payload.appVersion ? '，Pawland ' + payload.appVersion : '';
     setPairState(
-      '配对成功（脚本 ' + SCRIPT_VERSION + version + '）。可以关闭本页：之后脚本会在后台按需同步额度。',
+      '配对成功（脚本 ' + SCRIPT_VERSION + version + '）。现在可以关闭本页，脚本将在后台按计划同步额度。',
       'ok'
     );
   }
 
-  /* ---------------------------------------------------------------- 菜单 */
+  /* ------------------------------------------------------ 设置页：页面骨架 */
 
-  function formatTime(timestamp) {
-    const value = Number(timestamp);
-    return value > 0 ? new Date(value).toLocaleString() : '从未';
+  function isSettingsPage() {
+    return location.hostname === '127.0.0.1'
+      && location.pathname.indexOf('/settings') === 0
+      && Boolean(document.getElementById('pawland-settings-root'));
   }
 
-  function buildStatusReport() {
-    const token = currentToken();
-    const port = currentPort();
-    const statuses = readMap(KEY.statuses);
-    const sapisidReady = Boolean(readValue(KEY.sapisid, ''));
-    const deepSeekReady = Boolean(readValue(KEY.deepseekToken, ''));
-    const stitchReady = Boolean(readValue(KEY.stitchAt, ''));
+  const consoleState = {
+    port: DEFAULT_PORT,
+    paired: false,
+    bridgeOk: false,
+    bridgeText: '尚未连接',
+    accounts: [],
+    updateIntervalMinutes: null,
+    lastAccountsError: '',
+    accountNote: '',
+    busy: false,
+    els: {},
+  };
 
-    const lines = [
-      'Pawland 额度同步脚本 ' + SCRIPT_VERSION,
-      '配对状态：' + (token ? '已配对' : '未配对（请在 Pawland 设置页点击「一键配对脚本」）'),
-      '本地端口：' + port,
-      '上次计划检查：' + formatTime(readValue(KEY.lastPlanAt, 0)),
-      '最近结果：' + String(readValue(KEY.lastPlanNote, '暂无') || '暂无'),
-      '',
-      '各来源最近一次同步：',
-    ];
+  function create(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) {
+      node.className = className;
+    }
 
-    PROVIDER_NAMES.forEach((name) => {
-      const entry = statuses[name];
-      const suffix = entry && entry.at ? '（' + formatTime(entry.at) + '）' : '';
-      lines.push('  ' + name + '：' + (entry && entry.message ? entry.message + suffix : '尚无记录'));
-    });
+    if (text !== undefined && text !== null) {
+      node.textContent = String(text);
+    }
 
-    lines.push('');
-    lines.push('Antigravity 需要先打开一次 antigravity.google.com 或 gemini.google.com：' + (sapisidReady ? '已缓存 SAPISID' : '尚未缓存'));
-    lines.push('DeepSeek 需要先打开一次 platform.deepseek.com：' + (deepSeekReady ? '已缓存登录令牌' : '尚未缓存'));
-    lines.push('Stitch 与 Gemini / Antigravity 共享 Google 登录态：' + (stitchReady ? '已缓存设置页令牌' : '首次同步时自动获取（需该 Google 账号已开通 Stitch）'));
-    lines.push('');
-    lines.push('常驻站点（可选）：在篡改猴扩展里打开「设置 → 包括/排除 → 用户匹配」，');
-    lines.push('添加自己每天都会开着的网页（例如 https://www.bilibili.com/*），');
-    lines.push('脚本就会在那个页面里按需同步，不必一直挂着 AI 站点。脚本升级不会覆盖这个列表。');
-
-    return lines.join('\n');
+    return node;
   }
 
-  function promptPort() {
-    const input = window.prompt(
-      '本地桥接端口（需与 Pawland 设置页的「桥接端口」一致，默认 19820）',
-      String(currentPort())
-    );
+  function button(label, className) {
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = className || 'pw-btn';
+    node.textContent = label;
+    return node;
+  }
 
-    if (input === null) {
+  function providerLabel(name) {
+    return PROVIDER_LABELS[name] || String(name || '未知来源');
+  }
+
+  function formatMoment(value, fallback) {
+    if (!value) {
+      return fallback || '尚未同步';
+    }
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return fallback || '尚未同步';
+    }
+
+    return date.toLocaleString();
+  }
+
+  function injectConsoleStyle() {
+    if (document.getElementById('pawland-console-style')) {
       return;
     }
 
-    const value = Number(String(input).trim());
-    if (!Number.isInteger(value) || value < 1024 || value > 65535) {
-      window.alert('端口必须是 1024 到 65535 之间的整数。');
+    const style = document.createElement('style');
+    style.id = 'pawland-console-style';
+    style.textContent = `
+:root{color-scheme:dark light;--pw-bg:#101014;--pw-card:#1b1b21;--pw-line:#2c2c35;--pw-text:#f3f3f7;--pw-muted:#b9b9c6;--pw-faint:#8f8f9e;--pw-accent:#7cb8ff;--pw-ok:#7ddc9a;--pw-bad:#ffb4a8;--pw-warn:#ffd479;--pw-input:#111116;--pw-accent-text:#0b1420;}
+@media (prefers-color-scheme:light){:root{--pw-bg:#f4f4f7;--pw-card:#ffffff;--pw-line:#e2e2e8;--pw-text:#1b1b21;--pw-muted:#4d4d59;--pw-faint:#71717f;--pw-accent:#0a63c9;--pw-ok:#177a43;--pw-bad:#b3261e;--pw-warn:#8a5a00;--pw-input:#f5f5f8;--pw-accent-text:#ffffff;}}
+*{box-sizing:border-box;}
+body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:var(--pw-text);font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;display:flex;justify-content:center;align-items:flex-start;}
+.pw-root{width:100%;max-width:780px;display:flex;flex-direction:column;gap:16px;padding:0;background:transparent;border:none;border-radius:0;}
+.pw-header{padding:0 4px;}
+.pw-title{margin:0;font-size:24px;font-weight:600;}
+.pw-card{padding:20px 22px;background:var(--pw-card);border:1px solid var(--pw-line);border-radius:14px;}
+.pw-h2{margin:0 0 12px;font-size:15px;font-weight:600;}
+.pw-desc{margin:0 0 12px;font-size:12px;line-height:1.8;color:var(--pw-faint);}
+.pw-section-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;}
+.pw-actions{display:flex;gap:8px;flex-wrap:wrap;}
+.pw-row{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:9px 0;border-bottom:1px solid var(--pw-line);}
+.pw-row:last-child{border-bottom:none;}
+.pw-row-label{font-size:13px;color:var(--pw-muted);}
+.pw-row-value{display:flex;align-items:center;gap:8px;font-size:13px;text-align:right;}
+.pw-field{padding:14px 0;border-bottom:1px solid var(--pw-line);}
+.pw-field:last-child{border-bottom:none;}
+.pw-field-label{margin:0 0 4px;font-size:13px;font-weight:600;}
+.pw-subhead{margin:16px 0 4px;font-size:13px;font-weight:600;}
+.pw-field-desc{margin:0 0 10px;font-size:12px;line-height:1.8;color:var(--pw-faint);}
+.pw-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.pw-input{width:130px;padding:7px 10px;border:1px solid var(--pw-line);border-radius:8px;background:var(--pw-input);color:var(--pw-text);font-size:13px;font-family:inherit;}
+.pw-input:focus{outline:2px solid var(--pw-accent);outline-offset:1px;}
+.pw-btn{padding:7px 14px;border:1px solid var(--pw-line);border-radius:8px;background:var(--pw-input);color:var(--pw-text);font-size:13px;font-family:inherit;cursor:pointer;}
+.pw-btn:hover:not(:disabled){border-color:var(--pw-accent);}
+.pw-btn:disabled{opacity:.45;cursor:default;}
+.pw-btn-primary{border-color:var(--pw-accent);background:var(--pw-accent);color:var(--pw-accent-text);font-weight:600;}
+.pw-hint{margin:8px 0 0;font-size:12px;line-height:1.8;color:var(--pw-faint);}
+.pw-hint-bad{color:var(--pw-bad);}
+.pw-hint-ok{color:var(--pw-ok);}
+.pw-badge{display:inline-block;padding:2px 9px;border-radius:999px;border:1px solid var(--pw-line);font-size:11px;color:var(--pw-muted);}
+.pw-badge-ok{border-color:var(--pw-ok);color:var(--pw-ok);}
+.pw-badge-bad{border-color:var(--pw-bad);color:var(--pw-bad);}
+.pw-accounts{display:flex;flex-direction:column;gap:10px;margin-top:12px;}
+.pw-account{padding:14px 16px;border:1px solid var(--pw-line);border-radius:10px;background:var(--pw-input);}
+.pw-account-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;}
+.pw-account-name{margin:0;font-size:14px;font-weight:600;}
+.pw-account-meta{margin:6px 0 0;font-size:12px;line-height:1.8;color:var(--pw-faint);}
+.pw-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;}
+.pw-list{margin:10px 0 0;padding-left:18px;font-size:12px;line-height:1.9;color:var(--pw-muted);}
+.pw-li-code{font-family:"Cascadia Mono",Consolas,monospace;color:var(--pw-text);}
+.pw-logs{display:flex;flex-direction:column;gap:2px;margin-top:12px;}
+.pw-log{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--pw-line);font-size:12px;color:var(--pw-muted);}
+.pw-log:last-child{border-bottom:none;}
+.pw-log-time{flex:0 0 74px;color:var(--pw-faint);font-family:"Cascadia Mono",Consolas,monospace;}
+.pw-log-ok{flex:0 0 34px;color:var(--pw-ok);}
+.pw-log-bad{flex:0 0 34px;color:var(--pw-bad);}
+.pw-log-text{flex:1 1 auto;line-height:1.7;word-break:break-word;}
+.pw-empty{margin:12px 0 0;font-size:12px;line-height:1.8;color:var(--pw-faint);}
+`;
+
+    document.head.appendChild(style);
+  }
+
+  /* ------------------------------------------------------ 设置页：分区配置 */
+
+  function statusRow(label, valueNode) {
+    const row = create('div', 'pw-row');
+    row.appendChild(create('span', 'pw-row-label', label));
+
+    const value = create('div', 'pw-row-value');
+    value.appendChild(valueNode);
+    row.appendChild(value);
+    return row;
+  }
+
+  function hintNode(text) {
+    return create('p', 'pw-hint', text);
+  }
+
+  function setHint(node, text, tone) {
+    if (!node) {
+      return;
+    }
+
+    node.textContent = text;
+    node.className = 'pw-hint' + (tone === 'bad' ? ' pw-hint-bad' : tone === 'ok' ? ' pw-hint-ok' : '');
+  }
+
+  function fieldBlock(label, description, controls) {
+    const field = create('div', 'pw-field');
+    field.appendChild(create('p', 'pw-field-label', label));
+
+    if (description) {
+      field.appendChild(create('p', 'pw-field-desc', description));
+    }
+
+    const row = create('div', 'pw-controls');
+    controls.forEach((control) => row.appendChild(control));
+    field.appendChild(row);
+    return field;
+  }
+
+  function numberInput(value, min, max, step) {
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.className = 'pw-input';
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step || 1);
+    input.value = String(value);
+    return input;
+  }
+
+  function buildConnectionSection() {
+    const section = create('section', 'pw-card');
+    section.appendChild(create('h2', 'pw-h2', '连接与基础设置'));
+
+    const body = create('div');
+    consoleState.els.pairStatus = create('span', 'pw-badge', '未配对');
+    consoleState.els.bridgeStatus = create('span', 'pw-badge', '尚未连接');
+    consoleState.els.intervalValue = create('span', '', '—');
+
+    body.appendChild(statusRow('配对状态', consoleState.els.pairStatus));
+    body.appendChild(statusRow('脚本版本', create('span', '', SCRIPT_VERSION)));
+    body.appendChild(statusRow('桥接连接', consoleState.els.bridgeStatus));
+    body.appendChild(statusRow('Pawland 更新间隔', consoleState.els.intervalValue));
+    section.appendChild(body);
+
+    const pollInput = numberInput(currentPollSeconds(), POLL_MIN_SECONDS, POLL_MAX_SECONDS, 5);
+    const pollSave = button('保存', 'pw-btn pw-btn-primary');
+    pollSave.addEventListener('click', () => {
+      void savePollSeconds(pollInput);
+    });
+
+    const pollField = fieldBlock(
+      '脚本轮询间隔（秒）',
+      '脚本向本机 Pawland 查询同步计划的间隔，也是点击「立即刷新」后的最长等待时间。',
+      [pollInput, pollSave]);
+    const pollHint = hintNode('可调范围 ' + POLL_MIN_SECONDS + '–' + POLL_MAX_SECONDS + ' 秒，默认 ' + POLL_FALLBACK_SECONDS + ' 秒。');
+    pollField.appendChild(pollHint);
+    section.appendChild(pollField);
+    consoleState.els.pollHint = pollHint;
+
+    const portInput = numberInput(consoleState.port, PORT_MIN, PORT_MAX, 1);
+    const portSave = button('保存', 'pw-btn pw-btn-primary');
+    portSave.addEventListener('click', () => {
+      savePort(portInput);
+    });
+
+    const portField = fieldBlock(
+      '本地桥接端口',
+      '需与 Pawland 设置页「模型用量 → 浏览器同步脚本」中的本地桥接端口保持一致，默认 ' + DEFAULT_PORT + '。',
+      [portInput, portSave]);
+    const portHint = hintNode('');
+    portField.appendChild(portHint);
+    section.appendChild(portField);
+    consoleState.els.portHint = portHint;
+
+    // 页面端口来自地址栏，脚本保存的端口可能还是旧值：不提示一下，用户会以为已经切换过去了。
+    if (consoleState.port !== currentPort()) {
+      setHint(
+        portHint,
+        '脚本当前保存的端口为 ' + currentPort() + '，与本页不一致；点击「保存」后切换至当前端口。',
+        'bad');
+    }
+
+    const clear = button('清空无效凭据与缓存', 'pw-btn');
+    clear.addEventListener('click', () => {
+      void clearStaleCredentials(clear);
+    });
+    const clearField = fieldBlock(
+      '清空无效凭据与缓存',
+      '清除已从 Pawland 断开连接的账号留下的凭据缓存。',
+      [clear]);
+    consoleState.els.clearHint = hintNode(
+      '如需解除与 Pawland 的配对，请在 Pawland 设置页「模型用量 → 浏览器同步脚本」点击「取消配对」。');
+    clearField.appendChild(consoleState.els.clearHint);
+    section.appendChild(clearField);
+
+    return section;
+  }
+
+  function buildAccountsSection() {
+    const section = create('section', 'pw-card');
+
+    const head = create('div', 'pw-section-head');
+    head.appendChild(create('h2', 'pw-h2', '已接入账号与主动同步'));
+
+    const actions = create('div', 'pw-actions');
+    const syncAll = button('全部立即同步', 'pw-btn');
+    syncAll.addEventListener('click', () => {
+      void syncAllAccounts(syncAll);
+    });
+    const reload = button('刷新状态', 'pw-btn');
+    reload.addEventListener('click', () => {
+      void refreshAccounts();
+    });
+    actions.appendChild(syncAll);
+    actions.appendChild(reload);
+    head.appendChild(actions);
+    section.appendChild(head);
+
+    consoleState.els.accountList = create('div', 'pw-accounts');
+    section.appendChild(consoleState.els.accountList);
+
+    consoleState.els.accountNote = hintNode('');
+    section.appendChild(consoleState.els.accountNote);
+
+    consoleState.els.syncAll = syncAll;
+    consoleState.els.reload = reload;
+    return section;
+  }
+
+  function buildResidentSection() {
+    const section = create('section', 'pw-card');
+    section.appendChild(create('h2', 'pw-h2', '常驻网页后台同步'));
+
+    section.appendChild(create('p', 'pw-subhead', '已配置的常驻网页'));
+
+    const matches = readUserMatches();
+    if (!matches || matches.length === 0) {
+      section.appendChild(hintNode('尚未添加常驻网页。'));
+    } else {
+      const list = create('ul', 'pw-list');
+      matches.forEach((entry) => list.appendChild(create('li', 'pw-li-code', entry)));
+      section.appendChild(list);
+    }
+
+    section.appendChild(create('p', 'pw-subhead', '添加常驻网页'));
+    section.appendChild(hintNode(
+      '点击浏览器右上角篡改猴图标，展开「Pawland 额度同步桥接」右侧箭头并点击「编辑」，切换至脚本编辑器顶部的「设置」页签，' +
+      '在「包括/排除 → 用户匹配」中添加常用网址并保存（脚本更新不会覆盖此列表）。'));
+
+    return section;
+  }
+
+  function buildLogSection() {
+    const section = create('section', 'pw-card');
+
+    const head = create('div', 'pw-section-head');
+    head.appendChild(create('h2', 'pw-h2', '最近同步日志'));
+
+    const actions = create('div', 'pw-actions');
+    const clear = button('清空日志', 'pw-btn');
+    clear.addEventListener('click', () => {
+      clearLogs();
+      renderLogs();
+    });
+    actions.appendChild(clear);
+    head.appendChild(actions);
+    section.appendChild(head);
+
+    section.appendChild(create(
+      'p',
+      'pw-desc',
+      '保留最近 ' + LOG_LIMIT + ' 条，显示最新 ' + LOG_VIEW_LIMIT + ' 条。'));
+
+    consoleState.els.logList = create('div', 'pw-logs');
+    section.appendChild(consoleState.els.logList);
+
+    return section;
+  }
+
+  /* ------------------------------------------------------ 设置页：渲染逻辑 */
+
+  function renderStatus() {
+    const els = consoleState.els;
+
+    if (els.pairStatus) {
+      els.pairStatus.textContent = consoleState.paired ? '已配对' : '未配对';
+      els.pairStatus.className = 'pw-badge' + (consoleState.paired ? ' pw-badge-ok' : '');
+    }
+
+    if (els.bridgeStatus) {
+      els.bridgeStatus.textContent = consoleState.bridgeText;
+      els.bridgeStatus.className = 'pw-badge'
+        + (consoleState.bridgeOk ? ' pw-badge-ok' : consoleState.lastAccountsError ? ' pw-badge-bad' : '');
+    }
+
+    if (els.intervalValue) {
+      els.intervalValue.textContent = consoleState.updateIntervalMinutes
+        ? '每 ' + consoleState.updateIntervalMinutes + ' 分钟（轮流更新）'
+        : '—';
+    }
+  }
+
+  function renderAccounts() {
+    const list = consoleState.els.accountList;
+    if (!list) {
+      return;
+    }
+
+    while (list.firstChild) {
+      list.removeChild(list.firstChild);
+    }
+
+    if (!consoleState.paired) {
+      list.appendChild(emptyNode('尚未配对，请返回 Pawland 设置页「模型用量」点击「一键配对」。'));
+      updateAccountButtons();
+      return;
+    }
+
+    if (consoleState.lastAccountsError) {
+      list.appendChild(emptyNode(consoleState.lastAccountsError));
+      updateAccountButtons();
+      return;
+    }
+
+    if (consoleState.accounts.length === 0) {
+      list.appendChild(emptyNode('Pawland 尚未接入任何网页来源，请先在设置页添加账号。'));
+      updateAccountButtons();
+      return;
+    }
+
+    consoleState.accounts.forEach((account) => {
+      list.appendChild(buildAccountCard(account));
+    });
+
+    updateAccountButtons();
+  }
+
+  function emptyNode(text) {
+    return create('p', 'pw-empty', text);
+  }
+
+  function buildAccountCard(account) {
+    const enabled = account.enabled !== false;
+    const card = create('article', 'pw-account');
+
+    const top = create('div', 'pw-account-top');
+    const info = create('div');
+
+    const name = providerLabel(account.provider)
+      + (account.label ? ' · ' + String(account.label) : '');
+    info.appendChild(create('p', 'pw-account-name', name));
+
+    const tags = create('div', 'pw-tags');
+
+    // 本地缓存状态放在启用状态前面：先看这份站点的凭据在不在，再看账号是否参与同步。
+    const cache = credentialCacheOf(account.provider);
+    if (cache) {
+      const cached = Boolean(readValue(cache.key, ''));
+      tags.appendChild(create(
+        'span',
+        'pw-badge' + (cached ? ' pw-badge-ok' : ''),
+        cache.name + (cached ? ' 已缓存' : ' 未缓存')));
+    }
+
+    tags.appendChild(create('span', 'pw-badge' + (enabled ? ' pw-badge-ok' : ''), enabled ? '已启用' : '已暂停'));
+    if (account.succeeded === false) {
+      tags.appendChild(create('span', 'pw-badge pw-badge-bad', '同步失败'));
+    }
+
+    info.appendChild(tags);
+    top.appendChild(info);
+
+    const action = button(enabled ? '立即同步' : '已暂停', 'pw-btn' + (enabled ? ' pw-btn-primary' : ''));
+    action.dataset.enabled = enabled ? '1' : '0';
+    action.disabled = !enabled || consoleState.busy;
+    action.addEventListener('click', () => {
+      void syncAccount(account, action);
+    });
+    top.appendChild(action);
+    card.appendChild(top);
+
+    const summary = String(account.summary || '').trim();
+    if (summary) {
+      card.appendChild(create('p', 'pw-account-meta', '当前额度：' + summary));
+    }
+
+    const synced = account.lastSyncAt
+      ? '最近同步：' + formatMoment(account.lastSyncAt)
+      : '最近同步：尚未同步';
+    card.appendChild(create('p', 'pw-account-meta', synced));
+
+    const error = String(account.errorMessage || '').trim();
+    if (error) {
+      const node = create('p', 'pw-hint pw-hint-bad', error);
+      card.appendChild(node);
+    }
+
+    return card;
+  }
+
+  function updateAccountButtons() {
+    if (consoleState.els.syncAll) {
+      consoleState.els.syncAll.disabled = consoleState.busy
+        || !consoleState.paired
+        || consoleState.accounts.filter((account) => account.enabled !== false).length === 0;
+    }
+
+    if (consoleState.els.reload) {
+      consoleState.els.reload.disabled = consoleState.busy;
+    }
+
+    if (consoleState.els.accountList) {
+      const buttons = consoleState.els.accountList.querySelectorAll('button');
+      buttons.forEach((btn) => {
+        btn.disabled = btn.dataset.enabled !== '1' || consoleState.busy;
+      });
+    }
+  }
+
+  function setAccountNote(text, tone) {
+    consoleState.accountNote = text || '';
+    setHint(consoleState.els.accountNote, consoleState.accountNote, tone);
+  }
+
+  function renderLogs() {
+    const list = consoleState.els.logList;
+    if (!list) {
+      return;
+    }
+
+    while (list.firstChild) {
+      list.removeChild(list.firstChild);
+    }
+
+    const entries = readLogs().slice(-LOG_VIEW_LIMIT).reverse();
+
+    if (entries.length === 0) {
+      list.appendChild(emptyNode('暂无同步记录。'));
+      return;
+    }
+
+    entries.forEach((entry) => {
+      const row = create('div', 'pw-log');
+      const at = new Date(Number(entry.at));
+      row.appendChild(create('span', 'pw-log-time', Number.isNaN(at.getTime())
+        ? '--:--:--'
+        : at.toLocaleTimeString()));
+      row.appendChild(create('span', entry.ok ? 'pw-log-ok' : 'pw-log-bad', entry.ok ? '成功' : '失败'));
+
+      const label = providerLabel(entry.provider)
+        + ' · ' + (TRIGGER_LABELS[entry.trigger] || TRIGGER_LABELS.schedule);
+      row.appendChild(create('span', 'pw-log-text', label + '：' + (entry.message || '无附加说明')));
+
+      list.appendChild(row);
+    });
+  }
+
+  /* ------------------------------------------------------ 设置页：数据读取 */
+
+  /** 读取 Tampermonkey 的用户匹配列表；引擎不支持时返回 null。 */
+  function readUserMatches() {
+    try {
+      const info = typeof GM_info !== 'undefined' ? GM_info : null;
+      const options = info && info.script ? info.script.options : null;
+      const override = options ? options.override : null;
+      const raw = override ? override.use_matches : null;
+
+      if (!raw) {
+        return null;
+      }
+
+      const list = Array.isArray(raw) ? raw : [raw];
+      return list
+        .map((item) => String(item || '').trim())
+        .filter((item) => item.length > 0);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function applyUnpairedState(note) {
+    markUnpaired();
+    consoleState.paired = false;
+    consoleState.accounts = [];
+    consoleState.updateIntervalMinutes = null;
+    consoleState.lastAccountsError = '';
+    consoleState.bridgeText = '配对已失效';
+    consoleState.bridgeOk = false;
+
+    if (note) {
+      setAccountNote(note, 'bad');
+    }
+
+    renderStatus();
+    renderAccounts();
+  }
+
+  function applyAccountsResponse(responseText) {
+    let payload;
+    try {
+      payload = JSON.parse(responseText);
+    } catch (error) {
+      consoleState.accounts = [];
+      consoleState.lastAccountsError = '账号清单响应无法解析。';
+      consoleState.bridgeText = '连接异常';
+      consoleState.bridgeOk = false;
+      renderStatus();
+      renderAccounts();
+      return false;
+    }
+
+    consoleState.paired = true;
+    consoleState.accounts = payload && Array.isArray(payload.accounts) ? payload.accounts : [];
+    const interval = Number(payload && payload.updateIntervalMinutes);
+    consoleState.updateIntervalMinutes = Number.isFinite(interval) && interval > 0 ? Math.round(interval) : null;
+    consoleState.lastAccountsError = '';
+    consoleState.bridgeText = '已连接 127.0.0.1:' + consoleState.port;
+    consoleState.bridgeOk = true;
+
+    renderStatus();
+    renderAccounts();
+    return true;
+  }
+
+  async function refreshAccounts() {
+    if (!currentToken()) {
+      consoleState.paired = false;
+      consoleState.accounts = [];
+      consoleState.updateIntervalMinutes = null;
+      consoleState.bridgeText = '尚未配对';
+      consoleState.bridgeOk = false;
+      consoleState.lastAccountsError = '';
+      renderStatus();
+      renderAccounts();
+      return;
+    }
+
+    consoleState.paired = true;
+
+    let response;
+    try {
+      response = await request({
+        url: bridgeUrl(consoleState.port, '/v1/bridge/accounts'),
+        headers: bridgeHeaders(currentToken()),
+        timeout: 8000,
+      });
+    } catch (error) {
+      consoleState.accounts = [];
+      consoleState.lastAccountsError = 'Pawland 未运行或端口 ' + consoleState.port + ' 无响应（' + describeError(error) + '）。';
+      consoleState.bridgeText = '连接失败';
+      consoleState.bridgeOk = false;
+      renderStatus();
+      renderAccounts();
+      return;
+    }
+
+    if (response.status === 401) {
+      applyUnpairedState('配对已失效，请返回 Pawland 设置页点击「一键配对」。');
+      return;
+    }
+
+    if (response.status !== 200) {
+      consoleState.accounts = [];
+      consoleState.lastAccountsError = '账号清单返回 HTTP ' + response.status + '。';
+      consoleState.bridgeText = '连接异常';
+      consoleState.bridgeOk = false;
+      renderStatus();
+      renderAccounts();
+      return;
+    }
+
+    applyAccountsResponse(response.responseText);
+  }
+
+  /* ------------------------------------------------------ 设置页：主动操作 */
+
+  /**
+   * 保存轮询间隔并上报至 Pawland。
+   *
+   * 上报走只读的账号清单端点：计划端点会消费手动队列并占用一次错峰门控，只为上报间隔去调它会白白丢一轮派发。
+   */
+  async function savePollSeconds(input) {
+    const value = Number(String(input.value || '').trim());
+
+    if (!Number.isInteger(value) || value < POLL_MIN_SECONDS || value > POLL_MAX_SECONDS) {
+      setHint(
+        consoleState.els.pollHint,
+        '请输入 ' + POLL_MIN_SECONDS + '–' + POLL_MAX_SECONDS + ' 之间的整数。',
+        'bad');
+      input.value = String(currentPollSeconds());
+      return;
+    }
+
+    writeValue(KEY.pollSeconds, value);
+    input.value = String(value);
+
+    const token = currentToken();
+    if (!token) {
+      setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒；当前尚未配对，未能同步至 Pawland。', 'bad');
+      return;
+    }
+
+    setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，正在同步至 Pawland…');
+
+    try {
+      const response = await request({
+        url: bridgeUrl(consoleState.port, '/v1/bridge/accounts'),
+        headers: bridgeHeaders(token, null, value),
+        timeout: 8000,
+      });
+
+      if (response.status === 401) {
+        applyUnpairedState('配对已失效，请返回 Pawland 设置页点击「一键配对」。');
+        setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，但配对已失效，请重新配对。', 'bad');
+        return;
+      }
+
+      if (response.status !== 200) {
+        setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒；Pawland 返回 HTTP ' + response.status + '，将在下次轮询时自动上报。', 'bad');
+        return;
+      }
+
+      if (applyAccountsResponse(response.responseText)) {
+        setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，已同步至 Pawland。', 'ok');
+      } else {
+        setHint(consoleState.els.pollHint, '已保存为 ' + value + ' 秒，但账号清单响应无法解析。', 'bad');
+      }
+    } catch (error) {
+      setHint(
+        consoleState.els.pollHint,
+        '已保存为 ' + value + ' 秒；Pawland 暂未响应（' + describeError(error) + '），将在下次轮询时自动上报。',
+        'bad');
+    }
+  }
+
+  function savePort(input) {
+    const value = Number(String(input.value || '').trim());
+
+    if (!Number.isInteger(value) || value < PORT_MIN || value > PORT_MAX) {
+      setHint(consoleState.els.portHint, '端口须为 ' + PORT_MIN + '–' + PORT_MAX + ' 之间的整数。', 'bad');
+      input.value = String(consoleState.port);
       return;
     }
 
     writeValue(KEY.port, value);
-    window.alert('已保存端口 ' + value + '。若配对页端口也变了，请在篡改猴里补一条 http://127.0.0.1:' + value + '/pair* 的用户匹配。');
-  }
+    consoleState.port = value;
+    input.value = String(value);
+    void refreshAccounts();
 
-  function clearPairing() {
-    const confirmed = window.confirm(
-      '将清除本地配对令牌、SAPISID、DeepSeek 登录令牌、Stitch 设置页令牌缓存与同步状态。清除后需要重新配对，确定继续？'
-    );
-
-    if (!confirmed) {
+    if (value === DEFAULT_PORT) {
+      setHint(consoleState.els.portHint, '已保存默认端口 ' + DEFAULT_PORT + '，无需额外配置匹配规则。', 'ok');
       return;
     }
 
-    [
-      KEY.token,
-      KEY.sapisid,
-      KEY.accountHint,
-      KEY.deepseekToken,
-      KEY.workbuddyHost,
-      KEY.stitchAt,
-      KEY.lastPlanAt,
-      KEY.lastPlanNote,
-      KEY.leases,
-      KEY.statuses,
-    ].forEach((key) => deleteValue(key));
+    setHint(
+      consoleState.els.portHint,
+      '已保存端口 ' + value + '。请确保 Pawland 设置页中的本地桥接端口一致，' +
+      '并在篡改猴「包括/排除 → 用户匹配」中添加 http://127.0.0.1:' + value + '/settings* 与 http://127.0.0.1:' + value + '/pair*。',
+      'bad');
+  }
 
-    window.alert('已清除本地配对与缓存。请在 Pawland 设置页重新点击「一键配对脚本」。');
+  /**
+   * 清空已从 Pawland 断开连接的账号所对应的本地凭据缓存。
+   *
+   * 判定依据是 Pawland 的账号清单：某份缓存服务的来源已不在清单里，就视为失效。
+   * 仍在使用的账号、配对令牌、端口与轮询间隔都不动；解除配对请到 Pawland 设置页操作。
+   */
+  async function clearStaleCredentials(buttonNode) {
+    if (buttonNode) {
+      buttonNode.disabled = true;
+    }
+
+    // 先拉一次最新清单，避免按上一次渲染时的账号列表误删。
+    try {
+      await refreshAccounts();
+    } finally {
+      if (buttonNode) {
+        buttonNode.disabled = false;
+      }
+    }
+
+    if (!consoleState.paired) {
+      setHint(consoleState.els.clearHint, '尚未与 Pawland 建立连接，无法判断哪些凭据已失效。', 'bad');
+      return;
+    }
+
+    // 清单拉取失败时 accounts 也是空的，直接判失效会把缓存全删掉，必须先确认读到的是真实结果。
+    if (!consoleState.bridgeOk) {
+      setHint(consoleState.els.clearHint, '未能读取 Pawland 的账号清单，请确认本机服务正在运行后重试。', 'bad');
+      return;
+    }
+
+    const active = new Set(consoleState.accounts.map((account) => String(account.provider || '')));
+    const stale = CREDENTIAL_CACHE.filter(
+      (entry) => Boolean(readValue(entry.key, '')) && !active.has(entry.provider));
+
+    if (stale.length === 0) {
+      setHint(consoleState.els.clearHint, '没有失效凭据：本地缓存都对应仍在 Pawland 中的账号。', 'ok');
+      return;
+    }
+
+    // 失效缓存没有展示入口，属于单纯的垃圾数据，清掉即可，不必再让用户确认。
+    stale.forEach((entry) => deleteValue(entry.key));
+    renderAccounts();
+    setHint(consoleState.els.clearHint, '已清除 ' + stale.length + ' 项失效凭据缓存。', 'ok');
+  }
+
+  /** 对单个账号直接发起站点请求并推送至 Pawland。 */
+  async function syncAccount(account, buttonNode) {
+    if (consoleState.busy) {
+      return;
+    }
+
+    const provider = String(account.provider || '');
+    if (!provider) {
+      return;
+    }
+
+    consoleState.busy = true;
+    updateAccountButtons();
+    if (buttonNode) {
+      buttonNode.disabled = true;
+      buttonNode.textContent = '同步中…';
+    }
+
+    setAccountNote('正在同步 ' + providerLabel(provider) + '…');
+
+    try {
+      const result = await syncTask(
+        { provider: provider, accountId: account.accountId },
+        currentToken(),
+        consoleState.port,
+        'manual');
+      setAccountNote(providerLabel(provider) + '：' + result.message, result.ok ? 'ok' : 'bad');
+    } finally {
+      consoleState.busy = false;
+      renderLogs();
+      if (currentToken()) {
+        await refreshAccounts();
+      } else {
+        applyUnpairedState('配对已失效，请返回 Pawland 设置页点击「一键配对」。');
+      }
+    }
+  }
+
+  /** 依次同步所有已启用账号。 */
+  async function syncAllAccounts(buttonNode) {
+    if (consoleState.busy) {
+      return;
+    }
+
+    const targets = consoleState.accounts.filter((account) => account.enabled !== false && account.provider);
+    if (targets.length === 0) {
+      setAccountNote('没有可同步的账号。', 'bad');
+      return;
+    }
+
+    consoleState.busy = true;
+    updateAccountButtons();
+    if (buttonNode) {
+      buttonNode.disabled = true;
+      buttonNode.textContent = '同步中…';
+    }
+
+    let succeeded = 0;
+    let failed = 0;
+
+    try {
+      for (let index = 0; index < targets.length; index += 1) {
+        const account = targets[index];
+        setAccountNote('正在同步 ' + providerLabel(account.provider) + '（' + (index + 1) + '/' + targets.length + '）…');
+
+        const result = await syncTask(
+          { provider: account.provider, accountId: account.accountId },
+          currentToken(),
+          consoleState.port,
+          'manual');
+
+        if (result.ok) {
+          succeeded += 1;
+        } else {
+          failed += 1;
+        }
+
+        // 令牌失效后余下账号必然全部失败，继续跑只会刷出一串 401 日志。
+        if (!currentToken()) {
+          break;
+        }
+      }
+
+      if (!currentToken()) {
+        setAccountNote('配对已失效，请返回 Pawland 设置页点击「一键配对」。', 'bad');
+      } else {
+        setAccountNote(
+          failed === 0
+            ? '已完成 ' + succeeded + ' 个账号的主动同步。'
+            : '同步完成 ' + succeeded + ' 个，失败 ' + failed + ' 个。',
+          failed === 0 ? 'ok' : 'bad');
+      }
+    } finally {
+      consoleState.busy = false;
+      if (buttonNode) {
+        buttonNode.textContent = '全部立即同步';
+      }
+
+      renderLogs();
+      if (currentToken()) {
+        await refreshAccounts();
+      } else {
+        applyUnpairedState('配对已失效，请返回 Pawland 设置页点击「一键配对」。');
+      }
+    }
+  }
+
+  /* ------------------------------------------------------ 设置页：装载 */
+
+  /** 接管 /settings 壳页并渲染脚本设置界面（不启动后台定时轮询）。 */
+  function renderSettingsConsole(root) {
+    const declared = Number(root.dataset.port);
+    consoleState.port = Number.isInteger(declared) && declared >= PORT_MIN && declared <= PORT_MAX
+      ? declared
+      : currentPort();
+    consoleState.paired = Boolean(currentToken());
+
+    injectConsoleStyle();
+
+    while (root.firstChild) {
+      root.removeChild(root.firstChild);
+    }
+
+    root.className = 'pw-root';
+
+    const header = create('header', 'pw-header');
+    header.appendChild(create('h1', 'pw-title', 'Pawland 额度同步'));
+    root.appendChild(header);
+
+    root.appendChild(buildConnectionSection());
+    root.appendChild(buildAccountsSection());
+    root.appendChild(buildResidentSection());
+    root.appendChild(buildLogSection());
+
+    document.title = 'Pawland 额度同步 · 脚本设置';
+
+    renderStatus();
+    renderAccounts();
+    renderLogs();
+    void refreshAccounts();
+  }
+
+  /* ---------------------------------------------------------------- 菜单 */
+
+  function openSettingsConsole() {
+    const url = 'http://127.0.0.1:' + currentPort() + '/settings';
+
+    try {
+      if (typeof GM_openInTab === 'function') {
+        GM_openInTab(url, { active: true });
+        return;
+      }
+    } catch (error) {
+      // 未授权 GM_openInTab 时回退至 window.open。
+    }
+
+    window.open(url, '_blank');
   }
 
   function registerMenus() {
-    GM_registerMenuCommand('立即同步', () => {
-      if (!currentToken()) {
-        window.alert('尚未配对，请先在 Pawland 设置页点击「一键配对脚本」。');
-        return;
-      }
-
-      // 只立刻问一次计划：刷哪些来源由 Pawland 决定，脚本不自行挑选。
-      void checkPlan(true);
-    });
-
-    GM_registerMenuCommand('查看同步状态与常驻站点指引', () => {
-      window.alert(buildStatusReport());
-    });
-
-    GM_registerMenuCommand('设置本地端口', promptPort);
-    GM_registerMenuCommand('清除本地配对与缓存', clearPairing);
+    GM_registerMenuCommand('打开脚本设置', openSettingsConsole);
   }
 
   /* ---------------------------------------------------------------- 启动 */
@@ -1168,6 +2024,11 @@
       return;
     }
 
+    if (isSettingsPage()) {
+      renderSettingsConsole(document.getElementById('pawland-settings-root'));
+      return;
+    }
+
     try {
       cacheSiteCredentials();
     } catch (error) {
@@ -1187,7 +2048,7 @@
       }
 
       const last = Number(readValue(KEY.lastPlanAt, 0)) || 0;
-      if (Date.now() - last >= Math.max(15, pollSeconds) * 900) {
+      if (Date.now() - last >= currentPollSeconds() * 900) {
         void runPoll();
       }
     });

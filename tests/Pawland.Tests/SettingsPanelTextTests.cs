@@ -85,6 +85,44 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
+    public void FormatBridgeStatus_AppendsReportedPollInterval()
+    {
+        Assert.Equal(
+            "已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒检查",
+            AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, null, null, null, 60));
+
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        Assert.Equal(
+            $"已配对 · 运行在 127.0.0.1:19820 · 脚本每 45 秒检查 · 最近同步 {clock}（Gemini · v0.3.0）",
+            AiQuotaSettingsText.FormatBridgeStatus(
+                true,
+                19820,
+                null,
+                LocalSyncAt,
+                AiQuotaProviderKind.GeminiWeb,
+                "0.3.0",
+                45));
+    }
+
+    [Fact]
+    public void FormatBridgeStatus_IgnoresMissingOrMeaninglessPollInterval()
+    {
+        const string paired = "已配对 · 运行在 127.0.0.1:19820";
+
+        Assert.Equal(paired, AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, null, null, null, null));
+        Assert.Equal(paired, AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, null, null, null, 0));
+        Assert.Equal(paired, AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, null, null, null, -30));
+
+        Assert.Equal(
+            AiQuotaSettingsText.BridgeUnpaired,
+            AiQuotaSettingsText.FormatBridgeStatus(false, 19820, null, null, null, null, 60));
+
+        Assert.Equal(
+            AiQuotaSettingsText.BridgeUnpaired,
+            AiQuotaSettingsText.FormatBridgeStatus(true, 0, null, null, null, null, 60));
+    }
+
+    [Fact]
     public void FormatBridgeSnapshotStatus_UsesScriptSyncWording()
     {
         Assert.Equal(AiQuotaSettingsText.BridgeWaiting, AiQuotaSettingsText.FormatBridgeSnapshotStatus(null));

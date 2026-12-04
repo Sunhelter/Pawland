@@ -61,6 +61,11 @@ public sealed class QuotaBridgeSettingsConsoleTests
         Assert.Contains("用户匹配", html, StringComparison.Ordinal);
         Assert.Contains("篡改猴", html, StringComparison.Ordinal);
 
+        Assert.Contains("管理面板", html, StringComparison.Ordinal);
+        Assert.Contains("「设置」页签", html, StringComparison.Ordinal);
+        Assert.Contains("「包括/排除 → 用户匹配」", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("篡改猴扩展「设置", html, StringComparison.Ordinal);
+
         // 无内联脚本、无任何账号/额度/令牌/日志痕迹。
         Assert.DoesNotContain("<script", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("onload=", html, StringComparison.OrdinalIgnoreCase);
@@ -422,6 +427,90 @@ public sealed class QuotaBridgeSettingsConsoleTests
         Assert.Equal(1, raised);
     }
 
+    [Fact]
+    public async Task Accounts_RecordsReportedPollIntervalAndRaisesPlanCheckedOnlyOnChange()
+    {
+        await using ConsoleHost host = await ConsoleHost.StartAsync();
+        string token = await host.PairAsync();
+        int raised = 0;
+        host.Server.PlanChecked += (_, _) => raised++;
+
+        host.Server.RequestRefresh(AiQuotaProviderKind.GeminiWeb);
+
+        using (HttpResponseMessage first = await host.GetAccountsAsync(token, pollSeconds: "30"))
+        {
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        }
+
+        Assert.Equal(30, host.Server.ScriptPollIntervalSeconds);
+        Assert.Equal(1, raised);
+        Assert.Null(host.Server.LastPlanCheckAt);
+        Assert.True(host.Server.IsRefreshAwaitingPlan(AiQuotaProviderKind.GeminiWeb));
+
+        using (HttpResponseMessage same = await host.GetAccountsAsync(token, pollSeconds: "30"))
+        {
+            Assert.Equal(HttpStatusCode.OK, same.StatusCode);
+        }
+
+        Assert.Equal(1, raised);
+
+        using (HttpResponseMessage invalidAlpha = await host.GetAccountsAsync(token, pollSeconds: "abc"))
+        {
+            Assert.Equal(HttpStatusCode.OK, invalidAlpha.StatusCode);
+        }
+
+        using (HttpResponseMessage invalidZero = await host.GetAccountsAsync(token, pollSeconds: "0"))
+        {
+            Assert.Equal(HttpStatusCode.OK, invalidZero.StatusCode);
+        }
+
+        Assert.Equal(30, host.Server.ScriptPollIntervalSeconds);
+        Assert.Equal(1, raised);
+
+        using (HttpResponseMessage missingToken = await host.GetAccountsAsync(token: null, pollSeconds: "45"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, missingToken.StatusCode);
+        }
+
+        using (HttpResponseMessage wrongToken = await host.GetAccountsAsync("wrong-token", pollSeconds: "45"))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, wrongToken.StatusCode);
+        }
+
+        Assert.Equal(30, host.Server.ScriptPollIntervalSeconds);
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public async Task IsRefreshAwaitingPlan_BecomesFalseAfterPlanDispatchWhileQueuedStaysTrue()
+    {
+        await using ConsoleHost host = await ConsoleHost.StartAsync();
+        string token = await host.PairAsync();
+
+        host.Server.RequestRefresh(AiQuotaProviderKind.GeminiWeb);
+
+        Assert.True(host.Server.IsRefreshQueued(AiQuotaProviderKind.GeminiWeb));
+        Assert.True(host.Server.IsRefreshAwaitingPlan(AiQuotaProviderKind.GeminiWeb));
+
+        using (HttpResponseMessage plan = await host.GetPlanAsync(token))
+        {
+            Assert.Equal(HttpStatusCode.OK, plan.StatusCode);
+        }
+
+        Assert.False(host.Server.IsRefreshAwaitingPlan(AiQuotaProviderKind.GeminiWeb));
+        Assert.True(host.Server.IsRefreshQueued(AiQuotaProviderKind.GeminiWeb));
+
+        using (HttpResponseMessage ingest = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest { Provider = "GeminiWeb", Body = GeminiBody },
+            token))
+        {
+            Assert.Equal(HttpStatusCode.OK, ingest.StatusCode);
+        }
+
+        Assert.False(host.Server.IsRefreshAwaitingPlan(AiQuotaProviderKind.GeminiWeb));
+        Assert.False(host.Server.IsRefreshQueued(AiQuotaProviderKind.GeminiWeb));
+    }
+
     /// <summary>一套独立运行的测试宿主：可控时钟、真实服务端与直连客户端。</summary>
     private sealed class ConsoleHost : IAsyncDisposable
     {
@@ -586,6 +675,26 @@ public sealed class QuotaBridgeSettingsConsoleTests
         public Task<HttpResponseMessage> GetPlanAsync(string? token, string? pollSeconds = null)
         {
             var request = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.PlanPath);
+
+            if (token is not null)
+            {
+                request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
+            }
+
+            if (pollSeconds is not null)
+            {
+                request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.PollSecondsHeaderName, pollSeconds);
+            }
+
+            return Client.SendAsync(request, TestRuntime.Token);
+        }
+
+        /// <summary>请求已接入账号清单，可按需带上脚本上报的轮询间隔。</summary>
+        /// <param name="token">持久令牌，<see langword="null"/> 表示不带。</param>
+        /// <param name="pollSeconds">上报的轮询间隔原文，<see langword="null"/> 表示不带该头。</param>
+        public Task<HttpResponseMessage> GetAccountsAsync(string? token, string? pollSeconds = null)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.AccountsPath);
 
             if (token is not null)
             {

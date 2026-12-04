@@ -78,6 +78,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         _bridge = composition.CreateBridgeServer(_quota);
         _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
         _bridge.Paired += OnBridgePaired;
+        _bridge.PlanChecked += OnBridgePlanChecked;
         _bridge.Start();
 
         _carouselTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -180,6 +181,11 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <param name="kind">要查询的来源。</param>
     /// <returns>仍在等待时为 <see langword="true"/>；桥接未运行时为 <see langword="false"/>。</returns>
     public bool IsBridgeRefreshQueued(AiQuotaProviderKind kind) => _bridge?.IsRefreshQueued(kind) ?? false;
+
+    /// <summary>某个网页源是否仍在手动队列中等待脚本下次计划请求取走。</summary>
+    /// <param name="kind">要查询的来源。</param>
+    /// <returns>仍在待取队列时为 <see langword="true"/>；已派发等待回包或桥接未运行时为 <see langword="false"/>。</returns>
+    public bool IsBridgeRefreshAwaitingPlan(AiQuotaProviderKind kind) => _bridge?.IsRefreshAwaitingPlan(kind) ?? false;
 
     /// <summary>清空手动更新队列，供「重置配对」使用：脚本需要重新配对，排队中的任务不会再被执行。</summary>
     public void ClearBridgeRefreshQueue() => _bridge?.ClearRefreshQueue();
@@ -470,6 +476,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         {
             bridge.SnapshotIngested -= OnBridgeSnapshotIngested;
             bridge.Paired -= OnBridgePaired;
+            bridge.PlanChecked -= OnBridgePlanChecked;
             _ = Task.Run(() => DisposeBridgeServer(bridge));
         }
 
@@ -542,8 +549,17 @@ internal sealed class CapsuleCoordinator : IDisposable
                 await RefreshWeatherAsync(force: false, token).ConfigureAwait(false);
             }
 
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
             using var timer = new PeriodicTimer(WeatherPollInterval);
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            using CancellationTokenRegistration _ = token.Register(
+                static state => ((PeriodicTimer)state!).Dispose(),
+                timer);
+
+            while (await timer.WaitForNextTickAsync(CancellationToken.None).ConfigureAwait(false))
             {
                 if (!_settings.Island.WeatherCapsuleEnabled || !_weather.IsRefreshDue(DateTimeOffset.Now))
                 {
@@ -573,8 +589,17 @@ internal sealed class CapsuleCoordinator : IDisposable
                 await RefreshStaggeredAsync(token).ConfigureAwait(false);
             }
 
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
             using var timer = new PeriodicTimer(AiPollInterval);
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            using CancellationTokenRegistration _ = token.Register(
+                static state => ((PeriodicTimer)state!).Dispose(),
+                timer);
+
+            while (await timer.WaitForNextTickAsync(CancellationToken.None).ConfigureAwait(false))
             {
                 if (!_settings.Island.AiQuotaCapsuleEnabled || !_quota.IsStaggeredDue(DateTimeOffset.Now))
                 {
@@ -739,6 +764,15 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
+    /// <summary>脚本完成计划检查后通知界面刷新状态行与排队倒计时。</summary>
+    private void OnBridgePlanChecked(object? sender, EventArgs e)
+    {
+        if (!_disposed)
+        {
+            PublishUpdated();
+        }
+    }
+
     /// <summary>
     /// 按新端口重建桥接服务：先彻底停掉旧监听再绑定新端口，避免两个实例抢同一个端口。
     /// </summary>
@@ -756,6 +790,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         {
             previous.SnapshotIngested -= OnBridgeSnapshotIngested;
             previous.Paired -= OnBridgePaired;
+            previous.PlanChecked -= OnBridgePlanChecked;
             DisposeBridgeServer(previous);
         }
 
@@ -769,6 +804,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         var replacement = _composition.CreateBridgeServer(_quota);
         replacement.SnapshotIngested += OnBridgeSnapshotIngested;
         replacement.Paired += OnBridgePaired;
+        replacement.PlanChecked += OnBridgePlanChecked;
 
         // 绑定失败由服务自身记 Warning 并暴露 FailureReason，这里不重复记日志，也不阻断设置流程。
         replacement.Start();

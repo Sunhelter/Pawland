@@ -78,11 +78,6 @@
                 <!-- 子产品分块由代码按已接入范围生成 -->
                 <StackPanel x:Name="ProviderPanel" Margin="16,12,16,0" />
 
-                <TextBlock x:Name="HintText"
-                           Margin="16,4,16,0"
-                           Style="{StaticResource SettingsHintStyle}"
-                           Visibility="Collapsed" />
-
                 <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
 
                 <Border Padding="16,12">
@@ -110,6 +105,7 @@
                         <Button x:Name="RefreshButton"
                                 Grid.Column="2"
                                 Height="34"
+                                MinWidth="176"
                                 Margin="8,0,0,0"
                                 Padding="12,3"
                                 VerticalAlignment="Center"

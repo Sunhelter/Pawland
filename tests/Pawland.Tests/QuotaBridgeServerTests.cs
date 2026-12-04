@@ -86,6 +86,11 @@ public sealed class QuotaBridgeServerTests
         Assert.DoesNotContain("油猴", html, StringComparison.Ordinal);
         Assert.DoesNotContain("douyin", html, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("DPAPI", html, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Contains("管理面板", html, StringComparison.Ordinal);
+        Assert.Contains("「设置」页签", html, StringComparison.Ordinal);
+        Assert.Contains("「包括/排除 → 用户匹配」", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("篡改猴扩展「设置", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -323,7 +328,7 @@ public sealed class QuotaBridgeServerTests
 
         using HttpResponseMessage stale = await host.Client.GetAsync($"/pair?code={staleCode}", TestRuntime.Token);
         string staleHtml = await stale.Content.ReadAsStringAsync(TestRuntime.Token);
-        Assert.Contains("已经失效", staleHtml, StringComparison.Ordinal);
+        Assert.Contains("配对码已失效", staleHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("配对码有效", staleHtml, StringComparison.Ordinal);
 
         using HttpResponseMessage active = await host.Client.GetAsync($"/pair?code={activeCode}", TestRuntime.Token);
