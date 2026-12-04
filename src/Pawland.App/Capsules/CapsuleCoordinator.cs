@@ -544,8 +544,17 @@ internal sealed class CapsuleCoordinator : IDisposable
                 await RefreshWeatherAsync(force: false, token).ConfigureAwait(false);
             }
 
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
             using var timer = new PeriodicTimer(WeatherPollInterval);
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            using CancellationTokenRegistration _ = token.Register(
+                static state => ((PeriodicTimer)state!).Dispose(),
+                timer);
+
+            while (await timer.WaitForNextTickAsync(CancellationToken.None).ConfigureAwait(false))
             {
                 if (!_settings.Island.WeatherCapsuleEnabled || !_weather.IsRefreshDue(DateTimeOffset.Now))
                 {
@@ -575,8 +584,17 @@ internal sealed class CapsuleCoordinator : IDisposable
                 await RefreshStaggeredAsync(token).ConfigureAwait(false);
             }
 
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
             using var timer = new PeriodicTimer(AiPollInterval);
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            using CancellationTokenRegistration _ = token.Register(
+                static state => ((PeriodicTimer)state!).Dispose(),
+                timer);
+
+            while (await timer.WaitForNextTickAsync(CancellationToken.None).ConfigureAwait(false))
             {
                 if (!_settings.Island.AiQuotaCapsuleEnabled || !_quota.IsStaggeredDue(DateTimeOffset.Now))
                 {
