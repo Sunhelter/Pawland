@@ -266,7 +266,7 @@ internal sealed partial class ProviderCard : UserControl
         }
 
         return _kind == AiQuotaProviderKind.OpenCodeGo
-            ? string.Concat("DPAPI Key · ", summary)
+            ? string.Concat("API Key · ", summary)
             : summary;
     }
 

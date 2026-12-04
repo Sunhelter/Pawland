@@ -182,9 +182,15 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         auth.ResetToken();
 
-        // 重置后脚本连不上，排队中的手动任务也不会再执行：一并清掉，按钮才不会一直灰着。
+        // 重置后脚本连不上，排队中的手动任务也不会再执行：一并清掉并立即重绘卡片，按钮才不会继续灰着。
         _session.Coordinator?.ClearBridgeRefreshQueue();
         UpdateBridgeStatus();
+
+        foreach (ProviderCard card in _cards.Values)
+        {
+            card.Refresh();
+        }
+
         ShowBridgeAction("已重置配对。请在篡改猴脚本菜单里清除本地配对，然后重新一键配对。");
     }
 

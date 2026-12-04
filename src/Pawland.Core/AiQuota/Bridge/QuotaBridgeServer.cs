@@ -894,7 +894,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         foreach (AiQuotaProviderKind kind in PendingManualKinds())
         {
             _manualQueue.TryRemove(kind, out _);
-        _manualDispatchedAt.TryRemove(kind, out _);
+            _manualDispatchedAt.TryRemove(kind, out _);
 
             if (!_capsules.IsEnabled(kind))
             {

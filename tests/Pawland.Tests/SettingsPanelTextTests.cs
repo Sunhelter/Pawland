@@ -29,6 +29,8 @@ public sealed class SettingsPanelTextTests
     {
         Assert.Equal(AiQuotaSettingsText.ApiKeyMissing, AiQuotaSettingsText.FormatApiKeyState(false));
         Assert.Equal(AiQuotaSettingsText.ApiKeyConfigured, AiQuotaSettingsText.FormatApiKeyState(true));
+        Assert.Contains("Windows 本地加密", AiQuotaSettingsText.ApiKeyConfigured, StringComparison.Ordinal);
+        Assert.DoesNotContain("DPAPI", AiQuotaSettingsText.ApiKeyConfigured, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

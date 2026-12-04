@@ -108,7 +108,7 @@
                                                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                                Text="API Key" />
                                     <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                               Text="经 Windows DPAPI 加密存储，不进入 settings.json，也不会回显明文。" />
+                                               Text="经 Windows 本地加密保存，不写入配置文件，也不会回显明文。" />
                                     <Grid Margin="0,8,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />

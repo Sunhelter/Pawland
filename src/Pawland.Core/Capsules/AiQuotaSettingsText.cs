@@ -16,7 +16,7 @@ namespace Pawland.Core.Capsules;
 public static class AiQuotaSettingsText
 {
     /// <summary>API Key 已保存时展示的状态。</summary>
-    public const string ApiKeyConfigured = "已配置（DPAPI 本地加密）";
+    public const string ApiKeyConfigured = "已配置（Windows 本地加密）";
 
     /// <summary>API Key 未保存时展示的状态。</summary>
     public const string ApiKeyMissing = "未配置";
@@ -59,7 +59,7 @@ public static class AiQuotaSettingsText
 
     /// <summary>格式化 API Key 的可见状态，永不包含密钥内容。</summary>
     /// <param name="configured">凭据槽位里是否已保存 Key。</param>
-    /// <returns>「已配置（DPAPI 本地加密）」或「未配置」。</returns>
+    /// <returns>「已配置（Windows 本地加密）」或「未配置」。</returns>
     public static string FormatApiKeyState(bool configured) => configured ? ApiKeyConfigured : ApiKeyMissing;
 
     /// <summary>
