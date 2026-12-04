@@ -57,7 +57,10 @@ public sealed class QuotaBridgePlanResponse
     /// <summary>服务端当前时刻，脚本用它对齐本地时钟偏差。</summary>
     public DateTimeOffset ServerTime { get; set; }
 
-    /// <summary>当前已启用的网页源任务，按固定顺序排列；未启用的来源与 OpenCode Go 不会出现。</summary>
+    /// <summary>
+    /// 本轮要刷的任务，最多一条：脚本刷完它，下一次轮询再取下一个；没有到期来源时为空数组。
+    /// 未启用的来源与 OpenCode Go 不会出现。
+    /// </summary>
     public List<QuotaBridgePlanTask> Tasks { get; set; } = [];
 }
 
@@ -79,7 +82,7 @@ public sealed class QuotaBridgePlanTask
     /// <summary>下一次到期时刻；从未同步过时等于 <see cref="QuotaBridgePlanResponse.ServerTime"/>。</summary>
     public DateTimeOffset NextRefreshAt { get; set; }
 
-    /// <summary>此刻是否应当发起一次同步（从未同步、已过刷新间隔或被服务端标记强制刷新）。</summary>
+    /// <summary>下发给脚本的任务恒为应当立刻同步的那一条，因此这里固定为 <see langword="true"/>。</summary>
     public bool Due { get; set; }
 }
 

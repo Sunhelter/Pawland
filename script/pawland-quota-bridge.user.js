@@ -548,7 +548,9 @@
 
     const response = await request({
       url: url,
-      headers: { Accept: 'application/json' },
+      // Referer 对齐 GeminiWebQuotaProvider.UsagePageUrl：从抖音等非 Google 页面跨站调用时，
+      // 少了它会被当成来源不明的请求拒掉。
+      headers: { Accept: 'application/json', Referer: GEMINI_ORIGIN + '/usage' },
       timeout: 25000,
     });
 
@@ -565,7 +567,14 @@
 
   async function syncAntigravity(token, port, accountId) {
     const live = isGoogleHost(location.hostname) ? readSapisid() : '';
-    const sapisid = live || String(readValue(KEY.sapisid, '') || '');
+    const cached = String(readValue(KEY.sapisid, '') || '');
+    const sapisid = live || cached;
+
+    // 页面上的 SAPISID 与缓存不一致说明期间重新登录过：立刻回写，避免常驻在
+    // 抖音这类非 Google 页面上的标签页一直用已失效的旧值。
+    if (live && live !== cached) {
+      writeValue(KEY.sapisid, live);
+    }
 
     if (!sapisid) {
       recordStatus('AntigravityWeb', '未缓存 SAPISID：请先打开一次 antigravity.google.com 或 gemini.google.com。');
@@ -644,7 +653,13 @@
 
   async function syncDeepSeek(token, port, accountId) {
     const live = location.hostname === DEEPSEEK_HOST ? readDeepSeekToken() : '';
-    const bearer = live || String(readValue(KEY.deepseekToken, '') || '');
+    const cached = String(readValue(KEY.deepseekToken, '') || '');
+    const bearer = live || cached;
+
+    // 同 Antigravity：页面令牌变了就回写，重新登录后非本站常驻页不会继续拿旧令牌吃 401。
+    if (live && live !== cached) {
+      writeValue(KEY.deepseekToken, live);
+    }
 
     if (!bearer) {
       recordStatus('DeepSeekWeb', '未缓存 userToken：请先打开一次 platform.deepseek.com。');
@@ -906,6 +921,21 @@
 
   /* ---------------------------------------------------------------- 启动 */
 
+  /**
+   * 排一轮延迟后的首次轮询；已经有一轮排队时不重复安排。
+   * 配对前就打开的标签页配对后靠它接上轮询，不必按 F5。
+   */
+  function startPolling() {
+    if (pollTimer !== null) {
+      return;
+    }
+
+    pollTimer = window.setTimeout(() => {
+      pollTimer = null;
+      void runPoll();
+    }, START_DELAY_MS);
+  }
+
   function start() {
     if (isPairPage()) {
       void runPairing();
@@ -918,17 +948,15 @@
       // 页面结构异常时不影响轮询：缓存只是可选的加速项。
     }
 
-    if (!currentToken()) {
-      // 未配对时静默：不轮询、不发任何请求，只保留菜单入口供用户查看与配对。
-      return;
-    }
-
-    window.setTimeout(() => {
-      void runPoll();
-    }, START_DELAY_MS);
-
+    // 监听放在「未配对直接返回」之前：配对前就开着的 AI 页或常驻页，配对后切回前台
+    // 时也能自己接上轮询，不需要用户手动刷新。
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) {
+      if (document.hidden || !currentToken()) {
+        return;
+      }
+
+      if (pollTimer === null) {
+        startPolling();
         return;
       }
 
@@ -937,6 +965,13 @@
         void runPoll();
       }
     });
+
+    if (!currentToken()) {
+      // 未配对时静默：不轮询、不发任何请求，只保留菜单入口供用户查看与配对。
+      return;
+    }
+
+    startPolling();
   }
 
   registerMenus();

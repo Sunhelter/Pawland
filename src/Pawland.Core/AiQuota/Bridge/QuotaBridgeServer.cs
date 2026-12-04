@@ -700,6 +700,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         if (!_auth.TryExchangePairingCode(request.Code, out string token))
         {
+            _log?.Write(_clock(), LogLevel.Warning, LogScope, "脚本配对失败：配对码无效或已过期。");
             return Error(401, "配对码无效或已过期，请在 Pawland 设置页重新生成。");
         }
 
@@ -710,25 +711,38 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             AppVersion = _appVersion,
         };
 
+        _log?.Write(
+            _clock(),
+            LogLevel.Information,
+            LogScope,
+            $"脚本配对成功：端口 {BoundPort}，应用版本 {_appVersion}。");
+
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePairResponse);
     }
 
-    /// <summary>校验令牌，按已启用网页源与到期口径生成刷新计划。</summary>
+    /// <summary>校验令牌，按已启用网页源给出「这一轮该刷哪一个」。</summary>
     /// <param name="request">已解析的请求，用于取 <c>X-Pawland-Token</c>。</param>
     /// <remarks>
-    /// 计划只含调度信息：来源名、间隔、上次同步与是否到期。既不带凭据，也不带额度数据，
-    /// 未启用的来源与 OpenCode Go 一律不出现——脚本据此决定「刷谁」，来源清单由服务端说了算。
+    /// 计划一次只下发一条：脚本刷完它，下一轮自然轮到队列里的下一个，不会在一次请求里把四个来源全抛出去。
+    /// 候选是已启用且到期的网页源，同一来源天然只排一次；被 <see cref="RequestRefresh"/> 标记的排最前，
+    /// 其余按上次同步时刻从早到晚（从未同步过的最先）。不带凭据、不带额度数据，未启用来源与 OpenCode Go 一律不出现。
     /// </remarks>
     private BridgeResponse HandlePlan(BridgeRequest request)
     {
         if (!_auth.TryValidateToken(request.Header(QuotaBridgeProtocol.TokenHeaderName)))
         {
+            _log?.Write(_clock(), LogLevel.Warning, LogScope, "计划请求被拒：配对令牌无效或已失效，脚本需要重新配对。");
             return Error(401, "配对令牌无效或已失效，请重新配对。");
         }
 
         DateTimeOffset now = _clock();
         int refreshIntervalSeconds = Math.Max(1, (int)_capsules.RefreshInterval.TotalSeconds);
-        var tasks = new List<QuotaBridgePlanTask>(WebProviderKinds.Length);
+
+        QuotaBridgePlanTask? next = null;
+        bool nextForced = false;
+        DateTimeOffset nextRank = DateTimeOffset.MinValue;
+        int enabledCount = 0;
+        int waiting = 0;
 
         foreach (AiQuotaProviderKind kind in WebProviderKinds)
         {
@@ -737,21 +751,47 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 continue;
             }
 
+            enabledCount++;
+
             SyncStamp? stamp = _syncStamps.TryGetValue(kind, out SyncStamp? recorded) ? recorded : null;
             DateTimeOffset? lastSyncAt = ResolveLastSyncAt(kind, stamp);
-            DateTimeOffset nextRefreshAt = lastSyncAt is DateTimeOffset last
-                ? last.AddSeconds(refreshIntervalSeconds)
-                : now;
+            bool forced = _forcedRefresh.ContainsKey(kind);
 
-            tasks.Add(new QuotaBridgePlanTask
+            if (!forced && lastSyncAt is DateTimeOffset synced && now < synced.AddSeconds(refreshIntervalSeconds))
+            {
+                continue;
+            }
+
+            waiting++;
+
+            // 排序键就是「上次同步时刻」，从未同步过按最久远处理；强制刷新的先插队。
+            DateTimeOffset rank = lastSyncAt ?? DateTimeOffset.MinValue;
+            bool preferred = next is null
+                || (forced && !nextForced)
+                || (forced == nextForced && rank < nextRank);
+
+            if (!preferred)
+            {
+                continue;
+            }
+
+            next = new QuotaBridgePlanTask
             {
                 AccountId = stamp?.AccountId ?? QuotaBridgeProtocol.DefaultAccountId,
                 Provider = QuotaBridgeProtocol.ProviderName(kind),
                 RefreshIntervalSeconds = refreshIntervalSeconds,
                 LastSyncAt = lastSyncAt,
-                NextRefreshAt = nextRefreshAt,
-                Due = lastSyncAt is null || now >= nextRefreshAt || _forcedRefresh.ContainsKey(kind),
-            });
+                NextRefreshAt = lastSyncAt is DateTimeOffset last ? last.AddSeconds(refreshIntervalSeconds) : now,
+                Due = true,
+            };
+            nextForced = forced;
+            nextRank = rank;
+        }
+
+        var tasks = new List<QuotaBridgePlanTask>(1);
+        if (next is not null)
+        {
+            tasks.Add(next);
         }
 
         var response = new QuotaBridgePlanResponse
@@ -762,6 +802,15 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             Tasks = tasks,
         };
 
+        // 每分钟一行 Debug：脚本是否还在轮询、这一轮派谁、后面还压着几个，联调看这一行就够。
+        _log?.Write(
+            now,
+            LogLevel.Debug,
+            LogScope,
+            next is null
+                ? $"计划下发：没有到期来源（已启用 {enabledCount} 个）。"
+                : $"计划下发：{next.Provider}，另有 {waiting - 1} 个来源排队（已启用 {enabledCount} 个）。");
+
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePlanResponse);
     }
 
@@ -770,13 +819,15 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <param name="stamp">桥接摄入记录，可能为 <see langword="null"/>。</param>
     /// <remarks>
     /// PR 3 删除 CDP 之前，应用自身仍会用已保存会话做纯 HTTP 刷新；把它的成功时刻也算进来，
-    /// 脚本就不会在应用刚刷过之后再刷一遍。失败快照不算同步，否则 401 的来源会一直停在「未到期」。
+    /// 脚本就不会在应用刚刷过之后再刷一遍。失败快照不算同步，否则 401 的来源会一直停在「未到期」；
+    /// 重启后从磁盘恢复的旧快照带 <see cref="AiQuotaSnapshot.IsStale"/>，它是「上次的数据」而不是
+    /// 「刚同步过」，同样不能挡住脚本的首轮刷新。
     /// </remarks>
     private DateTimeOffset? ResolveLastSyncAt(AiQuotaProviderKind kind, SyncStamp? stamp)
     {
         DateTimeOffset? ingested = stamp?.At;
         AiQuotaSnapshot? snapshot = _capsules.FindSnapshot(kind);
-        DateTimeOffset? applied = snapshot is { Succeeded: true } ? snapshot.FetchedAt : null;
+        DateTimeOffset? applied = snapshot is { Succeeded: true, IsStale: false } ? snapshot.FetchedAt : null;
 
         return (ingested, applied) switch
         {
@@ -793,6 +844,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     {
         if (!_auth.TryValidateToken(request.Header(QuotaBridgeProtocol.TokenHeaderName)))
         {
+            _log?.Write(_clock(), LogLevel.Warning, LogScope, "摄入请求被拒：配对令牌无效或已失效，脚本需要重新配对。");
             return Error(401, "配对令牌无效或已失效，请重新配对。");
         }
 
@@ -812,10 +864,17 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         DateTimeOffset now = _clock();
+        string? scriptVersion = SanitizeScriptVersion(ingest.ScriptVersion);
         UserscriptQuotaIngestResult result = _ingestor.Dispatch(ingest, now);
 
         if (!result.Accepted || result.Snapshot is null)
         {
+            _log?.Write(
+                now,
+                LogLevel.Warning,
+                LogScope,
+                $"摄入未接受：{result.Provider}，脚本 {scriptVersion ?? "未知"}，原因：{result.Message ?? "未说明"}。");
+
             return Json(
                 400,
                 new QuotaBridgeIngestResponse
@@ -823,7 +882,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                     Accepted = false,
                     Provider = result.Provider,
                     Succeeded = false,
-                    Message = result.Message,
+                    Message = result.Message ?? string.Empty,
                 },
                 BridgeJsonContext.Default.QuotaBridgeIngestResponse);
         }
@@ -833,6 +892,12 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         if (!applied.Applied)
         {
+            _log?.Write(
+                now,
+                LogLevel.Warning,
+                LogScope,
+                $"摄入未生效：{result.Provider}，脚本 {scriptVersion ?? "未知"}，原因：{applied.Message ?? result.Message ?? "未说明"}。");
+
             return Json(
                 200,
                 new QuotaBridgeIngestResponse
@@ -840,7 +905,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                     Accepted = true,
                     Provider = result.Provider,
                     Succeeded = false,
-                    Message = applied.Message ?? result.Message,
+                    Message = applied.Message ?? result.Message ?? string.Empty,
                 },
                 BridgeJsonContext.Default.QuotaBridgeIngestResponse);
         }
@@ -850,9 +915,25 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         // 失败同样记账并清掉强制标记，否则 401 的来源会被脚本每分钟重试，反倒把站点打得更狠。
         RecordSync(result.Provider, ingest.AccountId, now);
 
-        string? scriptVersion = SanitizeScriptVersion(ingest.ScriptVersion);
         var state = new QuotaBridgeRuntimeState(now, scriptVersion, applied.Snapshot.Provider);
         _state = state;
+
+        // 成功与「采集失败但已生效」都能从这一行看出：状态码来自脚本抓到的原始响应，
+        // 消息是解析侧给的中文原因，联调时不用再去翻脚本菜单。
+        _log?.Write(
+            now,
+            result.Succeeded ? LogLevel.Information : LogLevel.Warning,
+            LogScope,
+            string.Concat(
+                "摄入完成：",
+                result.Provider,
+                "，状态码 ",
+                ingest.StatusCode?.ToString(CultureInfo.InvariantCulture) ?? "未提供",
+                "，窗口 ",
+                applied.Snapshot.Windows.Count.ToString(CultureInfo.InvariantCulture),
+                " 个，脚本 ",
+                scriptVersion ?? "未知",
+                result.Succeeded ? "。" : string.Concat("，原因：", result.Message ?? "未说明", "。")));
 
         // 对外派发合并后的生效快照：失败时它带着历史窗口与 IsStale，与胶囊服务的事件同一口径。
         RaiseSnapshotIngested(applied.Snapshot, state);
@@ -864,7 +945,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 Accepted = true,
                 Provider = result.Provider,
                 Succeeded = result.Succeeded,
-                Message = result.Message,
+                Message = result.Message ?? string.Empty,
             },
             BridgeJsonContext.Default.QuotaBridgeIngestResponse);
     }
