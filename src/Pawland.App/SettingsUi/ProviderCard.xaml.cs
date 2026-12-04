@@ -29,9 +29,6 @@ internal sealed partial class ProviderCard : UserControl
     /// <summary>停止更新后旧数据的不透明度：明显变淡，但仍可读。</summary>
     private const double PausedOpacity = 0.45;
 
-    /// <summary>已排进手动更新队列、等同步结果回来时的状态行。</summary>
-    private const string QueuedHint = "已加入更新队列，篡改猴脚本下一次计划请求会带上它。";
-
     private readonly SettingsSession _session;
     private readonly AiQuotaProviderKind _kind;
 
@@ -77,10 +74,6 @@ internal sealed partial class ProviderCard : UserControl
     /// <summary>卡片对应的来源，供页面在移除时定位。</summary>
     internal AiQuotaProviderKind Kind => _kind;
 
-    /// <summary>额度数值用的等宽字体：取应用资源，取不到时退回 Consolas。</summary>
-    private static FontFamily MonoFont =>
-        Application.Current?.TryFindResource("AppMonoFontFamily") as FontFamily ?? new FontFamily("Consolas");
-
     /// <summary>按当前配置与最新快照重绘卡片。</summary>
     public void Refresh()
     {
@@ -94,7 +87,8 @@ internal sealed partial class ProviderCard : UserControl
 
         AiQuotaSnapshot? snapshot = FindSnapshot();
 
-        UpdatedText.Text = AiQuotaSettingsText.FormatSnapshotTime(snapshot);
+        // 同步方式与更新时间合并成一句：标题下那行摘要只留额度数值，卡片不再出现两处时间。
+        UpdatedText.Text = AiQuotaSettingsText.FormatSyncFooter(_kind, snapshot);
         SubtitleText.Text = BuildSubtitle(snapshot);
 
         // 开关关掉表示停止更新：上次数据留在卡片上，但整块按过期样式变淡，
@@ -236,16 +230,15 @@ internal sealed partial class ProviderCard : UserControl
 
     /// <summary>进行中的状态行：网页源讲排队，OpenCode Go 讲正在查询。</summary>
     private string BuildPendingStatusText()
-        => _kind == AiQuotaProviderKind.OpenCodeGo ? "正在用已保存的 Key 查询额度…" : QueuedHint;
+        => _kind == AiQuotaProviderKind.OpenCodeGo ? "正在用已保存的 Key 查询额度…" : AiQuotaSettingsText.BridgeQueued;
 
     /// <summary>
-    /// 状态行的口径：网页源讲「篡改猴脚本同步」，OpenCode Go 仍讲采集结果（ADR-0008）。
+    /// 状态行的口径：只讲问题（失败原因、缓存时刻、尚未同步），成功时留空，
+    /// 更新时间统一放在卡片底部的「经…同步 · 更新于…」里（ADR-0008）。
     /// </summary>
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
     private string BuildStatusText(AiQuotaSnapshot? snapshot)
-        => _kind == AiQuotaProviderKind.OpenCodeGo
-            ? AiQuotaSettingsText.FormatSnapshotStatus(snapshot)
-            : AiQuotaSettingsText.FormatBridgeSnapshotStatus(snapshot);
+        => AiQuotaSettingsText.FormatSyncStatus(_kind, snapshot);
 
     /// <summary>标题后接用户填的备注别名，用间隔号分隔，用于区分同名账号。</summary>
     private string BuildTitle(string title)
@@ -256,18 +249,14 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     /// <summary>标题下的一行摘要：各窗口已用比例；没有数据时退回来源类型。</summary>
+    /// <remarks>同步方式统一写在底部的时间行里，这里不再重复「API Key」。</remarks>
     private string BuildSubtitle(AiQuotaSnapshot? snapshot)
     {
         string summary = AiQuotaSettingsText.FormatWindowSummary(snapshot);
 
-        if (summary.Length == 0)
-        {
-            return CapsuleSummary.IsBalanceProvider(_kind) ? "余额 / 积分" : "额度百分比";
-        }
-
-        return _kind == AiQuotaProviderKind.OpenCodeGo
-            ? string.Concat("API Key · ", summary)
-            : summary;
+        return summary.Length > 0
+            ? summary
+            : CapsuleSummary.IsBalanceProvider(_kind) ? "余额 / 积分" : "额度百分比";
     }
 
     /// <summary>展开 / 收起明细：标题行始终可见，明细默认收起。</summary>
@@ -319,127 +308,7 @@ internal sealed partial class ProviderCard : UserControl
     /// </summary>
     private AiQuotaSnapshot? FindSnapshot() => _session.Coordinator?.FindSnapshot(_kind);
 
-    private void BuildQuotaRows(AiQuotaSnapshot? snapshot)
-    {
-        QuotaPanel.Children.Clear();
-
-        if (snapshot is null || snapshot.Windows.Count == 0)
-        {
-            return;
-        }
-
-        foreach (QuotaWindow window in snapshot.Windows)
-        {
-            if (window is null)
-            {
-                continue;
-            }
-
-            if (AiQuotaSettingsText.IsProgressWindow(window))
-            {
-                QuotaPanel.Children.Add(BuildProgressRow(window));
-                continue;
-            }
-
-            if (window.RemainingAmount is double)
-            {
-                QuotaPanel.Children.Add(BuildValueRow(window));
-            }
-        }
-    }
-
-    /// <summary>百分比窗口：上行是「标签 · 重置时刻」与右侧已用比例，下行是整宽的横向进度条。</summary>
-    private static Grid BuildProgressRow(QuotaWindow window)
-    {
-        // 填充与数值共用同一档位：已用 < 80% 绿、80%–99% 黄、≥ 100% 红，不受系统强调色影响。
-        QuotaUsageTone tone = QuotaUsage.FromRemaining(window.RemainingPercent);
-
-        var grid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var caption = new TextBlock
-        {
-            Text = AiQuotaSettingsText.FormatWindowCaption(window, DateTimeOffset.Now),
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        };
-        caption.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
-
-        var value = new TextBlock
-        {
-            Text = AiQuotaSettingsText.FormatWindowValue(window),
-            Margin = new Thickness(12, 0, 0, 0),
-            FontFamily = MonoFont,
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
-        };
-        value.SetResourceReference(TextBlock.ForegroundProperty, QuotaTonePalette.TextBrushKey(tone));
-        Grid.SetColumn(value, 1);
-
-        var bar = new ProgressBar
-        {
-            Value = AiQuotaSettingsText.ProgressValue(window),
-            Height = 8,
-            Margin = new Thickness(0, 6, 0, 0),
-        };
-        bar.SetResourceReference(FrameworkElement.StyleProperty, "SettingsProgressStyle");
-        bar.SetResourceReference(ProgressBar.ForegroundProperty, QuotaTonePalette.FillBrushKey(tone));
-        bar.SetResourceReference(ProgressBar.BackgroundProperty, "ControlFillColorDefaultBrush");
-        Grid.SetRow(bar, 1);
-        Grid.SetColumnSpan(bar, 2);
-
-        grid.Children.Add(caption);
-        grid.Children.Add(value);
-        grid.Children.Add(bar);
-        return grid;
-    }
-
-    /// <summary>数值窗口：标签 + 余额 / 积分，用于余额类来源的时段用量。</summary>
-    private static Grid BuildValueRow(QuotaWindow window)
-    {
-        var grid = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-        var label = new TextBlock
-        {
-            Text = BuildWindowLabel(window),
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        };
-        label.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-        Grid.SetColumn(label, 0);
-
-        var value = new TextBlock
-        {
-            Text = AiQuotaSettingsText.FormatWindowDetail(window, DateTimeOffset.Now),
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center,
-            Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
-        };
-        value.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
-        Grid.SetColumn(value, 1);
-
-        grid.Children.Add(label);
-        grid.Children.Add(value);
-        return grid;
-    }
-
-    /// <summary>窗口标签带上分组名，避免同一来源下多个模型组的窗口互相混淆。</summary>
-    private static string BuildWindowLabel(QuotaWindow window)
-    {
-        string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;
-
-        return string.IsNullOrWhiteSpace(window.Group)
-            ? label
-            : string.Concat(window.Group, " · ", label);
-    }
+    private void BuildQuotaRows(AiQuotaSnapshot? snapshot) => QuotaDetailRows.Fill(QuotaPanel, snapshot);
 
     private void UpdateActionState()
     {

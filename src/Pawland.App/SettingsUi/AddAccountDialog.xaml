@@ -15,6 +15,8 @@
     <!--
         添加账号弹窗（ADR-0007、ADR-0008）。服务与备注同一行，下面按来源切换
         「篡改猴脚本同步引导」或「API Key 输入」。
+        Google 系三个子产品共享 .google.com 登录态，因此只留一个「Google 账号」入口：
+        弹窗内引导一次 Google 登录，用复选框让用户勾选该账号已开通的子服务（ADR-0008 演进）。
         网页源的数据由篡改猴脚本在浏览器内采集后经本机桥接推来，弹窗只做安装/配对引导与站点登录入口，
         不再有浏览器远程调试、端口检测或调试页地址。
     -->
@@ -43,7 +45,7 @@
                                Style="{StaticResource SettingsRowTitleStyle}"
                                Text="服务" />
 
-                    <!-- 选项由代码按 AiQuotaSettingsText.ProviderDisplayOrder 填充，展示名与卡片、灵动岛下拉框共用一份 -->
+                    <!-- 选项由代码填充：Google 系合为一项，其余来源各自一项 -->
                     <ComboBox x:Name="ServiceBox"
                               Grid.Column="1"
                               Height="34"
@@ -105,7 +107,8 @@
                                              VerticalAlignment="Center"
                                              Fill="{DynamicResource QuotaToneSuccessBrush}" />
 
-                                    <TextBlock VerticalAlignment="Center"
+                                    <TextBlock x:Name="PairReadyText"
+                                               VerticalAlignment="Center"
                                                FontSize="12"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                Text="篡改猴脚本已配对，保存后将自动加入同步队列" />
@@ -159,8 +162,184 @@
                                 </Grid>
                             </Border>
 
-                            <!-- 简明 2 步提示 -->
-                            <StackPanel Margin="0,12,0,0">
+                            <!-- Google 账号：勾选接入范围与服务开通引导 -->
+                            <StackPanel x:Name="GoogleScopePanel"
+                                        Margin="0,14,0,0"
+                                        Visibility="Collapsed">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBlock VerticalAlignment="Center"
+                                               FontSize="12"
+                                               FontWeight="Medium"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                               Text="勾选接入范围" />
+
+                                    <TextBlock Grid.Column="1"
+                                               HorizontalAlignment="Right"
+                                               VerticalAlignment="Center"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               Text="未开通服务请先点击右侧「去开通」" />
+                                </Grid>
+
+                                <!-- 三行子服务：勾选框 + 图标 + 名称与说明 + 去开通 -->
+                                <Border Margin="0,8,0,0"
+                                        Padding="10,8"
+                                        Style="{StaticResource SettingsCardStyle}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <CheckBox x:Name="GeminiScopeCheck"
+                                                  VerticalAlignment="Center"
+                                                  Checked="OnScopeChanged"
+                                                  Unchecked="OnScopeChanged" />
+
+                                        <Path x:Name="GeminiScopeIcon"
+                                              Grid.Column="1"
+                                              Width="16"
+                                              Height="16"
+                                              Margin="10,0,0,0"
+                                              VerticalAlignment="Center"
+                                              Fill="{DynamicResource TextFillColorPrimaryBrush}"
+                                              Stretch="Uniform" />
+
+                                        <StackPanel Grid.Column="2"
+                                                    Margin="10,0,10,0"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock FontSize="13"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                       Text="Gemini" />
+                                            <TextBlock FontSize="11"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                       Text="5 小时与每周额度 · 需已登录 gemini.google.com"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <Button Grid.Column="3"
+                                                Height="26"
+                                                Padding="8,1"
+                                                VerticalAlignment="Center"
+                                                Click="OnOpenScopeSiteClick"
+                                                Content="去开通"
+                                                FontSize="12"
+                                                Tag="https://gemini.google.com/usage" />
+                                    </Grid>
+                                </Border>
+
+                                <Border Margin="0,6,0,0"
+                                        Padding="10,8"
+                                        Style="{StaticResource SettingsCardStyle}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <CheckBox x:Name="AntigravityScopeCheck"
+                                                  VerticalAlignment="Center"
+                                                  Checked="OnScopeChanged"
+                                                  Unchecked="OnScopeChanged" />
+
+                                        <Path x:Name="AntigravityScopeIcon"
+                                              Grid.Column="1"
+                                              Width="16"
+                                              Height="16"
+                                              Margin="10,0,0,0"
+                                              VerticalAlignment="Center"
+                                              Fill="{DynamicResource TextFillColorPrimaryBrush}"
+                                              Stretch="Uniform" />
+
+                                        <StackPanel Grid.Column="2"
+                                                    Margin="10,0,10,0"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock FontSize="13"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                       Text="Antigravity" />
+                                            <TextBlock FontSize="11"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                       Text="5 小时与每周额度 · 需先完成首次访问授权"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <Button Grid.Column="3"
+                                                Height="26"
+                                                Padding="8,1"
+                                                VerticalAlignment="Center"
+                                                Click="OnOpenScopeSiteClick"
+                                                Content="去开通"
+                                                FontSize="12"
+                                                Tag="https://antigravity.google.com/remote" />
+                                    </Grid>
+                                </Border>
+
+                                <Border Margin="0,6,0,0"
+                                        Padding="10,8"
+                                        Style="{StaticResource SettingsCardStyle}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <CheckBox x:Name="StitchScopeCheck"
+                                                  VerticalAlignment="Center"
+                                                  Checked="OnScopeChanged"
+                                                  Unchecked="OnScopeChanged" />
+
+                                        <Path x:Name="StitchScopeIcon"
+                                              Grid.Column="1"
+                                              Width="16"
+                                              Height="16"
+                                              Margin="10,0,0,0"
+                                              VerticalAlignment="Center"
+                                              Fill="{DynamicResource TextFillColorPrimaryBrush}"
+                                              Stretch="Uniform" />
+
+                                        <StackPanel Grid.Column="2"
+                                                    Margin="10,0,10,0"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock FontSize="13"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                       Text="Stitch" />
+                                            <TextBlock FontSize="11"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                       Text="今日积分（每日重置）· 需先开通 Stitch"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+
+                                        <Button Grid.Column="3"
+                                                Height="26"
+                                                Padding="8,1"
+                                                VerticalAlignment="Center"
+                                                Click="OnOpenScopeSiteClick"
+                                                Content="去开通"
+                                                FontSize="12"
+                                                Tag="https://stitch.google.com/settings" />
+                                    </Grid>
+                                </Border>
+
+                                <TextBlock Margin="0,8,0,0"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Text="若某项服务尚未开通，请先点击右侧「去开通」完成首次访问或协议确认；请仅勾选该 Google 账号已开通的服务，保存后篡改猴脚本将按勾选范围自动同步。"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <!-- 单一网页服务的 2 步提示（WorkBuddy / DeepSeek） -->
+                            <StackPanel x:Name="SingleWebGuide" Margin="0,12,0,0">
                                 <TextBlock FontSize="12"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                            TextWrapping="Wrap">
@@ -204,7 +383,7 @@
 
         <Border Height="1" Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
 
-        <!-- 网页来源：取消 / 打开站点登录 / 保存并启用 -->
+        <!-- 网页来源：取消 / 打开站点登录（Google 账号为打开 Google 登录）/ 保存并启用 -->
         <Grid x:Name="WebActions" Margin="24,12,24,20">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -220,7 +399,8 @@
                     Click="OnCancelClick"
                     Content="取消" />
 
-            <Button Grid.Column="2"
+            <Button x:Name="OpenSiteButton"
+                    Grid.Column="2"
                     Height="34"
                     MinWidth="112"
                     Margin="8,0,0,0"

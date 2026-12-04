@@ -1,13 +1,15 @@
+using System.Windows.Media;
 using Pawland.Core.Capsules;
 
 namespace Pawland.App.Capsules;
 
 /// <summary>
-/// 五个 AI 额度平台的官方矢量图标，数据取自 <c>docs/design/icons/*.svg</c> 的 <c>Path</c>。
+/// 各 AI 额度平台的官方矢量图标，数据取自 <c>docs/design/icons/*.svg</c> 的 <c>Path</c>。
 /// </summary>
 /// <remarks>
 /// 收起态胶囊与设置页共用这一份路径：胶囊里按 13px 画在额度数值前，设置页里按 18px 画在来源名称前。
-/// 只保留路径数据，颜色由调用方按主题语义资源给，深浅色与强调色切换不需要改这里。
+/// <para>单色图标只保留路径数据，颜色由调用方按主题语义资源给，深浅色与强调色切换不需要改这里；
+/// Google 四色图标自带品牌色，因此单独给一份带画刷的分层数据，不参与主题换色。</para>
 /// </remarks>
 internal static class ProviderIcons
 {
@@ -56,6 +58,46 @@ internal static class ProviderIcons
         "-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352" +
         ".144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z";
 
+    /// <summary>
+    /// Stitch 的胶囊双孔标（<c>docs/design/icons/stitch.svg</c>）。
+    /// </summary>
+    /// <remarks>
+    /// 外胶囊顺时针、两个内孔逆时针，所以 <c>EvenOdd</c> 与 <c>Nonzero</c> 两种填充规则都得到双孔镂空，
+    /// 不依赖调用方额外指定 <c>FillRule</c>。
+    /// </remarks>
+    public const string Stitch =
+        "M5.5 7.5H18.5A4.5 4.5 0 0 1 18.5 16.5H5.5A4.5 4.5 0 0 1 5.5 7.5Z" +
+        "M11 12A1.25 1.25 0 1 0 8.5 12A1.25 1.25 0 1 0 11 12Z" +
+        "M15.5 12A1.25 1.25 0 1 0 13 12A1.25 1.25 0 1 0 15.5 12Z";
+
+    /// <summary>Google 四色标的蓝色路径（右上缺席的那一角）。</summary>
+    private const string GoogleBlue =
+        "M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z";
+
+    /// <summary>Google 四色标的绿色路径（右下的收口）。</summary>
+    private const string GoogleGreen =
+        "M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z";
+
+    /// <summary>Google 四色标的黄色路径（左侧横条）。</summary>
+    private const string GoogleYellow =
+        "M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z";
+
+    /// <summary>Google 四色标的红色路径（左上弧）。</summary>
+    private const string GoogleRed =
+        "M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z";
+
+    /// <summary>
+    /// Google 四色标的分层数据：自带品牌色的四条路径，按顺序叠在一起即完整图标。
+    /// </summary>
+    /// <remarks>品牌色不随主题变化，因此这里给冻结的实心画刷，调用方直接 <c>Fill</c> 即可。</remarks>
+    public static IReadOnlyList<ProviderIconLayer> GoogleBrand { get; } =
+    [
+        new(GoogleBlue, FrozenBrush("#4285F4")),
+        new(GoogleGreen, FrozenBrush("#34A853")),
+        new(GoogleYellow, FrozenBrush("#FBBC05")),
+        new(GoogleRed, FrozenBrush("#EA4335")),
+    ];
+
     /// <summary>取来源对应的图标路径数据。</summary>
     /// <returns>24×24 视图框下的 SVG <c>Path</c> 数据。</returns>
     public static string Of(AiQuotaProviderKind kind) => kind switch
@@ -65,8 +107,21 @@ internal static class ProviderIcons
         AiQuotaProviderKind.OpenCodeGo => OpenCodeGo,
         AiQuotaProviderKind.AntigravityWeb => Antigravity,
         AiQuotaProviderKind.DeepSeekWeb => DeepSeek,
-        // Stitch 的完整矢量图标随「统一 Google 账号」UI 一起补（ADR-0008 演进），先用默认图形占位。
-        AiQuotaProviderKind.StitchWeb => OpenCodeGo,
+        AiQuotaProviderKind.StitchWeb => Stitch,
         _ => OpenCodeGo,
     };
+
+    /// <summary>把 <c>#RRGGBB</c> 转成冻结的实心画刷。</summary>
+    /// <param name="hex">形如 <c>#4285F4</c> 的颜色值。</param>
+    private static SolidColorBrush FrozenBrush(string hex)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+        brush.Freeze();
+        return brush;
+    }
 }
+
+/// <summary>单色图标之外的彩色图标分层：一条路径配一支固定画刷。</summary>
+/// <param name="Data">24×24 视图框下的 SVG <c>Path</c> 数据。</param>
+/// <param name="Fill">该条路径的填充画刷（品牌色，不随主题变化）。</param>
+internal readonly record struct ProviderIconLayer(string Data, Brush Fill);

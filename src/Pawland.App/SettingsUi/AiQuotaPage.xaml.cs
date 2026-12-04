@@ -29,6 +29,8 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private readonly SettingsSession _session;
     private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
 
+    private GoogleAccountCard? _googleCard;
+
     private bool _loading = true;
 
     /// <param name="session">设置会话，提供配置、桥接状态与单源刷新入口。</param>
@@ -81,6 +83,15 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             card.AccountRemoved -= OnCardAccountRemoved;
             card.Detach();
         }
+
+        if (_googleCard is { } google)
+        {
+            google.EnabledChanged -= OnCardEnabledChanged;
+            google.AccountRemoved -= OnGoogleAccountRemoved;
+            google.ScopesChanged -= OnGoogleScopesChanged;
+            google.Detach();
+            _googleCard = null;
+        }
     }
 
     /// <summary>用默认浏览器打开链接；失败返回 <see langword="false"/>，由调用方给一句轻量提示。</summary>
@@ -130,9 +141,11 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
                 ? "QuotaToneCautionBrush"
                 : paired ? "QuotaToneSuccessBrush" : "TextFillColorTertiaryBrush");
 
-        // 桥接未启动时配对页根本打不开，按钮直接置灰，避免点了没反应。
-        PairScriptButton.IsEnabled = bridge is { IsRunning: true } && auth is not null;
-        ResetPairingButton.IsEnabled = auth is not null;
+        // 同一个位置只露当前能做的动作：未配对是「一键配对」，已配对是「取消配对」。
+        // 桥接未启动时配对页根本打不开，配对按钮直接置灰，避免点了没反应。
+        PairingActionButton.Content = paired ? "取消配对" : "一键配对";
+        PairingActionButton.IsEnabled = auth is not null
+            && (paired || bridge is { IsRunning: true });
     }
 
     /// <summary>显示一句一次性提示（配对失败、已重置配对等），下一次刷新状态时清掉。</summary>
@@ -154,9 +167,24 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>
+    /// 配对动作：未配对时签发配对码并打开配对页，已配对时吊销令牌。
+    /// </summary>
+    /// <remarks>按钮文案由 <see cref="UpdateBridgeStatus"/> 按状态切换，这里再按状态兜一次底。</remarks>
+    private void OnPairingActionClick(object sender, RoutedEventArgs e)
+    {
+        if (_session.Coordinator?.BridgeAuth is { IsPaired: true })
+        {
+            OnResetPairing();
+            return;
+        }
+
+        OnPairScript();
+    }
+
+    /// <summary>
     /// 一键配对：签发一次性配对码并打开本地配对页，脚本读到 <c>code</c> 后自动完成配对。
     /// </summary>
-    private void OnPairScriptClick(object sender, RoutedEventArgs e)
+    private void OnPairScript()
     {
         Uri? uri = _session.Coordinator?.IssueBridgePairingUri();
 
@@ -171,12 +199,12 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             : "无法自动打开浏览器，请检查默认浏览器设置后重试。");
     }
 
-    /// <summary>重置配对：吊销本地令牌，脚本需要重新走一次一键配对。</summary>
-    private void OnResetPairingClick(object sender, RoutedEventArgs e)
+    /// <summary>取消配对：吊销本地令牌，脚本下次请求会被拒并自行清掉本地令牌。</summary>
+    private void OnResetPairing()
     {
         if (_session.Coordinator?.BridgeAuth is not { } auth)
         {
-            ShowBridgeAction("本次会话未装载桥接状态机，无法重置配对。");
+            ShowBridgeAction("本次会话未装载桥接状态机，无法取消配对。");
             return;
         }
 
@@ -191,7 +219,11 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             card.Refresh();
         }
 
-        ShowBridgeAction("已重置配对。请在篡改猴脚本菜单里清除本地配对，然后重新一键配对。");
+        // 聚合卡片的「已加入更新队列」也靠租约/版本恢复：清队列后必须立刻重绘，按钮才不会继续灰着。
+        _googleCard?.Refresh();
+
+        // 服务端已吊销令牌，脚本下一轮请求会收到 401 并自己清掉本地配对，不必让用户去脚本菜单手动操作。
+        ShowBridgeAction("已取消配对，脚本下次请求会提示重新配对；在这里点「一键配对」即可再次接入。");
     }
 
     /// <summary>
@@ -241,18 +273,31 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>
-    /// 按「账号是否还在」重建列表：配置仍标着启用就保留卡片，
-    /// OpenCode Go 另看 API Key 是否还在；开关只决定是否参与更新，不再决定卡片去留。
+    /// 按「账号是否还在」重建列表：Google 系合成一张聚合卡片放在最前，
+    /// 其余来源各自一张卡片；开关只决定是否参与更新，不再决定卡片去留。
     /// </summary>
+    /// <remarks>
+    /// 升级前只单独接入了 Gemini 或 Antigravity 的配置同样落在聚合卡片里：
+    /// 去留只看 <c>AttachedProviders</c>，所以旧备注与启用状态都不会丢。
+    /// </remarks>
     private void RebuildCards()
     {
         ProviderPanel.Children.Clear();
+        PruneGoogleCards();
 
         int added = 0;
 
+        if (_session.Settings.Island.AiQuota.HasAnyAttachedGoogleProvider())
+        {
+            GoogleAccountCard google = GetOrCreateGoogleCard();
+            google.Refresh();
+            ProviderPanel.Children.Add(google);
+            added++;
+        }
+
         foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
         {
-            if (!HasAccount(kind))
+            if (AiQuotaSettingsText.IsGoogleProvider(kind) || !HasAccount(kind))
             {
                 continue;
             }
@@ -303,6 +348,41 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
     }
 
+    /// <summary>
+    /// 丢弃早年按单来源建出来的 Google 卡片：聚合后它们不再进列表，
+    /// 留着只会在每次快照推送时白跑一遍重绘。
+    /// </summary>
+    private void PruneGoogleCards()
+    {
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            if (!_cards.Remove(kind, out ProviderCard? stale))
+            {
+                continue;
+            }
+
+            stale.EnabledChanged -= OnCardEnabledChanged;
+            stale.AccountRemoved -= OnCardAccountRemoved;
+            stale.Detach();
+        }
+    }
+
+    /// <summary>取或建 Google 聚合卡片，事件只在第一次创建时挂一次。</summary>
+    private GoogleAccountCard GetOrCreateGoogleCard()
+    {
+        if (_googleCard is { } existing)
+        {
+            return existing;
+        }
+
+        var card = new GoogleAccountCard(_session);
+        card.EnabledChanged += OnCardEnabledChanged;
+        card.AccountRemoved += OnGoogleAccountRemoved;
+        card.ScopesChanged += OnGoogleScopesChanged;
+        _googleCard = card;
+        return card;
+    }
+
     private ProviderCard GetOrCreateCard(AiQuotaProviderKind kind)
     {
         if (_cards.TryGetValue(kind, out ProviderCard? existing))
@@ -328,6 +408,47 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         foreach (ProviderCard card in _cards.Values)
         {
             card.Refresh();
+        }
+
+        _googleCard?.Refresh();
+    }
+
+    /// <summary>聚合卡片被移除：解绑、丢弃引用后重建列表，一张子产品都不剩时退回空状态。</summary>
+    private void OnGoogleAccountRemoved(object? sender, EventArgs e)
+    {
+        if (_session.IsClosed)
+        {
+            return;
+        }
+
+        if (_googleCard is { } google)
+        {
+            google.EnabledChanged -= OnCardEnabledChanged;
+            google.AccountRemoved -= OnGoogleAccountRemoved;
+            google.ScopesChanged -= OnGoogleScopesChanged;
+            google.Detach();
+            _googleCard = null;
+        }
+
+        RebuildCards();
+    }
+
+    /// <summary>
+    /// 「管理服务」保存成功：勾选范围可能增减子产品，先按最新配置重建列表，
+    /// 再把本次新接入的子产品排进桥接队列做首刷。
+    /// </summary>
+    private void OnGoogleScopesChanged(object? sender, GoogleScopesChangedEventArgs e)
+    {
+        if (_session.IsClosed)
+        {
+            return;
+        }
+
+        RebuildCards();
+
+        if (e.AddedProviders.Count > 0)
+        {
+            _googleCard?.QueueFirstRefresh(e.AddedProviders);
         }
     }
 
@@ -376,16 +497,35 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             dialog.Owner = owner;
         }
 
-        if (dialog.ShowDialog() != true || dialog.AddedProvider is not AiQuotaProviderKind kind)
+        if (dialog.ShowDialog() != true)
         {
             return;
         }
 
+        // 关窗就重绘：只改共享备注、或只摘掉某个子服务时 AddedProviders 是空的，但卡片内容已经变了。
         Refresh();
 
-        if (_cards.TryGetValue(kind, out ProviderCard? card))
+        var googleAdded = new List<AiQuotaProviderKind>();
+
+        // 网页源只是排队，OpenCode Go 才真的发请求：两条路径交给各自的卡片处理。
+        foreach (AiQuotaProviderKind kind in dialog.AddedProviders)
         {
-            _ = card.RefreshAsync();
+            if (AiQuotaSettingsText.IsGoogleProvider(kind))
+            {
+                googleAdded.Add(kind);
+                continue;
+            }
+
+            if (_cards.TryGetValue(kind, out ProviderCard? card))
+            {
+                _ = card.RefreshAsync();
+            }
+        }
+
+        // 一次把 Google 子产品全部排队，不必每项都触发一遍卡片重建。
+        if (googleAdded.Count > 0)
+        {
+            _googleCard?.QueueFirstRefresh(googleAdded);
         }
     }
 
@@ -403,5 +543,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         {
             card.Refresh();
         }
+
+        _googleCard?.Refresh();
     }
 }
