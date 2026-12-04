@@ -123,6 +123,48 @@ public sealed class StitchWebQuotaProviderTests
     }
 
     [Fact]
+    public void Parse_LargeLeadingChunkBeforeTarget_IsStillFound()
+    {
+        // 前置分片塞满嵌套数组：跳过整段已解析的数组，才不会耗尽尝试次数而漏掉后面的目标分片。
+        string noise = "[" + string.Join(',', Enumerable.Range(0, 300).Select(index => "[" + index + "]")) + "]";
+        string body = ")]}'\n\n"
+            + noise
+            + "[[\"wrb.fr\",\"N5xENe\",\"" + InnerPayload(65, 400) + "\",null,null,null,\"generic\"]]";
+
+        AiQuotaSnapshot snapshot = StitchWebQuotaProvider.ParseBatchExecuteResponse(body, HttpStatusCode.OK, Now);
+
+        Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
+        Assert.Equal(65.0, Assert.Single(snapshot.Windows).UsedAmount!.Value, 6);
+    }
+
+    [Fact]
+    public void Parse_PayloadMentioningAccountHost_StillReadsCredits()
+    {
+        // 正常分片里偶尔也会出现 accounts.google.com：解析到额度时不能因为这个词就判成登录页。
+        string body = ")]}'\n\n123\n"
+            + "[[\"di\",\"accounts.google.com\"],[\"wrb.fr\",\"N5xENe\",\""
+            + InnerPayload(65, 400)
+            + "\",null,null,null,\"generic\"]]";
+
+        AiQuotaSnapshot snapshot = StitchWebQuotaProvider.ParseBatchExecuteResponse(body, HttpStatusCode.OK, Now);
+
+        Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
+        Assert.Equal(65.0, Assert.Single(snapshot.Windows).UsedAmount!.Value, 6);
+    }
+
+    [Fact]
+    public void Parse_UnparsableBodyMentioningAccountHost_ReportsLoginExpired()
+    {
+        // 解析不到额度、正文又提到 Google 账号域名：按登录页处理，引导回浏览器重新登录。
+        string body = ")]}'\n\n31\n[[\"di\",1],[\"note\",\"accounts.google.com\"]]\n";
+
+        AiQuotaSnapshot snapshot = StitchWebQuotaProvider.ParseBatchExecuteResponse(body, HttpStatusCode.OK, Now);
+
+        Assert.False(snapshot.Succeeded);
+        Assert.Contains("重新登录", snapshot.ErrorMessage!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Parse_BodyWithoutAntiHijackPrefix_IsAccepted()
     {
         string body = "[[\"wrb.fr\",\"N5xENe\",\"" + InnerPayload(1, 400) + "\",null,null,null,\"generic\"]]";

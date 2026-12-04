@@ -202,6 +202,13 @@ public sealed class SettingsPanelTextTests
                 new QuotaWindow { Label = "今日积分", RemainingPercent = 83.75, UsedAmount = 65, TotalAmount = 0 },
                 Now));
 
+        // 手改缓存可能造出负数：不展示「-1 / 400」这种明细。
+        Assert.Equal(
+            "今日积分",
+            AiQuotaSettingsText.FormatWindowCaption(
+                new QuotaWindow { Label = "今日积分", RemainingPercent = 83.75, UsedAmount = -1, TotalAmount = 400 },
+                Now));
+
         // 没有百分比的余额窗口不是进度条窗口，不拼「已用 / 上限」。
         Assert.Equal(
             "余额",

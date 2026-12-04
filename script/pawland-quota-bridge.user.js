@@ -108,6 +108,10 @@
   const STITCH_RPC_ID = 'N5xENe';
   const STITCH_FREQ = '[[["N5xENe","[]",null,"generic"]]]';
 
+  // 拿不到令牌时上报给 Pawland 的登录页标记：只求被判成「登录已失效」，不带页面内容。
+  const STITCH_LOGIN_MARKER = '<!DOCTYPE html>';
+  const STITCH_FAILURE_BODY_LIMIT = 2048;
+
   const PROVIDER_NAMES = ['GeminiWeb', 'AntigravityWeb', 'StitchWeb', 'WorkBuddy', 'DeepSeekWeb'];
 
   let pollSeconds = POLL_FALLBACK_SECONDS;
@@ -324,6 +328,8 @@
    * 在 Stitch 页面里直接读 `window.WIZ_global_data.SNlM0e`；取不到时退回扫内联脚本。
    *
    * 只扫 `<script>` 的文本，不读页面可见正文，也不改动页面。
+   * 篡改猴沙箱里 `window` 往往是隔离副本、拿不到页面全局变量，这条分支命中率不高，
+   * 真正兜底的是下面的脚本扫描。
    */
   function readPageStitchToken() {
     try {
@@ -712,7 +718,8 @@
   /**
    * 拉一次 Stitch 设置页，取出 Wiz XSRF 令牌。
    *
-   * 拿不到令牌时把状态码与正文原样带回：200 但是登录页时同样回正文，由 Pawland 判成「登录已失效」。
+   * 拿不到令牌时只回一小段能判定登录失效的标识，不回传整页 HTML：
+   * 设置页正文体积大且含有页面内嵌数据，没有必要进入发往 127.0.0.1 的请求体。
    */
   async function fetchStitchAuth() {
     const response = await request({
@@ -728,20 +735,42 @@
       return { token: parsed.token, bl: parsed.bl, status: response.status, body: '' };
     }
 
-    return { token: '', bl: '', status: response.status, body: response.responseText };
+    return {
+      token: '',
+      bl: '',
+      status: response.status,
+      body: describeStitchSetupFailure(response),
+    };
   }
 
-  /** 用 Wiz 令牌请求 Stitch 的额度接口；表单是 f.req + at（可选 bl），不需要 SAPISIDHASH。 */
-  function postStitchBatch(auth) {
-    let data = 'f.req=' + encodeURIComponent(STITCH_FREQ) + '&at=' + encodeURIComponent(auth.token);
-    if (auth.bl) {
-      data += '&bl=' + encodeURIComponent(auth.bl);
+  /**
+   * 把「拿不到令牌」的响应压成一小段可判定文本：
+   * 登录页只留一个 HTML 标记（Pawland 据此判成登录失效），其余情况留头部片段。
+   */
+  function describeStitchSetupFailure(response) {
+    const body = String(response.responseText || '').trimStart();
+    const isLoginPage = body.charAt(0) === '<' || body.indexOf('accounts.google.com') >= 0;
+
+    if (isLoginPage) {
+      return STITCH_LOGIN_MARKER;
     }
+
+    return body.length <= STITCH_FAILURE_BODY_LIMIT
+      ? body
+      : body.substring(0, STITCH_FAILURE_BODY_LIMIT);
+  }
+
+  /** 用 Wiz 令牌请求 Stitch 的额度接口；表单是 f.req + at，不需要 SAPISIDHASH。 */
+  function postStitchBatch(auth) {
+    // bl（构建标识）是 query 参数而不是表单字段；缓存路径上没有它时直接省略。
+    const url = auth.bl
+      ? STITCH_BATCH_URL + '&bl=' + encodeURIComponent(auth.bl)
+      : STITCH_BATCH_URL;
 
     return request({
       method: 'POST',
-      url: STITCH_BATCH_URL,
-      data: data,
+      url: url,
+      data: 'f.req=' + encodeURIComponent(STITCH_FREQ) + '&at=' + encodeURIComponent(auth.token),
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
         Referer: STITCH_ORIGIN + STITCH_SETTINGS_PATH,
@@ -751,29 +780,36 @@
     });
   }
 
-  /** 令牌过期或接口没回目标 RPC 时需要刷新一次令牌再重试。 */
+  /**
+   * 只有「令牌可能过期」时才值得刷新重试：
+   * 400 / 401 / 403，或 2xx 但响应里没有目标 RPC。429 与 5xx 属于站点侧问题，直接透传给 Pawland。
+   */
   function needsStitchRetry(response) {
     if (!response) {
-      return true;
+      return false;
     }
 
     if (response.status === 400 || response.status === 401 || response.status === 403) {
       return true;
     }
 
-    return String(response.responseText || '').indexOf(STITCH_RPC_ID) < 0;
+    return response.status >= 200
+      && response.status < 300
+      && String(response.responseText || '').indexOf(STITCH_RPC_ID) < 0;
   }
 
   async function syncStitch(token, port, accountId) {
     // Stitch 与 Gemini / Antigravity 共用 Google 登录态，只多一个短命的 Wiz XSRF 令牌。
-    let auth = { token: String(readValue(KEY.stitchAt, '') || ''), bl: '', status: 0, body: '' };
+    const cached = String(readValue(KEY.stitchAt, '') || '');
+    const usedCachedToken = Boolean(cached);
+    let auth = { token: cached, bl: '', status: 0, body: '' };
 
     if (!auth.token) {
       auth = await fetchStitchAuth();
     }
 
     if (!auth.token) {
-      // 连设置页都拿不到令牌：把这次 GET 的结果原样推回，比静默跳过更能说明问题。
+      // 连设置页都拿不到令牌：把压短后的结果上报，由 Pawland 给出「登录已失效」之类的明确原因。
       const message = await pushSnapshot(port, token, {
         accountId: accountId,
         provider: 'StitchWeb',
@@ -785,10 +821,10 @@
       return;
     }
 
+    // 刚拉到的令牌不必再「刷新」：只有用缓存令牌失败时才值得重拉一次。
     let response = await postStitchBatch(auth);
 
-    if (needsStitchRetry(response)) {
-      // 令牌大概已经轮换：清掉旧值，重拉一次设置页，只重试一次。
+    if (usedCachedToken && needsStitchRetry(response)) {
       deleteValue(KEY.stitchAt);
       const refreshed = await fetchStitchAuth();
 

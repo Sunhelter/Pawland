@@ -104,7 +104,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
         string text = body.Trim();
 
         // 未登录时 services 会直接回登录页 HTML，而不是 401。
-        if (text.StartsWith('<') || text.Contains("accounts.google.com", StringComparison.OrdinalIgnoreCase))
+        if (text.StartsWith('<'))
         {
             return Fail(snapshot, ExpiredMessage);
         }
@@ -118,7 +118,9 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
 
         if (!credits.Found)
         {
-            return Fail(snapshot, StructureMessage);
+            // 只有「没解析出额度」时才把 Google 账号域名当成登录页的旁证：
+            // 正常分片里偶尔也会出现这个域名，提前判定会把有效数据误判成登录失效。
+            return Fail(snapshot, LooksLikeLoginPage(text) ? ExpiredMessage : StructureMessage);
         }
 
         if (credits.Failure is string failure)
@@ -225,6 +227,11 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
                     {
                         return found;
                     }
+
+                    // 整个数组已经解析过且不含目标条目：直接跳过它，
+                    // 否则会为内部每个 '[' 重复切片解析，大分片下白白耗尽尝试次数。
+                    index = start + slice.Length;
+                    continue;
                 }
                 catch (JsonException)
                 {
@@ -237,6 +244,11 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
 
         return default;
     }
+
+    /// <summary>判断一段没有解析出额度的正文是否更像 Google 登录页。</summary>
+    /// <param name="text">已剥离防劫持前缀的正文。</param>
+    private static bool LooksLikeLoginPage(string text)
+        => text.Contains("accounts.google.com", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 从 <paramref name="start"/> 处的 '[' 起截出一段括号配平的数组文本；字符串内的括号不计数。

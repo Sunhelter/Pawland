@@ -254,7 +254,7 @@ public static class AiQuotaSettingsText
     /// 把窗口的「已用 / 上限」拼成一段明细文本，只对同时带合法数值的进度条窗口生效。
     /// </summary>
     /// <param name="window">额度窗口。</param>
-    /// <returns>形如 <c>65 / 400</c>；缺字段、非有限数或上限不为正时为 <see langword="null"/>。</returns>
+    /// <returns>形如 <c>65 / 400</c>；缺字段、非有限数、负数或上限不为正时为 <see langword="null"/>。</returns>
     /// <remarks>整数不带小数：积分这类计数保留 <c>65</c> 比 <c>65.00</c> 更贴近页面原文。</remarks>
     private static string? FormatUsedTotal(QuotaWindow window)
     {
@@ -263,7 +263,7 @@ public static class AiQuotaSettingsText
             return null;
         }
 
-        if (window.UsedAmount is not double used || !double.IsFinite(used))
+        if (window.UsedAmount is not double used || !double.IsFinite(used) || used < 0.0)
         {
             return null;
         }
