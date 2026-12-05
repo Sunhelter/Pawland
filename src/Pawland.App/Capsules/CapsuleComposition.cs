@@ -14,13 +14,13 @@ namespace Pawland.App.Capsules;
 
 /// <summary>
 /// 信息胶囊的组合根（ADR-0001、ADR-0007、ADR-0008）：装配凭据存储、共享 <see cref="HttpClient"/>、
-/// 篡改猴桥接状态机，以及天气与 AI 额度两个服务。
+/// 篡改猴桥接状态与协议分发器，以及天气与模型用量两个服务。
 /// </summary>
 /// <remarks>
 /// <para>凭据只经 <see cref="DpapiSecretStore"/> 落在 <see cref="PawlandPaths.CredentialsDirectory"/>，
 /// 本类不接触明文配置文件；缓存统一落在 <see cref="PawlandPaths.CacheDirectory"/>。</para>
-/// <para>天气数据源可以在运行期切换，因此服务按需重建；AI 额度来源只受各自开关控制。</para>
-/// <para>本类由 <see cref="App"/> 持有，Phase 2C 的设置窗口复用同一组实例与桥接状态机。</para>
+/// <para>天气数据源可以在运行期切换，因此服务按需重建；模型用量来源只受各自开关控制。</para>
+/// <para>本类由 <see cref="App"/> 持有，设置窗口复用同一组服务实例与桥接状态。</para>
 /// </remarks>
 internal sealed class CapsuleComposition : IDisposable
 {
@@ -31,12 +31,13 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>和风天气月度请求计数文件名。</summary>
     private const string QWeatherQuotaFileName = "qweather-quota.json";
 
-    /// <summary>出站请求超时。天气与额度接口都是小请求，坏网络下不该一直挂着。</summary>
+    /// <summary>出站请求超时。天气与额度接口均为轻量请求，弱网下不长时间阻塞。</summary>
     private static readonly TimeSpan NetworkTimeout = TimeSpan.FromSeconds(30);
 
     private readonly PawlandSettings _settings;
     private readonly HttpClient _httpClient;
 
+    /// <summary>初始化胶囊服务组合根并创建共享安全存储、日志与 HTTP 客户端。</summary>
     /// <param name="settings">已加载的配置，运行期修改后按最新值装配服务。</param>
     public CapsuleComposition(PawlandSettings settings)
     {
@@ -60,24 +61,27 @@ internal sealed class CapsuleComposition : IDisposable
         Geocoding = new OpenMeteoGeocodingService(_httpClient);
         IpCity = new ItdogIpCityLookup(_httpClient);
 
-        // 桥接的配对状态机与分发器与胶囊服务共用同一份 DPAPI 凭据存储（ADR-0008）。
+        // 桥接配对状态与脚本分发器与胶囊服务共用同一份加密安全存储（ADR-0008）。
         BridgeAuth = new QuotaBridgeAuth(Secrets);
         BridgeIngestor = new UserscriptQuotaIngestor();
     }
 
+    /// <summary>本地加密安全存储，用于保存和风天气与模型用量 API Key。</summary>
     public ISecretStore Secrets { get; }
 
-    /// <summary>城市搜索与自动定位。</summary>
+    /// <summary>城市搜索与自动定位服务。</summary>
     public OpenMeteoGeocodingService Geocoding { get; }
 
-    /// <summary>按出口 IP 取城市；只取城市名，坐标与天气匹配留待后续接入。</summary>
+    /// <summary>按公网 IP 解析当前城市名称；仅返回城市名，不直接请求天气数据。</summary>
     public IIpCityLookup IpCity { get; }
 
+    /// <summary>篡改猴桥接配对认证管理器。</summary>
     public QuotaBridgeAuth BridgeAuth { get; }
 
     /// <summary>脚本原始响应到快照的分发器；网页源共用同一份纯函数解析（ADR-0008）。</summary>
     public UserscriptQuotaIngestor BridgeIngestor { get; }
 
+    /// <summary>应用级按天诊断日志实例。</summary>
     public Log Diagnostics { get; }
 
     /// <summary>共享的 HTTP 客户端，随应用退出统一释放。</summary>
@@ -109,6 +113,8 @@ internal sealed class CapsuleComposition : IDisposable
         return new WeatherCapsuleService(_settings.Island.Weather, CreateWeatherProvider(), cache, Geocoding);
     }
 
+    /// <summary>按当前配置创建模型用量服务（含磁盘缓存）。</summary>
+    /// <returns>新的模型用量服务实例。</returns>
     public AiQuotaCapsuleService CreateAiQuotaService()
     {
         var cache = new JsonFileCache<AiQuotaCacheState>(
@@ -121,7 +127,7 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>
     /// 创建本地回环桥接服务（ADR-0008）。端口取自当前配置，运行期改端口由协调器重建本服务。
     /// </summary>
-    /// <param name="quota">胶囊服务，脚本推来的快照写进它的内存与磁盘缓存。</param>
+    /// <param name="quota">胶囊服务，脚本推送的快照写入它的内存与磁盘缓存。</param>
     /// <returns>尚未启动的服务实例，调用方负责 <c>Start()</c> 与释放。</returns>
     public QuotaBridgeServer CreateBridgeServer(AiQuotaCapsuleService quota)
     {

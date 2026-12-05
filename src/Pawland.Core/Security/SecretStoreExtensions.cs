@@ -2,10 +2,12 @@ using System.Text;
 
 namespace Pawland.Core.Security;
 
-/// <summary>把凭据按 UTF-8 字符串读写的便捷扩展，避免每个调用方重复一次编解码。</summary>
+/// <summary>按 UTF-8 字符串读写凭据的扩展方法，避免调用方重复处理编解码。</summary>
 public static class SecretStoreExtensions
 {
     /// <summary>按 UTF-8 读取字符串凭据。</summary>
+    /// <param name="store">凭据存储。</param>
+    /// <param name="slot">逻辑槽位键。</param>
     /// <returns>明文文本；槽位不存在时返回 <see langword="null"/>。</returns>
     public static string? ReadString(this ISecretStore store, string slot)
     {

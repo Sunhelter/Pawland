@@ -4,8 +4,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.Tests;
 
 /// <summary>
-/// DeepSeek Web 额度源的测试（ADR-0008）：解析器使用 2026-12-02 与真实页面联调得到的脱敏响应样本，
-/// 覆盖余额、时段用量与错误码。
+/// DeepSeek Web 额度源的测试（ADR-0008）：基于脱敏响应样本覆盖余额、时段用量与错误码解析。
 /// </summary>
 public sealed class DeepSeekWebQuotaProviderTests
 {

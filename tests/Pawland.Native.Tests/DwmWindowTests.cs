@@ -57,7 +57,7 @@ public sealed class DwmWindowTests
     [Fact]
     public void TrySetBackdrop_OnLegacySystem_ReportsFailureWithoutThrowing()
     {
-        // 有效但不属于本进程的窗口句柄无法伪造，这里用无效句柄覆盖“非零 HRESULT 只返回 false”的分支。
+        // 有效但不属于本进程的窗口句柄无法伪造，此处用无效句柄覆盖「非零 HRESULT 仅返回 false」的分支。
         Assert.False(DwmWindow.TrySetBackdrop(new IntPtr(0x1234), SystemBackdropType.TransientWindow));
     }
 }

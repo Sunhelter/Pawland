@@ -23,7 +23,7 @@ public readonly record struct FullScreenProbe(
     int WindowStyle = 0);
 
 /// <summary>
-/// 前景窗口全屏检测，用于灵动岛在无边框全屏应用（游戏、播放器）前自动收起（ADR-0002 / ROADMAP Phase 1）。
+/// 前景窗口全屏检测，用于灵动岛在无边框全屏应用（游戏、播放器）前自动收起（ADR-0002）。
 /// 判定看窗口可视矩形是否覆盖显示器 <c>rcMonitor</c>，并排除桌面外壳、常规最大化窗口与本进程窗口。
 /// </summary>
 public static class FullScreenDetector
@@ -43,11 +43,11 @@ public static class FullScreenDetector
     /// <summary><c>WS_MAXIMIZE</c>：窗口处于最大化状态。</summary>
     private const int MaximizedStyle = 0x0100_0000;
 
-    /// <summary>“标题栏 + 可调边框 + 最大化”三位同时成立，才是常规最大化窗口。</summary>
+    /// <summary>「标题栏 + 可调边框 + 最大化」三位同时成立，才是常规最大化窗口。</summary>
     private const int NormalMaximizedStyle = CaptionStyle | ThickFrameStyle | MaximizedStyle;
 
     /// <summary>
-    /// 桌面、桌面工作层与任务栏的窗口类名。这些窗口常年铺满整块屏幕，但不算“全屏应用”，
+    /// 桌面、桌面工作层与任务栏的窗口类名。这些窗口常年铺满整块屏幕，但不算「全屏应用」，
     /// 否则切回桌面就会误判为需要隐藏灵动岛。多屏任务栏的类名是 <c>Shell_SecondaryTrayWnd</c>。
     /// </summary>
     private static readonly HashSet<string> ShellSurfaceClasses = new(StringComparer.OrdinalIgnoreCase)
@@ -59,12 +59,13 @@ public static class FullScreenDetector
     };
 
     /// <summary>判断窗口类名是否属于桌面外壳（桌面、桌面工作层、任务栏）。</summary>
+    /// <param name="className">窗口类名，可以为 <see langword="null"/>。</param>
     /// <returns>属于外壳窗口时返回 <see langword="true"/>。</returns>
     public static bool IsShellSurface(string? className)
         => !string.IsNullOrEmpty(className) && ShellSurfaceClasses.Contains(className);
 
     /// <summary>
-    /// 判断窗口是否是“常规最大化窗口”。任务栏自动隐藏（或副屏不显示任务栏）时，
+    /// 判断窗口是否是「常规最大化窗口」。任务栏自动隐藏（或副屏不显示任务栏）时，
     /// 这类窗口的可视矩形同样铺满 <c>rcMonitor</c>，纯几何判定会把它误当成全屏应用；
     /// 真正的无边框全屏应用使用 <c>WS_POPUP</c>，不会同时带标题栏与可调边框。
     /// </summary>
@@ -124,17 +125,19 @@ public static class FullScreenDetector
     }
 
     /// <summary>采集指定窗口的判定快照。句柄无效或系统查询失败时返回 <see langword="false"/>。</summary>
+    /// <param name="window">目标窗口句柄。</param>
+    /// <param name="probe">成功时输出窗口快照，失败时为 <see langword="default"/>。</param>
     /// <returns>成功采集时返回 <see langword="true"/>。</returns>
     public static bool TryProbe(IntPtr window, out FullScreenProbe probe)
     {
         probe = default;
 
-        if (window == IntPtr.Zero || !WindowingInterop.GetWindowRect(window, out var windowRect))
+        if (window == IntPtr.Zero || !WindowingInterop.GetWindowRect(window, out RECT windowRect))
         {
             return false;
         }
 
-        var monitor = WindowingInterop.MonitorFromWindow(window, WindowingInterop.MONITOR_DEFAULTTONEAREST);
+        IntPtr monitor = WindowingInterop.MonitorFromWindow(window, WindowingInterop.MONITOR_DEFAULTTONEAREST);
         var monitorInfo = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
         if (monitor == IntPtr.Zero || !WindowingInterop.GetMonitorInfo(monitor, ref monitorInfo))
         {
@@ -142,12 +145,12 @@ public static class FullScreenDetector
         }
 
         // 返回 0 说明窗口在查询过程中已销毁，此时 processId 也为 0，直接放弃本次判定。
-        if (WindowingInterop.GetWindowThreadProcessId(window, out var processId) == 0)
+        if (WindowingInterop.GetWindowThreadProcessId(window, out uint processId) == 0)
         {
             return false;
         }
 
-        WindowHost.TryGetWindowStyle(window, out var windowStyle);
+        WindowHost.TryGetWindowStyle(window, out int windowStyle);
 
         probe = new FullScreenProbe(
             ReadVisibleBounds(window, windowRect),
@@ -166,7 +169,7 @@ public static class FullScreenDetector
         => TryProbeForeground(currentProcessId, out _);
 
     /// <summary>
-    /// 探测当前前台窗口是否全屏，并带回窗口快照，供调用方判断它盖住的是哪块显示器。
+    /// 探测当前前台窗口是否全屏，并带回窗口快照，供调用方判断其覆盖哪块显示器。
     /// </summary>
     /// <param name="currentProcessId">Pawland 自身进程 ID。</param>
     /// <param name="probe">全屏判定为真时是被测窗口的快照，否则为 <see langword="default"/>。</param>
@@ -176,8 +179,8 @@ public static class FullScreenDetector
     {
         probe = default;
 
-        var foreground = WindowingInterop.GetForegroundWindow();
-        if (!TryProbe(foreground, out var candidate) || !IsFullScreen(candidate, currentProcessId, tolerance))
+        IntPtr foreground = WindowingInterop.GetForegroundWindow();
+        if (!TryProbe(foreground, out FullScreenProbe candidate) || !IsFullScreen(candidate, currentProcessId, tolerance))
         {
             return false;
         }
@@ -197,10 +200,10 @@ public static class FullScreenDetector
         if (WindowingInterop.DwmGetWindowAttribute(
                 window,
                 WindowingInterop.DWMWA_EXTENDED_FRAME_BOUNDS,
-                out var bounds,
+                out RECT bounds,
                 Marshal.SizeOf<RECT>()) == 0)
         {
-            var visible = RectAdapter.ToPixelRect(bounds);
+            PixelRect visible = RectAdapter.ToPixelRect(bounds);
             if (!visible.IsEmpty)
             {
                 return visible;
@@ -214,7 +217,7 @@ public static class FullScreenDetector
     private static unsafe string? ReadClassName(IntPtr window)
     {
         char* buffer = stackalloc char[MaxClassNameLength];
-        var length = WindowingInterop.GetClassName(window, buffer, MaxClassNameLength);
+        int length = WindowingInterop.GetClassName(window, buffer, MaxClassNameLength);
 
         return length > 0 ? new string(buffer, 0, length) : null;
     }

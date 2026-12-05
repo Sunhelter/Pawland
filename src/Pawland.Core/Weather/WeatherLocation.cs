@@ -1,18 +1,19 @@
 namespace Pawland.Core.Weather;
 
 /// <summary>
-/// 一次天气请求的目标位置。构造时即校验经纬度，外部解析结果必须先过
-/// <see cref="TryCreate"/> 或 <see cref="IsValidCoordinate"/>，不把脏数据带进请求。
+/// 一次天气请求的目标位置。构造时即校验经纬度，外部解析结果须先经
+/// <see cref="TryCreate"/> 或 <see cref="IsValidCoordinate"/> 验证，避免将无效数据传入请求。
 /// </summary>
 public sealed class WeatherLocation
 {
-    /// <summary>没有地名时使用的展示名。</summary>
+    /// <summary>无地名时使用的展示名。</summary>
     public const string DefaultName = "当前位置";
 
-    /// <summary>交给数据源按坐标判定时区的取值。</summary>
+    /// <summary>由数据源按坐标判定时区的取值。</summary>
     public const string AutomaticTimeZone = "auto";
 
-    /// <param name="name">城市名，可为 <see langword="null"/> 或空串，此时用 <see cref="DefaultName"/>。</param>
+    /// <summary>初始化天气请求的目标位置。</summary>
+    /// <param name="name">城市名，可为 <see langword="null"/> 或空串，此时使用 <see cref="DefaultName"/>。</param>
     /// <param name="latitude">纬度，必须为有限数且在 [-90, 90]。</param>
     /// <param name="longitude">经度，必须为有限数且在 [-180, 180]。</param>
     /// <param name="timeZone">时区标识，为空时取 <see cref="AutomaticTimeZone"/>。</param>
@@ -36,8 +37,10 @@ public sealed class WeatherLocation
     /// <summary>城市名，用于展示。</summary>
     public string Name { get; }
 
+    /// <summary>纬度（-90 到 90）。</summary>
     public double Latitude { get; }
 
+    /// <summary>经度（-180 到 180）。</summary>
     public double Longitude { get; }
 
     /// <summary>时区标识，默认 <see cref="AutomaticTimeZone"/>。</summary>

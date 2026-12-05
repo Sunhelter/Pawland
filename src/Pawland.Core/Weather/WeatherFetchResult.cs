@@ -13,6 +13,7 @@ public sealed class WeatherFetchResult
         ErrorMessage = errorMessage;
     }
 
+    /// <summary>本次拉取是否成功。</summary>
     public bool Succeeded { get; }
 
     /// <summary>成功时的快照；失败时为 <see langword="null"/>。</summary>
@@ -26,13 +27,14 @@ public sealed class WeatherFetchResult
 
     /// <summary>
     /// 是否应当停止自动重试。凭据失效、被限流、本地配额耗尽与已熔断这几种情况
-    /// 继续按间隔重试只会更快地失败，必须等用户处理或冷却结束。
+    /// 继续按间隔重试只会加速失败，须等待用户处理或冷却结束。
     /// </summary>
     public bool PausesAutoRetry => FailureKind is WeatherFailureKind.Unauthorized
         or WeatherFailureKind.RateLimited
         or WeatherFailureKind.QuotaExceeded
         or WeatherFailureKind.Paused;
 
+    /// <summary>构造一个成功结果。</summary>
     /// <param name="snapshot">本次拉取到的快照。</param>
     public static WeatherFetchResult Success(WeatherSnapshot snapshot)
     {

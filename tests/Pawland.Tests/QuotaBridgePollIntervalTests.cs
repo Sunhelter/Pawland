@@ -4,7 +4,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 脚本轮询间隔的协议解析与「立即刷新」排队倒计时的纯函数测试（ADR-0008 演进）。
+/// 脚本轮询间隔的协议解析与「立即刷新」排队倒计时的纯函数测试（ADR-0008）。
 /// </summary>
 public sealed class QuotaBridgePollIntervalTests
 {

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -17,10 +16,10 @@ namespace Pawland.App.SettingsUi;
 /// 设置窗口的第四个分组：天气服务（ADR-0006、ADR-0007）。
 /// </summary>
 /// <remarks>
-/// <para>数据源、定位方式、刷新间隔改动后立即写盘；和风天气的 Host 由
+/// <para>数据源、定位方式、刷新间隔改动后立即写盘；和风天气的专属 Host 由
 /// <see cref="QWeatherHostValidator"/> 即时校验，API Key 只写 <see cref="ISecretStore"/>，
 /// 界面上永远只显示「已配置 / 未配置」。</para>
-/// <para>城市搜索复用宿主 <see cref="CapsuleComposition.Geocoding"/> 的共享 <c>HttpClient</c>，
+/// <para>城市搜索复用宿主 <c>CapsuleComposition.Geocoding</c> 的共享 <c>HttpClient</c>，
 /// 请求带窗口级取消令牌：窗口关闭后晚到的结果不再写界面。</para>
 /// </remarks>
 internal sealed partial class WeatherPage : UserControl, ISettingsPage
@@ -39,12 +38,13 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     private bool _manualCityPending;
     private int _refreshCooldownRemaining;
 
-    /// <summary>本次会话按出口 IP 取到的城市；为空表示还没取到或取失败。</summary>
+    /// <summary>本次会话自动定位获取到的城市；为空表示尚未获取或获取失败。</summary>
     private string? _detectedCity;
 
-    /// <summary>按出口 IP 定位已经失败过：界面改提示手动选择城市，不再显示「按出口 IP 自动定位」。</summary>
+    /// <summary>自动定位已经失败过：界面改提示手动选择城市。</summary>
     private bool _detectedCityFailed;
 
+    /// <summary>初始化「天气服务」设置页。</summary>
     /// <param name="session">设置会话，提供配置、凭据、地理编码与天气服务。</param>
     public WeatherPage(SettingsSession session)
     {
@@ -73,7 +73,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         _loading = false;
         UpdateDependentState();
 
-        // 天气开着且为自动定位时，按出口 IP 取一次城市名填进「当前定位城市」。
+        // 天气开启且为自动定位时，自动查询当前城市名称填入「当前定位城市」。
         _ = RefreshDetectedCityAsync();
     }
 
@@ -150,8 +150,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         if (mode == WeatherLocationMode.Manual && (weather.Latitude is null || weather.Longitude is null))
         {
-            // 还没有坐标：先展开手动选择面板让用户挑城市，选中后才真正切到手动定位。
-            // 配置此时仍是自动定位，选中城市时再一并写入经纬度。
+            // 尚未配置坐标：先展开手动选择面板供用户选择城市，选中后才切换为手动定位，
+            // 并一并写入对应经纬度。
             _manualCityPending = true;
             UpdateDependentState();
             return;
@@ -258,7 +258,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     {
         if (_session.Composition is not { } composition)
         {
-            KeyStatusText.Text = "本次会话未装载凭据存储，无法保存 Key。";
+            KeyStatusText.Text = "当前无法访问安全存储，无法保存 API Key。";
             return;
         }
 
@@ -280,7 +280,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
         finally
         {
-            // 明文只在这一次调用里出现，立刻清空输入框。
+            // 明文仅在本次写入时读取，操作完成后立即清空输入框。
             QWeatherKeyBox.Clear();
         }
 
@@ -292,7 +292,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     {
         if (_session.Composition is not { } composition)
         {
-            KeyStatusText.Text = "本次会话未装载凭据存储，无法清除 Key。";
+            KeyStatusText.Text = "当前无法访问安全存储，无法清除 API Key。";
             return;
         }
 
@@ -351,7 +351,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     {
         if (_session.Composition is not { } composition)
         {
-            CitySearchStatusText.Text = "本次会话未装载胶囊服务，无法搜索城市。";
+            CitySearchStatusText.Text = "当前无法使用城市搜索服务，请稍后重试。";
             return;
         }
 
@@ -376,7 +376,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             IReadOnlyList<WeatherLocation> results = await composition.Geocoding
                 .SearchAsync(query, _session.Token);
 
-            // 窗口已关闭：结果直接丢弃，不碰任何控件。
+            // 窗口已关闭：直接丢弃结果，不再访问任何控件。
             if (_session.IsClosed)
             {
                 return;
@@ -392,8 +392,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             CityResults.ItemsSource = _candidates;
             CityResults.Visibility = _candidates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             CitySearchStatusText.Text = _candidates.Count > 0
-                ? "从候选里选一个，会立即改为手动定位并刷新。"
-                : "没有找到匹配的城市，换个写法或加上省份再试。";
+                ? "请从候选中选择城市，选中后将立即切换为手动定位并刷新。"
+                : "未找到匹配的城市，请尝试更换写法或加上省份后重试。";
         }
         catch (OperationCanceledException)
         {
@@ -481,7 +481,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
     private void UpdateKeyStatus()
         => KeyStatusText.Text = _session.Composition is null
-            ? "本次会话未装载凭据存储。"
+            ? "当前无法读取安全存储状态。"
             : AiQuotaSettingsText.FormatApiKeyState(
                 !string.IsNullOrWhiteSpace(_session.Composition.Secrets.ReadString(SecretSlots.QWeatherKey)));
 
@@ -491,7 +491,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         if (snapshot is null)
         {
-            CacheStatusText.Text = "还没有取到天气数据，点「立即刷新」取一次。";
+            CacheStatusText.Text = "尚未获取天气数据，请点击「立即刷新」获取。";
             return;
         }
 
@@ -501,17 +501,17 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         string time = snapshot.FetchedAt.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
 
         string suffix = !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-            ? string.Concat(" · ", snapshot.ErrorMessage, "（显示 ", time, " 的数据）")
+            ? string.Concat(" · ", snapshot.ErrorMessage.TrimEnd('。'), "（缓存于 ", time, "）")
             : snapshot.IsStale
-                ? string.Concat(" · 显示 ", time, " 的缓存")
+                ? string.Concat(" · 缓存于 ", time)
                 : string.Concat(" · 更新于 ", time);
 
         CacheStatusText.Text = string.Concat(city, " · ", temperature, " ", condition, suffix);
     }
 
     /// <summary>
-    /// 天气开启且为自动定位时，按出口 IP 取一次城市名。
-    /// 取不到就把城市标签换成「自动定位失败，请手动选择城市」，并记一条 Warning。
+    /// 天气开启且为自动定位时，自动查询一次当前城市名。
+    /// 失败时将城市标签改为「自动定位失败，请手动选择城市」，并记录一条 Warning。
     /// </summary>
     /// <remarks>本步只取城市，不解析坐标，也不发起天气请求。</remarks>
     private async Task RefreshDetectedCityAsync()
@@ -678,31 +678,17 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         _session.Settings.Island.WeatherCapsuleEnabled = WeatherCapsuleSwitch.IsChecked == true;
         Apply();
 
-        // 打开天气后立刻按出口 IP 取城市；关闭时方法内部直接返回。
+        // 打开天气后立即查询当前城市名；关闭时方法内部直接返回。
         _ = RefreshDetectedCityAsync();
     }
 
     private void OnOpenMeteoAttributionClick(object sender, RoutedEventArgs e)
-        => OpenExternal("https://open-meteo.com/");
+        => _ = SettingsSession.TryOpenUrl("https://open-meteo.com/");
 
     private void OnLicenseAttributionClick(object sender, RoutedEventArgs e)
-        => OpenExternal("https://creativecommons.org/licenses/by/4.0/");
+        => _ = SettingsSession.TryOpenUrl("https://creativecommons.org/licenses/by/4.0/");
 
-    /// <summary>用默认浏览器打开公开链接；失败不打断设置页，也不弹错误框。</summary>
-    private static void OpenExternal(string url)
-    {
-        try
-        {
-            using Process? process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
-            or PlatformNotSupportedException or IOException)
-        {
-            // 打不开浏览器属于环境问题，界面上已有数据来源文字，不需要再提示。
-        }
-    }
-
-    /// <summary>自动定位下显示按 IP 取到的城市或失败提示，手动定位下显示城市与坐标。</summary>
+    /// <summary>自动定位下显示获取到的城市或失败提示，手动定位下显示城市与坐标。</summary>
     private string BuildSelectedCityText(WeatherSettings weather)
     {
         if (weather.LocationMode == WeatherLocationMode.Auto)
@@ -712,12 +698,12 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
                 return _detectedCity;
             }
 
-            return _detectedCityFailed ? "自动定位失败，请手动选择城市" : "按出口 IP 自动定位";
+            return _detectedCityFailed ? "自动定位失败，请手动选择城市" : "自动定位";
         }
 
         if (weather.Latitude is not double latitude || weather.Longitude is not double longitude)
         {
-            return "按出口 IP 自动定位";
+            return "自动定位";
         }
 
         string name = string.IsNullOrWhiteSpace(weather.CityName) ? "当前位置" : weather.CityName;

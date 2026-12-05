@@ -167,8 +167,7 @@ public sealed class CapsuleSettingsTests : IDisposable
     [Fact]
     public void Load_LegacyAiQuotaWithBrowserFields_IgnoresRemovedFields()
     {
-        // CDP 时代（ADR-0007）的 settings.json 里有 browser / userDataDirectory；去 CDP 后这两个字段已移除，
-        // 旧文件必须能无损加载，不能被判成损坏配置。
+        // 历史版本配置中的未知字段必须被忽略并无损加载，不得判定为配置损坏。
         Directory.CreateDirectory(_directory);
         File.WriteAllText(
             _settingsPath,
@@ -484,7 +483,7 @@ public sealed class CapsuleSettingsTests : IDisposable
             {
               "island": {
                 "weather": { "provider": 99, "locationMode": 42 },
-                "aiQuota": { "browser": 7 }
+                "aiQuota": { "carouselMode": 99 }
               }
             }
             """);
@@ -494,6 +493,7 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         Assert.Equal(WeatherProviderKind.OpenMeteo, settings.Island.Weather.Provider);
         Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
+        Assert.Equal(AiQuotaCarouselMode.OnLatestRefresh, settings.Island.AiQuota.CarouselMode);
         Assert.Equal(AiQuotaSettings.DefaultBridgePort, settings.Island.AiQuota.BridgePort);
     }
 

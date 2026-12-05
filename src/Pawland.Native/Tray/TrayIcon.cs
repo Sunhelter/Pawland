@@ -35,7 +35,7 @@ public sealed class TrayIcon : IDisposable
     /// <param name="callbackMessage">图标回调消息号，窗口过程据此识别托盘消息（建议取 <c>WM_APP + n</c>）。</param>
     /// <param name="iconPath">图标文件路径；为空或不存在时使用系统默认图标。</param>
     /// <param name="toolTip">悬停提示文本，超过 127 字符会被截断。</param>
-    public TrayIcon(IntPtr ownerHwnd, uint callbackMessage, string? iconPath, string toolTip = "")
+    public TrayIcon(IntPtr ownerHwnd, uint callbackMessage, string? iconPath, string? toolTip = "")
     {
         if (ownerHwnd == IntPtr.Zero)
         {
@@ -53,14 +53,14 @@ public sealed class TrayIcon : IDisposable
     public event EventHandler<TrayIconClickEventArgs>? Clicked;
 
     /// <summary>
-    /// 资源管理器重启后广播的消息号（"TaskbarCreated"）。宿主窗口收到该消息时应调用 <see cref="Refresh"/>。
+    /// 资源管理器重启后广播的消息号（<c>TaskbarCreated</c>）。宿主窗口收到该消息时应调用 <see cref="Refresh"/>。
     /// </summary>
     public uint TaskbarCreatedMessage => _taskbarCreatedMessage;
 
     /// <summary>通知区域是否已登记本图标。</summary>
     public bool IsVisible => _visible;
 
-    /// <summary>把图标添加到通知区域；已添加时直接返回成功。</summary>
+    /// <summary>将图标添加到通知区域；已添加时直接返回成功。</summary>
     /// <returns>登记成功返回 <see langword="true"/>；外壳不可用（例如资源管理器重启中）返回 <see langword="false"/>。</returns>
     public bool Show()
     {
@@ -83,8 +83,8 @@ public sealed class TrayIcon : IDisposable
 
         if (_visible)
         {
-            // 外壳已经丢了图标，先清掉本地登记状态再重加，避免 NIM_ADD 因重复登记而失败。
-            var stale = CreateData(0);
+            // 外壳已丢失图标，先清除本地登记状态再重新注册，避免 NIM_ADD 因重复登记而失败。
+            NOTIFYICONDATAW stale = CreateData(0);
             NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_DELETE, ref stale);
             _visible = false;
         }
@@ -92,7 +92,9 @@ public sealed class TrayIcon : IDisposable
         TryRegister();
     }
 
-    public void UpdateToolTip(string toolTip)
+    /// <summary>更新悬停提示文本；图标未登记时仅保存文本供后续生效。</summary>
+    /// <param name="toolTip">新的悬停提示文本，超过 127 字符会被截断。</param>
+    public void UpdateToolTip(string? toolTip)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -102,7 +104,7 @@ public sealed class TrayIcon : IDisposable
             return;
         }
 
-        var data = CreateData(NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP);
+        NOTIFYICONDATAW data = CreateData(NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP);
         NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_MODIFY, ref data);
     }
 
@@ -116,7 +118,7 @@ public sealed class TrayIcon : IDisposable
             return;
         }
 
-        var notification = (uint)(lParam.ToInt64() & 0xFFFF);
+        uint notification = (uint)(lParam.ToInt64() & 0xFFFF);
         TrayIconClickKind? kind = notification switch
         {
             NativeMethods.NIN_SELECT or NativeMethods.NIN_KEYSELECT => TrayIconClickKind.Left,
@@ -129,8 +131,8 @@ public sealed class TrayIcon : IDisposable
             return;
         }
 
-        var screenX = (short)(wParam.ToInt64() & 0xFFFF);
-        var screenY = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+        int screenX = unchecked((short)(wParam.ToInt64() & 0xFFFF));
+        int screenY = unchecked((short)((wParam.ToInt64() >> 16) & 0xFFFF));
         Clicked?.Invoke(this, new TrayIconClickEventArgs(kind.Value, screenX, screenY));
     }
 
@@ -144,7 +146,7 @@ public sealed class TrayIcon : IDisposable
 
         if (_visible)
         {
-            var data = CreateData(0);
+            NOTIFYICONDATAW data = CreateData(0);
             NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_DELETE, ref data);
             _visible = false;
         }
@@ -172,7 +174,7 @@ public sealed class TrayIcon : IDisposable
         };
 
         // 局部结构体的固定缓冲区已固定，可直接取指针写入提示文本。
-        var tipText = _toolTip.Length <= 127 ? _toolTip : _toolTip[..127];
+        string tipText = _toolTip.Length <= 127 ? _toolTip : _toolTip[..127];
         var buffer = new Span<char>(data.szTip, 128);
         buffer.Clear();
         tipText.AsSpan().CopyTo(buffer);
@@ -188,7 +190,7 @@ public sealed class TrayIcon : IDisposable
             return true;
         }
 
-        var data = CreateData(NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP);
+        NOTIFYICONDATAW data = CreateData(NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP | NativeMethods.NIF_SHOWTIP);
         if (!NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_ADD, ref data))
         {
             return false;
@@ -196,7 +198,7 @@ public sealed class TrayIcon : IDisposable
 
         // 切到 v4 通知，回调才会携带屏幕锚点并用 WM_CONTEXTMENU 表示右键；
         // 失败时图标仍在，只是退化为旧版消息，无需回滚。
-        var version = CreateVersionData();
+        NOTIFYICONDATAW version = CreateVersionData();
         NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_SETVERSION, ref version);
 
         _visible = true;
@@ -216,7 +218,7 @@ public sealed class TrayIcon : IDisposable
 
     private IntPtr LoadIconHandle(string? iconPath)
     {
-        var size = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXSMICON);
+        int size = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXSMICON);
         if (size <= 0)
         {
             size = 16;
@@ -224,7 +226,7 @@ public sealed class TrayIcon : IDisposable
 
         if (!string.IsNullOrWhiteSpace(iconPath) && File.Exists(iconPath))
         {
-            var handle = NativeMethods.LoadImage(IntPtr.Zero, iconPath, NativeMethods.IMAGE_ICON, size, size, NativeMethods.LR_LOADFROMFILE);
+            IntPtr handle = NativeMethods.LoadImage(IntPtr.Zero, iconPath, NativeMethods.IMAGE_ICON, size, size, NativeMethods.LR_LOADFROMFILE);
             if (handle != IntPtr.Zero)
             {
                 _ownsIconHandle = true;

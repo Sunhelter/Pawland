@@ -12,8 +12,8 @@ namespace Pawland.App.SettingsUi;
 /// 设置窗口的第一个分组：通用设置（ADR-0006）。
 /// </summary>
 /// <remarks>
-/// <para>只承载已落地的能力：小猫显隐、数据与日志（文件位置、日志级别、容量上限、自动清理、手动清理）、版本信息。</para>
-/// <para>开机自启动与主题切换尚未实现，界面上明确标注「随 Phase 4 提供」而不做成无效控件。</para>
+/// <para>承载通用配置项：小猫显隐、数据与日志（文件位置、日志级别、容量上限、自动清理、手动清理）与版本信息。</para>
+/// <para>开机自启动与主题切换暂未开放，界面上明确标注「即将推出」而不做成无效控件。</para>
 /// <para>容量与期限的输入框只在失焦或回车时校验落盘，切换单位分段才即时生效，避免每次按键都写盘并清理目录。</para>
 /// </remarks>
 internal sealed partial class GeneralPage : UserControl, ISettingsPage
@@ -23,6 +23,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
     private bool _loading = true;
     private bool _cleanupRunning;
 
+    /// <summary>初始化「通用设置」页面。</summary>
     /// <param name="session">设置会话，提供配置、小猫显隐与目录入口。</param>
     public GeneralPage(SettingsSession session)
     {
@@ -227,7 +228,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
         if (_session.Composition is not { } composition)
         {
-            ShowCleanupResult("本次会话未装配日志目录，无法清理。");
+            ShowCleanupResult("当前无法访问日志目录，请稍后重试。");
             return;
         }
 
@@ -356,12 +357,12 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         return string.Create(CultureInfo.InvariantCulture, $"{value:0.#} {units[unit]}");
     }
 
-    // 只有失败才提示，成功不打扰。
-    private static void ShowError(string? error)
+    // 只有失败才提示，成功不打扰；统一交由窗口顶部浮层显示，避免模态弹窗打断。
+    private void ShowError(string? error)
     {
-        if (!string.IsNullOrEmpty(error))
+        if (!string.IsNullOrEmpty(error) && Window.GetWindow(this) is SettingsWindow window)
         {
-            MessageBox.Show(error, "Pawland", MessageBoxButton.OK, MessageBoxImage.Warning);
+            window.ShowHint(error.TrimEnd('。'));
         }
     }
 }

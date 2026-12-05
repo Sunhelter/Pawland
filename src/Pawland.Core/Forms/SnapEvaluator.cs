@@ -47,7 +47,7 @@ public static class SnapEvaluator
 
         double threshold = options.ThresholdPixels;
 
-        // 顶边优先：四角不做单独处理，先把顶边吸附点算掉。
+        // 顶边优先：四角不做单独处理，优先计算顶边吸附点。
         if (options.Allows(SnapEdges.Top)
             && IsWithin(pointerPosition.X, workArea.Left, workArea.Right)
             && Math.Abs(pointerPosition.Y - workArea.Top) <= threshold)
@@ -62,13 +62,13 @@ public static class SnapEvaluator
             return new SnapEvaluation(SnapEdges.Top, new PixelPoint(x, workArea.Top));
         }
 
-        // 下边同样可以成岛：水平居中，纵向贴工作区下沿（避让任务栏，锚定 rcWork）。
+        // 下边同样可吸附成岛：水平居中，纵向贴合工作区下沿（避让任务栏，锚定 rcWork）。
         if (options.Allows(SnapEdges.Bottom)
             && IsWithin(pointerPosition.X, workArea.Left, workArea.Right)
             && Math.Abs(pointerPosition.Y - workArea.Bottom) <= threshold)
         {
             PixelSize islandSize = settledSize is { IsEmpty: false } s ? s : windowBounds.Size;
-            var target = new PixelPoint(workArea.CenterX - (islandSize.Width / 2.0), workArea.Bottom - islandSize.Height);
+            PixelPoint target = new(workArea.CenterX - (islandSize.Width / 2.0), workArea.Bottom - islandSize.Height);
 
             return new SnapEvaluation(
                 SnapEdges.Bottom,

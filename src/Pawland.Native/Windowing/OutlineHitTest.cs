@@ -17,9 +17,9 @@ public enum HitTestResult
 /// 全部是纯函数，可在不创建窗口的情况下验证。
 /// </summary>
 /// <remarks>
-/// <c>HTTRANSPARENT</c> 只会把命中测试转给<b>同一线程</b>内的下层窗口，无法跨进程穿透到桌面或其它应用。
+/// <c>HTTRANSPARENT</c> 只会将命中测试转给<b>同一线程</b>内的下层窗口，无法跨进程穿透到桌面或其他应用。
 /// 因此小猫本体窗口在轮廓之外还必须保证像素 <c>alpha</c> 为 0（分层窗口由系统按 alpha 跨进程穿透），
-/// 否则轮廓外的阴影等非零 alpha 区域仍会挡住下层窗口。该约束在接入小猫窗口前需要按 ADR-0002 复核。
+/// 否则轮廓外的阴影等非零 alpha 区域仍会挡住下层窗口。
 /// </remarks>
 public static class OutlineHitTest
 {
@@ -33,22 +33,23 @@ public static class OutlineHitTest
     {
         // 先转成 long 再按 16 位切片：nint 为负时高位是符号扩展，右移后必须再掩码。
         long packed = lParam;
-        var x = unchecked((short)(packed & 0xFFFF));
-        var y = unchecked((short)((packed >> 16) & 0xFFFF));
+        short x = unchecked((short)(packed & 0xFFFF));
+        short y = unchecked((short)((packed >> 16) & 0xFFFF));
 
         return new PixelPoint(x, y);
     }
 
     /// <summary>
-    /// 把屏幕坐标打包成 <c>WM_NCHITTEST</c> 的 <c>lParam</c> 形式（低 16 位 X、高 16 位 Y），
+    /// 将屏幕坐标打包为 <c>WM_NCHITTEST</c> 的 <c>lParam</c> 形式（低 16 位 X、高 16 位 Y），
     /// 便于模拟消息与单元测试。超出 16 位有符号范围的值会被截断。
     /// </summary>
+    /// <param name="point">屏幕物理坐标。</param>
     /// <returns>打包后的 <c>lParam</c>。</returns>
     public static nint PackScreenPoint(PixelPoint point)
     {
-        var x = (int)point.X;
-        var y = (int)point.Y;
-        var packed = ((y & 0xFFFF) << 16) | (x & 0xFFFF);
+        int x = (int)point.X;
+        int y = (int)point.Y;
+        int packed = ((y & 0xFFFF) << 16) | (x & 0xFFFF);
 
         return new nint(packed);
     }
@@ -61,9 +62,9 @@ public static class OutlineHitTest
     {
         ArgumentNullException.ThrowIfNull(outline);
 
-        for (var i = 0; i < outline.Count; i++)
+        for (int i = 0; i < outline.Count; i++)
         {
-            var rect = outline[i];
+            PixelRect rect = outline[i];
             if (rect.IsEmpty)
             {
                 continue;
@@ -81,6 +82,7 @@ public static class OutlineHitTest
     /// <summary>计算命中结果：轮廓内为 <see cref="HitTestResult.Client"/>，否则穿透。</summary>
     /// <param name="outline">屏幕空间的轮廓包围盒集合。</param>
     /// <param name="point">屏幕物理坐标。</param>
+    /// <returns>落在轮廓内返回 <see cref="HitTestResult.Client"/>，否则返回 <see cref="HitTestResult.Transparent"/>。</returns>
     public static HitTestResult Evaluate(IReadOnlyList<PixelRect> outline, PixelPoint point)
         => Contains(outline, point) ? HitTestResult.Client : HitTestResult.Transparent;
 

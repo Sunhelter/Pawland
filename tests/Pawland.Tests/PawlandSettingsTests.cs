@@ -84,6 +84,53 @@ public sealed class PawlandSettingsTests
         Assert.Equal(Path.Combine(expectedDirectory, "settings.json"), PawlandPaths.SettingsFile);
     }
 
+    [Fact]
+    public void PetSettings_Normalize_ResetsTransientAndUndefinedFormsToFree()
+    {
+        foreach (PetForm transient in new[] { PetForm.Dragging, PetForm.Snapping, (PetForm)99 })
+        {
+            var pet = new PetSettings { Form = transient };
+            InvokePetNormalize(pet);
+            Assert.Equal(PetForm.Free, pet.Form);
+        }
+
+        foreach (PetForm stable in new[] { PetForm.Free, PetForm.Islanded })
+        {
+            var pet = new PetSettings { Form = stable };
+            InvokePetNormalize(pet);
+            Assert.Equal(stable, pet.Form);
+        }
+    }
+
+    [Fact]
+    public void PetSettings_Normalize_ClearsNonFiniteCoordinates()
+    {
+        var invalid = new PetSettings
+        {
+            X = double.NaN,
+            Y = double.PositiveInfinity,
+        };
+        InvokePetNormalize(invalid);
+
+        Assert.Null(invalid.X);
+        Assert.Null(invalid.Y);
+
+        var negativeInf = new PetSettings
+        {
+            X = double.NegativeInfinity,
+            Y = 320.5,
+        };
+        InvokePetNormalize(negativeInf);
+
+        Assert.Null(negativeInf.X);
+        Assert.Equal(320.5, negativeInf.Y);
+    }
+
+    private static void InvokePetNormalize(PetSettings pet)
+        => typeof(PetSettings)
+            .GetMethod("Normalize", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(pet, null);
+
     /// <summary>递归遍历配置模型的分组类型，供敏感字段扫描使用。</summary>
     private static IEnumerable<PropertyInfo> EnumerateSettingsProperties(Type root)
     {

@@ -4,7 +4,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.App.Capsules;
 
 /// <summary>
-/// 各 AI 额度平台的官方矢量图标，数据取自 <c>docs/design/icons/*.svg</c> 的 <c>Path</c>。
+/// 各模型用量平台的官方矢量图标，数据取自 <c>docs/design/icons/*.svg</c> 的 <c>Path</c>。
 /// </summary>
 /// <remarks>
 /// 收起态胶囊与设置页共用这一份路径：胶囊里按 13px 画在额度数值前，设置页里按 18px 画在来源名称前。
@@ -99,6 +99,7 @@ internal static class ProviderIcons
     ];
 
     /// <summary>取来源对应的图标路径数据。</summary>
+    /// <param name="kind">额度来源。</param>
     /// <returns>24×24 视图框下的 SVG <c>Path</c> 数据。</returns>
     public static string Of(AiQuotaProviderKind kind) => kind switch
     {

@@ -7,7 +7,7 @@
     <!--
         通用设置，对照 docs/design/03-1-settings-general.html：
         标题下先给「桌面小猫」单张卡片，再按数据与日志、启动与主题、关于分成三组。
-        开机自启动与主题手动切换尚未落地，只标注阶段，不做假开关。
+        开机自启动与主题手动切换暂未开放，统一标注为「即将推出」，不提供无效开关。
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="通用设置" />
@@ -200,7 +200,7 @@
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="手动清理" />
                                 <TextBlock x:Name="CleanupResultText"
                                            Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="删除日志目录下全部按天日志文件。" />
+                                           Text="删除日志目录下全部按天日志文件" />
                             </StackPanel>
 
                             <Button x:Name="CleanupButton"
@@ -229,10 +229,10 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="开机自启动" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="注册到当前用户的启动项，登录 Windows 后自动出现在桌面。" />
+                                           Text="注册到当前用户的启动项，登录 Windows 后自动出现在桌面" />
                             </StackPanel>
                             <Border Grid.Column="1" Style="{StaticResource SettingsPillStyle}">
-                                <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="随 Phase 4 提供" />
+                                <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="即将推出" />
                             </Border>
                         </Grid>
                     </Border>
@@ -248,10 +248,10 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="主题" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="界面始终跟随 Windows 深浅色与强调色；浅色 / 深色手动切换随 Phase 4 提供。" />
+                                           Text="界面始终跟随 Windows 深浅色与强调色，浅色 / 深色手动切换即将推出" />
                             </StackPanel>
                             <Border Grid.Column="1" Style="{StaticResource SettingsPillStyle}">
-                                <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="随 Phase 4 提供" />
+                                <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="即将推出" />
                             </Border>
                         </Grid>
                     </Border>
@@ -278,7 +278,7 @@
                         </Grid>
                         <TextBlock Margin="0,6,0,0"
                                    Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="Windows 11 桌面伴侣：猫咪本体态与顶边灵动岛共用同一套状态机，岛态承载天气与 AI 额度两个信息胶囊。" />
+                                   Text="Windows 11 桌面伴侣：桌面小猫与灵动岛自由切换，岛态承载天气与模型用量模块。" />
                         <TextBlock Margin="0,4,0,0"
                                    Style="{StaticResource SettingsRowDescriptionStyle}"
                                    Text="以 MIT 许可开源。参考与移植说明见仓库根目录的 THIRD_PARTY_NOTICES.md；本程序不收集、不上传任何使用数据。" />

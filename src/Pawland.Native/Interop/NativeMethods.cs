@@ -7,7 +7,7 @@ namespace Pawland.Native.Interop;
 /// </summary>
 internal static partial class NativeMethods
 {
-    /// <summary>托盘回调消息编码：v4 通知把事件类型放在 lParam 低 16 位。</summary>
+    /// <summary>托盘回调消息编码：v4 通知将事件类型置于 <c>lParam</c> 低 16 位。</summary>
     internal const uint NIN_SELECT = 0x0400;
 
     /// <summary>键盘选中图标，与左键点击同样处理。</summary>
@@ -52,6 +52,7 @@ internal static partial class NativeMethods
     internal const uint TPM_NONOTIFY = 0x0080;
     internal const uint TPM_RETURNCMD = 0x0100;
 
+    /// <summary><c>WM_NULL</c>：空消息，关闭托盘菜单后投递以解除窗口前台状态（MSDN 推荐做法）。</summary>
     internal const uint WM_NULL = 0x0000;
 
     [LibraryImport("shell32.dll", EntryPoint = "Shell_NotifyIconW")]
@@ -93,7 +94,7 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     internal static partial int GetSystemMetrics(int nIndex);
 
-    /// <summary>注册系统广播消息（托盘图标用 "TaskbarCreated" 判断资源管理器重启）。</summary>
+    /// <summary>注册系统广播消息（托盘图标用 <c>TaskbarCreated</c> 判断资源管理器重启）。</summary>
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial uint RegisterWindowMessage(string lpString);
 }

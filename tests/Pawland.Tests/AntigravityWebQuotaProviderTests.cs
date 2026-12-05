@@ -5,7 +5,7 @@ namespace Pawland.Tests;
 
 /// <summary>
 /// Antigravity Web 额度源的测试（ADR-0008）：只覆盖额度汇总响应的纯函数解析。
-/// 响应样本取自 2026-12-02 与真实接口联调得到的脱敏数据（不含账号信息）。
+/// 响应样本沿用真实接口返回结构并已脱敏（不含账号信息）。
 /// </summary>
 public sealed class AntigravityWebQuotaProviderTests
 {
@@ -48,7 +48,7 @@ public sealed class AntigravityWebQuotaProviderTests
     [Fact]
     public void ParseQuotaSummary_WhenResetAlreadyPassed_LeavesCountdownEmpty()
     {
-        // 联调样本的重置时刻都在将来；这里把重置时刻挪到过去，倒计时不能出现负值。
+        // 样本的重置时刻都在将来；此处将重置时刻移至过去，倒计时不应出现负值。
         AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseQuotaSummary(
             """[[[null,[[[["gemini-5h","Five Hour Limit Remaining","5h",0.5,null,["1000000000"]]],"Gemini Models"]],"note"]]]""",
             Now);

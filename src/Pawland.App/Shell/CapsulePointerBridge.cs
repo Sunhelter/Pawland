@@ -18,6 +18,7 @@ internal sealed class CapsulePointerBridge
     private readonly Window _window;
     private bool _isDragging;
 
+    /// <summary>初始化指针桥并挂接窗口鼠标与捕获事件。</summary>
     /// <param name="window">承载内容的窗口。</param>
     public CapsulePointerBridge(Window window)
     {
@@ -32,20 +33,25 @@ internal sealed class CapsulePointerBridge
         _window.MouseLeave += OnMouseLeave;
     }
 
+    /// <summary>鼠标左键按下并开始拖拽时触发。</summary>
     public event EventHandler<ShellPointerEventArgs>? Pressed;
 
+    /// <summary>拖拽期间鼠标移动时触发。</summary>
     public event EventHandler<ShellPointerEventArgs>? Moved;
 
     /// <summary>指针释放（含捕获意外丢失）。</summary>
     public event EventHandler<ShellPointerEventArgs>? Released;
 
+    /// <summary>鼠标移入窗口时触发。</summary>
     public event EventHandler? Entered;
 
+    /// <summary>鼠标移出窗口时触发。</summary>
     public event EventHandler? Left;
 
     /// <summary>静默结束拖拽状态，不上报释放事件。</summary>
     public void EndDragSilently() => _isDragging = false;
 
+    /// <summary>取消拖拽并释放鼠标捕获。</summary>
     public void CancelDrag()
     {
         _isDragging = false;

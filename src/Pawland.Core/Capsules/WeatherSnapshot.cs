@@ -8,12 +8,13 @@ namespace Pawland.Core.Capsules;
 /// </summary>
 public sealed class WeatherSnapshot
 {
+    /// <summary>本次天气数据来源。</summary>
     public WeatherProviderKind Provider { get; set; } = WeatherProviderKind.OpenMeteo;
 
     /// <summary>城市名，自动定位时为定位服务返回的地名。</summary>
     public string CityName { get; set; } = string.Empty;
 
-    /// <summary>当前温度（°C）；没有可用数据时为 <see langword="null"/>。</summary>
+    /// <summary>当前温度（°C）；无可用数据时为 <see langword="null"/>。</summary>
     public double? TemperatureCelsius { get; set; }
 
     /// <summary>归一化后的天气状态。</summary>

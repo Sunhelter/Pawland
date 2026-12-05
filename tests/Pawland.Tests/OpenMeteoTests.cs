@@ -26,7 +26,7 @@ public sealed class OpenMeteoTests
     public async Task Fetch_MapsWmoCodeToCondition(int code, WeatherCondition expectedCondition, string expectedText)
     {
         var clock = new FakeClock();
-        var handler = JsonHandler(BuildPayload(code));
+        RecordingHttpMessageHandler handler = JsonHandler(BuildPayload(code));
         using var client = new HttpClient(handler);
         var provider = new OpenMeteoWeatherProvider(client, clock.Read);
 
@@ -75,7 +75,7 @@ public sealed class OpenMeteoTests
     [Fact]
     public async Task Fetch_UsesLocationTimeZone()
     {
-        var handler = JsonHandler(BuildPayload(0));
+        RecordingHttpMessageHandler handler = JsonHandler(BuildPayload(0));
         using var client = new HttpClient(handler);
         var provider = new OpenMeteoWeatherProvider(client);
         var location = new WeatherLocation("上海", 31.2304, 121.4737, "Asia/Shanghai");
@@ -128,7 +128,7 @@ public sealed class OpenMeteoTests
     [Fact]
     public async Task Fetch_WhenPayloadMissesTemperature_ReturnsInvalidResponse()
     {
-        var handler = JsonHandler("""{ "current": { "weather_code": 0 }, "daily": {} }""");
+        RecordingHttpMessageHandler handler = JsonHandler("""{ "current": { "weather_code": 0 }, "daily": {} }""");
         using var client = new HttpClient(handler);
         var provider = new OpenMeteoWeatherProvider(client);
 
@@ -153,7 +153,7 @@ public sealed class OpenMeteoTests
     [Fact]
     public async Task Fetch_WhenNonFiniteTemperature_ReturnsInvalidResponse()
     {
-        var handler = JsonHandler(
+        RecordingHttpMessageHandler handler = JsonHandler(
             """{ "current": { "temperature_2m": "NaN", "weather_code": 0 } }""");
         using var client = new HttpClient(handler);
         var provider = new OpenMeteoWeatherProvider(client);

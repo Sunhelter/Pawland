@@ -16,7 +16,7 @@ namespace Pawland.Native.Security;
 /// <remarks>
 /// <para>加密与解密都带 <c>CRYPTPROTECT_UI_FORBIDDEN</c>，不会弹出交互界面；默认附带应用级熵，
 /// 使其他程序即便以同一用户身份调用 DPAPI 也无法直接解开本应用的密文。</para>
-/// <para>读写失败一律按「没有可用的凭据」处理：<see cref="Read"/> 返回 <see langword="null"/> 而不是抛异常，
+/// <para>读写失败一律按「无可用凭据」处理：<see cref="Read"/> 返回 <see langword="null"/> 而不是抛异常，
 /// 由上层决定是提示重新登录还是降级到缓存。</para>
 /// </remarks>
 public sealed class DpapiSecretStore : ISecretStore
@@ -62,6 +62,7 @@ public sealed class DpapiSecretStore : ISecretStore
     /// <summary>本实例使用的凭据目录（绝对路径）。</summary>
     public string CredentialsDirectory => _directory;
 
+    /// <summary>读取并解密指定槽位的凭据。</summary>
     /// <param name="slot">逻辑槽位键，必须是 <see cref="SecretSlots"/> 允许的写法。</param>
     /// <returns>明文副本；文件缺失、为空、超长、被篡改或解密失败时返回 <see langword="null"/>。</returns>
     /// <exception cref="ArgumentException"><paramref name="slot"/> 不合法。</exception>
@@ -135,7 +136,7 @@ public sealed class DpapiSecretStore : ISecretStore
         {
             byte[] ciphertext = Protect(plaintext);
 
-            // 读取侧会把超过上限的文件当作无效，写侧必须先拦住，避免写出自己读不回的密文。
+            // 读取侧会将超限文件判为无效，写入侧须提前拦截，避免写入无法读回的密文。
             if (ciphertext.Length > MaxCiphertextBytes)
             {
                 throw new InvalidOperationException(
@@ -156,6 +157,7 @@ public sealed class DpapiSecretStore : ISecretStore
         }
     }
 
+    /// <summary>删除指定槽位的密文文件。</summary>
     /// <param name="slot">逻辑槽位键，必须是 <see cref="SecretSlots"/> 允许的写法。</param>
     /// <returns>确实删除了文件时为 <see langword="true"/>；文件不存在或删除失败时为 <see langword="false"/>。</returns>
     /// <exception cref="ArgumentException"><paramref name="slot"/> 不合法。</exception>
@@ -196,7 +198,7 @@ public sealed class DpapiSecretStore : ISecretStore
     private static void WriteAtomically(string path, byte[] ciphertext)
     {
         // 临时名带随机后缀：多个实例或进程同时写同一槽位时不会互相覆盖半成品，
-        // 失败清理也只会删掉自己这一个临时文件。
+        // 失败清理也仅删除当前临时文件。
         string tempPath = $"{path}.{Guid.NewGuid():N}{TempFileSuffix}";
         try
         {
@@ -212,12 +214,12 @@ public sealed class DpapiSecretStore : ISecretStore
                 stream.Flush(flushToDisk: true);
             }
 
-            // MoveFileEx(REPLACE_EXISTING) 在同目录内是原子替换，省掉 Exists 判断与替换之间的竞态。
+            // MoveFileEx(REPLACE_EXISTING) 在同目录内为原子替换，可避免先检查后替换的竞态窗口。
             File.Move(tempPath, path, overwrite: true);
         }
         catch
         {
-            // 失败时清掉半成品，避免留下损坏的临时文件。
+            // 失败时清理未完成的临时文件，避免残留损坏数据。
             TryDeleteFile(tempPath);
             throw;
         }
@@ -269,19 +271,27 @@ public sealed class DpapiSecretStore : ISecretStore
             {
                 throw new CryptographicException(
                     "DPAPI 加密凭据失败。",
-                    new Win32Exception(Marshal.GetLastWin32Error()));
+                    new Win32Exception(Marshal.GetLastPInvokeError()));
             }
 
             try
             {
-                var ciphertext = new byte[output.cbData];
+                if (output.cbData == 0 || output.pbData == IntPtr.Zero)
+                {
+                    throw new CryptographicException("DPAPI 加密未返回有效密文。");
+                }
+
+                byte[] ciphertext = new byte[output.cbData];
                 Marshal.Copy(output.pbData, ciphertext, 0, ciphertext.Length);
                 return ciphertext;
             }
             finally
             {
-                // CryptProtectData 用 LocalAlloc 分配输出缓冲区，必须释放，否则每次写入都泄漏。
-                CryptoInterop.LocalFree(output.pbData);
+                if (output.pbData != IntPtr.Zero)
+                {
+                    // CryptProtectData 使用 LocalAlloc 分配输出缓冲区，必须释放以避免内存泄漏。
+                    CryptoInterop.LocalFree(output.pbData);
+                }
             }
         }
     }
@@ -324,7 +334,7 @@ public sealed class DpapiSecretStore : ISecretStore
                     return null;
                 }
 
-                var plaintext = new byte[output.cbData];
+                byte[] plaintext = new byte[output.cbData];
                 Marshal.Copy(output.pbData, plaintext, 0, plaintext.Length);
                 return plaintext;
             }

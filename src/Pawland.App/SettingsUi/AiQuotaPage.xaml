@@ -61,7 +61,7 @@
                                              GroupName="QuotaDisplayStyle"
                                              IsEnabled="False"
                                              Style="{StaticResource SettingsSegmentStyle}"
-                                             ToolTip="随 Phase 4 提供" />
+                                             ToolTip="即将推出" />
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -266,7 +266,7 @@
             <!-- 已接入的来源卡片，按来源固定顺序排列 -->
             <StackPanel x:Name="ProviderPanel" />
 
-            <!-- 空状态：还没有接入任何来源 -->
+            <!-- 空状态：尚未接入任何来源 -->
             <Border x:Name="EmptyStateCard" Style="{StaticResource SettingsCardStyle}">
                 <Border Style="{StaticResource SettingsRowStyle}">
                     <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="尚未接入账号" />

@@ -5,8 +5,8 @@ namespace Pawland.Core;
 /// </summary>
 /// <remarks>
 /// <see cref="ArgumentOutOfRangeException.ThrowIfNegative"/> 与 <see cref="ArgumentOutOfRangeException.ThrowIfNegativeOrZero"/>
-/// 对 <see cref="double.NaN"/> 与无穷都不抛异常（比较恒为 <see langword="false"/>），
-/// 直接用它们做校验会放过让积分永不收敛的取值。这里的入口一律先判有限性再判区间。
+/// 对 <see cref="double.NaN"/> 与无穷大均不抛出异常（比较恒为 <see langword="false"/>），
+/// 直接使用它们做校验会遗漏导致积分永不收敛的非法输入。这里的入口统一先判有限性再判区间。
 /// </remarks>
 internal static class NumericGuard
 {
@@ -36,7 +36,7 @@ internal static class NumericGuard
 
     /// <summary>
     /// 要求为有限且严格为正的数。用于刚度、阻尼与各类容差：
-    /// 取 0 会让弹簧永远收敛不了，上层就永远停不了渲染循环（AGENTS.md「静止零功耗」）。
+    /// 取 0 会导致弹簧无法收敛，上层渲染循环也无法停止（AGENTS.md「静止零功耗」）。
     /// </summary>
     /// <param name="value">待校验的数值。</param>
     /// <param name="paramName">参数名，用于异常信息。</param>

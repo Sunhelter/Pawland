@@ -9,7 +9,7 @@ namespace Pawland.Native.Windowing;
 /// <see cref="Monitor"/> 是物理范围 <c>rcMonitor</c>（含任务栏），
 /// <see cref="WorkArea"/> 是可用工作区 <c>rcWork</c>（不含任务栏），吸附与钳制只用后者（ADR-0002）。
 /// </summary>
-/// <param name="Monitor">监视器范围 <c>rcMonitor</c>，物理像素。</param>
+/// <param name="Monitor">显示器范围 <c>rcMonitor</c>，物理像素。</param>
 /// <param name="WorkArea">工作区 <c>rcWork</c>，物理像素。</param>
 /// <param name="Dpi">该显示器的有效 DPI，取不到时为 96。</param>
 public readonly record struct MonitorInfo(PixelRect Monitor, PixelRect WorkArea, uint Dpi)
@@ -19,7 +19,7 @@ public readonly record struct MonitorInfo(PixelRect Monitor, PixelRect WorkArea,
 }
 
 /// <summary>
-/// 显示器查询：按屏幕点或窗口句柄取所在显示器的工作区、监视器范围与 DPI。
+/// 显示器查询：按屏幕点或窗口句柄取所在显示器的工作区、显示器范围与 DPI。
 /// 所有结果都以物理像素映射为 <see cref="PixelRect"/> / <see cref="PixelPoint"/>（ADR-0002）。
 /// </summary>
 public static class MonitorQuery
@@ -31,14 +31,15 @@ public static class MonitorQuery
     /// <summary>主显示器工作区 <c>rcWork</c>，小猫首次出现与显示器变化时的回退落点。</summary>
     public static PixelRect PrimaryWorkArea => Primary.WorkArea;
 
-    /// <summary>主显示器监视器范围 <c>rcMonitor</c>。</summary>
+    /// <summary>主显示器物理范围 <c>rcMonitor</c>。</summary>
     public static PixelRect PrimaryMonitorArea => Primary.Monitor;
 
     /// <summary>取屏幕点所在显示器（点落在显示器之间的空隙时取最近的一台）。</summary>
+    /// <param name="point">屏幕物理像素坐标。</param>
     /// <returns>该显示器的几何与 DPI；查询失败时为空矩形 + 96 DPI。</returns>
     public static MonitorInfo FromPoint(PixelPoint point)
     {
-        var monitor = WindowingInterop.MonitorFromPoint(
+        IntPtr monitor = WindowingInterop.MonitorFromPoint(
             // 用 Floor 而不是直接截断：(int)-0.4 会变成 0，把副屏左侧的负坐标错算到主屏上。
             new POINT((int)Math.Floor(point.X), (int)Math.Floor(point.Y)),
             WindowingInterop.MONITOR_DEFAULTTONEAREST);
@@ -51,7 +52,7 @@ public static class MonitorQuery
     /// <returns>该显示器的几何与 DPI；查询失败时为空矩形 + 96 DPI。</returns>
     public static MonitorInfo FromHandle(IntPtr handle)
     {
-        var monitor = handle == IntPtr.Zero
+        IntPtr monitor = handle == IntPtr.Zero
             ? WindowingInterop.MonitorFromWindow(IntPtr.Zero, WindowingInterop.MONITOR_DEFAULTTOPRIMARY)
             : WindowingInterop.MonitorFromWindow(handle, WindowingInterop.MONITOR_DEFAULTTONEAREST);
 
@@ -59,13 +60,21 @@ public static class MonitorQuery
     }
 
     /// <summary>
-    /// 取窗口所在显示器的 DPI。优先 <c>GetDpiForWindow</c>，失败时按监视器取，
+    /// 取窗口所在显示器的 DPI。优先 <c>GetDpiForWindow</c>，失败时按显示器取，
     /// 仍然失败则回落到 96（100% 缩放）。
     /// </summary>
+    /// <param name="handle">窗口句柄，传入零表示查询主显示器。</param>
     /// <returns>有效 DPI。</returns>
     public static uint DpiForWindow(IntPtr handle)
     {
-        var dpi = WindowingInterop.GetDpiForWindow(handle);
+        if (handle == IntPtr.Zero)
+        {
+            return DpiForMonitor(WindowingInterop.MonitorFromWindow(
+                IntPtr.Zero,
+                WindowingInterop.MONITOR_DEFAULTTOPRIMARY));
+        }
+
+        uint dpi = WindowingInterop.GetDpiForWindow(handle);
         if (dpi != 0)
         {
             return dpi;
@@ -73,10 +82,7 @@ public static class MonitorQuery
 
         return DpiForMonitor(WindowingInterop.MonitorFromWindow(
             handle,
-            // 与 FromHandle 保持一致：句柄为空时按主显示器取，避免两处默认显示器口径不同。
-            handle == IntPtr.Zero
-                ? WindowingInterop.MONITOR_DEFAULTTOPRIMARY
-                : WindowingInterop.MONITOR_DEFAULTTONEAREST));
+            WindowingInterop.MONITOR_DEFAULTTONEAREST));
     }
 
     /// <summary>
@@ -89,16 +95,16 @@ public static class MonitorQuery
     {
         if (monitor == IntPtr.Zero)
         {
-            return WindowingInterop.DEFAULT_DPI;
+            return DpiConversion.DefaultDpi;
         }
 
-        if (WindowingInterop.GetDpiForMonitor(monitor, WindowingInterop.MDT_EFFECTIVE_DPI, out var dpiX, out _) == 0
+        if (WindowingInterop.GetDpiForMonitor(monitor, WindowingInterop.MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0
             && dpiX != 0)
         {
             return dpiX;
         }
 
-        return WindowingInterop.DEFAULT_DPI;
+        return DpiConversion.DefaultDpi;
     }
 
     /// <summary>把 <c>HMONITOR</c> 读成 <see cref="MonitorInfo"/>。</summary>
@@ -114,7 +120,7 @@ public static class MonitorQuery
             return new MonitorInfo(PixelRect.Empty, PixelRect.Empty, DpiConversion.Normalize(dpi));
         }
 
-        var effectiveDpi = DpiConversion.Normalize(dpi == 0 ? DpiForMonitor(monitor) : dpi);
+        uint effectiveDpi = DpiConversion.Normalize(dpi == 0 ? DpiForMonitor(monitor) : dpi);
 
         return new MonitorInfo(RectAdapter.ToPixelRect(info.rcMonitor), RectAdapter.ToPixelRect(info.rcWork), effectiveDpi);
     }

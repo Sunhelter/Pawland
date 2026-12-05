@@ -44,7 +44,7 @@ internal static class WeatherHttp
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            // 调用方没取消却抛了取消异常，只可能是 HttpClient.Timeout 触发的。
+            // 调用方未主动取消却抛出取消异常时，仅可能由 HttpClient.Timeout 触发。
             return new HttpOutcome(
                 false,
                 0,
@@ -56,7 +56,7 @@ internal static class WeatherHttp
         }
     }
 
-    /// <summary>把非成功状态码映射成失败归类。</summary>
+    /// <summary>将非成功状态码映射为失败归类。</summary>
     private static HttpOutcome FromStatus(HttpResponseMessage response)
     {
         int status = (int)response.StatusCode;
@@ -75,7 +75,7 @@ internal static class WeatherHttp
 
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {
-            // Retry-After 可能是秒数，也可能是 HTTP-date，两种都原样带出去交给调用方按时钟换算。
+            // Retry-After 可能为秒数或 HTTP-date，均原样传出由调用方按时钟换算。
             RetryConditionHeaderValue? retryAfter = response.Headers.RetryAfter;
 
             return new HttpOutcome(
@@ -93,7 +93,7 @@ internal static class WeatherHttp
             status,
             null,
             WeatherFailureKind.Network,
-            string.Create(CultureInfo.InvariantCulture, $"天气服务返回了 HTTP {status}，请稍后重试。"),
+            string.Create(CultureInfo.InvariantCulture, $"天气服务返回 HTTP {status}，请稍后重试。"),
             null,
             null);
     }

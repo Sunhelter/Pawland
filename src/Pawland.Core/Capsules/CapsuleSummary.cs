@@ -13,22 +13,21 @@ namespace Pawland.Core.Capsules;
 /// </remarks>
 public static class CapsuleSummary
 {
+    /// <summary>温度缺失时的占位符。</summary>
     public const string TemperaturePlaceholder = "--°";
 
+    /// <summary>百分比缺失时的占位符。</summary>
     public const string PercentPlaceholder = "--%";
 
-    /// <summary>AI 槽位没有数据时的占位符。</summary>
+    /// <summary>模型用量槽位无数据时的占位符。</summary>
     public const string AiPlaceholder = "--";
 
-    /// <summary>AI 来源未连接或采集失败时的短提示。</summary>
+    /// <summary>模型用量来源未连接或同步失败时的短提示。</summary>
     public const string AiUnavailable = "未连接";
 
-    /// <summary>未知天气或没有数据时使用的符号。</summary>
-    public const string UnknownGlyph = "·";
-
-    /// <summary>把温度格式化成整数加度数符号。</summary>
+    /// <summary>将温度格式化为整数加度数符号。</summary>
     /// <param name="celsius">摄氏温度，可以为 <see langword="null"/> 或非有限数。</param>
-    /// <returns>形如 <c>24°</c> 的文本；没有可用数值时返回 <see cref="TemperaturePlaceholder"/>。</returns>
+    /// <returns>形如 <c>24°</c> 的文本；无可用数值时返回 <see cref="TemperaturePlaceholder"/>。</returns>
     public static string FormatTemperature(double? celsius)
     {
         if (celsius is not double value || !double.IsFinite(value))
@@ -40,9 +39,9 @@ public static class CapsuleSummary
         return string.Create(CultureInfo.InvariantCulture, $"{(int)rounded}°");
     }
 
-    /// <summary>把剩余百分比格式化成整数百分比。</summary>
+    /// <summary>将百分比格式化为整数百分比文本（兼用于已用与剩余比例）。</summary>
     /// <param name="percent">0 到 100 的百分比，可以为 <see langword="null"/> 或非有限数。</param>
-    /// <returns>形如 <c>84%</c> 的文本；没有可用数值时返回 <see cref="PercentPlaceholder"/>。</returns>
+    /// <returns>形如 <c>84%</c> 的文本；无可用数值时返回 <see cref="PercentPlaceholder"/>。</returns>
     public static string FormatPercent(double? percent)
     {
         if (percent is not double value || !double.IsFinite(value))
@@ -55,48 +54,26 @@ public static class CapsuleSummary
         return string.Create(CultureInfo.InvariantCulture, $"{(int)rounded}%");
     }
 
-    /// <summary>取天气状态对应的单字符符号。</summary>
-    /// <param name="condition">归一化后的天气状态。</param>
-    /// <returns>单个字符的符号；无法识别时返回 <see cref="UnknownGlyph"/>。</returns>
-    public static string WeatherGlyph(WeatherCondition condition) => condition switch
-    {
-        WeatherCondition.Clear => "☀",
-        WeatherCondition.PartlyCloudy => "⛅",
-        WeatherCondition.Cloudy => "☁",
-        WeatherCondition.Fog => "≋",
-        WeatherCondition.Drizzle => "☂",
-        WeatherCondition.Rain => "☂",
-        WeatherCondition.Snow => "❄",
-        WeatherCondition.Thunderstorm => "⚡",
-        WeatherCondition.Windy => "≫",
-        _ => UnknownGlyph,
-    };
-
-    /// <summary>取天气快照对应的胶囊温度文本。</summary>
+    /// <summary>获取天气快照对应的胶囊温度文本。</summary>
     /// <param name="snapshot">天气快照，可以为 <see langword="null"/>。</param>
-    /// <returns>形如 <c>24°</c> 的文本；没有快照或没有温度时返回占位符。</returns>
+    /// <returns>形如 <c>24°</c> 的文本；无快照或无温度时返回占位符。</returns>
     public static string FormatWeatherTemperature(WeatherSnapshot? snapshot)
         => FormatTemperature(snapshot?.TemperatureCelsius);
 
-    /// <summary>判断某个来源是否以余额（而不是额度百分比）为主指标。</summary>
+    /// <summary>判断来源是否以余额或积分作为主指标。</summary>
+    /// <param name="kind">模型用量来源。</param>
     /// <returns>WorkBuddy 积分与 DeepSeek 账户余额返回 <see langword="true"/>。</returns>
     public static bool IsBalanceProvider(AiQuotaProviderKind kind)
         => kind is AiQuotaProviderKind.WorkBuddy or AiQuotaProviderKind.DeepSeekWeb;
 
-    /// <summary>取来源的简短展示名，用于卡片标题与提示。</summary>
-    /// <returns>紧凑的名称；未定义的来源返回「AI 额度」。</returns>
-    public static string DisplayNameOf(AiQuotaProviderKind kind) => kind switch
-    {
-        AiQuotaProviderKind.GeminiWeb => "Gemini",
-        AiQuotaProviderKind.WorkBuddy => "WorkBuddy",
-        AiQuotaProviderKind.OpenCodeGo => "OpenCode Go",
-        AiQuotaProviderKind.AntigravityWeb => "Antigravity",
-        AiQuotaProviderKind.DeepSeekWeb => "DeepSeek",
-        AiQuotaProviderKind.StitchWeb => "Stitch",
-        _ => "AI 额度",
-    };
+    /// <summary>获取来源的简短展示名，用于卡片标题与提示。</summary>
+    /// <param name="kind">模型用量来源。</param>
+    /// <returns>展示名称；未定义来源返回「模型用量」。</returns>
+    public static string DisplayNameOf(AiQuotaProviderKind kind)
+        => Enum.IsDefined(kind) ? AiQuotaSettingsText.ProviderName(kind) : "模型用量";
 
-    /// <summary>取圆环中心使用的平台标识（两个字母以内）。</summary>
+    /// <summary>获取圆环中心使用的平台短标识（两个字母以内）。</summary>
+    /// <param name="kind">模型用量来源。</param>
     /// <returns>形如 <c>G</c>、<c>WB</c> 的短标识。</returns>
     public static string MonogramOf(AiQuotaProviderKind kind) => kind switch
     {
@@ -109,12 +86,12 @@ public static class CapsuleSummary
         _ => "AI",
     };
 
-    /// <summary>把单个来源的快照压缩成收起态 AI 槽位的摘要文本。</summary>
+    /// <summary>将单个来源的快照压缩为收起态槽位摘要文本。</summary>
     /// <param name="snapshot">当前轮播到的来源快照，可以为 <see langword="null"/>。</param>
     /// <returns>
     /// 百分比类返回形如 <c>84%</c>（已用比例，与双环弧长、三档语义色同一口径），
     /// 余额类返回形如 <c>¥24.5</c> 或 <c>1,280分</c>；
-    /// 没有数据时返回占位符，从未连上时返回「未连接」。
+    /// 无数据时返回占位符，未连接或失败时返回「未连接」。
     /// </returns>
     public static string FormatAiSlot(AiQuotaSnapshot? snapshot)
     {
@@ -139,15 +116,15 @@ public static class CapsuleSummary
             return FormatAmount(fallback.RemainingAmount!.Value, fallback.Unit);
         }
 
-        // 窗口为空且采集失败：数据源未知，不能写成 0%。
+        // 窗口为空且同步失败时不显示 0%，避免误判为额度耗尽。
         return snapshot.Succeeded ? AiPlaceholder : AiUnavailable;
     }
 
     /// <summary>
-    /// 生成 AI 槽位的悬停提示：来源、数值或失败原因，以及数据时间。
+    /// 生成收起态槽位的悬停提示：包含来源名称、数值或失败原因及更新时间（统一不带句末句号）。
     /// </summary>
     /// <param name="snapshot">当前轮播到的来源快照，可以为 <see langword="null"/>。</param>
-    /// <returns>一到两行的中文提示；没有快照时为空串。</returns>
+    /// <returns>单行或双行中文提示；无快照时为空串。</returns>
     public static string FormatAiTooltip(AiQuotaSnapshot? snapshot)
     {
         if (snapshot is null)
@@ -163,7 +140,7 @@ public static class CapsuleSummary
         {
             string reason = string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
                 ? "未连接，请在设置中确认该来源已启用"
-                : snapshot.ErrorMessage!;
+                : snapshot.ErrorMessage!.Trim().TrimEnd('。');
 
             return string.Concat(name, "：", reason);
         }

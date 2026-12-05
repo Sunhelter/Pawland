@@ -15,12 +15,12 @@ namespace Pawland.App.SettingsUi;
 /// 设置窗口的第五个分组：模型用量（ADR-0006、ADR-0007、ADR-0008）。
 /// </summary>
 /// <remarks>
-/// <para>页面负责总开关、浏览器同步脚本卡片、已接入账号列表与添加入口：各来源默认都没有接入，
+/// <para>页面负责总开关、浏览器同步脚本卡片、已接入账号列表与添加入口：各来源默认均未接入，
 /// 列表初始为空，直到用户通过「添加账号」启用其中一个。</para>
-/// <para>网页源的数据由篡改猴脚本经本机回环桥接推送，页面只展示配对状态、端口与最近同步时刻；
-/// 安装脚本、一键配对与重置配对都在这一页完成，不再有任何远程调试入口。</para>
-/// <para>卡片的开关只管「是否参与更新」，关掉后卡片以过期样式留在列表里；
-/// 只有「移除账号 / 清空 Key」才会清凭据并删掉账号。</para>
+/// <para>网页源的数据由篡改猴脚本经本机回环桥接推送，页面仅展示配对状态、端口与最近同步时刻；
+/// 安装脚本、一键配对与取消配对均在此页完成。</para>
+/// <para>卡片的开关只控制「是否参与更新」，关闭后卡片以过期样式留在列表中；
+/// 只有「移除账号 / 清除 API Key」才会清除凭据并从列表中移除账号。</para>
 /// </remarks>
 internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 {
@@ -37,6 +37,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
     private bool _loading = true;
 
+    /// <summary>初始化「模型用量」设置页。</summary>
     /// <param name="session">设置会话，提供配置、桥接状态与单源刷新入口。</param>
     public AiQuotaPage(SettingsSession session)
     {
@@ -72,7 +73,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         AiQuotaCapsuleSwitch.IsChecked = _session.Settings.Island.AiQuotaCapsuleEnabled;
 
-        // 脚本同步会频繁触发页面重绘，用户正在改端口时不能把输入框里的值冲掉。
+        // 脚本同步会频繁触发页面重绘，用户正在修改端口时不能覆盖输入框里的内容。
         if (!BridgePortBox.IsKeyboardFocusWithin)
         {
             BridgePortBox.Text = _session.Settings.Island.AiQuota.BridgePort.ToString(CultureInfo.InvariantCulture);
@@ -169,7 +170,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
                 : paired ? "QuotaToneSuccessBrush" : "TextFillColorTertiaryBrush");
 
         // 同一个位置只露当前能做的动作：未配对是「一键配对」，已配对是「取消配对」。
-        // 桥接未启动时配对页根本打不开，配对按钮直接置灰，避免点了没反应。
+        // 桥接未启动时配对页无法打开，配对按钮直接禁用。
         PairingActionButton.Content = paired ? "取消配对" : "一键配对";
         PairingActionButton.IsEnabled = auth is not null
             && (paired || bridge is { IsRunning: true });
@@ -177,7 +178,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         ScriptSettingsButton.IsEnabled = _session.Coordinator?.BridgeSettingsUri is not null;
     }
 
-    /// <summary>显示一句一次性提示（配对失败、已重置配对等），交由窗口顶部的浮层呈现。</summary>
+    /// <summary>显示一句一次性提示（配对失败、已取消配对等），交由窗口顶部的浮层呈现。</summary>
     /// <param name="text">中文提示；为空时收起当前提示。</param>
     /// <remarks>浮层独立于页面内容，出现与消失都不改变卡片高度，页面不会随点击跳动。</remarks>
     private void ShowBridgeAction(string? text)
@@ -252,12 +253,12 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
     private static string BuildUpdateIntervalHint() => string.Create(
         CultureInfo.InvariantCulture,
-        $"可调范围 {AiQuotaSettings.MinStaggeredPollIntervalMinutes}–{AiQuotaSettings.MaxStaggeredPollIntervalMinutes} 分钟，默认 {AiQuotaSettings.DefaultStaggeredPollIntervalMinutes} 分钟；修改后立即生效。");
+        $"可调范围 {AiQuotaSettings.MinStaggeredPollIntervalMinutes}–{AiQuotaSettings.MaxStaggeredPollIntervalMinutes} 分钟，默认 {AiQuotaSettings.DefaultStaggeredPollIntervalMinutes} 分钟；修改后立即生效");
 
     /// <summary>
     /// 配对动作：未配对时签发配对码并打开配对页，已配对时吊销令牌。
     /// </summary>
-    /// <remarks>按钮文案由 <see cref="UpdateBridgeStatus"/> 按状态切换，这里再按状态兜一次底。</remarks>
+    /// <remarks>按钮文案由 <see cref="UpdateBridgeStatus"/> 按状态切换，此处再按当前配对状态进行保护。</remarks>
     private void OnPairingActionClick(object sender, RoutedEventArgs e)
     {
         if (_session.Coordinator?.BridgeAuth is { IsPaired: true })
@@ -287,18 +288,18 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             : "无法自动打开浏览器，请检查默认浏览器设置后重试");
     }
 
-    /// <summary>取消配对：吊销本地令牌，脚本下次请求会被拒并自行清掉本地令牌。</summary>
+    /// <summary>取消配对：吊销本地令牌，脚本下次请求将被拒绝并自行清除本地令牌。</summary>
     private void OnResetPairing()
     {
         if (_session.Coordinator?.BridgeAuth is not { } auth)
         {
-            ShowBridgeAction("本次会话未装载桥接状态机，无法取消配对");
+            ShowBridgeAction("当前无法访问桥接状态，无法取消配对");
             return;
         }
 
         auth.ResetToken();
 
-        // 重置后脚本连不上，排队中的手动任务也不会再执行：一并清掉并立即重绘卡片，按钮才不会继续灰着。
+        // 取消后脚本无法连接，排队中的手动任务不再执行：一并清除并立即重绘卡片，使按钮恢复可用状态。
         _session.Coordinator?.ClearBridgeRefreshQueue();
         UpdateBridgeStatus();
 
@@ -307,10 +308,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             card.Refresh();
         }
 
-        // 聚合卡片的「已加入更新队列」也靠租约/版本恢复：清队列后必须立刻重绘，按钮才不会继续灰着。
+        // 聚合卡片的「已加入更新队列」同样依赖租约或版本恢复：清队列后需立刻重绘，使按钮恢复可用。
         _googleCard?.Refresh();
 
-        // 服务端已吊销令牌，脚本下一轮请求会收到 401 并自己清掉本地配对，不必让用户去脚本菜单手动操作。
+        // 服务端已吊销令牌，脚本下一轮请求会收到 401 并自动清除本地配对，无需用户手动重置脚本。
         ShowBridgeAction("已取消配对，脚本下次请求将提示重新配对；点击「一键配对」即可重新接入");
     }
 
@@ -354,7 +355,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         BridgePortBox.Text = port.ToString(CultureInfo.InvariantCulture);
         UpdateBridgeStatus();
 
-        // 新端口没绑上时状态行已经在报原因，别再说「已改用端口」，两句话会互相打脸。
+        // 新端口绑定失败时状态行已报告原因，避免浮层再给出冲突提示。
         ShowBridgeAction(_session.Coordinator?.BridgeServer is { IsRunning: true }
             ? $"本地桥接端口已修改为 {port.ToString(CultureInfo.InvariantCulture)}，请在脚本设置页同步修改端口"
             : "新端口未能启动监听，请检查是否被其他程序占用");
@@ -365,13 +366,12 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     /// 其余来源各自一张卡片；开关只决定是否参与更新，不再决定卡片去留。
     /// </summary>
     /// <remarks>
-    /// 升级前只单独接入了 Gemini 或 Antigravity 的配置同样落在聚合卡片里：
-    /// 去留只看 <c>AttachedProviders</c>，所以旧备注与启用状态都不会丢。
+    /// 只单独接入 Gemini 或 Antigravity 的配置同样落在聚合卡片里：
+    /// 去留只看 <c>AttachedProviders</c>，启用状态与备注均不会丢失。
     /// </remarks>
     private void RebuildCards()
     {
         ProviderPanel.Children.Clear();
-        PruneGoogleCards();
 
         int added = 0;
 
@@ -402,11 +402,11 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     }
 
     /// <summary>
-    /// 判断某个来源是否还算「已接入账号」：记在已接入清单里、配置上仍标着启用，或 OpenCode Go 的 Key 仍在。
+    /// 判断某个来源是否还算「已接入账号」：记在已接入清单里、配置上仍标着启用，或 OpenCode Go 的 API Key 仍在。
     /// </summary>
     /// <remarks>
-    /// 网页源没有本地凭据可判断，靠 <c>AttachedProviders</c> 这份持久清单：关掉卡片开关只是暂停更新，
-    /// 卡片仍按过期样式留在列表里；只有「移除账号 / 清空 Key」才会把它从清单和列表里一起摘掉。
+    /// 网页源没有本地凭据可判断，依赖 <c>AttachedProviders</c> 清单：关闭卡片开关只是暂停更新，
+    /// 卡片仍按过期样式留在列表中；只有「移除账号 / 清除 API Key」才会把它从清单和列表中一并移除。
     /// </remarks>
     private bool HasAccount(AiQuotaProviderKind kind)
     {
@@ -420,7 +420,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         return kind == AiQuotaProviderKind.OpenCodeGo && HasSavedApiKey();
     }
 
-    /// <summary>OpenCode Go 的 Key 是否还在；读取失败按「没有」处理，只影响卡片去留。</summary>
+    /// <summary>OpenCode Go 的 API Key 是否仍在；读取失败按「没有」处理，只影响卡片去留。</summary>
     private bool HasSavedApiKey()
     {
         if (_session.Composition is not { } composition)
@@ -435,25 +435,6 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             return false;
-        }
-    }
-
-    /// <summary>
-    /// 丢弃早年按单来源建出来的 Google 卡片：聚合后它们不再进列表，
-    /// 留着只会在每次快照推送时白跑一遍重绘。
-    /// </summary>
-    private void PruneGoogleCards()
-    {
-        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
-        {
-            if (!_cards.Remove(kind, out ProviderCard? stale))
-            {
-                continue;
-            }
-
-            stale.EnabledChanged -= OnCardEnabledChanged;
-            stale.AccountRemoved -= OnCardAccountRemoved;
-            stale.Detach();
         }
     }
 
@@ -542,7 +523,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
     }
 
-    /// <summary>账号被删除：把卡片从列表与缓存里摘掉，只剩一个空状态时显示空状态。</summary>
+    /// <summary>账号被删除：把卡片从列表与缓存中移除，没有剩余账号时显示空状态。</summary>
     private void OnCardAccountRemoved(object? sender, EventArgs e)
     {
         if (_session.IsClosed)
@@ -592,7 +573,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             return;
         }
 
-        // 关窗就重绘：只改共享备注、或只摘掉某个子服务时 AddedProviders 是空的，但卡片内容已经变了。
+        // 关闭弹窗即重绘：仅修改共享备注或移除子服务时 AddedProviders 为空，卡片展示仍需同步更新。
         Refresh();
 
         var googleAdded = new List<AiQuotaProviderKind>();

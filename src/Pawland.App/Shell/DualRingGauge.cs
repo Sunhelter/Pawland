@@ -36,12 +36,14 @@ internal sealed class DualRingGauge : FrameworkElement
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender, OnInnerPercentChanged));
 
+    /// <summary>是否绘制外环的依赖属性。</summary>
     public static readonly DependencyProperty HasOuterProperty = DependencyProperty.Register(
         nameof(HasOuter),
         typeof(bool),
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    /// <summary>是否绘制内环的依赖属性。</summary>
     public static readonly DependencyProperty HasInnerProperty = DependencyProperty.Register(
         nameof(HasInner),
         typeof(bool),

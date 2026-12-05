@@ -3,7 +3,7 @@ using Pawland.Core.Forms;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 灵动岛四边停靠、两种收起态外观与 Flyout 自动弹出方向（ADR-0002 / ADR-0006 变更记录）。
+/// 灵动岛四边停靠、两种收起态外观与 Flyout 自动弹出方向（ADR-0002、ADR-0006）。
 /// </summary>
 public sealed class FourEdgePlacementTests
 {

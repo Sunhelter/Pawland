@@ -149,7 +149,7 @@ public sealed class DiagnosticsSettingsTests : IDisposable
         DiagnosticsSettings diagnostics = store.Load().Diagnostics;
 
         Assert.Equal(LogLevel.Error, diagnostics.MinimumLevel);
-        Assert.Equal(RetentionPolicy.MinValue, diagnostics.MaxSizeValue);
+        Assert.Equal(RetentionPolicy.DefaultMaxSizeValue, diagnostics.MaxSizeValue);
         Assert.Equal(LogSizeUnit.MB, diagnostics.MaxSizeUnit);
         // 未定义的单位退回天，数值钳到按天计的期限上限。
         Assert.Equal(RetentionPolicy.MaxRetentionDays, diagnostics.RetentionValue);

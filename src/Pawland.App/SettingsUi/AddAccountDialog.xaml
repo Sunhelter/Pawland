@@ -16,9 +16,8 @@
         添加账号弹窗（ADR-0007、ADR-0008）。服务与备注同一行，下面按来源切换
         「篡改猴脚本同步引导」或「API Key 输入」。
         Google 系三个子产品共享 .google.com 登录态，因此只留一个「Google 账号」入口：
-        弹窗内引导一次 Google 登录，用复选框让用户勾选该账号已开通的子服务（ADR-0008 演进）。
-        网页源的数据由篡改猴脚本在浏览器内采集后经本机桥接推来，弹窗只做安装/配对引导与站点登录入口，
-        不再有浏览器远程调试、端口检测或调试页地址。
+        弹窗内引导一次 Google 登录，用复选框让用户勾选该账号已开通的子服务（ADR-0008）。
+        网页源的数据由篡改猴脚本在浏览器内采集后经本机桥接推送，弹窗只负责安装/配对引导与站点登录入口。
     -->
     <StackPanel>
         <ScrollViewer MaxHeight="640"
@@ -351,7 +350,7 @@
                                 <TextBlock Margin="0,4,0,0"
                                            FontSize="12"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                           Text="2. 保存启用即可自动同步额度。" />
+                                           Text="2. 点击「保存并启用」即可自动同步额度。" />
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -418,7 +417,7 @@
                     Style="{StaticResource AccentButtonStyle}" />
         </Grid>
 
-        <!-- OpenCode Go：取消 / 保存并添加 -->
+        <!-- OpenCode Go：取消 / 保存并启用 -->
         <Grid x:Name="KeyActions" Margin="24,12,24,20" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -439,7 +438,7 @@
                     Margin="8,0,0,0"
                     Padding="12,3"
                     Click="OnSaveKeyClick"
-                    Content="保存并添加"
+                    Content="保存并启用"
                     Style="{StaticResource AccentButtonStyle}" />
         </Grid>
     </StackPanel>

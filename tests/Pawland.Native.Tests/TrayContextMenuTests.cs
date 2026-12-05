@@ -12,9 +12,9 @@ public sealed class TrayContextMenuTests
     {
         using var menu = new TrayContextMenu();
 
-        var first = menu.AddItem("隐藏小猫");
-        var second = menu.AddItem("设置…");
-        var third = menu.AddItem("退出 Pawland");
+        uint first = menu.AddItem("隐藏小猫");
+        uint second = menu.AddItem("设置…");
+        uint third = menu.AddItem("退出 Pawland");
 
         Assert.Equal(1u, first);
         Assert.Equal(2u, second);
@@ -28,7 +28,7 @@ public sealed class TrayContextMenuTests
 
         menu.AddItem("隐藏小猫");
         menu.AddSeparator();
-        var next = menu.AddItem("退出 Pawland");
+        uint next = menu.AddItem("退出 Pawland");
 
         Assert.Equal(2u, next);
     }
@@ -38,8 +38,8 @@ public sealed class TrayContextMenuTests
     {
         using var menu = new TrayContextMenu();
 
-        // 含 & 的文案必须转义成 &&，否则会被 Win32 当成助记符吃掉。
-        var commandId = menu.AddItem("保存 && 退出");
+        // 含 & 的文案必须转义成 &&，否则会被 Win32 菜单解析为助记符。
+        uint commandId = menu.AddItem("保存 && 退出");
 
         Assert.Equal(1u, commandId);
     }
@@ -52,6 +52,14 @@ public sealed class TrayContextMenuTests
     public void EscapeMnemonic_DoublesAmpersands(string text, string expected)
     {
         Assert.Equal(expected, TrayContextMenu.EscapeMnemonic(text));
+    }
+
+    [Fact]
+    public void AddItem_WithNullText_ThrowsArgumentNullException()
+    {
+        using var menu = new TrayContextMenu();
+
+        Assert.Throws<ArgumentNullException>(() => menu.AddItem(null!));
     }
 
     [Fact]

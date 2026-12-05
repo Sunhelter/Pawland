@@ -61,7 +61,7 @@ public static class WorkAreaGeometry
     }
 
     /// <summary>
-    /// 判断窗口右下角是否整体落在工作区内，用于校验配置里记住的位置是否仍然有效
+    /// 判断整个窗口矩形是否落在工作区内，用于校验配置中保存的位置是否仍然有效
     /// （显示器断开、分辨率或缩放变化后可能落在工作区之外）。
     /// </summary>
     /// <param name="position">窗口左上角。</param>

@@ -5,7 +5,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.Tests;
 
 /// <summary>
-/// Google Stitch 额度解析测试（ADR-0008 演进）：真实脱敏的 Wiz <c>batchexecute</c> 分片样本、
+/// Google Stitch 额度解析测试（ADR-0008）：真实脱敏的 Wiz <c>batchexecute</c> 分片样本、
 /// 未开通 / 登录失效 / 限流 / 改版等边界，全部走纯函数，不触碰网络。
 /// </summary>
 public sealed class StitchWebQuotaProviderTests
@@ -98,7 +98,7 @@ public sealed class StitchWebQuotaProviderTests
     [Fact]
     public void Parse_SingleLineBodyWithoutNewlines_IsAccepted()
     {
-        // 有的环境把前缀、长度与分片挤在一行：按行扫不到就得靠整段兜底扫描。
+        // 部分环境会将前缀、长度与分片压缩在同一行；按行未命中时回退至整段扫描。
         string body = ")]}'123[[\"wrb.fr\",\"N5xENe\",\"" + InnerPayload(12, 400) + "\",null,null,null,\"generic\"]]";
 
         AiQuotaSnapshot snapshot = StitchWebQuotaProvider.ParseBatchExecuteResponse(body, HttpStatusCode.OK, Now);

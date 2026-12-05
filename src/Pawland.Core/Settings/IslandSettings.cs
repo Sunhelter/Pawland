@@ -33,20 +33,22 @@ public sealed class IslandSettings
     /// </summary>
     public double EdgeMarginDip { get; set; } = DefaultEdgeMarginDip;
 
+    /// <summary>是否启用天气胶囊。</summary>
     public bool WeatherCapsuleEnabled { get; set; } = true;
 
+    /// <summary>是否启用模型用量胶囊。</summary>
     public bool AiQuotaCapsuleEnabled { get; set; } = true;
 
     /// <summary>天气胶囊的数据源、定位与刷新配置（ADR-0007）。</summary>
     public WeatherSettings Weather { get; set; } = new();
 
-    /// <summary>AI 额度胶囊的浏览器选择、启用源与刷新配置（ADR-0007）。</summary>
+    /// <summary>模型用量胶囊的启用源、备注与刷新配置（ADR-0007）。</summary>
     public AiQuotaSettings AiQuota { get; set; } = new();
 
     /// <summary>是否保留一座与小猫解耦的常驻岛（宠物模块关闭后仍显示）。</summary>
     public bool Pinned { get; set; }
 
-    /// <summary>常驻岛左上角的水平坐标（物理像素）；没有记忆时为 <see langword="null"/>。</summary>
+    /// <summary>常驻岛左上角的水平坐标（物理像素）；无记忆坐标时为 <see langword="null"/>。</summary>
     public double? X { get; set; }
 
     /// <summary>常驻岛左上角的垂直坐标（物理像素）；没有记忆时为 <see langword="null"/>。</summary>

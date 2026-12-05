@@ -6,8 +6,8 @@ namespace Pawland.Core.Security;
 /// <remarks>
 /// 槽位名会被实现用作文件名或注册表项名的一部分，因此限定为字母、数字、连字符、下划线与点，
 /// 长度不超过 <see cref="MaxLength"/>，并且禁止单独的 <c>.</c> / <c>..</c>、以点开头或结尾、
-/// 以及内部出现连续两点——这些写法在 Windows 上会被归一化成别的路径或触发目录穿越。
-/// 这里的常量只标识用途，不包含任何凭据内容。
+/// 以及内部出现连续两点——这些写法在 Windows 上会被归一化为其他路径或触发目录穿越。
+/// 这里的常量仅用于标识用途，不包含任何凭据内容。
 /// </remarks>
 public static class SecretSlots
 {
@@ -22,13 +22,13 @@ public static class SecretSlots
 
     /// <summary>
     /// 篡改猴脚本与本地回环桥接服务之间的配对令牌（ADR-0008）。256-bit Base64Url 随机串，
-    /// 只经 DPAPI 加密保存，不进 <c>settings.json</c>，任何日志与界面都不展示。
+    /// 仅经加密保护保存，不写入 <c>settings.json</c>，不写入日志或展示在界面中。
     /// </summary>
     public const string UserscriptBridgeToken = "userscript.bridge.token";
 
     /// <summary>判断槽位名是否合法。</summary>
     /// <param name="slot">待校验的槽位名，可以为 <see langword="null"/>。</param>
-    /// <returns>长度在 1 到 <see cref="MaxLength"/> 之间且只含安全字符时为 <see langword="true"/>。</returns>
+    /// <returns>长度在 1 到 <see cref="MaxLength"/> 之间且仅含安全字符时为 <see langword="true"/>。</returns>
     public static bool IsValid(string? slot)
     {
         if (string.IsNullOrWhiteSpace(slot) || slot.Length > MaxLength)
@@ -36,7 +36,7 @@ public static class SecretSlots
             return false;
         }
 
-        // 拒绝会改变路径语义的写法："." / ".." 是目录引用，首尾的点在 Windows 上会被静默裁掉。
+        // 拒绝会改变路径语义的写法："." / ".." 是目录引用，首尾的点在 Windows 上会被静默移除。
         if (slot is "." or ".."
             || slot[0] == '.'
             || slot[^1] == '.'

@@ -25,8 +25,9 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
     private readonly HttpClient _httpClient;
     private readonly Func<DateTimeOffset> _clock;
 
+    /// <summary>初始化 Open-Meteo 天气数据提供方。</summary>
     /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
-    /// <param name="clock">取当前时间的委托，便于测试固定「拉取时间」。</param>
+    /// <param name="clock">取当前时间的委托，便于测试固定拉取时间。</param>
     public OpenMeteoWeatherProvider(HttpClient httpClient, Func<DateTimeOffset>? clock = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
@@ -39,7 +40,7 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
     public WeatherProviderKind Kind => WeatherProviderKind.OpenMeteo;
 
     /// <inheritdoc />
-    /// <remarks>Open-Meteo 不需要凭据，也不会因为限流而熔断，始终为 <see langword="false"/>。</remarks>
+    /// <remarks>Open-Meteo 无需凭据，也不会因限流熔断，始终为 <see langword="false"/>。</remarks>
     public bool IsPaused => false;
 
     /// <inheritdoc />
@@ -76,6 +77,7 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
         }
     }
 
+    /// <summary>构造 Open-Meteo 天气预报请求地址。</summary>
     /// <param name="location">目标位置，时区随位置一起传入。</param>
     private static Uri BuildUri(WeatherLocation location)
     {
@@ -86,7 +88,7 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
         return new Uri(url);
     }
 
-    /// <summary>把响应正文解析成快照。</summary>
+    /// <summary>将响应正文解析为天气快照。</summary>
     /// <param name="root">响应根对象。</param>
     /// <param name="location">本次请求的位置，用于补齐城市名。</param>
     /// <param name="fetchedAt">拉取时间。</param>

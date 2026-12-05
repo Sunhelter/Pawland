@@ -118,7 +118,8 @@ public sealed class OpenCodeGoQuotaProviderTests
         store.WriteString(SecretSlots.OpenCodeGoApiKey, "oc_sk_test");
 
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(LiveUsageJson));
-        var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(handler));
+        using var client = new HttpClient(handler);
+        var provider = new OpenCodeGoQuotaProvider(store, client);
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(new AiQuotaSettings { OpenCodeGoEnabled = true }, () => Now),
@@ -138,7 +139,8 @@ public sealed class OpenCodeGoQuotaProviderTests
     public async Task Fetch_WithoutKey_DoesNotCallEndpoint()
     {
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(LiveUsageJson));
-        var provider = new OpenCodeGoQuotaProvider(new InMemorySecretStore(), new HttpClient(handler));
+        using var client = new HttpClient(handler);
+        var provider = new OpenCodeGoQuotaProvider(new InMemorySecretStore(), client);
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),
@@ -156,7 +158,8 @@ public sealed class OpenCodeGoQuotaProviderTests
         store.WriteString(SecretSlots.OpenCodeGoApiKey, "oc_sk_stale");
 
         var handler = new RecordingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized));
-        var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(handler));
+        using var client = new HttpClient(handler);
+        var provider = new OpenCodeGoQuotaProvider(store, client);
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),
@@ -175,7 +178,8 @@ public sealed class OpenCodeGoQuotaProviderTests
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(
             """{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}""",
             HttpStatusCode.Forbidden));
-        var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(handler));
+        using var client = new HttpClient(handler);
+        var provider = new OpenCodeGoQuotaProvider(store, client);
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),
@@ -192,14 +196,15 @@ public sealed class OpenCodeGoQuotaProviderTests
         store.WriteString(SecretSlots.OpenCodeGoApiKey, "oc_sk_test");
 
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("<html>oops</html>", HttpStatusCode.OK));
-        var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(handler));
+        using var client = new HttpClient(handler);
+        var provider = new OpenCodeGoQuotaProvider(store, client);
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),
             TestRuntime.Token);
 
         Assert.False(snapshot.Succeeded);
-        Assert.Contains("不是合法 JSON", snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("无法解析", snapshot.ErrorMessage!, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -208,7 +213,8 @@ public sealed class OpenCodeGoQuotaProviderTests
         var store = new InMemorySecretStore();
         store.WriteString(SecretSlots.OpenCodeGoApiKey, "oc_sk_test");
 
-        var provider = new OpenCodeGoQuotaProvider(store, new HttpClient(new ThrowingHttpMessageHandler()));
+        using var client = new HttpClient(new ThrowingHttpMessageHandler());
+        var provider = new OpenCodeGoQuotaProvider(store, client);
 
         AiQuotaSnapshot snapshot = await provider.FetchAsync(
             new AiQuotaFetchContext(new AiQuotaSettings(), () => Now),

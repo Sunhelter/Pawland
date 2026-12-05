@@ -20,6 +20,7 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
     private readonly CapsulePointerBridge _pointer;
     private IslandDockEdge _dockEdge = IslandDockEdge.Top;
 
+    /// <summary>初始化物理刘海附着态宿主窗口并绑定指针事件。</summary>
     public IslandNotchWindow()
     {
         InitializeComponent();
@@ -179,7 +180,7 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
 
     /// <summary>
     /// 实体感背景层优先取系统中性色；旧系统缺少该语义资源时退回卡片底色，
-    /// 仍不写死深浅色值。
+    /// 仍不硬编码深浅色值。
     /// </summary>
     private void EnsureSurfaceBrush()
     {

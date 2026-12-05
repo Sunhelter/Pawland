@@ -6,11 +6,12 @@ namespace Pawland.App.SettingsUi;
 /// 设置窗口的第二个分组：陪伴外观（ADR-0006）。
 /// </summary>
 /// <remarks>
-/// 本页内容全部属于 Phase 3 的规划项，界面上只做静态说明与置灰的示意控件，
-/// 不写任何会改变配置的交互，避免用户以为当前版本可以换毛色或键盘布局。
+/// 本页功能暂未开放，界面当前仅展示静态说明与禁用态示意控件，
+/// 不写入任何配置，避免用户误以为当前版本支持切换外观或键盘布局。
 /// </remarks>
 internal sealed partial class PetPage : UserControl, ISettingsPage
 {
+    /// <summary>初始化「陪伴外观」设置页。</summary>
     public PetPage() => InitializeComponent();
 
     /// <inheritdoc />

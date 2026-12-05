@@ -6,9 +6,9 @@
     <!--
         分组二：陪伴外观（ADR-0006）。对照 docs/design/03-2-settings-pet-and-model.html：
         先并排给两张模型卡（奶牛猫为当前皮肤），再给键盘联动与桌面行为。
-        Phase 3 才落地的选项全部置灰并标注「随 Phase 3 提供」，不做点击无反应的假开关。
+        暂未开放的选项统一置灰并标注「即将推出」，不提供点击无反应的假开关。
     -->
-    <StackPanel Margin="24,20,24,24">
+    <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="陪伴外观" />
 
         <!-- 模型选择：两张卡片并排，间隔 12 -->
@@ -155,7 +155,7 @@
                             </StackPanel>
                         </Border>
                         <Border Margin="8,0,0,0" Style="{StaticResource SettingsPillStyle}">
-                            <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="随 Phase 3 提供" />
+                            <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="即将推出" />
                         </Border>
                     </StackPanel>
                 </Grid>
@@ -184,7 +184,7 @@
                                       IsEnabled="False"
                                       Style="{StaticResource SettingsSwitchStyle}" />
                         <Border Grid.Column="2" Margin="12,0,0,0" Style="{StaticResource SettingsPillStyle}">
-                            <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="随 Phase 3 提供" />
+                            <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="即将推出" />
                         </Border>
                     </Grid>
                 </Border>
@@ -210,7 +210,7 @@
                                       IsEnabled="False"
                                       Style="{StaticResource SettingsSwitchStyle}" />
                         <Border Grid.Column="2" Margin="12,0,0,0" Style="{StaticResource SettingsPillStyle}">
-                            <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="随 Phase 3 提供" />
+                            <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="即将推出" />
                         </Border>
                     </Grid>
                 </Border>

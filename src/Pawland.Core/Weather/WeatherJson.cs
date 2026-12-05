@@ -35,10 +35,16 @@ internal static class WeatherJson
             && double.IsFinite(value);
     }
 
+    /// <summary>读取可空的有限数值字段。</summary>
+    /// <param name="parent">父对象。</param>
+    /// <param name="propertyName">字段名。</param>
     /// <returns>有限数值；缺失或不可解析时为 <see langword="null"/>。</returns>
     internal static double? ReadNumberOrNull(JsonElement parent, string propertyName)
         => TryReadNumber(parent, propertyName, out double value) ? value : null;
 
+    /// <summary>读取字符串字段；缺失或类型不匹配时返回空串。</summary>
+    /// <param name="parent">父对象。</param>
+    /// <param name="propertyName">字段名。</param>
     /// <returns>字段文本；缺失、为 <c>null</c> 或类型不符时返回空串。</returns>
     internal static string ReadString(JsonElement parent, string propertyName)
     {
@@ -50,12 +56,16 @@ internal static class WeatherJson
         return element.ValueKind == JsonValueKind.String ? element.GetString() ?? string.Empty : string.Empty;
     }
 
-    /// <summary>把百分比裁剪到 [0, 100]。</summary>
+    /// <summary>将百分比裁剪到 [0, 100]。</summary>
     /// <param name="value">原始百分比，可以为 <see langword="null"/>。</param>
     /// <returns>裁剪后的百分比；入参为 <see langword="null"/> 时仍返回 <see langword="null"/>。</returns>
     internal static double? ClampPercent(double? value)
         => value is double percent && double.IsFinite(percent) ? Math.Clamp(percent, 0.0, 100.0) : null;
 
+    /// <summary>读取按天数组中指定索引的有限数值。</summary>
+    /// <param name="daily">包含数组字段的对象。</param>
+    /// <param name="propertyName">数组字段名。</param>
+    /// <param name="index">目标下标。</param>
     /// <returns>该下标上的有限数值；不可用时为 <see langword="null"/>。</returns>
     internal static double? ReadDailyValue(JsonElement daily, string propertyName, int index)
     {

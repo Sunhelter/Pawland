@@ -1,16 +1,18 @@
 namespace Pawland.Core.Capsules;
 
 /// <summary>
-/// 归一化后的天气状态。两个数据源各自把 WMO 代码或和风图标码映射到这里，
-/// 上层只按这一套枚举取图标与文案。
+/// 归一化后的天气状态。各数据源将 WMO 代码或和风图标码映射至此枚举，
+/// 上层统一依据该枚举获取图标与文案。
 /// </summary>
 public enum WeatherCondition
 {
     /// <summary>无法识别的天气代码。</summary>
     Unknown = 0,
 
+    /// <summary>晴。</summary>
     Clear = 1,
 
+    /// <summary>多云。</summary>
     PartlyCloudy = 2,
 
     /// <summary>阴。</summary>

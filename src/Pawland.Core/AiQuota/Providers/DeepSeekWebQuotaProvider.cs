@@ -4,20 +4,21 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.AiQuota.Providers;
 
 /// <summary>
-/// DeepSeek Web 额度源（ADR-0008）：只保留三个只读接口响应的纯函数解析与协议常量。
+/// DeepSeek Web 额度源（ADR-0008）：提供三个只读接口响应的纯函数解析与协议常量。
 /// </summary>
 /// <remarks>
-/// <para>数据由篡改猴脚本在浏览器内读取用量页的登录令牌后请求三个只读接口，再把原始正文推来；
-/// 应用不再持令牌、不连浏览器、不发任何外部请求。</para>
-/// <para>所有解析都拆成静态纯函数，离线单测直接使用联调得到的脱敏响应样本。</para>
+/// 数据由篡改猴脚本在浏览器内请求用量接口后推送，应用不持有令牌且不发起外部请求；
+/// 解析逻辑均为无状态纯函数。
 /// </remarks>
 public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
 {
+    /// <summary>DeepSeek 开放平台站点根地址。</summary>
     public const string SiteUrl = "https://platform.deepseek.com";
 
-    /// <summary>用量页地址，也是引导用户回浏览器登录时的入口。</summary>
+    /// <summary>用量页地址，用于引导用户在浏览器中重新登录。</summary>
     public const string UsagePageUrl = "https://platform.deepseek.com/usage";
 
+    /// <summary>账户余额与累计消费汇总接口路径。</summary>
     public const string SummaryApiPath = "/api/v0/users/get_user_summary";
 
     /// <summary>按 API Key 统计请求与 Token 数的接口路径。</summary>
@@ -26,7 +27,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     /// <summary>按 API Key 统计消费金额的接口路径。</summary>
     public const string CostApiPath = "/api/v0/usage/by_api_key/cost";
 
-    /// <summary>窗口数量上限，避免接口异常膨胀时把卡片撑爆。</summary>
+    /// <summary>窗口数量上限，避免接口异常返回大量条目导致卡片过长。</summary>
     private const int MaxWindowCount = 40;
 
     private static readonly TimeSpan OneDay = TimeSpan.FromDays(1.0);
@@ -38,7 +39,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     public string DisplayName => "DeepSeek";
 
     /// <summary>
-    /// 按页面实际使用的时区计算「今天」的查询区间：<c>start</c> 为当地零点，<c>end</c> 为次日零点，
+    /// 按页面使用的时区计算「今天」的查询区间：<c>start</c> 为当地零点，<c>end</c> 为次日零点，
     /// <c>tz</c> 为与 UTC 的秒差（GMT+8 为 28800）。
     /// </summary>
     /// <param name="now">当前时刻，其偏移量即页面所在时区。</param>
@@ -50,14 +51,13 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>
-    /// 把三个只读接口的响应合成一个快照。三个响应缺一不可：
-    /// 余额来自汇总接口，时段用量来自 amount 与 cost 两个接口。
+    /// 将三个只读接口的响应合并为单个快照：余额取自汇总接口，时段用量取自 amount 与 cost 接口。
     /// </summary>
     /// <param name="summaryJson">账户汇总接口响应。</param>
     /// <param name="amountJson">请求与 Token 统计接口响应。</param>
     /// <param name="costJson">消费金额统计接口响应。</param>
     /// <param name="fetchedAt">快照时刻。</param>
-    /// <returns>快照；任一响应缺失、报错或无可用窗口时返回失败快照。</returns>
+    /// <returns>额度快照；任一响应缺失、报错或无可用窗口时返回失败快照。</returns>
     public static AiQuotaSnapshot ParseSnapshot(
         string? summaryJson,
         string? amountJson,
@@ -70,7 +70,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
             || string.IsNullOrWhiteSpace(amountJson)
             || string.IsNullOrWhiteSpace(costJson))
         {
-            return Fail(snapshot, "DeepSeek 额度接口没有返回完整内容，请稍后重试。");
+            return snapshot.AsFailure("DeepSeek 额度接口未返回完整内容，请稍后重试。");
         }
 
         var windows = new List<QuotaWindow>();
@@ -85,7 +85,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
                 || !TryReadBizData(amount.RootElement, out JsonElement amountBiz)
                 || !TryReadBizData(cost.RootElement, out JsonElement costBiz))
             {
-                return Fail(snapshot, "DeepSeek 额度接口返回了错误码，请确认用量页仍处于登录状态。");
+                return snapshot.AsFailure("DeepSeek 额度接口返回异常，请确认用量页仍处于登录状态。");
             }
 
             AppendWalletWindows(summaryBiz, windows);
@@ -94,16 +94,16 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         }
         catch (JsonException)
         {
-            return Fail(snapshot, "DeepSeek 额度接口返回的数据不是合法 JSON，接口结构可能已变更。");
+            return snapshot.AsFailure("DeepSeek 额度接口返回的内容无法解析，接口结构可能已变更。");
         }
         catch (ArgumentException)
         {
-            return Fail(snapshot, "DeepSeek 额度接口返回的数据无法识别。");
+            return snapshot.AsFailure("DeepSeek 额度接口返回的数据无法识别。");
         }
 
         if (windows.Count == 0)
         {
-            return Fail(snapshot, "DeepSeek 额度接口没有返回可用的余额或用量数据。");
+            return snapshot.AsFailure("DeepSeek 额度接口未返回可用的余额或用量数据。");
         }
 
         snapshot.Windows = windows;
@@ -145,6 +145,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         AppendWalletGroup(bizData, "bonus_wallets", "赠送余额", windows);
     }
 
+    /// <summary>将指定钱包数组字段转换为余额窗口。</summary>
     /// <param name="bizData">业务数据。</param>
     /// <param name="field">钱包数组字段名。</param>
     /// <param name="label">窗口标签。</param>
@@ -179,6 +180,10 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         }
     }
 
+    /// <summary>将累计消费总额转换为窗口。</summary>
+    /// <param name="bizData">汇总接口的业务数据。</param>
+    /// <param name="label">窗口标签。</param>
+    /// <param name="windows">目标窗口列表。</param>
     private static void AppendCostTotals(JsonElement bizData, string label, List<QuotaWindow> windows)
     {
         if (!AiQuotaText.TryGetProperty(bizData, "total_costs", out JsonElement totals)
@@ -204,7 +209,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>把 amount / cost 接口的时段统计转成窗口；指标名直接取接口字段名，不翻译。</summary>
+    /// <summary>把 amount / cost 接口的时段统计转为窗口；指标名直接保留接口字段名。</summary>
     /// <param name="amountBiz">请求与 Token 统计的业务数据。</param>
     /// <param name="costBiz">消费统计的业务数据。</param>
     /// <param name="windows">目标窗口列表。</param>
@@ -214,7 +219,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         List<QuotaWindow> windows)
     {
         string period = DescribePeriod(amountBiz);
-        var counters = new Dictionary<string, double>(StringComparer.Ordinal);
+        Dictionary<string, double> counters = new(StringComparer.Ordinal);
 
         if (AiQuotaText.TryGetProperty(amountBiz, "series", out JsonElement series)
             && series.ValueKind == JsonValueKind.Array)
@@ -245,7 +250,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
                     continue;
                 }
 
-                var functionCounters = new Dictionary<string, double>(StringComparer.Ordinal);
+                Dictionary<string, double> functionCounters = new(StringComparer.Ordinal);
                 AccumulateUsage(function, "buckets", "usage", functionCounters);
                 string unit = AiQuotaText.ReadString(function, "unit");
 
@@ -265,7 +270,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         if (AiQuotaText.TryGetProperty(costBiz, "data", out JsonElement costGroups)
             && costGroups.ValueKind == JsonValueKind.Array)
         {
-            var costs = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, double> costs = new(StringComparer.OrdinalIgnoreCase);
             foreach (JsonElement group in costGroups.EnumerateArray())
             {
                 if (group.ValueKind != JsonValueKind.Object
@@ -308,13 +313,13 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>拼接时段与指标名；接口没给时段时不留下前导空格。</summary>
+    /// <summary>拼接时段与指标名；接口未提供时段时不保留前导空格。</summary>
     /// <param name="period">时段标签，可能为空。</param>
     /// <param name="name">接口字段名或中文指标名。</param>
     private static string PeriodLabel(string period, string name)
         => period.Length > 0 ? $"{period} {name}" : name;
 
-    /// <summary>按接口自带的 start / end 生成时段标签，接口没给时间时返回空串。</summary>
+    /// <summary>按接口提供的 start / end 生成时段标签；未提供时间时返回空串。</summary>
     /// <param name="amountBiz">请求与 Token 统计的业务数据。</param>
     private static string DescribePeriod(JsonElement amountBiz)
     {
@@ -334,7 +339,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         return $"近 {days:0} 天";
     }
 
-    /// <summary>累加一组 buckets 里的用量字段，字段名沿用接口原文。</summary>
+    /// <summary>累加一组 buckets 中的用量字段，字段名沿用接口原文。</summary>
     /// <param name="item">series / function_series 的单项。</param>
     /// <param name="bucketsField">桶数组字段名。</param>
     /// <param name="usageField">用量对象字段名。</param>
@@ -371,17 +376,17 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>按接口字段名给出展示单位，未知字段不带单位。</summary>
+    /// <summary>按接口字段名返回展示单位；未知字段不附带单位。</summary>
     private static string UnitForCounter(string name)
         => string.Equals(name, "REQUEST", StringComparison.OrdinalIgnoreCase)
             ? "次"
             : name.Contains("TOKEN", StringComparison.OrdinalIgnoreCase) ? "Tokens" : string.Empty;
 
-    /// <summary>只接受有限数值，避免把 NaN / Infinity 写进快照。</summary>
+    /// <summary>仅接受有限数值，避免将 NaN 或 Infinity 写入快照。</summary>
     private static double? ReadFiniteNumber(double? value)
         => value is double number && double.IsFinite(number) ? number : null;
 
-    /// <summary>加入窗口，超过上限后不再追加。</summary>
+    /// <summary>追加窗口，达到上限后忽略其余项。</summary>
     private static void AddWindow(List<QuotaWindow> windows, QuotaWindow window)
     {
         if (windows.Count < MaxWindowCount)
@@ -390,19 +395,11 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         }
     }
 
+    /// <summary>创建用于展示的初始快照。</summary>
     private static AiQuotaSnapshot NewSnapshot(DateTimeOffset fetchedAt) => new()
     {
         Provider = AiQuotaProviderKind.DeepSeekWeb,
         DisplayName = "DeepSeek",
         FetchedAt = fetchedAt,
     };
-
-    /// <summary>把快照标记为失败。</summary>
-    private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
-    {
-        snapshot.Succeeded = false;
-        snapshot.ErrorMessage = message;
-        snapshot.Windows = [];
-        return snapshot;
-    }
 }

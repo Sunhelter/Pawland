@@ -6,29 +6,29 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.AiQuota.Providers;
 
 /// <summary>
-/// Google Stitch 网页额度源（ADR-0008）：只保留 Wiz <c>batchexecute</c> 响应的纯函数解析与协议常量。
+/// Google Stitch 网页额度源（ADR-0008）：提供 Wiz <c>batchexecute</c> 响应的纯函数解析与协议常量。
 /// </summary>
 /// <remarks>
-/// <para>数据由篡改猴脚本在浏览器内请求设置页背后的 <c>batchexecute</c> 接口，再把原始正文与状态码推来；
-/// 应用不持令牌、不连浏览器、不发任何外部请求。Stitch 与 Gemini / Antigravity 共享同一套
-/// <c>.google.com</c> 登录态，脚本侧只需要额外的 Wiz XSRF 令牌（<c>SNlM0e</c>）。</para>
-/// <para>响应是「<c>)]}'</c> 防劫持前缀 + 若干「长度数字 + JSON 分片」」的 Wiz 私有格式，
-/// 目标数据藏在 <c>wrb.fr</c> / <see cref="RpcId"/> 条目的内层 JSON 数组里：索引 8 为今日已用积分，
-/// 索引 9 为每日上限。解析全部拆成静态纯函数，离线单测直接用联调得到的脱敏样本。</para>
+/// <para>数据由篡改猴脚本在浏览器内请求设置页的 <c>batchexecute</c> 接口后推送，
+/// 应用不持有令牌且不发起外部请求。Stitch 与 Gemini / Antigravity 共用
+/// <c>.google.com</c> 登录态，脚本侧额外使用 Wiz XSRF 令牌（<c>SNlM0e</c>）。</para>
+/// <para>响应由 <c>)]}'</c> 防劫持前缀与若干「长度数字 + JSON 分片」组成，
+/// 目标数据位于 <c>wrb.fr</c> / <see cref="RpcId"/> 条目的内层 JSON 数组中（索引 8 为今日已用积分，
+/// 索引 9 为每日上限）；解析逻辑均为无状态纯函数。</para>
 /// </remarks>
 public sealed class StitchWebQuotaProvider : IAiQuotaProvider
 {
-    /// <summary>设置页地址，也是引导用户回浏览器登录时的入口。</summary>
+    /// <summary>设置页地址，用于引导用户在浏览器中重新登录。</summary>
     public const string SettingsPageUrl = "https://stitch.google.com/settings";
 
-    /// <summary>设置页背后的 Wiz 批量执行端点；<c>rpcids</c> 与 <see cref="RpcId"/> 必须一致。</summary>
+    /// <summary>设置页对应的 Wiz 批量执行端点；<c>rpcids</c> 须与 <see cref="RpcId"/> 一致。</summary>
     public const string BatchExecuteUrl =
         "https://stitch.google.com/_/Nemo/data/batchexecute?rpcids=N5xENe&source-path=%2Fsettings&rt=c";
 
     /// <summary>读取每日积分的 RPC 标识。</summary>
     public const string RpcId = "N5xENe";
 
-    /// <summary>窗口标签，也是设置页与灵动岛上的展示名。</summary>
+    /// <summary>窗口标签，用于设置页与灵动岛展示。</summary>
     public const string DailyCreditsLabel = "今日积分";
 
     /// <summary>额度单位。</summary>
@@ -37,34 +37,31 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
     /// <summary>Wiz 响应里的 RPC 结果标记。</summary>
     private const string RpcResultMarker = "wrb.fr";
 
-    /// <summary>Wiz 响应体开头的防劫持前缀。</summary>
-    private const string AntiHijackPrefix = ")]}'";
-
     /// <summary>内层数组里「今日已用积分」的下标。</summary>
     private const int UsedIndex = 8;
 
     /// <summary>内层数组里「每日上限」的下标。</summary>
     private const int TotalIndex = 9;
 
-    /// <summary>分片里嵌套数组的最大穿透层数，防止异常响应把扫描拖成深递归。</summary>
+    /// <summary>分片里嵌套数组的最大穿透层数，防止异常响应导致深递归。</summary>
     private const int MaxChunkDepth = 3;
 
-    /// <summary>单行内的最大尝试次数：命中目标分片就返回，畸形行不会无限重试。</summary>
+    /// <summary>单行内的最大尝试次数，避免畸形行无限重试。</summary>
     private const int MaxLineAttempts = 64;
 
-    /// <summary>整段正文兜底扫描的最大尝试次数，覆盖「多行格式化但只有一个数组」的写法。</summary>
+    /// <summary>整段正文回退扫描的最大尝试次数，兼容多行格式化的单数组响应。</summary>
     private const int MaxBodyAttempts = 256;
 
-    /// <summary>登录态失效的统一引导：回浏览器重新登录 Stitch 设置页。</summary>
+    /// <summary>登录态失效时的统一引导文案。</summary>
     private const string ExpiredMessage = "Stitch 网页登录已失效，请在浏览器中重新登录 stitch.google.com 后重新同步。";
 
-    /// <summary>RPC 明确报错（未开通 Stitch / 无权限）时的提示。</summary>
+    /// <summary>RPC 返回未开通或无权限时的提示。</summary>
     private const string NotEnabledMessage =
         "Stitch 未向该 Google 账号返回额度数据，请确认该账号已访问并开通 stitch.google.com 后重新同步。";
 
-    /// <summary>响应结构不可解析（页面或接口改版）时的提示。</summary>
+    /// <summary>响应结构不可解析时的提示。</summary>
     private const string StructureMessage =
-        "Stitch 额度接口返回的数据结构无法识别，页面可能已改版，请稍后重试。";
+        "Stitch 额度接口返回的数据结构无法识别，接口结构可能已变更，请稍后重试。";
 
     /// <inheritdoc />
     public AiQuotaProviderKind Kind => AiQuotaProviderKind.StitchWeb;
@@ -73,16 +70,16 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
     public string DisplayName => "Stitch";
 
     /// <summary>
-    /// 把一次 <c>batchexecute</c> 的原始响应解析成快照。
+    /// 将一次 <c>batchexecute</c> 原始响应解析为额度快照。
     /// </summary>
     /// <param name="body">响应正文，可以为 <see langword="null"/>。</param>
-    /// <param name="statusCode">HTTP 状态码，脚本按真实响应填入。</param>
+    /// <param name="statusCode">HTTP 状态码，由脚本按真实响应填入。</param>
     /// <param name="fetchedAt">快照时刻。</param>
     /// <returns>
-    /// 有可用数据时为只含一个「今日积分」窗口的成功快照；状态码异常、登录页 HTML、
-    /// 未开通 Stitch 或结构不可解析时为带中文原因与空窗口列表的失败快照。
+    /// 有可用数据时返回包含「今日积分」窗口的成功快照；状态码异常、登录页 HTML、
+    /// 未开通 Stitch 或结构不可解析时返回带中文原因的失败快照。
     /// </returns>
-    /// <remarks>任何情况下都不抛异常：单源故障只影响这一张卡片。</remarks>
+    /// <remarks>所有解析错误均收敛为失败快照，不向外抛出异常。</remarks>
     public static AiQuotaSnapshot ParseBatchExecuteResponse(
         string? body,
         HttpStatusCode statusCode,
@@ -93,39 +90,38 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
         string? httpFailure = DescribeHttpFailure(statusCode);
         if (httpFailure is not null)
         {
-            return Fail(snapshot, httpFailure);
+            return snapshot.AsFailure(httpFailure);
         }
 
         if (string.IsNullOrWhiteSpace(body))
         {
-            return Fail(snapshot, "Stitch 额度接口没有返回内容，请稍后重试。");
+            return snapshot.AsFailure("Stitch 额度接口未返回内容，请稍后重试。");
         }
 
         string text = body.Trim();
 
-        // 未登录时 services 会直接回登录页 HTML，而不是 401。
+        // 未登录时服务端直接返回登录页 HTML 而非 401。
         if (text.StartsWith('<'))
         {
-            return Fail(snapshot, ExpiredMessage);
+            return snapshot.AsFailure(ExpiredMessage);
         }
 
-        if (text.StartsWith(AntiHijackPrefix, StringComparison.Ordinal))
+        if (text.StartsWith(AiQuotaText.AntiHijackPrefix, StringComparison.Ordinal))
         {
-            text = text[AntiHijackPrefix.Length..];
+            text = text[AiQuotaText.AntiHijackPrefix.Length..];
         }
 
         StitchCredits credits = FindCredits(text);
 
         if (!credits.Found)
         {
-            // 只有「没解析出额度」时才把 Google 账号域名当成登录页的旁证：
-            // 正常分片里偶尔也会出现这个域名，提前判定会把有效数据误判成登录失效。
-            return Fail(snapshot, LooksLikeLoginPage(text) ? ExpiredMessage : StructureMessage);
+            // 仅在未解析出额度时将 Google 账号域名视为登录页佐证，避免误判有效分片。
+            return snapshot.AsFailure(LooksLikeLoginPage(text) ? ExpiredMessage : StructureMessage);
         }
 
         if (credits.Failure is string failure)
         {
-            return Fail(snapshot, failure);
+            return snapshot.AsFailure(failure);
         }
 
         double total = credits.Limit;
@@ -175,7 +171,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
     /// 在整段响应里找出 <c>wrb.fr</c> / <see cref="RpcId"/> 条目并读出今日积分。
     /// </summary>
     /// <param name="text">已剥离防劫持前缀的正文。</param>
-    /// <remarks>先按行找（Wiz 的常见形态是一行长度数字、一行 JSON 分片），找不到再整段兜底扫描。</remarks>
+    /// <remarks>优先按行解析（Wiz 响应常见格式为一行长度数字与一行 JSON 分片），未命中时再整段回退扫描。</remarks>
     private static StitchCredits FindCredits(string text)
     {
         foreach (string rawLine in text.Split('\n'))
@@ -198,10 +194,10 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>
-    /// 在一段文本里按 '[' 逐个尝试截出配平的 JSON 数组，直到命中目标条目。
+    /// 在一段文本中按 '[' 逐个尝试截取配平的 JSON 数组，直到命中目标条目。
     /// </summary>
     /// <param name="fragment">待扫描的文本。</param>
-    /// <param name="maxAttempts">最多尝试的起始位置数量，避免畸形正文把扫描拖长。</param>
+    /// <param name="maxAttempts">最多尝试的起始位置数量，避免畸形正文拖长扫描耗时。</param>
     private static StitchCredits FindInFragment(string fragment, int maxAttempts)
     {
         int index = 0;
@@ -228,8 +224,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
                         return found;
                     }
 
-                    // 整个数组已经解析过且不含目标条目：直接跳过它，
-                    // 否则会为内部每个 '[' 重复切片解析，大分片下白白耗尽尝试次数。
+                    // 整个数组已解析且不含目标条目时直接跳过，避免大分片下无效耗尽尝试次数。
                     index = start + slice.Length;
                     continue;
                 }
@@ -362,7 +357,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
     /// <param name="entry">形如 <c>[标记, RPC, 载荷, …]</c> 的数组。</param>
     private static StitchCredits ReadRpcEntry(JsonElement entry)
     {
-        // 第 6 个元素是 Wiz 的错误码数组（例如 [3]），与空载荷一样按「该账号没开通」处理。
+        // 第 6 个元素为 Wiz 的错误码数组（例如 [3]），与空载荷一样按「该账号未开通」处理。
         bool hasErrorCode = entry.GetArrayLength() > 5
             && entry[5].ValueKind == JsonValueKind.Array
             && entry[5].GetArrayLength() > 0;
@@ -389,7 +384,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
             using JsonDocument document = JsonDocument.Parse(payload);
             JsonElement data = document.RootElement;
 
-            // 真实样本是单层数组；个别版本会再包一层，剥一次即可。
+            // 常规响应为单层数组；若外层多包一层则解包一次。
             if (data.ValueKind == JsonValueKind.Array
                 && data.GetArrayLength() == 1
                 && data[0].ValueKind == JsonValueKind.Array)
@@ -417,9 +412,9 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>读取一个只可能是数字的计数项，数字与数字字符串都接受。</summary>
-    /// <param name="value">数组里的原始元素。</param>
-    /// <returns>有限数值；不是数字或不是有限数时为 <see langword="null"/>。</returns>
+    /// <summary>读取一个仅应为数值的计数项，兼容数字与数字字符串。</summary>
+    /// <param name="value">数组中的原始元素。</param>
+    /// <returns>有限数值；不是数字或非有限数时为 <see langword="null"/>。</returns>
     private static double? ReadCount(JsonElement value)
     {
         if (value.ValueKind == JsonValueKind.Number)
@@ -441,7 +436,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
         return null;
     }
 
-    /// <summary>判断一行是否只是 Wiz 的长度标记（纯数字）。</summary>
+    /// <summary>判断一行是否仅由 Wiz 长度标记（纯数字）构成。</summary>
     /// <param name="line">已去除首尾空白的行。</param>
     private static bool IsLengthMarker(string line)
     {
@@ -456,23 +451,13 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
         return line.Length > 0;
     }
 
+    /// <summary>创建用于展示的初始快照。</summary>
     private static AiQuotaSnapshot NewSnapshot(DateTimeOffset fetchedAt) => new()
     {
         Provider = AiQuotaProviderKind.StitchWeb,
         DisplayName = "Stitch",
         FetchedAt = fetchedAt,
     };
-
-    /// <summary>把快照标记为失败。</summary>
-    /// <param name="snapshot">目标快照。</param>
-    /// <param name="message">中文失败原因。</param>
-    private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
-    {
-        snapshot.Succeeded = false;
-        snapshot.ErrorMessage = message;
-        snapshot.Windows = [];
-        return snapshot;
-    }
 
     /// <summary>一次解析的结论：是否命中目标条目、读到的已用与上限、以及失败原因。</summary>
     /// <param name="Found">是否找到 <c>wrb.fr</c> / <see cref="RpcId"/> 条目。</param>

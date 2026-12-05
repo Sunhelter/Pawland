@@ -9,8 +9,10 @@ namespace Pawland.App.Shell;
 /// </summary>
 internal interface IIslandCapsuleHost
 {
+    /// <summary>鼠标左键按下并开始追踪拖拽时触发。</summary>
     event EventHandler<ShellPointerEventArgs>? PointerPressed;
 
+    /// <summary>拖拽期间鼠标移动时触发。</summary>
     event EventHandler<ShellPointerEventArgs>? PointerMoved;
 
     /// <summary>指针释放（含捕获意外丢失）。</summary>
@@ -43,12 +45,14 @@ internal interface IIslandCapsuleHost
     /// <summary>应用外观、槽位开关与预设宽度档位；仅在槽位变化或切换外观时调用。</summary>
     /// <param name="appearance">收起态外观形态。</param>
     /// <param name="weatherEnabled">是否显示天气槽位。</param>
-    /// <param name="quotaEnabled">是否显示 AI 额度槽位。</param>
+    /// <param name="quotaEnabled">是否显示模型用量槽位。</param>
     void ApplyLayout(IslandAppearance appearance, bool weatherEnabled, bool quotaEnabled);
 
     /// <summary>按停靠边刷新轮廓方向（仅附着态有实际效果）。</summary>
+    /// <param name="edge">停靠边。</param>
     void ApplyDockEdge(IslandDockEdge edge);
 
+    /// <summary>更新收起态槽位展示的天气与模型用量内容。</summary>
     /// <param name="weather">天气快照，可以为 <see langword="null"/>。</param>
     /// <param name="aiQuota">当前轮播到的额度快照，可以为 <see langword="null"/>。</param>
     void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota);
@@ -61,8 +65,10 @@ internal interface IIslandCapsuleHost
     /// <param name="position">窗口左上角（物理像素）。</param>
     void MoveTo(PixelPoint position);
 
+    /// <summary>隐藏收起态宿主窗口。</summary>
     void Hide();
 
+    /// <summary>切换磁吸预览态视觉效果。</summary>
     /// <param name="isGhost">为 <see langword="true"/> 时进入预览态。</param>
     void SetGhost(bool isGhost);
 

@@ -13,7 +13,7 @@ using Pawland.Core.Settings;
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 「模型用量」页里的 Google 账号聚合卡片（ADR-0008 演进）。
+/// 「模型用量」页里的 Google 账号聚合卡片（ADR-0008）。
 /// </summary>
 /// <remarks>
 /// <para>Gemini / Antigravity / Stitch 共享 <c>.google.com</c> 登录态，设置页因此只留一个账号入口与一张卡片：
@@ -21,9 +21,9 @@ namespace Pawland.App.SettingsUi;
 /// 展开后按 <see cref="AiQuotaSettingsText.GoogleProviders"/> 顺序列出当前已接入的子产品分块，
 /// 每块各自带开关与额度进度条，可以单独暂停某一个子产品。</para>
 /// <para>总开关关闭只是暂停同步：卡片以过期样式（0.45 透明度）留在列表里，数据不清空；
-/// 「移除账号」才会停用并摘掉全部子产品、丢弃各自的本地额度数据。</para>
+/// 「移除账号」才会停用并移除全部子产品、丢弃各自的本地额度数据。</para>
 /// <para>网页源的数据由篡改猴脚本推送，「立即刷新」只把已启用的子产品排进手动更新队列，
-/// 按钮随即置灰并显示排队倒计时，等结果回来或租约到期后自动恢复。</para>
+/// 按钮随即置灰并显示排队倒计时，等结果返回或租约到期后自动恢复。</para>
 /// </remarks>
 internal sealed partial class GoogleAccountCard : UserControl
 {
@@ -31,7 +31,7 @@ internal sealed partial class GoogleAccountCard : UserControl
     private const double PausedOpacity = 0.45;
 
     /// <summary>桥接服务未运行时的统一提示。</summary>
-    private const string BridgeDownNotice = "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。";
+    private const string BridgeDownNotice = "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明";
 
     private readonly SettingsSession _session;
 
@@ -48,6 +48,7 @@ internal sealed partial class GoogleAccountCard : UserControl
     private bool _expanded;
     private bool _bridgeDown;
 
+    /// <summary>初始化 Google 账号聚合卡片。</summary>
     /// <param name="session">设置会话，提供配置、桥接状态与单源刷新入口。</param>
     public GoogleAccountCard(SettingsSession session)
     {
@@ -276,14 +277,14 @@ internal sealed partial class GoogleAccountCard : UserControl
     /// <summary>
     /// 点击「立即刷新」之后是否还没拿到本轮结果：任一子产品的同步版本没动且桥接仍认为在排队/在途。
     /// </summary>
-    /// <remarks>脚本迟迟不回包时，桥接侧的派发租约到期后按钮会自动恢复可点，不用关掉设置窗重开。</remarks>
+    /// <remarks>脚本迟迟未回传结果时，桥接侧的派发租约到期后按钮会自动恢复可用，无需重开设置窗口。</remarks>
     private bool IsPending => _pendingRevisions.Keys.Any(IsProviderPending);
 
     /// <summary>某个子产品是否还在本轮排队/在途：同步版本没动且桥接仍认为在队列里。</summary>
     /// <param name="kind">Google 子产品。</param>
     /// <remarks>
-    /// 暂停或摘掉的子产品不会再回包，记账也不再算数：否则它会把整张卡片的「立即刷新」
-    /// 一直按在「已加入更新队列」上，直到租约到期才恢复。
+    /// 已暂停或已移除的子产品不再等待回传结果，也不纳入等待计数：
+    /// 避免整张卡片的「立即刷新」一直处于「已加入更新队列」状态直至租约到期。
     /// </remarks>
     private bool IsProviderPending(AiQuotaProviderKind kind)
     {
@@ -301,7 +302,7 @@ internal sealed partial class GoogleAccountCard : UserControl
             && coordinator.IsBridgeRefreshQueued(kind);
     }
 
-    /// <summary>清掉已暂停、已摘除子产品的待返回记账。</summary>
+    /// <summary>清除已暂停、已移除子产品的待返回记账。</summary>
     private void PrunePendingRevisions()
     {
         if (_pendingRevisions.Count == 0)
@@ -323,7 +324,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
     private void UpdateActionState(IReadOnlyList<AiQuotaProviderKind> attached, bool enabled)
     {
-        // 记账只对仍在接入清单、且仍启用的子产品有效；关掉开关的、被摘掉的先清掉再来判断。
+        // 记账仅对仍在接入清单且处于启用状态的子产品有效；已停用或已移除的子产品先清除再判断。
         PrunePendingRevisions();
 
         bool pending = IsPending;
@@ -546,7 +547,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         if (!enabled)
         {
-            // 停掉的子产品不会再回包，记账跟着作废，卡片才不会一直锁在「已加入更新队列」。
+            // 停用的子产品不再等待回传结果，同步清除等待计数，避免按钮保持禁用状态。
             _pendingRevisions.Remove(kind);
         }
 
@@ -559,7 +560,7 @@ internal sealed partial class GoogleAccountCard : UserControl
             ReportBridgeDown();
         }
 
-        // 子开关会改变总开关的呈现（全部暂停时总开关也该关掉），所以整卡重绘一次。
+        // 子开关会改变总开关的呈现（全部暂停时总开关也同步关闭），因此整卡重绘一次。
         Refresh();
         EnabledChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -625,7 +626,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         return true;
     }
 
-    /// <summary>移除账号：停用并摘除全部 Google 子产品，丢弃各自额度数据后由页面摘掉卡片。</summary>
+    /// <summary>移除账号：停用并移除全部 Google 子产品，丢弃各自额度数据后由页面移除卡片。</summary>
     private void OnRemoveClick(object sender, RoutedEventArgs e)
     {
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;

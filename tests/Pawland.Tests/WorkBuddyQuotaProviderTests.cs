@@ -5,18 +5,11 @@ namespace Pawland.Tests;
 
 /// <summary>
 /// WorkBuddy 额度源的测试（ADR-0008）：只覆盖积分汇总响应的纯函数解析。
-/// 响应样本的字段名与层级取自 2026-12-02 的真实接口返回，数值与积分包编码已替换为占位值。
+/// 响应样本沿用真实接口返回字段名与层级，数值与积分包编码已替换为占位值。
 /// </summary>
 public sealed class WorkBuddyQuotaProviderTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 2, 8, 0, 0, TimeSpan.FromHours(8));
-
-    /// <summary>只含一个积分分组的最小成功响应。</summary>
-    private const string MinimalSummaryJson =
-        """
-        {"data":{"SubscriptionPackageName":"体验版","CreditGroups":[
-          {"Kind":"plan_base","Name":"套餐基础积分","CycleTotalCapacity":"1000","CycleRemainCapacity":"900"}]}}
-        """;
 
     private const string SummaryJson =
         """

@@ -20,7 +20,7 @@ public sealed class Spring
     /// <summary>默认固定积分步长，约 240 Hz。</summary>
     public const double DefaultSubstepSeconds = 1.0 / 240.0;
 
-    /// <summary>单帧最多推进的时间，超出部分直接丢弃：宁可少推进一点，也不让弹簧瞬移。</summary>
+    /// <summary>单帧最多推进的时间，超出部分直接忽略：避免卡顿后弹簧位置产生大幅跳变。</summary>
     public const double MaxFrameSeconds = 0.25;
 
     /// <summary>默认刚度，单位 1/s²。</summary>
@@ -47,6 +47,7 @@ public sealed class Spring
     private double _accumulator;
     private bool _settled = true;
 
+    /// <summary>初始化一维二阶阻尼弹簧。</summary>
     /// <param name="stiffness">刚度 k，必须为大于 0 的有限数。</param>
     /// <param name="damping">阻尼 c，必须为大于 0 的有限数。</param>
     /// <param name="positionTolerance">位置容差（物理像素），必须为大于 0 的有限数。</param>
@@ -77,7 +78,7 @@ public sealed class Spring
         _target = initialPosition;
     }
 
-    /// <summary>刚度 k。调高会让动画更利落，过高的 k 需要同步提高阻尼。</summary>
+    /// <summary>刚度 k。调高会让动画更迅速，过高的 k 需要同步提高阻尼。</summary>
     public double Stiffness
     {
         get => _stiffness;
@@ -89,8 +90,8 @@ public sealed class Spring
     }
 
     /// <summary>
-    /// 阻尼 c。临界阻尼为 <c>2 * sqrt(k)</c>：低于它是欠阻尼（有过冲），高于它是过阻尼（无过冲但偏慢）。
-    /// 取 0 会让振荡永不衰减。
+    /// 阻尼 c。临界阻尼为 <c>2 * sqrt(k)</c>：低于临界阻尼表现为欠阻尼（有过冲），高于临界阻尼表现为过阻尼（无过冲但偏慢）。
+    /// 取 0 会导致振荡永不衰减。
     /// </summary>
     public double Damping
     {
@@ -141,7 +142,7 @@ public sealed class Spring
 
     /// <summary>
     /// 设置运动目标。若当前位置与速度已在容差内，则直接贴合目标并判定收敛，
-    /// 避免为亚像素位移白启一帧。
+    /// 避免为亚像素位移无效启动渲染循环。
     /// </summary>
     /// <param name="target">目标位置（物理像素）。</param>
     public void SetTarget(double target)
@@ -176,7 +177,7 @@ public sealed class Spring
     /// <summary>
     /// 按固定子步长推进一个帧间隔。
     /// </summary>
-    /// <param name="deltaSeconds">自上一帧起的秒数。非正数或 NaN 会被忽略，超过 <see cref="MaxFrameSeconds"/> 的部分被丢弃。</param>
+    /// <param name="deltaSeconds">自上一帧起的秒数。非正数或 NaN 会被忽略，超过 <see cref="MaxFrameSeconds"/> 的部分被忽略。</param>
     /// <returns>推进结束后是否已收敛，等价于读取 <see cref="IsSettled"/>。</returns>
     public bool Step(double deltaSeconds)
     {
@@ -193,7 +194,7 @@ public sealed class Spring
             _accumulator -= _substepSeconds;
             Integrate(_substepSeconds);
 
-            // 非有限值只可能来自极端调参，同样退回目标态，绝不把脏值交给渲染层。
+            // 非有限值仅可能来自极端参数设置，退回目标态，不向渲染层输出无效值。
             if (!double.IsFinite(_position) || !double.IsFinite(_velocity) || HasConverged())
             {
                 Settle();
@@ -213,6 +214,7 @@ public sealed class Spring
         _position += _velocity * h;
     }
 
+    /// <summary>判断位置与速度是否均已落入收敛容差范围。</summary>
     private bool HasConverged()
         => Math.Abs(_position - _target) <= _positionTolerance && Math.Abs(_velocity) <= _velocityTolerance;
 

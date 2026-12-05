@@ -15,7 +15,7 @@
         设置窗口（ADR-0006），对照 docs/design/03-1-settings-general.html：
         256px 导航 + 内容区（左右 32、限宽 768）。
         窗口边框、标题栏与按钮全部交给系统原生实现，这里不自绘模板；
-        底板走原生 Mica，卡片与文字取 Fluent 2 动态语义资源，不写死深浅色值。
+        底板走原生 Mica，卡片与文字取 Fluent 2 动态语义资源，不硬编码深浅色值。
     -->
     <Grid>
         <Grid.ColumnDefinitions>

@@ -22,7 +22,7 @@ internal static class QuotaBridgePairPage
     {
         string state = !hasCode
             ? """
-              <p class="state">没有收到配对码。请返回 Pawland 设置页「模型用量」，点击「一键配对」重新打开本页。</p>
+              <p class="state">未收到配对码。请返回 Pawland 设置页「模型用量」，点击「一键配对」重新打开本页。</p>
               """
             : active
                 ? """
@@ -77,14 +77,14 @@ internal static class QuotaBridgePairPage
                  <body>
                  <main>
                    <h1>Pawland 额度同步</h1>
-                   <p class="lead">通过篡改猴脚本在浏览器内读取已登录站点的 AI 额度并推送至 Pawland 灵动岛。Cookie 与会话令牌仅保留在浏览器中，本页仅用于完成配对。</p>
+                   <p class="lead">通过篡改猴脚本在浏览器内读取已登录站点的模型用量并推送至 Pawland 灵动岛。Cookie 与会话令牌仅保留在浏览器中，本页仅用于完成配对。</p>
                    <p class="label">配对码</p>
                    {{codeBlock}}
                    {{state}}
                    <h2>使用步骤</h2>
                    <ol>
                      <li>在浏览器中安装 Tampermonkey、Violentmonkey 或 ScriptCat 扩展。</li>
-                     <li>安装 Pawland 额度同步脚本。</li>
+                     <li>安装「Pawland 额度同步桥接」脚本。</li>
                      <li>保持本页打开，脚本将自动读取配对码并完成配对。</li>
                      <li>打开任意已登录的受支持 AI 站点页面，脚本将自动触发首次同步。</li>
                      <li>如需在未打开 AI 站点时保持后台定时同步，可点击浏览器右上角篡改猴图标，进入「管理面板」→「Pawland 额度同步桥接」→「设置」页签，在「包括/排除 → 用户匹配」中添加常用网址（如 <span class="code-inline">https://www.bilibili.com/*</span>）；在已支持的页面上也可展开脚本右侧箭头并点击「编辑」直接进入。</li>

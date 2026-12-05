@@ -5,12 +5,12 @@ using Pawland.Core.Weather;
 namespace Pawland.Core.Capsules;
 
 /// <summary>
-/// 胶囊快照与和风 quota 计数的源生成序列化上下文（ADR-0007）。
-/// 用源生成的原因与配置一致：启动期不做反射，后续裁剪或 AOT 发布时读写不会失效。
+/// 胶囊快照与和风天气月度配额计数的源生成序列化上下文（ADR-0007）。
+/// 使用源生成而非反射以降低启动期开销，并确保裁剪或 AOT 发布时读写稳定可靠。
 /// </summary>
 /// <remarks>
-/// 缓存文件的选项刻意比配置文件更严格：允许注释与尾随逗号是为了容纳手工排查时留下的痕迹，
-/// 枚举一律写成字符串，方便直接看懂缓存内容。
+/// 缓存文件配置与配置文件一致地启用注释跳过与尾随逗号容忍，以兼容人工排查场景；
+/// 枚举以字符串形式序列化，便于直接阅读缓存内容。
 /// </remarks>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

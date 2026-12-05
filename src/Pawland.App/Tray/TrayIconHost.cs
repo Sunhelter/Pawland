@@ -22,7 +22,8 @@ internal sealed class TrayIconHost : IDisposable
     private bool _isMenuOpen;
     private bool _disposed;
 
-    /// <param name="iconPath">图标文件路径；不存在时托底为系统默认图标。</param>
+    /// <summary>初始化托盘图标宿主并挂接左键切换与右键菜单交互。</summary>
+    /// <param name="iconPath">图标文件路径；不存在时回退为系统默认图标。</param>
     public TrayIconHost(string iconPath)
     {
         // 无 WS_VISIBLE 的弹出窗口：创建后不可见，只用来接收消息与承接菜单的前台状态。
@@ -39,10 +40,13 @@ internal sealed class TrayIconHost : IDisposable
         _icon.Clicked += OnIconClicked;
     }
 
+    /// <summary>用户左键点击托盘图标或菜单项请求切换小猫显隐。</summary>
     public event EventHandler? TogglePetRequested;
 
+    /// <summary>用户从托盘菜单请求打开设置窗口。</summary>
     public event EventHandler? OpenSettingsRequested;
 
+    /// <summary>用户从托盘菜单请求退出应用。</summary>
     public event EventHandler? ExitRequested;
 
     /// <summary>把图标登记到通知区域。</summary>
@@ -137,7 +141,7 @@ internal sealed class TrayIconHost : IDisposable
             selected = menu.Show(_messageSource.Handle, screenX, screenY);
         }
 
-        // 菜单是模态的，返回时应用可能已被其他路径关掉。
+        // 菜单是模态的，返回时应用可能已被其他路径关闭。
         if (_disposed)
         {
             return;

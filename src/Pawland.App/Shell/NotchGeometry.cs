@@ -10,7 +10,7 @@ namespace Pawland.App.Shell;
 /// </summary>
 /// <remarks>
 /// 反向圆角无法用 <c>SetWindowRgn</c> 表达（没有抗锯齿），所以这里在分层透明窗口里画矢量
-/// <see cref="Path"/>。圆弧按点采样成折线而不是 <c>ArcTo</c>：坐标全部显式算出来，
+/// <c>Path</c>。圆弧按点采样成折线而不是 <c>ArcTo</c>：坐标全部显式算出来，
 /// 四个方向的翻转不会因为扫掠方向写反而画成凹向错误的一侧。
 /// </remarks>
 internal static class NotchGeometry

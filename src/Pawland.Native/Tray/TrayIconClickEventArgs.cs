@@ -9,6 +9,7 @@ namespace Pawland.Native.Tray;
 /// <param name="screenY">屏幕坐标 Y（像素）。</param>
 public sealed class TrayIconClickEventArgs(TrayIconClickKind kind, int screenX, int screenY) : EventArgs
 {
+    /// <summary>触发事件的点击类型。</summary>
     public TrayIconClickKind Kind { get; } = kind;
 
     /// <summary>屏幕坐标 X（像素）。</summary>

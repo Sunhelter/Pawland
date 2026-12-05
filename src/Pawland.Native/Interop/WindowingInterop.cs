@@ -24,7 +24,7 @@ internal static unsafe partial class WindowingInterop
     /// <summary>应用新的窗口样式后强制重算非客户区，样式才会立即生效。</summary>
     internal const uint SWP_FRAMECHANGED = 0x0020;
 
-    /// <summary><c>HWND_TOPMOST</c>：置顶窗口的 Z 序锚点，是个特殊句柄值而非真实窗口。</summary>
+    /// <summary><c>HWND_TOPMOST</c>：置顶窗口的 Z 序锚点，为特殊句柄值而非真实窗口。</summary>
     internal static readonly IntPtr HWND_TOPMOST = -1;
 
     /// <summary><c>HWND_NOTOPMOST</c>：取消置顶的 Z 序锚点。</summary>
@@ -39,12 +39,13 @@ internal static unsafe partial class WindowingInterop
     /// <summary>按当前实际生效的缩放比例取 DPI，不做虚拟化。</summary>
     internal const int MDT_EFFECTIVE_DPI = 0;
 
-    /// <summary>系统默认 DPI（100% 缩放），取不到真实值时使用。</summary>
-    internal const uint DEFAULT_DPI = 96;
-
-    // DWM 窗口属性 ID（dwmapi.h）。
+    /// <summary>请求 DWM 按深浅色模式绘制窗口边框（<c>dwmapi.h</c>）。</summary>
     internal const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
+    /// <summary>设置窗口圆角偏好（<c>dwmapi.h</c>）。</summary>
     internal const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+
+    /// <summary>设置窗口系统背景材质类型（<c>dwmapi.h</c>）。</summary>
     internal const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
 
     /// <summary>
@@ -61,14 +62,14 @@ internal static unsafe partial class WindowingInterop
     /// <summary>跳过本进程产生的事件，避免自绘窗口切换时自我触发。</summary>
     internal const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
-    /// <summary><c>WM_NCHITTEST</c>：命中测试，lParam 为屏幕坐标。</summary>
-    internal const uint WM_NCHITTEST = 0x0084;
+    /// <summary><c>WM_NCHITTEST</c>：命中测试，<c>lParam</c> 为屏幕坐标。</summary>
+    internal const int WM_NCHITTEST = 0x0084;
 
     /// <summary><c>WM_HOTKEY</c>：<c>RegisterHotKey</c> 注册的热键被按下。</summary>
-    internal const uint WM_HOTKEY = 0x0312;
+    internal const int WM_HOTKEY = 0x0312;
 
     /// <summary><c>WM_SETTINGCHANGE</c>：系统设置变化（深浅色模式、主题色等），用于同步 DWM 材质。</summary>
-    internal const uint WM_SETTINGCHANGE = 0x001A;
+    internal const int WM_SETTINGCHANGE = 0x001A;
 
     /// <summary><c>MOD_NOREPEAT</c>：按住热键不重复投递 <c>WM_HOTKEY</c>。</summary>
     internal const uint MOD_NOREPEAT = 0x4000;
@@ -109,8 +110,8 @@ internal static unsafe partial class WindowingInterop
     [LibraryImport("user32.dll", EntryPoint = "GetDpiForWindow")]
     internal static partial uint GetDpiForWindow(IntPtr hwnd);
 
-    /// <summary>按显示器取 DPI。返回 <c>HRESULT</c>，失败时不要使用输出值。</summary>
-    [LibraryImport("Shcore.dll")]
+    /// <summary>按显示器获取 DPI。返回 <c>HRESULT</c>，调用失败时不得使用输出值。</summary>
+    [LibraryImport("shcore.dll")]
     internal static partial int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
     [LibraryImport("user32.dll", EntryPoint = "GetForegroundWindow")]
@@ -120,7 +121,7 @@ internal static unsafe partial class WindowingInterop
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
 
-    /// <summary>读取窗口类名，缓冲区不足时返回截断后的长度，不保证零结尾。</summary>
+    /// <summary>读取窗口类名；缓冲区不足时截断并保证以空字符结尾，返回写入的字符数（不含结尾空字符），失败时返回 0。</summary>
     [LibraryImport("user32.dll", EntryPoint = "GetClassNameW")]
     internal static partial int GetClassName(IntPtr hWnd, char* lpClassName, int nMaxCount);
 

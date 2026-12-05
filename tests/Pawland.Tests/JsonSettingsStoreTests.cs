@@ -1,13 +1,13 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Pawland.Core.Forms;
 using Pawland.Core.Diagnostics;
+using Pawland.Core.Forms;
 using Pawland.Core.Settings;
 
 namespace Pawland.Tests;
 
 /// <summary>
-/// 配置存储的契约测试：默认值、往返序列化、缺失与损坏回退、未知字段兼容、原子与并发送写（ADR-0005）。
+/// 配置存储的契约测试：默认值、往返序列化、缺失与损坏回退、未知字段兼容、原子与并发读写（ADR-0005）。
 /// 每个测试用独立临时目录，不触碰用户的 `%APPDATA%`。
 /// </summary>
 public sealed class JsonSettingsStoreTests : IDisposable

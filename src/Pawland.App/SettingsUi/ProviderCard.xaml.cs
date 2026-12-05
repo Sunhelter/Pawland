@@ -18,11 +18,11 @@ namespace Pawland.App.SettingsUi;
 /// <remarks>
 /// <para>额度百分比类来源用原生横向进度条展示每个窗口的已用比例、重置时间与倒计时；
 /// 余额 / 积分类来源直接展示账户余额与时段用量，不画进度条（灵动岛的双环才是额度主视图）。</para>
-/// <para>凭据区只给操作不给明文：OpenCode Go 只有「清空 Key」，网页源只有「移除账号」，
-/// 点击后清空凭据、关掉开关并把该账号从列表里删掉；重新配置走「添加账号」弹窗。</para>
-/// <para>网页源的数据由篡改猴脚本推送（ADR-0008）：「立即刷新」只把该来源排进手动更新队列，
-/// 按钮随即置灰并显示排队倒计时，不发起任何 HTTP 请求。</para>
-/// <para>标题行的开关只管是否参与更新：打开时正常同步与手动刷新，关闭时停止更新，
+/// <para>凭据区仅提供操作入口而不回显明文：OpenCode Go 提供「清除 API Key」，网页源提供「移除账号」，
+/// 点击后清除凭据、停用并移除该账号；重新接入通过「添加账号」弹窗完成。</para>
+/// <para>网页源的数据由篡改猴脚本推送（ADR-0008）：「立即刷新」只把该来源加入手动更新队列，
+/// 按钮随即禁用并显示排队倒计时，不发起任何 HTTP 请求。</para>
+/// <para>标题行的开关只控制是否参与更新：打开时正常同步与手动刷新，关闭时停止更新，
 /// 卡片保留并整体按过期样式呈现，不冒充最新数据。</para>
 /// </remarks>
 internal sealed partial class ProviderCard : UserControl
@@ -33,19 +33,20 @@ internal sealed partial class ProviderCard : UserControl
     private readonly SettingsSession _session;
     private readonly AiQuotaProviderKind _kind;
 
-    /// <summary>点击「立即刷新」时记下的同步版本；数据回来后版本变化，按钮随之恢复。</summary>
+    /// <summary>点击「立即刷新」时记下的同步版本；数据返回后版本变化，按钮随之恢复。</summary>
     private long? _pendingRevision;
 
     /// <summary>排队期间在「立即刷新」按钮上按秒倒计时。</summary>
     private DispatcherTimer? _countdownTimer;
 
-    /// <summary>上一次推送过的提示文本，用来避免同一句话在每轮重绘时反复弹出。</summary>
+    /// <summary>上一次推送过的提示文本，用于避免同一句话在每轮重绘时反复弹出。</summary>
     private string? _lastNotice;
 
     private bool _loading = true;
     private bool _refreshing;
     private bool _expanded;
 
+    /// <summary>初始化单个模型用量来源卡片。</summary>
     /// <param name="kind">来源类型。</param>
     /// <param name="title">界面展示的官方名称。</param>
     /// <param name="session">设置会话，提供配置、凭据与单源刷新入口。</param>
@@ -61,10 +62,10 @@ internal sealed partial class ProviderCard : UserControl
 
         NameText.Text = BuildTitle(title);
         IconPath.Data = Geometry.Parse(ProviderIcons.Of(kind));
-        CredentialButton.Content = kind == AiQuotaProviderKind.OpenCodeGo ? "清空 Key" : "移除账号";
+        CredentialButton.Content = kind == AiQuotaProviderKind.OpenCodeGo ? "清除 API Key" : "移除账号";
         CredentialButton.ToolTip = kind == AiQuotaProviderKind.OpenCodeGo
-            ? "清空已保存的 API Key，并把该账号从「已接入账号」里删除"
-            : "停止同步该账号、清空本地额度数据，并把它从「已接入账号」里删除";
+            ? "清除已保存的 API Key，并从「已接入账号」中移除该账号"
+            : "停止同步该账号、清除本地额度数据，并从「已接入账号」中移除";
 
         ApplyExpanded();
 
@@ -98,7 +99,7 @@ internal sealed partial class ProviderCard : UserControl
         UpdatedText.Text = AiQuotaSettingsText.FormatSyncFooter(_kind, snapshot);
         SubtitleText.Text = BuildSubtitle(snapshot);
 
-        // 开关关掉表示停止更新：上次数据留在卡片上，但整块按过期样式变淡。
+        // 开关关闭表示停止更新：上次数据留在卡片上，但整块按过期样式变淡。
         // 卡片内不再写状态行：暂停由开关与样式表达，排队由按钮倒计时表达，其余提示走窗口浮层。
         PublishNotice(enabled ? BuildNotice(snapshot) : string.Empty);
 
@@ -145,11 +146,11 @@ internal sealed partial class ProviderCard : UserControl
             return;
         }
 
-        // 桥接没跑起来时排队没有意义：脚本根本连不上，直接把原因写进浮层。
+        // 桥接未启动时排队无效：脚本无法连接，直接将原因显示在窗口顶部浮层。
         if (coordinator.BridgeServer is not { IsRunning: true })
         {
             PublishNotice(
-                "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明。",
+                "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明",
                 force: true);
             return;
         }
@@ -170,7 +171,7 @@ internal sealed partial class ProviderCard : UserControl
         _refreshing = true;
         _pendingRevision = coordinator.GetSyncRevision(_kind);
         UpdateActionState();
-        PublishNotice("正在用已保存的 Key 查询额度…", force: true);
+        PublishNotice("正在使用已保存的 API Key 查询额度…", force: true);
 
         try
         {
@@ -219,8 +220,8 @@ internal sealed partial class ProviderCard : UserControl
     /// 数据一回来（成功或失败）版本变化，按钮自动恢复。
     /// </summary>
     /// <remarks>
-    /// 网页源再叠加一层桥接侧判断：脚本迟迟不回包时，租约到期后按钮会恢复可点，
-    /// 不用关掉设置窗再重开才能重试。
+    /// 网页源再叠加一层桥接侧判断：脚本迟迟未回传结果时，租约到期后按钮会自动恢复可用，
+    /// 无需关闭并重新打开设置窗口。
     /// </remarks>
     private bool IsPending
     {
@@ -420,8 +421,8 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     /// <summary>
-    /// 卡片上的开关：打开即恢复参与更新并立刻拉一次，关闭即停止更新并保留过期数据展示。
-    /// 卡片本身不因为关掉开关而消失，账号只在「移除账号 / 清空 Key」时删除。
+    /// 卡片上的开关：打开即恢复参与更新并立刻拉取一次，关闭即停止更新并保留过期数据展示。
+    /// 卡片本身不因为关闭开关而消失，账号只在「移除账号 / 清除 API Key」时移除。
     /// </summary>
     private void OnEnableChanged(object sender, RoutedEventArgs e)
     {
@@ -450,7 +451,7 @@ internal sealed partial class ProviderCard : UserControl
     private void OnRefreshClick(object sender, RoutedEventArgs e) => _ = RefreshAsync();
 
     /// <summary>
-    /// 移除网页账号或清空 Key，并把该账号从本地删掉：凭据、备注别名与额度快照一并清除。
+    /// 移除网页账号或清除 API Key，并从本地移除该账号：凭据、备注别名与额度快照一并清除。
     /// </summary>
     private void OnCredentialClick(object sender, RoutedEventArgs e)
     {
@@ -467,12 +468,12 @@ internal sealed partial class ProviderCard : UserControl
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                PublishNotice($"清空失败：{ex.Message}", force: true);
+                PublishNotice($"清除失败：{ex.Message.TrimEnd('。')}", force: true);
                 return;
             }
         }
-        // 删账号：不再参与更新、从已接入清单里摘掉、清掉备注别名，并丢弃这条来源的本地额度数据；
-        // 网页源没有本地凭据可清。
+        // 移除账号：停用更新、从已接入清单中移除、清除备注别名，并丢弃该来源的本地额度数据；
+        // 网页源无本地凭据需要清除。
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
         quota.SetProviderEnabled(_kind, false);
         quota.DetachProvider(_kind);

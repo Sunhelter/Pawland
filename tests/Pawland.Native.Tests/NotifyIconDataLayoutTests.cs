@@ -20,7 +20,7 @@ public sealed class NotifyIconDataLayoutTests
     [Fact]
     public void ToolTipBuffer_StartsRightAfterIconHandle()
     {
-        // hIcon 之后紧跟 szTip(128 WCHAR)，偏移一旦漂移，提示文本会写进错误字段。
+        // hIcon 之后紧跟 szTip(128 WCHAR)，偏移一旦漂移，提示文本会写入错误字段。
         Assert.Equal(40, Marshal.OffsetOf<NOTIFYICONDATAW>(nameof(NOTIFYICONDATAW.szTip)).ToInt32());
     }
 }

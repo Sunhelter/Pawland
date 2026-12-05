@@ -172,7 +172,7 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
         AiQuotaCapsuleService service = CreateService();
         await service.RefreshAsync(cancellationToken: TestRuntime.Token);
 
-        // 未到刷新间隔，但新启用的来源还没有任何快照，必须补采一次。
+        // 未到刷新间隔，但新启用的来源尚无任何快照，必须立即采集一次。
         _settings.OpenCodeGoEnabled = true;
         await service.RefreshAsync(cancellationToken: TestRuntime.Token);
 
@@ -457,7 +457,7 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     private JsonFileCache<AiQuotaCacheState> CreateCache()
         => new(_cachePath, CapsulesJsonContext.Default.AiQuotaCacheState);
 
-    /// <summary>构造服务；刷新恒为纯 HTTP，浏览器连接只在「添加账号」弹窗里发生。</summary>
+    /// <summary>构造模型用量调度服务。</summary>
     /// <param name="sourceTimeout">单源超时。</param>
     private AiQuotaCapsuleService CreateService(TimeSpan? sourceTimeout = null)
         => new(

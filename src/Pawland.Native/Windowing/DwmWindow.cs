@@ -46,10 +46,15 @@ public enum WindowCornerPreference
 public static unsafe class DwmWindow
 {
     /// <summary>设置系统背景材质：Mica 用于设置窗口，Acrylic 用于灵动岛与 Flyout。</summary>
+    /// <param name="handle">目标窗口句柄。</param>
+    /// <param name="backdrop">要应用的系统背景材质。</param>
     /// <returns>属性设置生效时返回 <see langword="true"/>；系统不支持时返回 <see langword="false"/>。</returns>
     public static bool TrySetBackdrop(IntPtr handle, SystemBackdropType backdrop)
         => TrySetIntAttribute(handle, WindowingInterop.DWMWA_SYSTEMBACKDROP_TYPE, (int)backdrop);
 
+    /// <summary>设置窗口圆角偏好。</summary>
+    /// <param name="handle">目标窗口句柄。</param>
+    /// <param name="preference">窗口圆角策略。</param>
     /// <returns>属性设置生效时返回 <see langword="true"/>；系统不支持时返回 <see langword="false"/>。</returns>
     public static bool TrySetCornerPreference(IntPtr handle, WindowCornerPreference preference)
         => TrySetIntAttribute(handle, WindowingInterop.DWMWA_WINDOW_CORNER_PREFERENCE, (int)preference);
@@ -76,7 +81,7 @@ public static unsafe class DwmWindow
             return false;
         }
 
-        // 旧版 Windows 对未知属性返回 E_INVALIDARG，这里统一当作“未生效”处理。
+        // 旧版 Windows 对未知属性返回 E_INVALIDARG，此处统一按「未生效」处理。
         return WindowingInterop.DwmSetWindowAttribute(handle, attribute, &value, sizeof(int)) == 0;
     }
 }

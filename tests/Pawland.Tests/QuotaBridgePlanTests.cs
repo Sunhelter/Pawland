@@ -56,7 +56,7 @@ public sealed class QuotaBridgePlanTests
         string token = await host.PairAsync();
 
         using var content = new StringContent("{}", Encoding.UTF8, "application/json");
-        var request = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.PlanPath) { Content = content };
+        using var request = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.PlanPath) { Content = content };
         request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
 
         using HttpResponseMessage response = await host.Client.SendAsync(request, TestRuntime.Token);
@@ -297,7 +297,7 @@ public sealed class QuotaBridgePlanTests
         JsonElement task = Assert.Single(await host.ReadTaskListAsync(token));
         Assert.True(task.GetProperty("manual").GetBoolean());
 
-        // 派发之后脚本还没回包：界面仍要显示「已加入更新队列」，不能提前恢复按钮。
+        // 派发之后脚本尚未回传结果，界面仍须显示「已加入更新队列」，不得提前恢复按钮。
         Assert.True(host.Server.IsRefreshQueued(AiQuotaProviderKind.GeminiWeb));
 
         await host.SyncAsync(AiQuotaProviderKind.GeminiWeb, token);
@@ -315,7 +315,7 @@ public sealed class QuotaBridgePlanTests
         host.Server.RequestRefresh(AiQuotaProviderKind.GeminiWeb);
         await host.ReadTaskListAsync(token);
 
-        // 脚本缺缓存或网络失败时不会回 ingest：租约到期后允许用户重新发起。
+        // 脚本缺缓存或网络失败时不会回传 ingest，租约到期后允许用户重新发起。
         host.Advance(TimeSpan.FromMinutes(3) + TimeSpan.FromSeconds(1));
         Assert.False(host.Server.IsRefreshQueued(AiQuotaProviderKind.GeminiWeb));
     }
@@ -339,7 +339,7 @@ public sealed class QuotaBridgePlanTests
         string token = await host.PairAsync();
         host.EnableOnly(AiQuotaProviderKind.GeminiWeb);
 
-        // 脚本显式带 accountId 时原样回填，为 Phase 4 多账号预留。
+        // 脚本显式传入 accountId 时原样回填，预留多账号扩展能力。
         using HttpResponseMessage explicitId = await host.PostIngestAsync(
             new QuotaBridgeIngestRequest { Provider = "GeminiWeb", Body = GeminiBody, AccountId = "  work-2  " },
             token);
@@ -441,10 +441,10 @@ public sealed class QuotaBridgePlanTests
         await using PlanHost host = await PlanHost.StartAsync();
         string token = await host.PairAsync();
 
-        // 五个来源都没同步过：首轮派 Gemini，但脚本不回包（缺缓存、算不出哈希、站点超时都走这条）。
+        // 五个来源均未同步过时首轮派发 Gemini；即使脚本因缺缓存、无法计算哈希或站点超时未回传结果，
         Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
 
-        // 下一轮必须轮到别人，不能又把 Gemini 抛出来把后面几个饿死。
+        // 下一轮也必须轮转到后续来源，避免使其他来源长期饥饿。
         host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
 
@@ -457,7 +457,7 @@ public sealed class QuotaBridgePlanTests
         host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.DeepSeekWeb, await host.ReadSingleProviderAsync(token));
 
-        // 轮完一圈回到最早派出去、至今没有回包的那个。
+        // 轮完一圈后回到最早派发且至今未回传的来源。
         host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.GeminiWeb, await host.ReadSingleProviderAsync(token));
     }
@@ -503,11 +503,11 @@ public sealed class QuotaBridgePlanTests
         host.Advance(DefaultInterval);
         host.Server.RequestRefresh(AiQuotaProviderKind.DeepSeekWeb);
 
-        // 这一轮：常规 Gemini + 手动 DeepSeek，脚本不回包。
+        // 本轮派发常规 Gemini 与手动 DeepSeek，脚本均未回传结果。
         JsonElement[] tasks = await host.ReadTaskListAsync(token);
         Assert.Equal(2, tasks.Length);
 
-        // 手动任务只出现这一次，后续仍按常规轮转位依次派出，不会被它挤下去。
+        // 手动任务仅派发这一次，后续仍按常规轮转顺序依次调度。
         host.Advance(DefaultInterval);
         Assert.Equal(AiQuotaProviderKind.AntigravityWeb, await host.ReadSingleProviderAsync(token));
 
@@ -711,21 +711,21 @@ public sealed class QuotaBridgePlanTests
             return document.RootElement.GetProperty("token").GetString()!;
         }
 
-        public Task<HttpResponseMessage> GetPlanAsync(string? token)
+        public async Task<HttpResponseMessage> GetPlanAsync(string? token)
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.PlanPath);
+            using var request = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.PlanPath);
 
             if (token is not null)
             {
                 request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
             }
 
-            return Client.SendAsync(request, TestRuntime.Token);
+            return await Client.SendAsync(request, TestRuntime.Token).ConfigureAwait(false);
         }
 
-        public Task<HttpResponseMessage> PostIngestAsync(QuotaBridgeIngestRequest request, string? token)
+        public async Task<HttpResponseMessage> PostIngestAsync(QuotaBridgeIngestRequest request, string? token)
         {
-            var message = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.IngestPath)
+            using var message = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.IngestPath)
             {
                 Content = new StringContent(
                     JsonSerializer.Serialize(request, BridgeJsonContext.Default.QuotaBridgeIngestRequest),
@@ -738,7 +738,7 @@ public sealed class QuotaBridgePlanTests
                 message.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
             }
 
-            return Client.SendAsync(message, TestRuntime.Token);
+            return await Client.SendAsync(message, TestRuntime.Token).ConfigureAwait(false);
         }
 
         /// <summary>读本轮计划的任务列表：至多一条常规任务，其后是手动排队任务。</summary>

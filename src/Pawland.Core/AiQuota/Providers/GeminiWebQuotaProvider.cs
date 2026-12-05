@@ -29,41 +29,38 @@ public enum GeminiSessionState
 public readonly record struct GeminiGraphQlResult(AiQuotaSnapshot Snapshot, GeminiSessionState State);
 
 /// <summary>
-/// Gemini Web 额度源（ADR-0008）：只保留 GraphQL 响应的纯函数解析与协议常量。
+/// Gemini Web 额度源（ADR-0008）：提供 GraphQL 响应的纯函数解析与协议常量。
 /// </summary>
 /// <remarks>
-/// <para>数据由篡改猴脚本在浏览器内请求 <c>GEMINI_WEB_GRAPHQL</c> 的 <c>executeQuery</c> 后推来，
-/// 应用不再持 Cookie、不连浏览器、不发任何外部请求；本类因此没有任何实例状态，只作为解析器与常量宿主，
-/// 同时作为「Gemini 是网页源之一」的注册项。</para>
-/// <para>接口方案参考 <c>xiaotang-daozai</c>（MIT）的 Gemini Web GraphQL 用法，出处见
-/// <c>THIRD_PARTY_NOTICES.md</c>；本仓库只复用「接口地址 + 查询签名 + 字段路径」这类协议事实，
-/// 不含对方的源码。</para>
+/// <para>数据由篡改猴脚本在浏览器内请求 <c>GEMINI_WEB_GRAPHQL</c> 的 <c>executeQuery</c> 后推送，
+/// 应用不持有凭据也不发起外部请求。</para>
+/// <para>接口协议与字段路径参考 <c>xiaotang-daozai</c>（MIT），出处见
+/// <c>THIRD_PARTY_NOTICES.md</c>；本仓库不包含对方源代码。</para>
 /// </remarks>
 public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
 {
-    /// <summary>用量页地址，也是引导用户回浏览器登录时的入口。</summary>
+    /// <summary>用量页地址，用于引导用户在浏览器中重新登录。</summary>
     public const string UsagePageUrl = "https://gemini.google.com/usage";
 
     /// <summary>5 小时窗口的额度池标识。</summary>
     public const string FiveHourPool = "GXU_FIVE_HOURLY";
 
+    /// <summary>每周窗口的额度池标识。</summary>
     public const string WeeklyPool = "GXU_WEEKLY";
 
     /// <summary>5 小时窗口的展示标签。</summary>
     public const string FiveHourLabel = "5 小时";
 
+    /// <summary>每周窗口的展示标签。</summary>
     public const string WeeklyLabel = "本周";
 
-    /// <summary>会话失效时的统一引导：回浏览器重新登录该站点再同步一次。</summary>
+    /// <summary>登录失效时的统一引导文案。</summary>
     public const string ExpiredHint = "请在浏览器中重新登录 gemini.google.com 后重新同步。";
 
-    /// <summary>Google 在 JSON 响应前加的防劫持前缀。</summary>
-    private const string AntiHijackPrefix = ")]}'";
-
-    /// <summary>GraphQL 状态码：需要重新登录。</summary>
+    /// <summary>接口状态码：需要重新登录。</summary>
     private const int StatusCodeUnauthenticated = 16;
 
-    /// <summary>GraphQL 状态码：没有权限。</summary>
+    /// <summary>接口状态码：无访问权限。</summary>
     private const int StatusCodePermissionDenied = 7;
 
     /// <summary>订阅档位 <c>TIER1</c> 对应的套餐名。</summary>
@@ -75,9 +72,9 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public string DisplayName => "Gemini";
 
-    /// <summary>剥离响应前缀 <c>)]}'</c> 并去掉首尾空白。</summary>
+    /// <summary>剥离响应前缀 <c>)]}'</c> 并移除首尾空白。</summary>
     /// <param name="body">接口响应正文，可以为 <see langword="null"/>。</param>
-    /// <returns>可直接交给 JSON 解析器的文本。</returns>
+    /// <returns>可直接用于 JSON 解析的文本。</returns>
     public static string StripAntiHijackPrefix(string? body)
     {
         if (string.IsNullOrWhiteSpace(body))
@@ -87,16 +84,17 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
 
         string text = body.TrimStart();
 
-        return text.StartsWith(AntiHijackPrefix, StringComparison.Ordinal)
-            ? text[AntiHijackPrefix.Length..].TrimStart()
+        return text.StartsWith(AiQuotaText.AntiHijackPrefix, StringComparison.Ordinal)
+            ? text[AiQuotaText.AntiHijackPrefix.Length..].TrimStart()
             : text;
     }
 
+    /// <summary>解析 Gemini 用量接口响应正文并判定会话状态。</summary>
     /// <param name="body">响应正文（可带 <c>)]}'</c> 前缀）。</param>
     /// <param name="statusCode">HTTP 状态码。</param>
-    /// <param name="email">会话里保存的登录邮箱，用于生成脱敏账号标识。</param>
+    /// <param name="email">会话登录邮箱，用于生成脱敏账号标识。</param>
     /// <param name="fetchedAt">快照时刻。</param>
-    /// <returns>快照与会话状态；状态为 <see cref="GeminiSessionState.Expired"/> 表示需要回浏览器重新登录。</returns>
+    /// <returns>快照与会话状态；状态为 <see cref="GeminiSessionState.Expired"/> 时需引导回浏览器重新登录。</returns>
     public static GeminiGraphQlResult ParseGraphQlResponse(
         string? body,
         HttpStatusCode statusCode,
@@ -108,35 +106,35 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             return new(
-                Fail(snapshot, $"Gemini 网页会话已失效，{ExpiredHint}"),
+                snapshot.AsFailure($"Gemini 网页登录已失效，{ExpiredHint}"),
                 GeminiSessionState.Expired);
         }
 
         if (statusCode == HttpStatusCode.TooManyRequests)
         {
             return new(
-                Fail(snapshot, "Gemini 额度接口返回 HTTP 429，请求过于频繁，请稍后重试。"),
+                snapshot.AsFailure("Gemini 额度接口返回 HTTP 429，请求过于频繁，请稍后重试。"),
                 GeminiSessionState.RateLimited);
         }
 
         if (!IsSuccess(statusCode))
         {
             return new(
-                Fail(snapshot, $"Gemini 额度接口返回 HTTP {(int)statusCode}，请稍后重试。"),
+                snapshot.AsFailure($"Gemini 额度接口返回 HTTP {(int)statusCode}，请稍后重试。"),
                 GeminiSessionState.Unknown);
         }
 
         string payload = StripAntiHijackPrefix(body);
         if (payload.Length == 0)
         {
-            return new(Fail(snapshot, "Gemini 额度接口没有返回内容，请稍后重试。"), GeminiSessionState.Unknown);
+            return new(snapshot.AsFailure("Gemini 额度接口未返回内容，请稍后重试。"), GeminiSessionState.Unknown);
         }
 
-        // 会话失效时 Google 会回登录页 HTML，而不是 JSON。
+        // 登录失效时服务端会返回登录页 HTML 而非 JSON。
         if (payload[0] == '<')
         {
             return new(
-                Fail(snapshot, $"Gemini 网页会话已失效，{ExpiredHint}"),
+                snapshot.AsFailure($"Gemini 网页登录已失效，{ExpiredHint}"),
                 GeminiSessionState.Expired);
         }
 
@@ -148,7 +146,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         catch (JsonException)
         {
             return new(
-                Fail(snapshot, "Gemini 额度接口返回的内容无法解析，接口结构可能已变更。"),
+                snapshot.AsFailure("Gemini 额度接口返回的内容无法解析，接口结构可能已变更。"),
                 GeminiSessionState.Unknown);
         }
 
@@ -168,15 +166,15 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
                     if (code == StatusCodeUnauthenticated)
                     {
                         return new(
-                            Fail(snapshot, $"Gemini 网页会话已失效，{ExpiredHint}"),
+                            snapshot.AsFailure($"Gemini 网页登录已失效，{ExpiredHint}"),
                             GeminiSessionState.Expired);
                     }
 
                     if (code == StatusCodePermissionDenied)
                     {
-                        // 无权限与登录失效不同：账号本身还能用，只是这个账号没有用量接口权限。
+                        // 权限不足与登录失效区分归类，避免误判有效账号。
                         return new(
-                            Fail(snapshot, "当前 Google 账号无权访问 Gemini 用量接口，请确认账号已开通相应套餐。"),
+                            snapshot.AsFailure("当前 Google 账号无权访问 Gemini 用量接口，请确认账号已开通相应套餐。"),
                             GeminiSessionState.Forbidden);
                     }
 
@@ -195,11 +193,11 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             if (windows.Count == 0)
             {
                 string hint = graphQlStatus is int failedCode
-                    ? $"（GraphQL 状态码 {failedCode}）"
+                    ? $"（状态码 {failedCode}）"
                     : string.Empty;
 
                 return new(
-                    Fail(snapshot, $"Gemini 额度接口没有返回 5 小时或本周额度{hint}，接口结构可能已变更。"),
+                    snapshot.AsFailure($"Gemini 额度接口未返回 5 小时或本周额度{hint}，接口结构可能已变更。"),
                     GeminiSessionState.Unknown);
             }
 
@@ -299,7 +297,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             return null;
         }
 
-        var window = new QuotaWindow
+        QuotaWindow window = new()
         {
             Label = label,
             RemainingPercent = Math.Clamp(100.0 - usedPercent, 0.0, 100.0),
@@ -325,8 +323,8 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         return window;
     }
 
-    /// <summary>在额度池对象里找它的池标识。</summary>
-    /// <returns><see cref="FiveHourPool"/> / <see cref="WeeklyPool"/>；识别不到时为空串。</returns>
+    /// <summary>在额度池对象中查找池标识。</summary>
+    /// <returns><see cref="FiveHourPool"/> / <see cref="WeeklyPool"/>；未识别时为空串。</returns>
     private static string FindPoolId(JsonElement pool)
     {
         foreach (string candidate in EnumerateStrings(pool, 0))
@@ -461,6 +459,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     private static bool IsSuccess(HttpStatusCode statusCode)
         => (int)statusCode is >= 200 and < 300;
 
+    /// <summary>创建用于展示的初始快照。</summary>
     /// <param name="fetchedAt">快照时刻。</param>
     /// <param name="email">登录邮箱，用于脱敏账号标识。</param>
     private static AiQuotaSnapshot NewSnapshot(DateTimeOffset fetchedAt, string? email) => new()
@@ -470,13 +469,4 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         FetchedAt = fetchedAt,
         AccountLabel = AiQuotaText.MaskEmail(email),
     };
-
-    /// <summary>把快照标记为失败。</summary>
-    private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
-    {
-        snapshot.Succeeded = false;
-        snapshot.ErrorMessage = message;
-        snapshot.Windows = [];
-        return snapshot;
-    }
 }

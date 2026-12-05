@@ -20,6 +20,7 @@ internal sealed partial class SettingsNumberBox : UserControl
     /// <summary>Fluent TextBox 模板里「清空」按钮的部件名（.NET 10 用 <c>DeleteButton</c>，.NET 9 用 <c>ClearButton</c>）。</summary>
     private static readonly string[] ClearButtonPartNames = ["DeleteButton", "ClearButton"];
 
+    /// <summary>初始化轻量数字输入框并挂载清空按钮隐藏逻辑。</summary>
     public SettingsNumberBox()
     {
         InitializeComponent();
@@ -51,8 +52,8 @@ internal sealed partial class SettingsNumberBox : UserControl
     }
 
     /// <summary>
-    /// 隐藏 Fluent TextBox 自带的「清空」按钮：点它只会清空文本，随后被宿主回填成当前有效值，
-    /// 看起来就是「点了没反应」。数字框不需要清空入口，直接按模板部件名藏掉。
+    /// 隐藏 Fluent TextBox 自带的「清空」按钮：点击该按钮后会立即被宿主回填为当前有效值，
+    /// 造成无效交互错觉。数字框不需要清空入口，直接按模板部件名隐藏。
     /// </summary>
     private void HideClearButton()
     {

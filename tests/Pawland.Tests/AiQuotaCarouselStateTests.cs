@@ -25,7 +25,7 @@ public sealed class AiQuotaCarouselStateTests
     [Fact]
     public void OnLatestRefresh_DisabledOrMissingProvider_DoesNotTakeOver()
     {
-        var settings = CreateSettings(AiQuotaCarouselMode.OnLatestRefresh);
+        AiQuotaSettings settings = CreateSettings(AiQuotaCarouselMode.OnLatestRefresh);
         settings.WorkBuddyEnabled = false;
         var state = new AiQuotaCarouselState(settings);
         AiQuotaSnapshot[] snapshots = [Snapshot(AiQuotaProviderKind.GeminiWeb)];
@@ -70,7 +70,7 @@ public sealed class AiQuotaCarouselStateTests
     [Fact]
     public void Fixed_UsesConfiguredProviderAndFallsBackWhenMissing()
     {
-        var settings = CreateSettings(AiQuotaCarouselMode.Fixed);
+        AiQuotaSettings settings = CreateSettings(AiQuotaCarouselMode.Fixed);
         settings.FixedCarouselProvider = AiQuotaProviderKind.WorkBuddy;
         var state = new AiQuotaCarouselState(settings);
         AiQuotaSnapshot[] both = [Snapshot(AiQuotaProviderKind.GeminiWeb), Snapshot(AiQuotaProviderKind.WorkBuddy)];
@@ -88,7 +88,7 @@ public sealed class AiQuotaCarouselStateTests
     [Fact]
     public void Fixed_SwitchesBackWhenConfiguredProviderBecomesAvailable()
     {
-        var settings = CreateSettings(AiQuotaCarouselMode.Fixed);
+        AiQuotaSettings settings = CreateSettings(AiQuotaCarouselMode.Fixed);
         settings.FixedCarouselProvider = AiQuotaProviderKind.WorkBuddy;
         var state = new AiQuotaCarouselState(settings);
         AiQuotaSnapshot[] onlyGemini = [Snapshot(AiQuotaProviderKind.GeminiWeb)];
@@ -121,7 +121,7 @@ public sealed class AiQuotaCarouselStateTests
     [Fact]
     public void Tick_WhenCurrentProviderDisabled_FallsBackToFirstEligible()
     {
-        var settings = CreateSettings(AiQuotaCarouselMode.OnLatestRefresh);
+        AiQuotaSettings settings = CreateSettings(AiQuotaCarouselMode.OnLatestRefresh);
         var state = new AiQuotaCarouselState(settings);
         AiQuotaSnapshot[] snapshots = [Snapshot(AiQuotaProviderKind.GeminiWeb), Snapshot(AiQuotaProviderKind.WorkBuddy)];
 

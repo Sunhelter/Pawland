@@ -6,16 +6,16 @@ using Pawland.Core.Security;
 namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
-/// 桥接服务的配对状态机（ADR-0008）：一处管持久令牌，一处管一次性配对码。
+/// 桥接服务的配对状态机（ADR-0008）：统一管理持久令牌与一次性配对码。
 /// </summary>
 /// <remarks>
-/// <para><b>持久令牌</b>：256-bit 随机串按 Base64Url 编码，只经 <see cref="ISecretStore"/>
-/// （DPAPI）落盘，进程内也只在留在这一个对象里，不对外暴露——需要校验的调用方走
-/// <see cref="TryValidateToken"/>，令牌本身不出本类。</para>
-/// <para><b>一次性配对码</b>：128-bit 随机串，默认 120 秒、单次使用即作废，重新签发直接覆盖旧码；
-/// 用完后响应里只剩持久令牌，所以配对码泄漏的时间窗极短。</para>
-/// <para>令牌与配对码的比较都用 <see cref="CryptographicOperations.FixedTimeEquals"/>，
-/// 避免逐字节短路比较把「命中前几位」这种信息泄露出去。</para>
+/// <para><b>持久令牌</b>：256-bit 随机串按 Base64Url 编码，仅经 <see cref="ISecretStore"/>
+/// 持久化存储，进程内也仅保存在当前实例中，不对外暴露——需要校验的调用方统一通过
+/// <see cref="TryValidateToken"/> 验证。</para>
+/// <para><b>一次性配对码</b>：128-bit 随机串，默认 120 秒有效期、单次使用即作废，重新签发时直接覆盖旧码；
+/// 兑换完成后响应中仅返回持久令牌。</para>
+/// <para>令牌与配对码的比较均采用 <see cref="CryptographicOperations.FixedTimeEquals"/>，
+/// 避免逐字节短路比较泄露前缀匹配信息。</para>
 /// </remarks>
 public sealed class QuotaBridgeAuth
 {
@@ -37,6 +37,7 @@ public sealed class QuotaBridgeAuth
     private string _pairingCode = string.Empty;
     private DateTimeOffset _pairingExpiresAt;
 
+    /// <summary>初始化桥接服务的配对状态机。</summary>
     /// <param name="store">凭据存储，令牌写入 <see cref="SecretSlots.UserscriptBridgeToken"/>。</param>
     /// <param name="clock">取当前时间的委托，便于测试配对码过期。</param>
     public QuotaBridgeAuth(ISecretStore store, Func<DateTimeOffset>? clock = null)
@@ -47,7 +48,7 @@ public sealed class QuotaBridgeAuth
         _clock = clock ?? (() => DateTimeOffset.Now);
     }
 
-    /// <summary>是否已经存在持久令牌（脚本曾经配对成功）。</summary>
+    /// <summary>是否已存在持久令牌（脚本曾经配对成功）。</summary>
     public bool IsPaired
     {
         get
@@ -59,7 +60,7 @@ public sealed class QuotaBridgeAuth
         }
     }
 
-    /// <summary>当前是否存在尚未过期的一次性配对码，供配对页区分「没带码」与「码已失效」。</summary>
+    /// <summary>当前是否存在尚未过期的一次性配对码，供配对页区分「未携带配对码」与「配对码已失效」。</summary>
     public bool HasActivePairingCode
     {
         get
@@ -72,13 +73,13 @@ public sealed class QuotaBridgeAuth
     }
 
     /// <summary>
-    /// 判断给定配对码是否就是当前这枚未过期、未使用的码；不消费它。
+    /// 判断给定配对码是否为当前未过期、未使用的有效配对码；不会消费该配对码。
     /// </summary>
     /// <param name="code">待核对的配对码，可以为 <see langword="null"/>。</param>
     /// <returns>与当前配对码一致且仍在有效期内时为 <see langword="true"/>。</returns>
     /// <remarks>
-    /// 配对页据此避免「页面显示码有效、实际兑换却 401」：重新签发过配对码后，旧标签页里的
-    /// 旧码会如实显示为已失效。比较同样使用恒定时间比较。
+    /// 配对页据此避免「页面显示配对码有效、实际兑换却返回 401」：重新签发配对码后，旧标签页中的
+    /// 旧码会如实显示为已失效。比较同样采用恒定时间比较。
     /// </remarks>
     public bool IsActivePairingCode(string? code)
     {
@@ -99,7 +100,7 @@ public sealed class QuotaBridgeAuth
 
     /// <summary>签发一个新的配对码，覆盖此前未使用的旧码。</summary>
     /// <param name="ttl">有效期，必须为正数。</param>
-    /// <returns>Base64Url 编码的配对码，用于拼 <c>http://127.0.0.1:&lt;port&gt;/pair?code=...</c>。</returns>
+    /// <returns>Base64Url 编码的配对码，用于拼接 <c>http://127.0.0.1:&lt;port&gt;/pair?code=...</c>。</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ttl"/> 不是正数。</exception>
     public string IssuePairingCode(TimeSpan ttl)
     {
@@ -119,11 +120,11 @@ public sealed class QuotaBridgeAuth
         return code;
     }
 
-    /// <summary>用一次性配对码换取持久令牌；成功后该码立即作废。</summary>
+    /// <summary>使用一次性配对码换取持久令牌；成功后该配对码立即作废。</summary>
     /// <param name="code">脚本提交的配对码。</param>
     /// <param name="token">换取到的持久令牌；失败时为空串。</param>
     /// <returns>配对码有效且未过期时为 <see langword="true"/>。</returns>
-    /// <remarks>令牌不存在时在此处生成并落库；落库失败仍然返回内存中的令牌，本次运行不受影响。</remarks>
+    /// <remarks>令牌不存在时在此生成并持久化；写入凭据存储失败时仍返回内存中的令牌，本次运行不受影响。</remarks>
     public bool TryExchangePairingCode(string? code, out string token)
     {
         token = string.Empty;
@@ -139,7 +140,7 @@ public sealed class QuotaBridgeAuth
         {
             if (_pairingCode.Length == 0 || _clock() >= _pairingExpiresAt)
             {
-                // 过期码顺手清掉，避免之后拿它反复试。
+                // 同步清除已过期配对码，避免后续重复校验。
                 _pairingCode = string.Empty;
                 return false;
             }
@@ -149,15 +150,15 @@ public sealed class QuotaBridgeAuth
                 return false;
             }
 
-            // 单次使用：校验通过就先作废，再发令牌。
+            // 单次使用：校验通过后立即作废，再签发或返回持久令牌。
             _pairingCode = string.Empty;
             token = LoadTokenCore() ?? CreateTokenCore();
             return true;
         }
     }
 
-    /// <summary>校验请求头里的 <c>X-Pawland-Token</c>。</summary>
-    /// <param name="token">请求头给出的令牌，可以为 <see langword="null"/>。</param>
+    /// <summary>校验请求头中的 <c>X-Pawland-Token</c>。</summary>
+    /// <param name="token">请求头提供的令牌，可以为 <see langword="null"/>。</param>
     /// <returns>与当前持久令牌完全一致时为 <see langword="true"/>。</returns>
     public bool TryValidateToken(string? token)
     {
@@ -173,8 +174,8 @@ public sealed class QuotaBridgeAuth
         }
     }
 
-    /// <summary>吊销当前持久令牌：旧脚本会立刻收到 401，必须重新配对才能继续同步。</summary>
-    /// <returns>确实删掉了落盘内容时为 <see langword="true"/>。</returns>
+    /// <summary>吊销当前持久令牌：旧脚本将立即收到 401，需重新配对后才能继续同步。</summary>
+    /// <returns>成功删除持久化凭据时为 <see langword="true"/>。</returns>
     public bool ResetToken()
     {
         lock (_gate)
@@ -189,13 +190,13 @@ public sealed class QuotaBridgeAuth
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                // 删不掉时内存里也已经吊销：本次运行不会再接受旧令牌。
+                // 即使删除持久化文件失败，内存中也已吊销，本次运行不会再接受旧令牌。
                 return false;
             }
         }
     }
 
-    /// <summary>首次使用时从凭据存储读取令牌；读不到、解不开或内容为空都按「未配对」处理。</summary>
+    /// <summary>首次使用时从凭据存储读取令牌；无法读取、解密失败或内容为空均按「未配对」处理。</summary>
     private string? LoadTokenCore()
     {
         if (_loaded)
@@ -219,7 +220,7 @@ public sealed class QuotaBridgeAuth
     }
 
     /// <summary>生成并保存新的持久令牌。</summary>
-    /// <returns>新令牌；落盘失败时仍返回内存中的令牌。</returns>
+    /// <returns>新令牌；写入凭据存储失败时仍返回内存中的令牌。</returns>
     private string CreateTokenCore()
     {
         string token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(TokenByteCount));
@@ -232,7 +233,7 @@ public sealed class QuotaBridgeAuth
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            // 凭据目录不可写时仍可本次运行使用，下次启动需要重新配对。
+            // 凭据目录不可写时仍可在当前运行会话中使用，下次启动需重新配对。
         }
 
         return token;

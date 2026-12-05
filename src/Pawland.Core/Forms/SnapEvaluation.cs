@@ -13,7 +13,7 @@ public readonly record struct SnapEvaluation(SnapEdges Edge, PixelPoint Position
     /// <summary>是否命中某条可吸附边缘，命中即应显示磁吸预览。</summary>
     public bool IsHit => Edge != SnapEdges.None;
 
-    /// <summary>释放后是否切换为岛态。上下两边成岛（ADR-0002 变更记录），左右只贴边对齐。</summary>
+    /// <summary>释放后是否切换为岛态。上下两边成岛（ADR-0002），左右只贴边对齐。</summary>
     public bool FormsIsland => Edge is SnapEdges.Top or SnapEdges.Bottom;
 
     /// <summary>是否只是贴边对齐（左右边框）：命中但不换形态。</summary>

@@ -5,14 +5,14 @@ namespace Pawland.Native.Tests;
 
 /// <summary>
 /// 显示器查询的冒烟测试：真实显示器数据来自运行环境，这里只断言映射结果满足物理约束
-/// （工作区不为空、DPI 不低于 96、工作区不超出监视器范围）。
+/// （工作区不为空、DPI 不低于 96、工作区不超出显示器范围）。
 /// </summary>
 public sealed class MonitorQueryTests
 {
     [Fact]
     public void PrimaryWorkArea_IsUsable()
     {
-        var workArea = MonitorQuery.PrimaryWorkArea;
+        PixelRect workArea = MonitorQuery.PrimaryWorkArea;
 
         Assert.False(workArea.IsEmpty);
     }
@@ -20,7 +20,7 @@ public sealed class MonitorQueryTests
     [Fact]
     public void Primary_WorkAreaIsInsideMonitorArea()
     {
-        var primary = MonitorQuery.Primary;
+        MonitorInfo primary = MonitorQuery.Primary;
 
         Assert.False(primary.Monitor.IsEmpty);
         Assert.True(primary.WorkArea.Left >= primary.Monitor.Left);
@@ -32,7 +32,7 @@ public sealed class MonitorQueryTests
     [Fact]
     public void FromPoint_InPrimaryMonitor_ReturnsNonEmptyRects()
     {
-        var info = MonitorQuery.FromPoint(new PixelPoint(10, 10));
+        MonitorInfo info = MonitorQuery.FromPoint(new PixelPoint(10, 10));
 
         Assert.False(info.Monitor.IsEmpty);
         Assert.False(info.WorkArea.IsEmpty);
@@ -55,7 +55,7 @@ public sealed class MonitorQueryTests
     [Fact]
     public void FromHandle_WithZeroHandle_ReturnsPrimaryMonitor()
     {
-        var fromHandle = MonitorQuery.FromHandle(IntPtr.Zero);
+        MonitorInfo fromHandle = MonitorQuery.FromHandle(IntPtr.Zero);
 
         Assert.Equal(MonitorQuery.Primary.Monitor, fromHandle.Monitor);
     }

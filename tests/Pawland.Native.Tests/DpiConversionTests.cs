@@ -4,7 +4,7 @@ using Pawland.Native.Windowing;
 namespace Pawland.Native.Tests;
 
 /// <summary>
-/// DIP ↔ 物理像素换算（ADR-0002）：DPI 缺失时按 96 兜底，物理像素结果必须落在整数上。
+/// DIP ↔ 物理像素换算（ADR-0002）：DPI 缺失时回退至 96，物理像素结果必须落在整数上。
 /// </summary>
 public sealed class DpiConversionTests
 {
@@ -56,8 +56,8 @@ public sealed class DpiConversionTests
         const uint dpi = 144u;
         var original = new PixelPoint(320, 180);
 
-        var pixels = DpiConversion.ToPixels(original, dpi);
-        var restored = DpiConversion.ToDips(pixels, dpi);
+        PixelPoint pixels = DpiConversion.ToPixels(original, dpi);
+        PixelPoint restored = DpiConversion.ToDips(pixels, dpi);
 
         Assert.Equal(new PixelPoint(480, 270), pixels);
         Assert.Equal(original, restored);
@@ -68,7 +68,7 @@ public sealed class DpiConversionTests
     {
         var rect = new PixelRect(10, 20, 30, 40);
 
-        var scaled = DpiConversion.ToPixels(rect, 144u);
+        PixelRect scaled = DpiConversion.ToPixels(rect, 144u);
 
         Assert.Equal(new PixelRect(15, 30, 45, 60), scaled);
     }
@@ -78,7 +78,7 @@ public sealed class DpiConversionTests
     {
         var rect = new PixelRect(15, 30, 45, 60);
 
-        var scaled = DpiConversion.ToDips(rect, 144u);
+        PixelRect scaled = DpiConversion.ToDips(rect, 144u);
 
         Assert.Equal(new PixelRect(10, 20, 30, 40), scaled);
     }

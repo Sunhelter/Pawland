@@ -64,7 +64,7 @@ public sealed class ForegroundWindowWatcherTests
     public void OnWinEvent_IgnoresNullWindow()
     {
         using var watcher = new ForegroundWindowWatcher();
-        var raised = false;
+        bool raised = false;
         watcher.ForegroundWindowChanged += (_, _) => raised = true;
 
         watcher.OnWinEvent(IntPtr.Zero, 0x0003, IntPtr.Zero, 0, 0, 0, 0);
@@ -76,9 +76,9 @@ public sealed class ForegroundWindowWatcherTests
     public void OnWinEvent_SwallowsSubscriberException()
     {
         using var watcher = new ForegroundWindowWatcher();
-        watcher.ForegroundWindowChanged += (_, _) => throw new InvalidOperationException("订阅方炸了");
+        watcher.ForegroundWindowChanged += (_, _) => throw new InvalidOperationException("订阅方处理失败");
 
-        // 异常若逃出原生回调帧会终止进程，这里必须被吞掉。
+        // 异常若逃出原生回调帧会终止进程，这里必须在内部捕获隔离。
         watcher.OnWinEvent(IntPtr.Zero, 0x0003, new IntPtr(0x1234), 0, 0, 0, 0);
     }
 
@@ -86,7 +86,7 @@ public sealed class ForegroundWindowWatcherTests
     public void OnWinEvent_AfterDispose_DoesNotRaise()
     {
         var watcher = new ForegroundWindowWatcher();
-        var raised = false;
+        bool raised = false;
         watcher.ForegroundWindowChanged += (_, _) => raised = true;
         watcher.Dispose();
 

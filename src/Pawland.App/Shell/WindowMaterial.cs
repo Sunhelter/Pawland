@@ -53,7 +53,7 @@ internal static class WindowMaterial
         }
     }
 
-    /// <summary>系统当前是否使用深色模式；读不到设置时按浅色处理。</summary>
+    /// <summary>系统当前是否使用深色模式；无法读取设置时按浅色处理。</summary>
     /// <returns>深色模式返回 <see langword="true"/>。</returns>
     internal static bool IsDarkMode()
     {

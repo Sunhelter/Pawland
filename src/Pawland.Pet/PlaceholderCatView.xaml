@@ -1,10 +1,11 @@
 <UserControl x:Class="Pawland.Pet.PlaceholderCatView"
+             x:ClassModifier="internal"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Width="120"
              Height="120"
              IsHitTestVisible="True">
-    <!-- 占位小猫：平涂矢量，只用于跑通拖拽与吸附手感（ROADMAP Phase 1），Phase 3 换正式视图。 -->
+    <!-- 占位小猫：平涂矢量视图，用于承载基础拖拽与吸附交互。 -->
     <Canvas Width="120" Height="120">
         <!-- 尾巴：先画在身体下面，避免盖住轮廓 -->
         <Path Data="M 92,96 C 108,96 112,80 104,68"
