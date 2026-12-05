@@ -84,7 +84,7 @@
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <!-- 与收起态共用同一套矢量天气图标，不用 ☀ 这类会在小字号糊成花瓣的文字符号。 -->
+                                    <!-- 与收起态共用矢量天气图标，避免小字号文字符号渲染失真。 -->
                                     <Path Width="28"
                                           Height="28"
                                           VerticalAlignment="Center"
@@ -135,13 +135,13 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- AI 额度区域 -->
+                    <!-- 模型用量区域 -->
                     <StackPanel Visibility="{Binding AiQuotaVisible, Converter={StaticResource BoolToVisibility}}">
                         <TextBlock Margin="0,14,0,8"
                                    FontSize="12"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="AI 额度" />
+                                   Text="模型用量" />
 
                         <!-- 额度百分比类：双环卡片 -->
                         <ItemsControl ItemsSource="{Binding Rings}">
@@ -279,14 +279,14 @@
                         <TextBlock Margin="0,10,0,0"
                                    FontSize="12"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="还没有启用任何 AI 额度来源。在设置中开启后会在这里显示。"
+                                   Text="尚未启用任何模型用量来源，在设置中开启后会在此显示。"
                                    TextWrapping="Wrap"
                                    Visibility="{Binding SourcesEmptyVisible, Converter={StaticResource BoolToVisibility}}" />
 
                         <TextBlock Margin="0,10,0,0"
                                    FontSize="12"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="正在采集额度，稍候会自动出现…"
+                                   Text="正在同步模型用量，稍后会自动显示…"
                                    TextWrapping="Wrap"
                                    Visibility="{Binding SourcesLoadingVisible, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
@@ -294,7 +294,7 @@
                     <TextBlock Margin="0,16,0,0"
                                FontSize="12"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                               Text="天气与 AI 额度胶囊都已关闭。可在设置中重新开启。"
+                               Text="天气与模型用量模块均已关闭，可在设置中重新开启。"
                                TextWrapping="Wrap"
                                Visibility="{Binding EmptyStateVisible, Converter={StaticResource BoolToVisibility}}" />
                 </StackPanel>

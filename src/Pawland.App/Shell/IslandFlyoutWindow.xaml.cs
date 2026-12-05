@@ -27,10 +27,11 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     /// <summary>
     /// 过渡代次：淡出的回调只在代次未变时才隐藏窗口。
-    /// 没有它，淡出途中重新展开会被上一次迟到的 <c>Completed</c> 直接关掉。
+    /// 避免淡出途中重新展开被上一次迟到的 <c>Completed</c> 回调误关闭。
     /// </summary>
     private int _transitionId;
 
+    /// <summary>初始化灵动岛展开态浮层窗口。</summary>
     public IslandFlyoutWindow()
     {
         InitializeComponent();
@@ -46,6 +47,7 @@ internal sealed partial class IslandFlyoutWindow : Window
     /// <summary>指针移出卡片，用于开始收起计时。</summary>
     public event EventHandler? PointerLeft;
 
+    /// <summary>用户点击展开卡片上的「刷新」按钮时触发。</summary>
     public event EventHandler? RefreshRequested;
 
     /// <summary>窗口原生句柄，未初始化时为 <see cref="IntPtr.Zero"/>。</summary>
@@ -84,6 +86,7 @@ internal sealed partial class IslandFlyoutWindow : Window
         PlayEnterAnimation(direction);
     }
 
+    /// <summary>播放淡出动画并在结束后隐藏展开卡片。</summary>
     public void FadeOutAndHide()
     {
         if (!IsVisible)
@@ -100,7 +103,7 @@ internal sealed partial class IslandFlyoutWindow : Window
 
         fade.Completed += (_, _) =>
         {
-            // 淡出期间又被展开了：这次回调已经过期，不能把新打开的卡片收掉。
+            // 淡出期间又被展开了：这次回调已经过期，不能把新打开的卡片隐藏。
             if (transition != _transitionId)
             {
                 return;
@@ -110,16 +113,6 @@ internal sealed partial class IslandFlyoutWindow : Window
         };
 
         RootPanel.BeginAnimation(UIElement.OpacityProperty, fade);
-    }
-
-    /// <summary>立即隐藏，不做过渡（全屏避让等场景用）。</summary>
-    public void HideImmediately()
-    {
-        _transitionId++;
-
-        RootPanel.BeginAnimation(UIElement.OpacityProperty, null);
-        RootPanel.Opacity = 0.0;
-        Hide();
     }
 
     /// <summary>按物理像素移动窗口，不改尺寸。</summary>
@@ -137,7 +130,7 @@ internal sealed partial class IslandFlyoutWindow : Window
     {
         base.OnDpiChanged(oldDpi, newDpi);
 
-        // 岛被拖到其它缩放的显示器后，卡片尺寸要按新 DPI 重新换算。
+        // 岛被拖到其他缩放的显示器后，卡片尺寸要按新 DPI 重新换算。
         Scale = DpiConversion.Scale(MonitorQuery.DpiForWindow(Handle));
     }
 

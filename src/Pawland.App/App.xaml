@@ -22,7 +22,7 @@
             -->
             <FontFamily x:Key="AppFontFamily">Segoe UI Variable Text, Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
             <FontFamily x:Key="AppDisplayFontFamily">Segoe UI Variable Display, Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>
-            <!-- 路径、调试地址与额度百分比：等宽字体保证数字与字符不抖动。 -->
+            <!-- 路径、本地地址与额度百分比：等宽字体保证数字与字符不抖动。 -->
             <FontFamily x:Key="AppMonoFontFamily">Cascadia Mono, Consolas, Microsoft YaHei UI, Microsoft YaHei</FontFamily>
         </ResourceDictionary>
     </Application.Resources>

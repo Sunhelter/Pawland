@@ -6,9 +6,9 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Pawland.App.Capsules;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Forms;
 using Pawland.Core.Physics;
-using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 using Pawland.Native.Windowing;
 using Pawland.Pet;
@@ -16,7 +16,7 @@ using Pawland.Pet;
 namespace Pawland.App.Shell;
 
 /// <summary>
-/// 灵动岛与小猫咪主的协调器：把形态状态机、弹簧、显示器查询、两块收起态窗口与展开卡片串成闭环
+/// 灵动岛与小猫宿主的协调器：把形态状态机、弹簧、显示器查询、两块收起态窗口与展开卡片串成闭环
 /// （ADR-0002、ADR-0006），并把信息胶囊的调度状态映射到窗口内容上（ADR-0007）。
 /// </summary>
 /// <remarks>
@@ -192,7 +192,7 @@ internal sealed class AppShellController : IDisposable
 
     /// <summary>
     /// 配置变化后重新应用：外观、停靠边、边距与槽位开关即时生效，并通知胶囊调度器重建服务。
-    /// 供 Phase 2C 设置窗口保存后调用。
+    /// 供设置窗口保存后调用。
     /// </summary>
     public void ApplySettings()
     {
@@ -235,7 +235,7 @@ internal sealed class AppShellController : IDisposable
     }
 
     /// <summary>
-    /// 落盘当前形态与位置。只有应用内确实改动过才写，避免退出时用旧副本覆盖用户手改的配置。
+    /// 落盘当前形态与位置。只有应用内确实改动过才写入，避免退出时用旧副本覆盖人工编辑的配置。
     /// </summary>
     public void Save()
     {
@@ -268,7 +268,7 @@ internal sealed class AppShellController : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 保存失败只影响位置记忆，不能拖垮退出流程。
+            // 保存失败只影响位置记忆，不能阻塞退出流程。
             _capsules.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, "settings/save", ex);
         }
     }
@@ -1127,7 +1127,7 @@ internal sealed class AppShellController : IDisposable
             return ResolveRestoredIslandPosition();
         }
 
-        // 手改配置可能写出 null / NaN / Infinity，位置校验内部要求有限数，先在这里挡掉。
+        // 人工编辑配置可能出现 null / NaN / Infinity，位置校验要求有限浮点数，在此预先拦截。
         if (_settings.Pet.X is double x && _settings.Pet.Y is double y
             && double.IsFinite(x) && double.IsFinite(y))
         {

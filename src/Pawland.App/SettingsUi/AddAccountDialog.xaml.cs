@@ -17,12 +17,12 @@ namespace Pawland.App.SettingsUi;
 /// 网页来源走篡改猴脚本同步引导，OpenCode Go 走 API Key。
 /// </summary>
 /// <remarks>
-/// <para>网页源的数据由篡改猴脚本在浏览器内采集后经本机桥接推来，弹窗只做引导：安装脚本、一键配对、
-/// 打开站点登录，不再有任何浏览器远程调试与端口检测。</para>
+/// <para>网页源的数据由篡改猴脚本在浏览器内采集后经本机桥接推送，弹窗负责提供安装脚本、一键配对与
+/// 打开站点登录等引导操作。</para>
 /// <para>Google 系三个子产品共享 <c>.google.com</c> 登录态，因此只留一个「Google 账号」入口：
-/// 弹窗里勾选该账号已开通的子服务，保存时按勾选结果批量接入 / 摘除，备注写在共享键上。</para>
-/// <para>弹窗只在用户点保存时改配置与凭据：取消不写任何东西，也不触发任何请求。
-/// 网页源保存后由设置页把需要首刷的来源排进桥接队列，OpenCode Go 由设置页卡片触发一次 HTTP 拉取。</para>
+/// 弹窗里勾选该账号已开通的子服务，保存时按勾选结果批量接入或移除，备注写入共享键。</para>
+/// <para>弹窗只在用户点击保存时修改配置与凭据：取消时不写入任何数据，也不触发请求。
+/// 网页源保存后由设置页把需要首刷的来源加入桥接队列，OpenCode Go 由设置页卡片触发一次 HTTP 拉取。</para>
 /// </remarks>
 internal sealed partial class AddAccountDialog : Window
 {
@@ -46,28 +46,17 @@ internal sealed partial class AddAccountDialog : Window
     private bool _saving;
     private bool _closed;
 
+    /// <summary>初始化「添加账号」弹窗，允许自由选择要接入的服务类型。</summary>
     /// <param name="session">设置会话，提供配置、凭据与桥接状态。</param>
     public AddAccountDialog(SettingsSession session)
-        : this(session, null, googleScopeMode: false)
+        : this(session, googleScopeMode: false)
     {
     }
 
-    /// <summary>打开并锁定为 Google 账号，供聚合卡片的「管理服务」调整勾选范围与共享备注。</summary>
+    /// <summary>初始化弹窗；<paramref name="googleScopeMode"/> 为 <see langword="true"/> 时锁定为「管理服务」模式。</summary>
     /// <param name="session">设置会话，提供配置、凭据与桥接状态。</param>
+    /// <param name="googleScopeMode">是否仅调整已接入 Google 账号的勾选范围与共享备注。</param>
     public AddAccountDialog(SettingsSession session, bool googleScopeMode)
-        : this(session, null, googleScopeMode)
-    {
-    }
-
-    /// <summary>编辑已有账号：服务锁定为该来源，只允许改备注。</summary>
-    /// <param name="session">设置会话，提供配置、凭据与桥接状态。</param>
-    /// <param name="editKind">要编辑的单一来源。</param>
-    public AddAccountDialog(SettingsSession session, AiQuotaProviderKind editKind)
-        : this(session, ToService(editKind), false)
-    {
-    }
-
-    private AddAccountDialog(SettingsSession session, AccountService? editService, bool googleScopeMode)
     {
         ArgumentNullException.ThrowIfNull(session);
 
@@ -83,19 +72,9 @@ internal sealed partial class AddAccountDialog : Window
             Title = "管理服务";
             HeaderText.Text = "管理服务";
             ServiceBox.IsEnabled = false;
-            SelectService(AccountService.Google);
         }
-        else if (editService is AccountService locked)
-        {
-            Title = "编辑账号";
-            HeaderText.Text = "编辑账号";
-            ServiceBox.IsEnabled = false;
-            SelectService(locked);
-        }
-        else
-        {
-            SelectService(AccountService.Google);
-        }
+
+        SelectService(AccountService.Google);
 
         UpdateServiceState();
         _loading = false;
@@ -256,7 +235,7 @@ internal sealed partial class AddAccountDialog : Window
     private void OnInstallScriptClick(object sender, RoutedEventArgs e)
     {
         ShowStatus(SettingsSession.TryOpenUrl(ScriptInstallUrl)
-            ? "已用默认浏览器打开脚本安装页，安装后回到这里点「一键配对」。"
+            ? "已用默认浏览器打开脚本安装页，安装后返回此处点击「一键配对」。"
             : $"无法自动打开浏览器，请手动访问 {ScriptInstallUrl}");
     }
 
@@ -370,7 +349,7 @@ internal sealed partial class AddAccountDialog : Window
                 quota.AttachProvider(kind);
                 quota.SetProviderEnabled(kind, true);
 
-                // 只有「这次才开始同步」的子产品需要首刷：已接入且本来就启用的不必重排。
+                // 只有「这次才开始同步」的子产品需要首刷：已接入且本身已启用的无需重排。
                 if (!attached || !enabled)
                 {
                     added.Add(kind);
@@ -398,7 +377,7 @@ internal sealed partial class AddAccountDialog : Window
             return;
         }
 
-        // 摘掉的子产品连本地额度数据一起丢弃，聚合卡片下一次重建就不会再列出它。
+        // 移除的子产品连同本地额度数据一并丢弃，聚合卡片下次重建不再展示它。
         foreach (AiQuotaProviderKind kind in forgotten)
         {
             _session.Coordinator?.ForgetProvider(kind);
@@ -409,7 +388,7 @@ internal sealed partial class AddAccountDialog : Window
         DialogResult = true;
     }
 
-    /// <summary>OpenCode Go：写入 Key（Windows 本地加密）并启用来源。</summary>
+    /// <summary>OpenCode Go：写入 API Key（Windows 本地加密）并启用来源。</summary>
     private void OnSaveKeyClick(object sender, RoutedEventArgs e)
     {
         if (_saving || SelectedService is not AccountService service)
@@ -423,7 +402,7 @@ internal sealed partial class AddAccountDialog : Window
 
         if (key.Length == 0 && !HasSavedKey())
         {
-            ShowStatus("请先粘贴 OpenCode Go 的个人 API Key。");
+            ShowStatus("请先输入 OpenCode Go 的个人 API Key。");
             return;
         }
 
@@ -431,7 +410,7 @@ internal sealed partial class AddAccountDialog : Window
         {
             if (_session.Composition is not { } composition)
             {
-                ShowStatus("本次会话未装载凭据存储，无法保存 Key。");
+                ShowStatus("当前无法访问安全存储，无法保存 API Key。");
                 return;
             }
 
@@ -441,7 +420,7 @@ internal sealed partial class AddAccountDialog : Window
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
-                ShowStatus($"保存 Key 失败：{ex.Message}");
+                ShowStatus($"保存 API Key 失败：{ex.Message}");
                 return;
             }
             finally
@@ -548,15 +527,6 @@ internal sealed partial class AddAccountDialog : Window
         _ => GeminiScopeCheck,
     };
 
-    private static AccountService ToService(AiQuotaProviderKind kind) => kind switch
-    {
-        AiQuotaProviderKind.GeminiWeb or AiQuotaProviderKind.AntigravityWeb or AiQuotaProviderKind.StitchWeb
-            => AccountService.Google,
-        AiQuotaProviderKind.WorkBuddy => AccountService.WorkBuddy,
-        AiQuotaProviderKind.DeepSeekWeb => AccountService.DeepSeekWeb,
-        _ => AccountService.OpenCodeGo,
-    };
-
     /// <summary>把非 Google 服务换回来源枚举；Google 不是单一来源，调用方需先分流。</summary>
     private static AiQuotaProviderKind ToKind(AccountService service) => service switch
     {
@@ -606,9 +576,9 @@ internal sealed partial class AddAccountDialog : Window
     private static string DescriptionOf(AccountService service) => service switch
     {
         AccountService.Google => "统一读取该 Google 账号下已勾选服务的额度",
-        AccountService.OpenCodeGo => "用个人 API Key 读取滚动、每周与每月额度，不需要浏览器。",
-        AccountService.WorkBuddy => "读取 WorkBuddy 网页的积分余额与赠分状态。",
-        _ => "读取 DeepSeek 网页的账户余额与时段用量。",
+        AccountService.OpenCodeGo => "使用个人 API Key 读取滚动、每周与每月额度，无需浏览器",
+        AccountService.WorkBuddy => "读取 WorkBuddy 网页的积分余额与赠分状态",
+        _ => "读取 DeepSeek 网页的账户余额与时段用量",
     };
 
     /// <summary>第 1 步里补的那句站点条件：只对有两个入口或令牌藏得深的来源补充说明。</summary>

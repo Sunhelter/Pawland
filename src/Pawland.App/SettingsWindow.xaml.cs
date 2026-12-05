@@ -14,9 +14,9 @@ namespace Pawland.App;
 /// 设置窗口：Windows 11 原生 Mica 材质 + Fluent 2 左侧导航与右侧卡片（ADR-0006）。
 /// </summary>
 /// <remarks>
-/// <para>五个分组各自是一个 <see cref="ISettingsPage"/>：页面只读写共享的 <see cref="SettingsSession"/>，
-/// 不自己建 HTTP 客户端、凭据存储或浏览器定位器。</para>
-/// <para>关闭窗口时统一解绑事件、清空密码框并取消在途请求，避免晚到的搜索结果或刷新结果写进已销毁的界面。</para>
+/// <para>五个分组各自是一个 <see cref="ISettingsPage"/>：页面通过共享的 <see cref="SettingsSession"/>
+/// 读写配置与触发实时刷新，不直接持有 HTTP 客户端或安全存储。</para>
+/// <para>关闭窗口时统一解绑事件、清空密码框并取消在途请求，避免晚到的搜索结果或刷新结果写入已销毁的界面。</para>
 /// <para>Mica 与沉浸深色在 <see cref="OnSourceInitialized"/> 里通过 DWM 应用，
 /// 系统不支持时由系统回退为实色背景，这里不写兼容层。</para>
 /// </remarks>
@@ -29,6 +29,7 @@ internal sealed partial class SettingsWindow : Window
     private readonly List<ISettingsPage> _pages = [];
     private readonly DispatcherTimer _hintTimer;
 
+    /// <summary>初始化设置窗口并创建五个设置导航页。</summary>
     /// <param name="session">设置会话：配置、存储、胶囊组合根与调度器的共享上下文。</param>
     public SettingsWindow(SettingsSession session)
     {

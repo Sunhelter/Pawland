@@ -21,6 +21,7 @@ internal sealed partial class PetWindow : Window
     private readonly IPetViewHost _view;
     private bool _isDragging;
 
+    /// <summary>初始化小猫本体宿主窗口并挂接视图与指针事件。</summary>
     /// <param name="view">小猫视图，窗口只依赖契约，不接触绘制类型（ADR-0003）。</param>
     public PetWindow(IPetViewHost view)
     {
@@ -41,8 +42,10 @@ internal sealed partial class PetWindow : Window
         LostMouseCapture += OnLostMouseCapture;
     }
 
+    /// <summary>鼠标左键按下并开始拖拽时触发。</summary>
     public event EventHandler<ShellPointerEventArgs>? PointerPressed;
 
+    /// <summary>拖拽期间鼠标移动时触发。</summary>
     public event EventHandler<ShellPointerEventArgs>? PointerMoved;
 
     /// <summary>指针释放（含捕获意外丢失）。</summary>
@@ -61,7 +64,7 @@ internal sealed partial class PetWindow : Window
     public PixelSize PhysicalSize => new(Width * Scale, Height * Scale);
 
     /// <summary>
-    /// 提前建好原生句柄：窗口物理尺寸与穿透轮廓都依赖显示器 DPI，句柄未创建时拿不到真实缩放。
+    /// 提前建好原生句柄：窗口物理尺寸与穿透轮廓均依赖显示器 DPI，句柄未创建时无法获取真实缩放。
     /// </summary>
     public void EnsureHandleCreated()
     {

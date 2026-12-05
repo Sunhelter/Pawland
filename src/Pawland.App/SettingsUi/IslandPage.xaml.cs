@@ -15,7 +15,7 @@ namespace Pawland.App.SettingsUi;
 /// <para>形态、停靠边、留白与槽位开关改动后立即写盘并调用宿主的 <c>ApplySettings()</c>，
 /// 岛体当场换形态或换位置，不需要关闭设置窗口。</para>
 /// <para>滑块拖动会连续触发变更，这里用一个短延时合并成一次应用，避免反复重建胶囊服务与轮询会话；
-/// 标签文字仍然即时跟随拇指。</para>
+/// 标签文字仍然即时跟随滑块。</para>
 /// </remarks>
 internal sealed partial class IslandPage : UserControl, ISettingsPage
 {
@@ -24,6 +24,7 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
 
     private bool _loading = true;
 
+    /// <summary>初始化「灵动岛」设置页。</summary>
     /// <param name="session">设置会话，提供配置对象与保存入口。</param>
     public IslandPage(SettingsSession session)
     {
@@ -209,10 +210,10 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
 
         EdgeMarginSlider.IsEnabled = !notch;
         EdgeMarginHint.Text = notch
-            ? "刘海附着态固定平齐贴边（0px），留白设置只在悬浮胶囊态生效。"
+            ? "刘海附着态固定平齐贴边（0 px），留白设置仅在悬浮胶囊态生效"
             : string.Create(
                 CultureInfo.InvariantCulture,
-                $"可调范围 {IslandSettings.MinEdgeMarginDip:0}–{IslandSettings.MaxEdgeMarginDip:0} DIP，默认 {IslandSettings.DefaultEdgeMarginDip:0}。");
+                $"可调范围 {IslandSettings.MinEdgeMarginDip:0}–{IslandSettings.MaxEdgeMarginDip:0} px，默认 {IslandSettings.DefaultEdgeMarginDip:0} px");
 
         DockEdgeHost.IsEnabled = island.PositionMode == IslandPositionMode.Docked;
 
@@ -228,7 +229,7 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         double value = Math.Round(EdgeMarginSlider.Value);
         EdgeMarginText.Text = _session.Settings.Island.Appearance == IslandAppearance.NotchAttached
             ? "0 px"
-            : string.Create(CultureInfo.InvariantCulture, $"{(int)value} DIP");
+            : string.Create(CultureInfo.InvariantCulture, $"{(int)value} px");
     }
 
     private void UpdateIntervalText()

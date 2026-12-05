@@ -2,7 +2,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!--
         设置窗口的排版与控件样式（ADR-0006）。只使用 .NET 10 WPF Fluent 2 原生语义资源：
-        颜色、描边与圆角全部跟随系统深浅色与强调色，不写死深浅色值，也不引入第三方 UI 库。
+        颜色、描边与圆角全部跟随系统深浅色与强调色，不硬编码深浅色值，也不引入第三方 UI 库。
         间距按 4px / 8px 网格：页面外边距 32、分组间距 20、分组标题到卡片 8、分组内卡片 6。
         按钮、下拉、输入框与分段选择器统一高 34（开关固定 40×20，不随此行规则）。
     -->
@@ -77,7 +77,7 @@
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
     </Style>
 
-    <!-- 路径与调试地址：等宽字体 + 可换行，避免长串把卡片撑宽 -->
+    <!-- 路径与本地地址：等宽字体 + 可换行，避免长串把卡片撑宽 -->
     <Style x:Key="SettingsPathStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{DynamicResource AppMonoFontFamily}" />
         <Setter Property="FontSize" Value="12" />
@@ -139,7 +139,7 @@
         </Setter>
     </Style>
 
-    <!-- 状态徽章：用于「随 Phase 4 提供」这类短标签 -->
+    <!-- 状态徽章：用于「即将推出」这类短标签 -->
     <Style x:Key="SettingsPillStyle" TargetType="Border">
         <Setter Property="Padding" Value="10,4" />
         <Setter Property="CornerRadius" Value="4" />
@@ -166,7 +166,7 @@
 
     <!--
         额度明细的横向进度条：填充与语义色由档位判定统一设置（ADR-0006）。
-        轨道与填充都用 3px 圆角，对齐设计稿的 rounded-sm。
+        轨道与填充均采用 4px 圆角。
     -->
     <Style x:Key="SettingsProgressStyle" TargetType="ProgressBar">
         <Setter Property="Minimum" Value="0" />
@@ -286,7 +286,7 @@
 
     <!--
         开关：40×20 轨道 + 14 圆球，开启态用系统强调色填充。
-        未落地的开关由页面显式禁用并配「随 Phase X 提供」徽章，不做点击无反应的假交互。
+        暂未开放的开关由页面显式禁用并配「即将推出」徽章，不提供无效交互。
     -->
     <Style x:Key="SettingsSwitchStyle" TargetType="ToggleButton">
         <Setter Property="Width" Value="40" />

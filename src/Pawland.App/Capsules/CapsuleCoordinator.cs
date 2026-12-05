@@ -10,14 +10,14 @@ using Pawland.Core.Weather;
 namespace Pawland.App.Capsules;
 
 /// <summary>
-/// 信息胶囊的后台调度器（ADR-0007）：天气定时刷新、AI 额度错峰轮询与收起态单源轮播。
+/// 信息胶囊的后台调度器（ADR-0007）：天气定时刷新、模型用量错峰轮询与收起态单源轮播。
 /// </summary>
 /// <remarks>
 /// <para>天气与额度各跑一条 <see cref="PeriodicTimer"/> 循环，真正的刷新节奏由服务自身的
 /// <c>IsRefreshDue</c> / <c>IsStaggeredDue</c>（含失败退避）决定，改间隔不需要重建定时器。</para>
 /// <para>岛体隐藏、全屏避让或应用退出时通过 <see cref="SetActive"/> 取消本轮会话的
-/// <see cref="CancellationToken"/> 并停掉轮播定时器，重新可见时再恢复，保证空闲零功耗（AGENTS.md）。</para>
-/// <para>所有界面通知都切回 UI 线程；界面只按最新快照整体重绘，不做增量更新。</para>
+/// <see cref="CancellationToken"/> 并停止轮播定时器，重新可见时再恢复，保证空闲零功耗（AGENTS.md）。</para>
+/// <para>所有界面通知均调度回 UI 线程；界面按最新快照整体重绘，不做增量更新。</para>
 /// </remarks>
 internal sealed class CapsuleCoordinator : IDisposable
 {
@@ -29,7 +29,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     private readonly object _gate = new();
 
-    /// <summary>轮播状态的互斥锁：后台错峰刷新与 UI 定时器都会改它，必须串行。</summary>
+    /// <summary>轮播状态的互斥锁：后台错峰刷新与 UI 定时器都会修改它，必须串行访问。</summary>
     private readonly object _carouselGate = new();
     private readonly PawlandSettings _settings;
     private readonly CapsuleComposition _composition;
@@ -54,6 +54,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     private int _inFlight;
     private bool _disposed;
 
+    /// <summary>初始化信息胶囊调度器并启动本地回环桥接监听。</summary>
     /// <param name="settings">已加载的配置，开关与数据源实时取值。</param>
     /// <param name="composition">组合根，提供凭据、HTTP 与两个服务的装配能力。</param>
     /// <param name="dispatcher">UI 线程调度器，用于把刷新结果切回界面。</param>
@@ -72,8 +73,8 @@ internal sealed class CapsuleCoordinator : IDisposable
         _quota = composition.CreateAiQuotaService();
         _carousel = new AiQuotaCarouselState(settings.Island.AiQuota);
 
-        // 桥接服务从启动起就监听，不随小猫隐藏、吸附成岛或设置窗口开关而停：
-        // 配对与脚本同步在任何形态下都要能用（ADR-0008）。
+        // 桥接服务从启动起即保持监听，不随小猫显隐、形态切换或设置窗口开闭而停止，
+        // 确保配对与脚本同步在任何形态下均可正常响应（ADR-0008）。
         _bridgePort = settings.Island.AiQuota.BridgePort;
         _bridge = composition.CreateBridgeServer(_quota);
         _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
@@ -94,22 +95,24 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <summary>刷新开始与结束时触发，供刷新按钮展示「刷新中」状态。</summary>
     public event EventHandler? RefreshStateChanged;
 
+    /// <summary>当前天气胶囊服务实例。</summary>
     public WeatherCapsuleService Weather => _weather;
 
+    /// <summary>当前模型用量胶囊服务实例。</summary>
     public AiQuotaCapsuleService Quota => _quota;
 
-    /// <summary>桥接配对状态机，供设置页展示配对与吊销令牌（ADR-0008）。</summary>
+    /// <summary>桥接配对认证管理器，供设置页展示配对状态与吊销令牌（ADR-0008）。</summary>
     public QuotaBridgeAuth BridgeAuth => _composition.BridgeAuth;
 
     /// <summary>当前的本地回环桥接服务；释放后为 <see langword="null"/>。</summary>
     public QuotaBridgeServer? BridgeServer => _bridge;
 
-    /// <summary>本地脚本设置壳页地址，供设置页「脚本设置」入口用默认浏览器打开（ADR-0008 演进）。</summary>
-    /// <returns>桥接未运行时为 <see langword="null"/>，调用方据此禁用入口。</returns>
+    /// <summary>本地脚本设置壳页地址，供设置页「脚本设置」入口用默认浏览器打开（ADR-0008）。</summary>
+    /// <value>桥接未运行时为 <see langword="null"/>，调用方据此禁用入口。</value>
     public Uri? BridgeSettingsUri => _bridge?.BuildSettingsUri();
 
     /// <summary>
-    /// 生成一枚一次性配对码并返回配对页地址，供设置页「一键配对脚本」直接用默认浏览器打开。
+    /// 生成一枚一次性配对码并返回配对页地址，供设置页「一键配对」用默认浏览器打开。
     /// </summary>
     /// <returns>配对页地址；桥接服务未运行（例如端口被占用）时为 <see langword="null"/>。</returns>
     /// <remarks>配对码 120 秒有效、单次使用即作废；重复调用会覆盖尚未使用的旧码。</remarks>
@@ -151,12 +154,12 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <summary>
     /// 取某个来源的当前快照，不论开关状态。设置页在开关关闭后仍按过期样式展示上次数据。
     /// </summary>
-    /// <param name="kind">AI 额度来源。</param>
-    /// <returns>该来源的快照；从未采集过时为 <see langword="null"/>。</returns>
+    /// <param name="kind">模型用量来源。</param>
+    /// <returns>该来源的快照；从未同步过时为 <see langword="null"/>。</returns>
     public AiQuotaSnapshot? FindSnapshot(AiQuotaProviderKind kind) => _quota.FindSnapshot(kind);
 
-    /// <summary>丢弃某个来源的本地额度数据，用于设置页「移除账号」后清除该账号。</summary>
-    /// <param name="kind">AI 额度来源。</param>
+    /// <summary>清除某个来源的本地额度数据，用于设置页「移除账号」后清理缓存。</summary>
+    /// <param name="kind">模型用量来源。</param>
     public void ForgetProvider(AiQuotaProviderKind kind)
     {
         if (_disposed)
@@ -172,11 +175,11 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// 把某个网页源加入手动更新队列，让已配对的篡改猴脚本在下一次计划请求里带上它。
     /// </summary>
     /// <param name="kind">要同步的来源。</param>
-    /// <remarks>只影响脚本下一次计划下发，不发起任何网络请求；桥接未运行时什么也不做。</remarks>
+    /// <remarks>只影响脚本下一次计划下发，不发起任何网络请求；桥接未运行时不执行操作。</remarks>
     public void RequestBridgeRefresh(AiQuotaProviderKind kind) => _bridge?.RequestRefresh(kind);
 
     /// <summary>
-    /// 某个网页源是否还在等结果：排在手动队列里，或刚派发出去还没回包（桥接侧有租约）。
+    /// 某个网页源是否仍在等待结果：排在手动队列里，或已派发且尚未回传结果（桥接侧持有租约）。
     /// </summary>
     /// <param name="kind">要查询的来源。</param>
     /// <returns>仍在等待时为 <see langword="true"/>；桥接未运行时为 <see langword="false"/>。</returns>
@@ -184,10 +187,10 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     /// <summary>某个网页源是否仍在手动队列中等待脚本下次计划请求取走。</summary>
     /// <param name="kind">要查询的来源。</param>
-    /// <returns>仍在待取队列时为 <see langword="true"/>；已派发等待回包或桥接未运行时为 <see langword="false"/>。</returns>
+    /// <returns>仍在待取队列时为 <see langword="true"/>；已派发等待回传结果或桥接未运行时为 <see langword="false"/>。</returns>
     public bool IsBridgeRefreshAwaitingPlan(AiQuotaProviderKind kind) => _bridge?.IsRefreshAwaitingPlan(kind) ?? false;
 
-    /// <summary>清空手动更新队列，供「重置配对」使用：脚本需要重新配对，排队中的任务不会再被执行。</summary>
+    /// <summary>清空手动更新队列，供「取消配对」使用：脚本需要重新配对，排队中的任务不再执行。</summary>
     public void ClearBridgeRefreshQueue() => _bridge?.ClearRefreshQueue();
 
     /// <summary>
@@ -197,7 +200,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <returns>从未应用过结果时为 0。</returns>
     public long GetSyncRevision(AiQuotaProviderKind kind) => _quota.GetSyncRevision(kind);
 
-    /// <summary>收起态 AI 槽位当前展示的快照；没有可用来源时为 <see langword="null"/>。</summary>
+    /// <summary>收起态模型用量槽位当前展示的快照；没有可用来源时为 <see langword="null"/>。</summary>
     public AiQuotaSnapshot? CurrentAiSnapshot
     {
         get
@@ -222,6 +225,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <summary>应用级日志：被捕获后不再上抛的异常在这里留痕，外壳与调度器共用同一份。</summary>
     public Log Diagnostics => _composition.Diagnostics;
 
+    /// <summary>是否有正在进行中的主动刷新任务。</summary>
     public bool IsRefreshing => Volatile.Read(ref _inFlight) > 0;
 
     /// <summary>是否处于轮询会话中（岛体可见且未被全屏遮挡）。</summary>
@@ -328,10 +332,9 @@ internal sealed class CapsuleCoordinator : IDisposable
             RebuildBridgeServer();
         }
 
-        // 这里不再「先停会话再恢复」：两条循环每轮都会重新读开关与间隔，天气服务也是每次刷新时现取，
-        // 取消会话只会白白让在途的 PeriodicTimer 等待抛一批 OperationCanceledException
-        // （调试器里表现为满屏「操作已取消」），还会把已经发出的请求作废。
-        // 需要补的只有两件事：新打开的胶囊要补上循环，轮播计时按新配置重设。
+        // 这里不中断并重启会话：两条循环每轮都会重读开关与间隔，天气服务也是每次刷新时按需获取，
+        // 中断会话只会无谓引发 PeriodicTimer 取消异常，并使已发出的请求作废。
+        // 只需要补充启动新开启的模块循环，并按新配置重设轮播计时间隔。
         _carouselTimer.Interval = CarouselInterval;
 
         if (IsActive)
@@ -350,13 +353,13 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>
-    /// 手动刷新全部已开启的胶囊，忽略刷新间隔。供卡片上的刷新按钮使用。
+    /// 手动刷新全部已开启的模块，忽略刷新间隔。供展开卡片上的刷新按钮使用。
     /// </summary>
     /// <remarks>
-    /// 刷新路径只对主动 HTTP 拉取源（OpenCode Go）发请求；网页源由篡改猴脚本经桥接推送，
-    /// 这里只给桥接下发「立即到期」，让已配对的脚本在下一轮计划里补刷。
+    /// 刷新路径仅对主动 HTTP 拉取源（OpenCode Go）发起请求；网页源由篡改猴脚本经桥接推送，
+    /// 此处只将其加入桥接手动刷新队列，供已配对脚本在下一轮计划检查时处理。
     /// </remarks>
-    /// <returns>刷新任务；两个胶囊都关闭时立即完成。</returns>
+    /// <returns>刷新任务；两个模块均关闭时立即完成。</returns>
     public Task RefreshAllAsync()
     {
         if (_disposed)
@@ -374,8 +377,8 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         if (_settings.Island.AiQuotaCapsuleEnabled)
         {
-            // 网页源唯一的刷新通道是篡改猴脚本：这里把所有已启用的网页源都标记为立即到期，
-            // 脚本在下一轮计划轮询里按队首顺序补刷。只随 AI 胶囊开关走：只开天气时不该标记额度来源。
+            // 网页源仅通过篡改猴脚本同步：将所有已启用的网页源加入手动刷新队列，
+            // 供脚本在下一轮计划轮询中按序同步；仅在模型用量模块开启时触发。
             _bridge?.RequestRefresh();
             tasks.Add(RefreshAiQuotaAsync(force: true, token));
         }
@@ -384,7 +387,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>
-    /// 手动刷新天气，忽略刷新间隔。供设置页天气分组的「立即刷新」入口使用。
+    /// 手动刷新天气，忽略刷新间隔。供设置页天气服务分组的「立即刷新」入口使用。
     /// </summary>
     /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
     public async Task RefreshWeatherNowAsync(CancellationToken cancellationToken = default)
@@ -395,18 +398,18 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
 
         // 链接到生命周期令牌：应用退出与窗口关闭两条路径都能取消在途请求。
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         await RefreshWeatherAsync(force: true, linked.Token).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// 手动刷新单个 AI 来源，供设置页卡片上的「立即刷新」使用。
+    /// 手动刷新单个模型用量来源，供设置页卡片上的「立即刷新」使用。
     /// </summary>
     /// <param name="kind">要刷新的来源。</param>
     /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
     /// <remarks>
-    /// 网页源不发 HTTP：只把该来源排进桥接服务的手动更新队列，等篡改猴脚本下一次计划请求来取。
-    /// 主动拉取源（OpenCode Go）照常走一次强制刷新。
+    /// 网页源不发 HTTP 请求：只把该来源加入桥接服务的手动更新队列，等篡改猴脚本下一次计划请求来取。
+    /// 主动拉取源（OpenCode Go）正常执行一次强制刷新。
     /// </remarks>
     public async Task RefreshProviderAsync(AiQuotaProviderKind kind, CancellationToken cancellationToken = default)
     {
@@ -415,8 +418,8 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        // 网页源只有篡改猴脚本这一条通道：排进手动更新队列后直接返回，不发无效的 HTTP 请求，
-        // 也就不会用一次空采集覆盖脚本刚推来的快照。
+        // 网页源仅通过篡改猴脚本同步：加入手动更新队列后直接返回，不发起无效的 HTTP 请求，
+        // 避免空采集结果覆盖脚本刚推送的快照。
         if (!_quota.UsesHttpPull(kind))
         {
             _bridge?.RequestRefresh(kind);
@@ -424,7 +427,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         BeginRefresh();
 
         try
@@ -664,6 +667,8 @@ internal sealed class CapsuleCoordinator : IDisposable
                 {
                     _carousel.OnProviderRefreshed(_quota.CurrentSnapshots, refreshed[0].Provider, DateTimeOffset.Now);
                 }
+
+                PublishUpdated();
             }
         }
         catch (OperationCanceledException)
@@ -676,7 +681,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    /// <summary>全量刷新 AI 额度里可主动拉取的来源（手动刷新入口），单源故障已由服务层隔离。</summary>
+    /// <summary>全量刷新模型用量里可主动拉取的来源（手动刷新入口），单源故障已由服务层隔离。</summary>
     /// <param name="force">是否忽略刷新间隔。</param>
     /// <param name="token">取消令牌。</param>
     private async Task RefreshAiQuotaAsync(bool force, CancellationToken token)
@@ -685,7 +690,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         try
         {
-            // 只对主动 HTTP 拉取源发请求；网页源由篡改猴脚本推送，不在这里刷。
+            // 只对主动 HTTP 拉取源发请求；网页源由篡改猴脚本推送，此处不触发同步。
             IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
                 .RefreshAsync(force, token)
                 .ConfigureAwait(false);
@@ -725,7 +730,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             }
 
             string message = string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-                ? "未知采集失败"
+                ? "未知同步失败"
                 : snapshot.ErrorMessage;
 
             Diagnostics.Write(now, LogLevel.Warning, string.Concat(scope, "/", snapshot.Provider), message);
@@ -737,7 +742,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// </summary>
     /// <param name="sender">桥接服务。</param>
     /// <param name="e">本次生效的快照与运行态。</param>
-    /// <remarks>处理器跑在桥接服务的连接线程上，因此只碰轮播状态机，界面通知统一走 <see cref="PublishUpdated"/>。</remarks>
+    /// <remarks>处理器运行在桥接服务的连接线程上，因此仅更新轮播状态，界面通知统一调用 <see cref="PublishUpdated"/>。</remarks>
     private void OnBridgeSnapshotIngested(object? sender, QuotaBridgeSnapshotEventArgs e)
     {
         if (_disposed)
@@ -774,11 +779,11 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>
-    /// 按新端口重建桥接服务：先彻底停掉旧监听再绑定新端口，避免两个实例抢同一个端口。
+    /// 按新端口重建桥接服务：先停止旧监听再绑定新端口，避免两个实例争用同一个端口。
     /// </summary>
     /// <remarks>
     /// 只有设置页改端口这一条路径会走到这里，为一次明确的用户操作；旧实例必须同步释放，
-    /// 否则端口可能还没放开就尝试绑定新监听。这里的等待上限是单连接 5 秒超时，不会无限卡住。
+    /// 否则端口可能尚未释放就尝试绑定新监听。这里的等待上限是单连接 5 秒超时，不会无限等待。
     /// </remarks>
     private void RebuildBridgeServer()
     {
@@ -801,7 +806,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        var replacement = _composition.CreateBridgeServer(_quota);
+        QuotaBridgeServer replacement = _composition.CreateBridgeServer(_quota);
         replacement.SnapshotIngested += OnBridgeSnapshotIngested;
         replacement.Paired += OnBridgePaired;
         replacement.PlanChecked += OnBridgePlanChecked;
@@ -882,7 +887,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        // 缓存预填或手动全量刷新后，轮播可能还没有当前来源：这里做一次无推进的对齐。
+        // 缓存预填或手动全量刷新后，轮播可能尚未确定当前来源：这里做一次无推进的对齐。
         lock (_carouselGate)
         {
             _carousel.Tick(_quota.CurrentSnapshots, DateTimeOffset.Now);

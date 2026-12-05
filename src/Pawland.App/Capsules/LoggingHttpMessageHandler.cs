@@ -9,13 +9,14 @@ namespace Pawland.App.Capsules;
 /// HTTP 调试日志装饰器：Debug 级别下为每次请求记一行方法、目标、结果与耗时。
 /// </summary>
 /// <remarks>
-/// <para>只记协议、主机与路径，不带查询串与请求头，避免把 Key、Cookie 或会话写进日志。</para>
+/// <para>只记协议、主机与路径，不带查询串与请求头，避免把 API Key、Cookie 或会话写入日志。</para>
 /// <para>关闭 Debug 级别时直接透传，不产生额外记录。</para>
 /// </remarks>
 internal sealed class LoggingHttpMessageHandler : DelegatingHandler
 {
     private readonly Log _log;
 
+    /// <summary>初始化 HTTP 请求日志处理器。</summary>
     /// <param name="log">目标日志。</param>
     /// <param name="innerHandler">真正发请求的处理器，随本类一起释放。</param>
     public LoggingHttpMessageHandler(Log log, HttpMessageHandler innerHandler)

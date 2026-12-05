@@ -4,7 +4,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        Google 账号聚合卡片（ADR-0008 演进）。对照 docs/design/03-5-settings-model-usage.html：
+        Google 账号聚合卡片（ADR-0008）。对照 docs/design/03-5-settings-model-usage.html：
         Gemini / Antigravity / Stitch 共享同一套 .google.com 登录态，因此合成一张卡片：
         标题行给 Google 四色图标、共享备注与总开关，展开后按子产品分块列出各自的额度进度条与同步状态。
         子产品分块由代码按「已接入」动态生成，卡片本身不预设固定行数。
@@ -120,7 +120,7 @@
                                 VerticalAlignment="Center"
                                 Click="OnRemoveClick"
                                 Content="移除账号"
-                                ToolTip="停止同步全部 Google 子服务、清空本地额度数据，并把整张卡片从列表里移除" />
+                                ToolTip="停止同步全部 Google 子服务、清除本地额度数据，并移除该账号" />
                     </Grid>
                 </Border>
             </StackPanel>

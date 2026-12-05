@@ -1,5 +1,3 @@
-using Pawland.Core.Capsules;
-
 namespace Pawland.App.SettingsUi;
 
 /// <summary>

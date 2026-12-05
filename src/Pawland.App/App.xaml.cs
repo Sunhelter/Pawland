@@ -40,11 +40,11 @@ public partial class App : Application
         _settingsStore = CreateSettingsStore();
         _settings = _settingsStore.Load();
 
-        // 胶囊服务与协调器由 App 持有：Phase 2C 的设置窗口复用同一组实例，不重复建 HttpClient 与凭据存储。
+        // 胶囊服务与协调器由 App 持有，供设置窗口复用，避免重复创建 HttpClient 与安全存储实例。
         _capsuleComposition = new CapsuleComposition(_settings);
         _capsuleCoordinator = new CapsuleCoordinator(_settings, _capsuleComposition, Dispatcher);
 
-        // 界面线程、后台任务与进程级兜底异常都落日志，避免出现「VS 里有异常、日志里没有」。
+        // 界面线程、后台任务与进程级未捕获异常均写入日志，便于定位未显示在界面上的异常。
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
@@ -88,7 +88,7 @@ public partial class App : Application
         e.SetObserved();
     }
 
-    /// <summary>进程级兜底异常：只尽力写一条日志。</summary>
+    /// <summary>进程级未捕获异常回调，尽力写入错误日志。</summary>
     private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
     {
         if (e.ExceptionObject is Exception exception)

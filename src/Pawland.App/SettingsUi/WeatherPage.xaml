@@ -6,9 +6,9 @@
     <!--
         分组四：天气服务（ADR-0006、ADR-0007），对照 docs/design/03-4-settings-weather-service.html：
         总开关置顶，其后「数据来源」「城市」「更新间隔」各一张卡片，卡片间距 6。
-        和风天气的 Host 与 Key 是数据来源卡片内的折叠子区，只在选中和风天气时展开；
+        和风天气的专属 Host 与 API Key 是数据来源卡片内的折叠子区，只在选中和风天气时展开；
         城市按定位方式二选一，自动定位显示当前城市，手动选择显示可搜索的输入框。
-        Key 只经 DPAPI 落盘（ADR-0005），界面永远只显示已配置 / 未配置。
+        API Key 仅经 Windows 本地加密保存（ADR-0005），界面永远只显示已配置 / 未配置。
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="天气服务" />
@@ -36,7 +36,7 @@
         </Border>
 
         <StackPanel x:Name="WeatherConfigGroup">
-            <!-- 数据来源：选中和风天气时在卡片内展开 Host 与 Key 子区 -->
+            <!-- 数据来源：选中和风天气时在卡片内展开专属 Host 与 API Key 子区 -->
             <Border Margin="0,6,0,0" Style="{StaticResource SettingsCardStyle}">
                 <StackPanel>
                     <Border Style="{StaticResource SettingsRowStyle}">
@@ -49,7 +49,7 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="数据来源" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="Open-Meteo 无需 API Key；和风天气需填写 API Host 与 API Key" />
+                                           Text="Open-Meteo 无需 API Key；和风天气需填写专属 Host 与 API Key" />
                             </StackPanel>
 
                             <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
@@ -78,13 +78,13 @@
                             BorderThickness="0,1,0,0"
                             CornerRadius="0,0,7,7">
                         <StackPanel>
-                            <!-- API Host -->
+                            <!-- 专属 Host -->
                             <Border Padding="16,12">
                                 <StackPanel>
                                     <TextBlock FontSize="13"
                                                FontWeight="Medium"
                                                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                               Text="API Host" />
+                                               Text="专属 Host" />
                                     <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                                Text="和风天气控制台分配的专属请求域名" />
                                     <TextBox x:Name="HostBox"
@@ -108,7 +108,7 @@
                                                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                                Text="API Key" />
                                     <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                               Text="经 Windows 本地加密保存，不写入配置文件，也不会回显明文。" />
+                                               Text="经 Windows 本地加密保存，不写入配置文件，也不会回显明文" />
                                     <Grid Margin="0,8,0,0">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -123,20 +123,20 @@
                                                 Margin="8,0,0,0"
                                                 Padding="12,3"
                                                 Click="OnClearKeyClick"
-                                                Content="清空配置" />
+                                                Content="清除 API Key" />
                                         <Button Grid.Column="2"
                                                 Height="34"
                                                 Margin="8,0,0,0"
                                                 Padding="12,3"
                                                 Click="OnSaveKeyClick"
-                                                Content="保存配置"
+                                                Content="保存 API Key"
                                                 Style="{StaticResource AccentButtonStyle}" />
                                     </Grid>
                                     <TextBlock x:Name="KeyStatusText" Style="{StaticResource SettingsValueStyle}" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- 回退提示：选了和风天气但 Host 不合法时出现 -->
+                            <!-- 回退提示：选了和风天气但专属 Host 不合法时出现 -->
                             <Border x:Name="FallbackRow" Padding="16,0,16,12" Visibility="Collapsed">
                                 <Border Padding="12,8"
                                         Background="{DynamicResource ControlFillColorDefaultBrush}"
@@ -145,7 +145,7 @@
                                         CornerRadius="4">
                                     <TextBlock FontSize="12"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                               Text="当前实际回退为 Open-Meteo：已选择和风天气，但还没有填写合法的专属 Host。"
+                                               Text="当前实际回退为 Open-Meteo：已选择和风天气，但尚未填写合法的专属 Host。"
                                                TextWrapping="Wrap" />
                                 </Border>
                             </Border>
@@ -286,7 +286,7 @@
 
                             <TextBlock x:Name="CitySearchStatusText"
                                        Style="{StaticResource SettingsHintStyle}"
-                                       Text="输入城市名后回车或点「搜索城市」，从候选里选一个。" />
+                                       Text="输入城市名后按回车或点击「搜索城市」，从候选中选择" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

@@ -5,10 +5,10 @@
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
         分组三：灵动岛（ADR-0006、ADR-0007）。对照 docs/design/03-3-settings-dynamic-island.html：
-        先给形态与留白，再给内容模块（天气 / 模型用量），最后是停靠方式与 AI 轮播。
+        先给形态与留白，再给内容模块（天气 / 模型用量），最后是停靠方式与用量轮播。
         改动即时写盘并通过 ApplySettings() 驱动岛体生效。
     -->
-    <StackPanel Margin="24,20,24,24">
+    <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="灵动岛" />
 
         <!-- 形态 + 距边留白 -->
@@ -78,7 +78,7 @@
                                        VerticalAlignment="Center"
                                        Style="{StaticResource SettingsNumeralStyle}"
                                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                       Text="8 DIP"
+                                       Text="8 px"
                                        TextAlignment="Right" />
                         </Grid>
                         <TextBlock x:Name="EdgeMarginHint" Style="{StaticResource SettingsHintStyle}" />
@@ -125,7 +125,7 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="模型用量" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="在灵动岛中显示 AI 订阅额度双环与余额概览" />
+                                           Text="在灵动岛中显示模型用量双环与余额概览" />
                             </StackPanel>
 
                             <ToggleButton x:Name="AiQuotaCapsuleCheck"
@@ -154,7 +154,7 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="定位方式" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="停靠会自动避让任务栏；自由移动会记住上次拖到的位置。" />
+                                           Text="停靠会自动避让任务栏；自由移动会记住上次拖到的位置" />
                             </StackPanel>
 
                             <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
@@ -188,7 +188,7 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="停靠边" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="展开卡片会按停靠边与工作区剩余空间自动决定弹出方向。" />
+                                           Text="展开卡片会按停靠边与工作区剩余空间自动决定弹出方向" />
                             </StackPanel>
 
                             <Border x:Name="DockEdgeHost"
@@ -223,9 +223,9 @@
             </Border>
         </StackPanel>
 
-        <!-- AI 轮播 -->
+        <!-- 用量轮播 -->
         <StackPanel Style="{StaticResource SettingsSectionStyle}">
-            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="AI 轮播" />
+            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="用量轮播" />
             <Border Style="{StaticResource SettingsCardStyle}">
                 <StackPanel>
                     <Border Style="{StaticResource SettingsRowStyle}">
@@ -238,7 +238,7 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="收起态轮播模式" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="按最新刷新切换最省电；自定义间隔会在多个来源间定时轮播。" />
+                                           Text="按最新更新切换最省电；自定义间隔会在多个来源间定时轮播" />
                             </StackPanel>
 
                             <ComboBox x:Name="CarouselModeBox"
@@ -267,7 +267,7 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="自定义轮播间隔" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="仅「自定义间隔轮播」模式生效。" />
+                                           Text="仅「自定义间隔轮播」模式生效" />
                             </StackPanel>
 
                             <Slider x:Name="CarouselIntervalSlider"
@@ -302,7 +302,7 @@
                             <StackPanel Margin="0,0,16,0">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="固定来源" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="仅「固定单源」模式生效；该来源不可用时会自动回退到其他来源。" />
+                                           Text="仅「固定单源」模式生效；该来源不可用时会自动回退到其他来源" />
                             </StackPanel>
 
                             <!-- 选项由代码按 AiQuotaSettingsText.ProviderDisplayOrder 填充，展示名与账号卡片、添加账号弹窗共用一份 -->
