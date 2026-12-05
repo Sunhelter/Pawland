@@ -15,8 +15,8 @@ internal static partial class CryptoInterop
     internal const uint CRYPTPROTECT_UI_FORBIDDEN = 0x1;
 
     /// <summary>
-    /// 用当前用户的密钥加密数据。<c>pOptionalEntropy</c> 指向额外的熵 <see cref="DATA_BLOB"/>，
-    /// 传 <see cref="IntPtr.Zero"/> 表示不使用；<c>pvReserved</c> / <c>pPromptStruct</c> 必须为空。
+    /// 使用当前用户密钥加密数据。<paramref name="pOptionalEntropy"/> 指向额外的熵 <see cref="DATA_BLOB"/>，
+    /// 传入 <see cref="IntPtr.Zero"/> 表示不使用；<paramref name="pvReserved"/> 与 <paramref name="pPromptStruct"/> 必须为空。
     /// </summary>
     /// <param name="pDataIn">待加密的明文块。</param>
     /// <param name="szDataDescr">可选的描述文本，仅用于调试，不参与加密。</param>
@@ -38,8 +38,8 @@ internal static partial class CryptoInterop
         out DATA_BLOB pDataOut);
 
     /// <summary>
-    /// 用当前用户的密钥解密数据。解密失败（跨用户、跨熵、密文被篡改）时返回 <see langword="false"/>，
-    /// 错误码由 <see cref="Marshal.GetLastWin32Error"/> 提供。
+    /// 使用当前用户密钥解密数据。解密失败（跨用户、跨熵或密文被篡改）时返回 <see langword="false"/>，
+    /// 错误码由 <see cref="Marshal.GetLastPInvokeError"/> 提供。
     /// </summary>
     /// <param name="pDataIn">待解密的密文块。</param>
     /// <param name="ppszDataDescr">可选的描述输出指针，传 <see cref="IntPtr.Zero"/> 表示不需要。</param>

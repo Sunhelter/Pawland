@@ -6,15 +6,17 @@ namespace Pawland.Native.Windowing;
 /// <summary>前台窗口切换事件的参数。</summary>
 public sealed class ForegroundWindowEventArgs : EventArgs
 {
+    /// <summary>初始化前台窗口切换事件参数。</summary>
     /// <param name="handle">新的前台窗口句柄。</param>
     public ForegroundWindowEventArgs(IntPtr handle) => Handle = handle;
 
+    /// <summary>新的前台窗口句柄。</summary>
     public IntPtr Handle { get; }
 }
 
 /// <summary>
 /// 切窗监听：用 <c>SetWinEventHook(EVENT_SYSTEM_FOREGROUND)</c> 在进程外接收前台窗口变化，
-/// 供灵动岛自动收起与全屏避让使用（ROADMAP Phase 1）。
+/// 供灵动岛自动收起与全屏避让使用。
 /// 钩子以 <c>WINEVENT_OUTOFCONTEXT</c> 注册，回调在本线程的消息循环上执行，
 /// 因此必须在有消息泵的线程（WPF 的 UI 线程）创建并启动。使用完必须释放。
 /// </summary>
@@ -99,9 +101,9 @@ public sealed class ForegroundWindowWatcher : IDisposable
     }
 
     /// <summary>
-    /// 备用释放路径：调用方漏掉 <see cref="Dispose"/> 时，实例被回收后托管 thunk 会随之释放，
+    /// 备用释放路径：调用方未调用 <see cref="Dispose"/> 时，实例被回收后托管 thunk 会随之释放，
     /// 而系统仍持有 <c>HWINEVENTHOOK</c>，下一次切窗回调就会跳到已释放的地址。
-    /// 终结器线程上只做一次 <c>UnhookWinEvent</c>，不碰托管事件。
+    /// 终结器线程上仅执行一次 <c>UnhookWinEvent</c>，不访问托管事件。
     /// </summary>
     ~ForegroundWindowWatcher() => Unhook();
 
@@ -117,7 +119,7 @@ public sealed class ForegroundWindowWatcher : IDisposable
         _hook = IntPtr.Zero;
     }
 
-    /// <summary>原生回调：只做句柄校验与事件转发，不在这里查询窗口或碰 UI。</summary>
+    /// <summary>原生回调：仅进行句柄校验与事件转发，不查询窗口或操作界面。</summary>
     /// <param name="hook">钩子句柄。</param>
     /// <param name="eventType">事件类型。</param>
     /// <param name="hwnd">新的前台窗口。</param>
@@ -146,8 +148,8 @@ public sealed class ForegroundWindowWatcher : IDisposable
         }
         catch (Exception)
         {
-            // 这里处在原生回调帧上：托管异常穿过 delegate* unmanaged 边界会直接终止进程。
-            // 前台切换通知失败只影响一次自动收起，不能让整个桌面输入链路跟着崩，故隔离后丢弃。
+            // 此处位于原生回调栈帧：托管异常穿过 delegate* unmanaged 边界会直接终止进程。
+            // 单次通知失败不应导致整条桌面输入链路异常退出，因此捕获隔离后忽略。
         }
     }
 }

@@ -27,26 +27,30 @@ public static class ExtendedWindowStyle
     public const int NonActivatingToolWindowMask = NoActivate | ToolWindow;
 
     /// <summary>
-    /// 追加不抢焦点工具窗样式，保留其它样式位。
-    /// 同时清除 <see cref="AppWindow"/>：该位会强制窗口留在任务栏，必须一起去掉。
+    /// 追加不抢焦点工具窗样式，保留其他样式位。
+    /// 同时清除 <see cref="AppWindow"/>：该位会强制窗口留在任务栏，必须一并清除。
     /// </summary>
+    /// <param name="exStyle">原始扩展样式。</param>
     /// <returns>追加后的扩展样式。</returns>
     public static int AddNonActivatingToolWindow(int exStyle)
         => (exStyle & ~AppWindow) | NonActivatingToolWindowMask;
 
     /// <summary>
-    /// 移除不抢焦点工具窗样式，保留其它样式位。
+    /// 移除不抢焦点工具窗样式，保留其他样式位。
     /// 已清除的 <see cref="AppWindow"/> 不会自动还原，需要留在任务栏时由调用方自行补回。
     /// </summary>
+    /// <param name="exStyle">原始扩展样式。</param>
     /// <returns>移除后的扩展样式。</returns>
     public static int RemoveNonActivatingToolWindow(int exStyle) => exStyle & ~NonActivatingToolWindowMask;
 
     /// <summary>判断扩展样式是否已同时具备不抢焦点与工具窗两位。</summary>
+    /// <param name="exStyle">原始扩展样式。</param>
     /// <returns>两位都已设置时返回 <see langword="true"/>。</returns>
     public static bool HasNonActivatingToolWindow(int exStyle)
         => (exStyle & NonActivatingToolWindowMask) == NonActivatingToolWindowMask;
 
     /// <summary>判断扩展样式是否带置顶位。</summary>
+    /// <param name="exStyle">原始扩展样式。</param>
     /// <returns>置顶位已设置时返回 <see langword="true"/>。</returns>
     public static bool HasTopMost(int exStyle) => (exStyle & TopMost) == TopMost;
 }

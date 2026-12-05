@@ -17,13 +17,13 @@ public sealed class TrayIconCallbackTests
     [Fact]
     public void LeftClick_ReportsScreenAnchor()
     {
-        var (icon, clicks) = CreateIcon();
+        (TrayIcon icon, List<TrayIconClickEventArgs> clicks) = CreateIcon();
         using (icon)
         {
             icon.ProcessCallback(MakePoint(120, 2400), Notification(NinSelect));
         }
 
-        var click = Assert.Single(clicks);
+        TrayIconClickEventArgs click = Assert.Single(clicks);
         Assert.Equal(TrayIconClickKind.Left, click.Kind);
         Assert.Equal(120, click.ScreenX);
         Assert.Equal(2400, click.ScreenY);
@@ -32,13 +32,13 @@ public sealed class TrayIconCallbackTests
     [Fact]
     public void KeyboardSelect_IsTreatedAsLeftClick()
     {
-        var (icon, clicks) = CreateIcon();
+        (TrayIcon icon, List<TrayIconClickEventArgs> clicks) = CreateIcon();
         using (icon)
         {
             icon.ProcessCallback(MakePoint(16, 32), Notification(NinKeySelect));
         }
 
-        var click = Assert.Single(clicks);
+        TrayIconClickEventArgs click = Assert.Single(clicks);
         Assert.Equal(TrayIconClickKind.Left, click.Kind);
         Assert.Equal(16, click.ScreenX);
         Assert.Equal(32, click.ScreenY);
@@ -47,13 +47,13 @@ public sealed class TrayIconCallbackTests
     [Fact]
     public void ContextMenuRequest_IsTreatedAsRightClick()
     {
-        var (icon, clicks) = CreateIcon();
+        (TrayIcon icon, List<TrayIconClickEventArgs> clicks) = CreateIcon();
         using (icon)
         {
             icon.ProcessCallback(MakePoint(1919, 2492), Notification(WmContextMenu));
         }
 
-        var click = Assert.Single(clicks);
+        TrayIconClickEventArgs click = Assert.Single(clicks);
         Assert.Equal(TrayIconClickKind.Right, click.Kind);
         Assert.Equal(1919, click.ScreenX);
         Assert.Equal(2492, click.ScreenY);
@@ -64,7 +64,7 @@ public sealed class TrayIconCallbackTests
     [InlineData(NinBalloonShow)]
     public void UnrelatedNotifications_AreIgnored(uint notification)
     {
-        var (icon, clicks) = CreateIcon();
+        (TrayIcon icon, List<TrayIconClickEventArgs> clicks) = CreateIcon();
         using (icon)
         {
             icon.ProcessCallback(MakePoint(10, 10), Notification(notification));
@@ -77,13 +77,13 @@ public sealed class TrayIconCallbackTests
     public void NegativeAnchor_IsSignExtended()
     {
         // 副屏在主屏左侧时 X 为负，回调里的 16 位无符号值必须按有符号还原。
-        var (icon, clicks) = CreateIcon();
+        (TrayIcon icon, List<TrayIconClickEventArgs> clicks) = CreateIcon();
         using (icon)
         {
             icon.ProcessCallback(MakePoint(-1920, -20), Notification(WmContextMenu));
         }
 
-        var click = Assert.Single(clicks);
+        TrayIconClickEventArgs click = Assert.Single(clicks);
         Assert.Equal(-1920, click.ScreenX);
         Assert.Equal(-20, click.ScreenY);
     }

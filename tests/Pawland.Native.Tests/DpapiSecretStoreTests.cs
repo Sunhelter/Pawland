@@ -7,7 +7,7 @@ namespace Pawland.Native.Tests;
 
 /// <summary>
 /// DPAPI 凭据存储的契约测试：密文不含明文、读写往返、覆盖与删除、损坏与跨熵回退、
-/// 非法槽位拒绝与并发读写（ADR-0007）。每个测试使用独立临时目录，不触碰用户的 `%APPDATA%`。
+/// 非法槽位拒绝与并发读写（ADR-0007）。每个测试使用独立临时目录，不触碰用户的 <c>%APPDATA%</c>。
 /// </summary>
 public sealed class DpapiSecretStoreTests : IDisposable
 {

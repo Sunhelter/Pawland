@@ -7,7 +7,7 @@ namespace Pawland.Native.Tests;
 /// </summary>
 public sealed class ExtendedWindowStyleTests
 {
-    /// <summary><c>WS_EX_LAYERED</c>，用于验证置位时不会误清其它样式。</summary>
+    /// <summary><c>WS_EX_LAYERED</c>，用于验证置位时不会误清其他样式。</summary>
     private const int Layered = 0x0008_0000;
 
     [Fact]
@@ -23,10 +23,10 @@ public sealed class ExtendedWindowStyleTests
     [Fact]
     public void AddNonActivatingToolWindow_ClearsAppWindowBit()
     {
-        // WS_EX_APPWINDOW 会压过工具窗样式把窗口推回任务栏，置位时必须一并清掉。
-        var original = ExtendedWindowStyle.AppWindow | Layered;
+        // WS_EX_APPWINDOW 会压过工具窗样式将窗口推回任务栏，置位时必须一并清除。
+        int original = ExtendedWindowStyle.AppWindow | Layered;
 
-        var result = ExtendedWindowStyle.AddNonActivatingToolWindow(original);
+        int result = ExtendedWindowStyle.AddNonActivatingToolWindow(original);
 
         Assert.Equal(0, result & ExtendedWindowStyle.AppWindow);
         Assert.Equal(Layered, result & Layered);
@@ -36,7 +36,7 @@ public sealed class ExtendedWindowStyleTests
     [Fact]
     public void AddNonActivatingToolWindow_FromZero_SetsBothBits()
     {
-        var result = ExtendedWindowStyle.AddNonActivatingToolWindow(0);
+        int result = ExtendedWindowStyle.AddNonActivatingToolWindow(0);
 
         Assert.Equal(ExtendedWindowStyle.NoActivate, result & ExtendedWindowStyle.NoActivate);
         Assert.Equal(ExtendedWindowStyle.ToolWindow, result & ExtendedWindowStyle.ToolWindow);
@@ -45,9 +45,9 @@ public sealed class ExtendedWindowStyleTests
     [Fact]
     public void AddNonActivatingToolWindow_KeepsOtherBits()
     {
-        var original = Layered | ExtendedWindowStyle.TopMost;
+        int original = Layered | ExtendedWindowStyle.TopMost;
 
-        var result = ExtendedWindowStyle.AddNonActivatingToolWindow(original);
+        int result = ExtendedWindowStyle.AddNonActivatingToolWindow(original);
 
         Assert.Equal(Layered, result & Layered);
         Assert.Equal(ExtendedWindowStyle.TopMost, result & ExtendedWindowStyle.TopMost);
@@ -57,8 +57,8 @@ public sealed class ExtendedWindowStyleTests
     [Fact]
     public void AddNonActivatingToolWindow_IsIdempotent()
     {
-        var once = ExtendedWindowStyle.AddNonActivatingToolWindow(Layered);
-        var twice = ExtendedWindowStyle.AddNonActivatingToolWindow(once);
+        int once = ExtendedWindowStyle.AddNonActivatingToolWindow(Layered);
+        int twice = ExtendedWindowStyle.AddNonActivatingToolWindow(once);
 
         Assert.Equal(once, twice);
     }
@@ -66,9 +66,9 @@ public sealed class ExtendedWindowStyleTests
     [Fact]
     public void RemoveNonActivatingToolWindow_ClearsBothBits_KeepsOthers()
     {
-        var style = Layered | ExtendedWindowStyle.TopMost | ExtendedWindowStyle.NonActivatingToolWindowMask;
+        int style = Layered | ExtendedWindowStyle.TopMost | ExtendedWindowStyle.NonActivatingToolWindowMask;
 
-        var result = ExtendedWindowStyle.RemoveNonActivatingToolWindow(style);
+        int result = ExtendedWindowStyle.RemoveNonActivatingToolWindow(style);
 
         Assert.False(ExtendedWindowStyle.HasNonActivatingToolWindow(result));
         Assert.Equal(Layered, result & Layered);

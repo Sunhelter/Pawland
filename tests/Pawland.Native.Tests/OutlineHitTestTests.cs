@@ -24,7 +24,7 @@ public sealed class OutlineHitTestTests
     [InlineData(-32768, -32768)]
     public void ScreenPoint_RoundTripsThroughLParam(int x, int y)
     {
-        var packed = OutlineHitTest.PackScreenPoint(new PixelPoint(x, y));
+        nint packed = OutlineHitTest.PackScreenPoint(new PixelPoint(x, y));
 
         Assert.Equal(new PixelPoint(x, y), OutlineHitTest.UnpackScreenPoint(packed));
     }
@@ -116,7 +116,7 @@ public sealed class OutlineHitTestTests
     [Fact]
     public void EvaluateLParam_ReturnsClientInsideOutline()
     {
-        var lParam = OutlineHitTest.PackScreenPoint(new PixelPoint(50, 20));
+        nint lParam = OutlineHitTest.PackScreenPoint(new PixelPoint(50, 20));
 
         Assert.Equal(1, (int)OutlineHitTest.EvaluateLParam(lParam, TwoRects));
     }
@@ -124,7 +124,7 @@ public sealed class OutlineHitTestTests
     [Fact]
     public void EvaluateLParam_ReturnsTransparentOutsideOutline()
     {
-        var lParam = OutlineHitTest.PackScreenPoint(new PixelPoint(50, 80));
+        nint lParam = OutlineHitTest.PackScreenPoint(new PixelPoint(50, 80));
 
         Assert.Equal(-1, (int)OutlineHitTest.EvaluateLParam(lParam, TwoRects));
     }
@@ -133,7 +133,7 @@ public sealed class OutlineHitTestTests
     public void EvaluateLParam_HandlesNegativeScreenCoordinates()
     {
         PixelRect[] outline = [new(-1920, -24, 100, 50)];
-        var lParam = OutlineHitTest.PackScreenPoint(new PixelPoint(-1900, -10));
+        nint lParam = OutlineHitTest.PackScreenPoint(new PixelPoint(-1900, -10));
 
         Assert.Equal(1, (int)OutlineHitTest.EvaluateLParam(lParam, outline));
     }
