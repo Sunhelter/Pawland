@@ -44,7 +44,7 @@ Pawland/
 ### 4.1 窗口与渲染
 
 - **禁止每帧修改系统窗口尺寸**：灵动岛收起态与展开态各自采用固定规整尺寸的原生 Acrylic 窗口（淡入/位移过渡，见 ADR-0006），严禁每帧调用 `SetWindowPos` 修改窗口尺寸，避免引发闪烁与 DWM 卡顿。
-- **禁止顶掉 Fluent 2 隐式样式**：`.NET 10` WPF Fluent 2 控件外观来自应用级隐式样式（`{x:Type TextBox}` 等）；严禁给 `TextBox`、`PasswordBox`、`ComboBox`、`Button`、`Slider`、`CheckBox` 等标准控件指定会覆盖隐式样式的自定义 `Style`（即便在合并资源字典里写 `BasedOn="{StaticResource {x:Type TextBox}}"` 也会静默解析为 `null` 并回落到 Aero2 外观）。局部尺寸/字体/对齐直接写在控件属性上，仅允许引用 Fluent 内置命名样式（如 `AccentButtonStyle`）或样式化外层容器 `Border` / `TextBlock`。
+- **禁止覆盖 Fluent 2 隐式样式**：`.NET 10` WPF Fluent 2 控件外观来自应用级隐式样式（`{x:Type TextBox}` 等）；严禁给 `TextBox`、`PasswordBox`、`ComboBox`、`Button`、`Slider`、`CheckBox` 等标准控件指定会覆盖隐式样式的自定义 `Style`（即便在合并资源字典里写 `BasedOn="{StaticResource {x:Type TextBox}}"` 也会静默解析为 `null` 并回落到 Aero2 外观）。局部尺寸/字体/对齐直接写在控件属性上，仅允许引用 Fluent 内置命名样式（如 `AccentButtonStyle`）或样式化外层容器 `Border` / `TextBlock`。
 - **不抢焦点与精准穿透**：灵动岛窗口与小猫本体窗口均必须启用 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`；小猫本体等异形透明窗口在 `HwndSource` 钩子中处理 `WM_NCHITTEST`，鼠标落在可视轮廓包围盒之外时返回 `HTTRANSPARENT`。
 - **静止零功耗**：动画挂载在 `CompositionTarget.Rendering` 上时，位置与速度误差收敛到阈值后**必须立即取消订阅**，保证桌面空闲时 CPU 占用接近 0%。
 - **小猫渲染回收**：用户关闭小猫时，必须停止渲染循环并释放视图与几何缓存，不能仅做 `Visibility.Collapsed` 隐藏；吸附成岛只是切换形态，不算关闭。
@@ -63,10 +63,11 @@ Pawland/
 ## 5. 编码与 Git 规范
 
 - **C# 风格**：启用 `<Nullable>enable</Nullable>` 与 `<ImplicitUsings>enable</ImplicitUsings>`，统一使用 file-scoped namespace；公开 API 与非显而易见的 Win32 常量须附简要注释。
+- **代码、注释与文案详细标准**：见 [docs/coding-and-copy-standards.md](./docs/coding-and-copy-standards.md)（涵盖工程红线细则、禁用口语与底层术语表、统一术语表及 `「」` 引号与句末句号规则）。
 - **核心与平台解耦**：动画物理（如 `Spring`）、状态流转和设置模型尽量放在 `Pawland.Core`，确保不启动 GUI 也能直接跑单元测试。
 - **分支与提交**：
   - `main` 保持随时可编译、可运行；新功能使用 `feat/<topic>`，修复使用 `fix/<topic>`，文档使用 `docs/<topic>`。
-  - 提交信息遵循 Conventional Commits（如 `feat(island): add acrylic flyout card`、`fix(native): prevent focus steal on hover`）。
+  - 提交信息及合并标题均遵循 Conventional Commits，内容使用简体中文且不写 body（如 `feat(island): 新增亚克力展开卡片`、`fix(native): 修复悬停时误抢焦点`）。
   - 合并 PR 时统一使用 **Squash Merge**，并在合并后删除远程与本地对应的功能/修复分支。
   - 每次提交前至少通过 `dotnet build` 与 `dotnet test`；CI 同样会跑这两步（`.github/workflows/build.yml`）。
 
@@ -80,7 +81,7 @@ dotnet build Pawland.sln -c Release
 dotnet test Pawland.sln -c Release
 
 # 只跑单个测试工程
-dotnet test tests/Pawland.Native.Tests -c Release
+dotnet test --project tests/Pawland.Native.Tests -c Release
 
 # 运行主程序
 dotnet run --project src/Pawland.App
