@@ -13,6 +13,10 @@ indent_size = 4
 [website/**.{ts,tsx,js,mjs,cjs,vue,css,html}]
 indent_size = 2
 
+# script/ 下的篡改猴用户脚本沿用 2 空格缩进（ADR-0008）。
+[script/**.js]
+indent_size = 2
+
 [*.{json,yml,yaml,jsonc}]
 indent_size = 2
 
