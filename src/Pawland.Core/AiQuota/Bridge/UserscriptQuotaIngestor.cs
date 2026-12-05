@@ -26,18 +26,18 @@ public sealed record UserscriptQuotaIngestResult(
 }
 
 /// <summary>
-/// 篡改猴脚本推送的原始响应 → 额度快照的纯函数分发器（ADR-0008）。
+/// 篡改猴脚本推送的原始响应与额度快照之间的纯函数分发器（ADR-0008）。
 /// </summary>
 /// <remarks>
-/// <para>脚本只搬运只读接口的原始正文与状态码，解析全部复用各来源既有的静态解析器，
-/// 不在 JS 与 C# 之间维护两套口径：Gemini 走 <see cref="GeminiWebQuotaProvider.ParseGraphQlResponse"/>，
-/// Antigravity / WorkBuddy / DeepSeek 各自走自己的 <c>Parse*</c>。</para>
-/// <para>HTTP 状态码在进解析器之前统一翻译：401 / 403 提示用户回浏览器重新登录该站点（脚本方案下
-/// 没有 CDP 重连，也没有「添加账号」），429 提示限流，其余非 2xx 只报状态码。</para>
+/// <para>脚本仅搬运只读接口的原始正文与状态码，解析全部复用各来源既有的静态解析器，
+/// 不在 JS 与 C# 之间维护两套口径：Gemini 使用 <see cref="GeminiWebQuotaProvider.ParseGraphQlResponse"/>，
+/// Antigravity / Stitch / WorkBuddy / DeepSeek 各自使用自身的 <c>Parse*</c>。</para>
+/// <para>HTTP 状态码在进入解析器之前统一转换：401 / 403 提示用户返回浏览器重新登录该站点，
+/// 429 提示限流，其余非 2xx 仅报告状态码。</para>
 /// </remarks>
 public sealed class UserscriptQuotaIngestor
 {
-    /// <summary>来源在提示文案里出现的站点地址，用于引导用户回浏览器重新登录。</summary>
+    /// <summary>来源在提示文案中出现的站点地址，用于引导用户返回浏览器重新登录。</summary>
     private const string GeminiSite = "gemini.google.com";
 
     private const string AntigravitySite = "antigravity.google.com";
@@ -46,17 +46,17 @@ public sealed class UserscriptQuotaIngestor
 
     private const string DeepSeekSite = "platform.deepseek.com";
 
-    /// <summary>回填到响应里的来源名最大长度，避免把超长脏字符串带回给脚本。</summary>
+    /// <summary>回填到响应中的来源名最大长度，避免超长文本写回给脚本。</summary>
     private const int MaxProviderNameLength = 32;
 
     /// <summary>处理一次脚本推送。</summary>
     /// <param name="request">脚本提交的请求。</param>
-    /// <param name="now">服务端当前时刻，请求没有带采集时刻时用它。</param>
-    /// <returns>处理结论；解析失败也算「已接受」，只是快照带失败原因。</returns>
+    /// <param name="now">服务端当前时刻，请求未携带采集时刻时使用该时间。</param>
+    /// <returns>处理结论；解析失败也算「已接受」，只是快照带有失败原因。</returns>
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Performance",
         "CA1822:Mark members as static",
-        Justification = "桥接服务以实例形式注入本类，后续按来源补配置或日志时不必改调用点。")]
+        Justification = "桥接服务以实例形式注入本类，后续按来源补充配置或日志时不必修改调用点。")]
     public UserscriptQuotaIngestResult Dispatch(QuotaBridgeIngestRequest? request, DateTimeOffset now)
     {
         if (request is null)
@@ -78,13 +78,13 @@ public sealed class UserscriptQuotaIngestor
                 $"不支持的额度来源「{rawProvider}」，请升级篡改猴脚本后重试。");
         }
 
-        // 协议字段用枚举名（脚本据此核对来源），面向用户的文案用各来源的展示名。
+        // 协议字段使用枚举名（脚本据此核对来源），面向用户的文案使用各来源的展示名。
         string providerName = QuotaBridgeProtocol.ProviderName(kind);
         string displayName = QuotaBridgeProtocol.DisplayName(kind);
 
         if (kind == AiQuotaProviderKind.OpenCodeGo)
         {
-            // OpenCode Go 走个人 API Key 直连，不需要也不接受脚本推送（ADR-0008）。
+            // OpenCode Go 使用个人 API Key 直连刷新，不支持也不接受脚本推送（ADR-0008）。
             return UserscriptQuotaIngestResult.Reject(
                 providerName,
                 "OpenCode Go 使用个人 API Key 直连刷新，不支持通过篡改猴脚本同步。");
@@ -98,7 +98,7 @@ public sealed class UserscriptQuotaIngestor
         }
 
         DateTimeOffset fetchedAt = request.FetchedAt is DateTimeOffset value && value != default ? value : now;
-        var status = (HttpStatusCode)(request.StatusCode ?? 200);
+        HttpStatusCode status = (HttpStatusCode)(request.StatusCode ?? 200);
 
         AiQuotaSnapshot? snapshot;
         try
@@ -164,7 +164,7 @@ public sealed class UserscriptQuotaIngestor
 
         AiQuotaSnapshot snapshot = parsed.Snapshot;
 
-        // 解析器给的失效引导面向「设置页重新连接」，脚本方案下应改为回浏览器重新登录。
+        // 解析器返回的失效提示面向应用内刷新，脚本桥接模式下统一引导用户返回浏览器重新登录。
         if (parsed.State == GeminiSessionState.Expired)
         {
             snapshot.ErrorMessage = ExpiredMessage(QuotaBridgeProtocol.DisplayName(AiQuotaProviderKind.GeminiWeb), GeminiSite);
@@ -275,17 +275,17 @@ public sealed class UserscriptQuotaIngestor
 
         if (code is 401 or 403)
         {
-            return CreateFailure(kind, displayName, fetchedAt, ExpiredMessage(displayName, site));
+            return AiQuotaSnapshot.CreateFailure(kind, displayName, fetchedAt, ExpiredMessage(displayName, site));
         }
 
         if (code == 429)
         {
-            return CreateFailure(kind, displayName, fetchedAt, $"{displayName} 额度接口返回 HTTP 429，请求过于频繁，请稍后重试。");
+            return AiQuotaSnapshot.CreateFailure(kind, displayName, fetchedAt, $"{displayName} 额度接口返回 HTTP 429，请求过于频繁，请稍后重试。");
         }
 
         if (code is < 200 or >= 300)
         {
-            return CreateFailure(
+            return AiQuotaSnapshot.CreateFailure(
                 kind,
                 displayName,
                 fetchedAt,
@@ -317,32 +317,13 @@ public sealed class UserscriptQuotaIngestor
         _ => $"{QuotaBridgeProtocol.DisplayName(kind)} 同步请求缺少 body 字段。",
     };
 
-    /// <summary>构造只带原因的失败快照。</summary>
-    /// <param name="kind">来源。</param>
-    /// <param name="displayName">来源展示名，避免胶囊列表出现枚举名。</param>
-    /// <param name="fetchedAt">快照时刻。</param>
-    /// <param name="message">中文失败原因。</param>
-    private static AiQuotaSnapshot CreateFailure(
-        AiQuotaProviderKind kind,
-        string displayName,
-        DateTimeOffset fetchedAt,
-        string message) => new()
-        {
-            Provider = kind,
-            DisplayName = displayName,
-            FetchedAt = fetchedAt,
-            Succeeded = false,
-            ErrorMessage = message,
-            Windows = [],
-        };
-
     /// <summary>判断状态码是否属于 2xx。</summary>
     private static bool IsSuccess(HttpStatusCode status) => (int)status is >= 200 and < 300;
 
     /// <summary>正文是否可用：空白串按缺失处理。</summary>
     private static bool HasText(string? value) => !string.IsNullOrWhiteSpace(value);
 
-    /// <summary>截断过长的文本，避免把脚本侧的超长脏值写进响应。</summary>
+    /// <summary>截断过长文本，避免异常超长文本写入响应。</summary>
     private static string Limit(string value, int maxLength)
         => value.Length <= maxLength ? value : value[..maxLength];
 }

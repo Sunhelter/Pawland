@@ -3,16 +3,16 @@ using System.Globalization;
 namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
-/// <c>GET /settings</c> 返回的自包含中文壳页（ADR-0008 演进）。服务端只给一个稳定的挂载点与安装指引，
-/// 可视化设置页由已配对的篡改猴脚本在浏览器里接管渲染。
+/// <c>GET /settings</c> 返回的自包含中文壳页（ADR-0008）。服务端只提供稳定的挂载点与安装指引，
+/// 可视化设置页由已配对的篡改猴脚本在浏览器中接管渲染。
 /// </summary>
 /// <remarks>
 /// <para>页面本身不含任何内联脚本，配合 <c>default-src 'none'</c> 的 CSP，脚本注入面为零；
-/// 服务端也无法通过它泄露数据：这里不输出账号、额度、日志、配对令牌或任何凭据，
-/// 唯一的动态值是监听端口（整数，按不变文化格式化）。</para>
-/// <para>脚本接管前，默认展示安装入口与「自定义端口需补用户匹配」的指引：
-/// 改过非默认端口的用户打开本页时，若没有在篡改猴里补上 <c>http://127.0.0.1:&lt;port&gt;/settings*</c>，
-/// 看到的就该是这段可照做的说明，而不是一片空白。</para>
+/// 服务端也无法通过该页面泄露数据：此处不输出账号、额度、日志、配对令牌或任何凭据，
+/// 唯一的动态值为监听端口（整数，按不变文化格式化）。</para>
+/// <para>脚本接管前，默认展示安装入口与「自定义端口需补用户匹配」指引：
+/// 修改为非默认端口的用户打开本页时，若尚未在篡改猴中添加 <c>http://127.0.0.1:&lt;port&gt;/settings*</c>，
+/// 将看到清晰可行的配置说明，而非空白页面。</para>
 /// </remarks>
 internal static class QuotaBridgeSettingsPage
 {
@@ -78,11 +78,11 @@ internal static class QuotaBridgeSettingsPage
                  <main id="pawland-settings-root" data-port="{{portText}}">
                    <h1>Pawland 额度同步</h1>
                    <p class="lead">本页由本机 Pawland 服务提供。安装并配对篡改猴脚本后，将由脚本接管并渲染为可视化设置页。</p>
-                   <p class="state">正在等待篡改猴脚本接管… 若页面持续停留在此状态，请检查脚本是否已安装、已配对，或是否已匹配当前端口。</p>
+                   <p class="state">正在等待篡改猴脚本接管…若页面持续停留在此状态，请检查脚本是否已安装、已配对，或是否已匹配当前端口。</p>
                    <h2>安装与配对</h2>
                    <ol>
                      <li>在浏览器中安装 Tampermonkey、Violentmonkey 或 ScriptCat 扩展。</li>
-                     <li>安装 <a href="{{InstallUrl}}" rel="noreferrer noopener" target="_blank">Pawland 额度同步脚本</a>。</li>
+                     <li>安装 <a href="{{InstallUrl}}" rel="noreferrer noopener" target="_blank">Pawland 额度同步桥接</a>。</li>
                      <li>返回 Pawland 设置页「模型用量」，点击「一键配对」完成配对。</li>
                      <li>重新打开本页，即可调整轮询间隔、查看账号状态并手动触发同步。</li>
                    </ol>

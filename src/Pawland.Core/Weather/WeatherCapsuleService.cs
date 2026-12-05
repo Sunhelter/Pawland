@@ -8,12 +8,12 @@ namespace Pawland.Core.Weather;
 /// 并在失败时回退到磁盘缓存。
 /// </summary>
 /// <remarks>
-/// <para>刷新由「是否到期」判定驱动，定时器留在宿主层（ADR-0007 要求用 <c>PeriodicTimer</c> 在后台跑），
-/// 这里只暴露 <see cref="IsRefreshDue"/> 与 <see cref="NextRefreshAt"/>，便于单元测试直接推进时间。</para>
-/// <para>同一时刻只允许一次刷新在途：定时刷新与手动刷新重叠时，后到的调用复用同一个任务，
-/// 既不会重复出站请求、浪费数据源配额，也不会出现早发起晚返回的旧快照盖掉新快照。</para>
+/// <para>刷新由「是否到期」判定驱动，定时器位于宿主层（ADR-0007 使用 <c>PeriodicTimer</c> 在后台运行），
+/// 本类暴露 <see cref="IsRefreshDue"/> 与 <see cref="NextRefreshAt"/>，便于单元测试推进时间。</para>
+/// <para>同一时刻仅允许一次刷新在途：定时刷新与手动刷新重叠时，后续调用复用同一任务，
+/// 避免重复出站请求或旧快照覆盖新快照。</para>
 /// <para>失败不会覆盖缓存：连续失败按指数退避拉长下次尝试间隔，最长 60 分钟；
-/// 数据源自身熔断时直接采用它的恢复时刻，避免在冷却期内做无意义的往返。</para>
+/// 数据源处于冷却期时直接采用其恢复时刻。</para>
 /// </remarks>
 public sealed class WeatherCapsuleService
 {
@@ -39,10 +39,11 @@ public sealed class WeatherCapsuleService
     private DateTimeOffset? _lastAttemptAt;
     private int _consecutiveFailures;
 
-    /// <param name="settings">天气配置，读取时实时取值，设置界面改完立即生效。</param>
+    /// <summary>构造天气胶囊调度服务。</summary>
+    /// <param name="settings">天气配置，读取时实时取值。</param>
     /// <param name="provider">已按配置创建的数据源实现。</param>
     /// <param name="cache">快照缓存，路径由组合根决定。</param>
-    /// <param name="geocoding">自动定位服务；不需要自动定位时可传 <see langword="null"/>。</param>
+    /// <param name="geocoding">自动定位服务；无需自动定位时可传 <see langword="null"/>。</param>
     /// <param name="clock">取当前时间的委托，便于测试。</param>
     public WeatherCapsuleService(
         WeatherSettings settings,
@@ -137,8 +138,9 @@ public sealed class WeatherCapsuleService
         }
     }
 
-    /// <summary>判断此刻是否应该发起刷新。</summary>
-    /// <returns>从未尝试过、已过刷新间隔或已过退避时刻时为 <see langword="true"/>。</returns>
+    /// <summary>判断此刻是否应发起刷新。</summary>
+    /// <param name="now">当前时刻。</param>
+    /// <returns>从未尝试、已过刷新间隔或已过退避时刻时为 <see langword="true"/>。</returns>
     public bool IsRefreshDue(DateTimeOffset now)
     {
         lock (_gate)
@@ -149,8 +151,8 @@ public sealed class WeatherCapsuleService
 
     /// <summary>拉取一次天气。</summary>
     /// <param name="force">为 <see langword="true"/> 时忽略刷新间隔，供手动刷新使用。</param>
-    /// <param name="cancellationToken">取消令牌；调用方主动取消时会向外抛出，不误伤仍在等待同一在途请求的其他调用方。</param>
-    /// <returns>成功时是新快照；失败时是带 <see cref="WeatherSnapshot.IsStale"/> 与错误原因的旧快照，永不返回 <see langword="null"/>。</returns>
+    /// <param name="cancellationToken">取消令牌；调用方主动取消时向外抛出，不影响仍在等待同一在途请求的其他调用方。</param>
+    /// <returns>成功时返回新快照；失败时返回带 <see cref="WeatherSnapshot.IsStale"/> 与错误原因的缓存快照，永不返回 <see langword="null"/>。</returns>
     public Task<WeatherSnapshot> RefreshAsync(bool force = false, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)
@@ -168,7 +170,7 @@ public sealed class WeatherCapsuleService
                 return Task.FromResult(_current);
             }
 
-            // 已有刷新在途时复用它：定时刷新与手动刷新重叠不会打出两次请求。
+            // 已有刷新在途时直接复用，避免定时与手动刷新同时出站。
             if (_pending is not null)
             {
                 pending = _pending;
@@ -185,7 +187,7 @@ public sealed class WeatherCapsuleService
 
         if (isStarter)
         {
-            // 结果统一经 pending 交给所有等待方，这里不必等待它完成。
+            // 结果经 pending 统一分发给所有等待方，此处不阻塞等待完成。
             _ = CompleteRefreshAsync(pending);
         }
 
@@ -213,6 +215,7 @@ public sealed class WeatherCapsuleService
                 pending.WaiterCount--;
                 if (pending.WaiterCount == 0 && ReferenceEquals(_pending, pending))
                 {
+                    _pending = null;
                     shouldCancel = true;
                 }
             }
@@ -221,17 +224,17 @@ public sealed class WeatherCapsuleService
             {
                 try
                 {
-                    pending.Cancellation.Cancel();
+                    await pending.Cancellation.CancelAsync().ConfigureAwait(false);
                 }
                 catch (ObjectDisposedException)
                 {
-                    // 底层请求恰好已完成并释放了取消源，忽略即可。
+                    // 底层请求已完成并释放取消源时忽略。
                 }
             }
         }
     }
 
-    /// <summary>执行一次刷新，并把结果（或异常、取消）交给在途任务的所有等待方。</summary>
+    /// <summary>执行一次刷新，并将结果或异常分发至在途任务的所有等待方。</summary>
     /// <param name="pending">在途刷新的共享状态。</param>
     private async Task CompleteRefreshAsync(PendingRefresh pending)
     {
@@ -261,7 +264,7 @@ public sealed class WeatherCapsuleService
             failure = ex;
         }
 
-        // 先摘掉在途标记再完成，等待方被唤醒时看到的就是「本轮已结束」。
+        // 先移除在途标记再设置完成状态，确保被唤醒的等待方观测到本轮已结束。
         lock (_gate)
         {
             if (ReferenceEquals(_pending, pending))
@@ -293,7 +296,7 @@ public sealed class WeatherCapsuleService
         public int WaiterCount { get; set; } = 1;
     }
 
-    /// <summary>刷新主体：解析位置、拉取数据、更新状态、写缓存。</summary>
+    /// <summary>刷新主体：解析位置、拉取数据、更新状态并写入缓存。</summary>
     private async Task<WeatherSnapshot> RefreshCoreAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = _clock();
@@ -316,7 +319,7 @@ public sealed class WeatherCapsuleService
 
         if (!result.Succeeded || result.Snapshot is null)
         {
-            return HandleFailure(now, result.ErrorMessage ?? "天气数据拉取失败，请稍后重试。");
+            return HandleFailure(now, result.ErrorMessage ?? "天气数据获取失败，请稍后重试。");
         }
 
         WeatherSnapshot snapshot = result.Snapshot;
@@ -342,8 +345,8 @@ public sealed class WeatherCapsuleService
     }
 
     /// <summary>
-    /// 按配置解析目标位置：手动模式下坐标有效就直接用；自动模式先复用有效期内的定位结果，
-    /// 需要重新定位而定位失败时，依次回退到上次定位与已配置的手动坐标。
+    /// 按配置解析目标位置：手动模式下坐标有效时直接使用；自动模式下复用有效期内的定位结果，
+    /// 重新定位失败时依次回退至上次定位与已配置的手动坐标。
     /// </summary>
     private async Task<WeatherLocation?> ResolveLocationAsync(CancellationToken cancellationToken)
     {
@@ -385,7 +388,7 @@ public sealed class WeatherCapsuleService
         return cached ?? manual;
     }
 
-    /// <summary>把配置里的手动城市转成位置对象，坐标不可用时返回 <see langword="null"/>。</summary>
+    /// <summary>将配置中的手动城市转换为位置对象，坐标不可用时返回 <see langword="null"/>。</summary>
     private WeatherLocation? TryCreateManualLocation()
         => _settings.Latitude is double latitude
             && _settings.Longitude is double longitude
@@ -393,7 +396,7 @@ public sealed class WeatherCapsuleService
             ? new WeatherLocation(_settings.CityName, latitude, longitude, _settings.TimeZone)
             : null;
 
-    /// <summary>记录一次失败并返回可展示的快照：有有效数据就标注过期，没有就给出只含错误原因的空快照。</summary>
+    /// <summary>记录一次失败并返回可展示的快照：存在有效数据时标注过期，否则返回仅含错误原因的空快照。</summary>
     private WeatherSnapshot HandleFailure(DateTimeOffset now, string message)
     {
         lock (_gate)
@@ -401,7 +404,7 @@ public sealed class WeatherCapsuleService
             _lastAttemptAt = now;
             _consecutiveFailures++;
 
-            // 只回退真正的有效数据：上一轮失败留下的错误占位不能被当成「过期缓存」。
+            // 仅回退有效数据，避免将上一轮失败占位视作可用缓存。
             WeatherSnapshot? valid = _lastValid ?? _cache.Load();
             if (valid is not null)
             {
@@ -427,8 +430,8 @@ public sealed class WeatherCapsuleService
         }
     }
 
-    /// <summary>写缓存，磁盘错误只影响下次启动的缓存回退，不影响本次刷新结果。</summary>
-    /// <param name="snapshot">刚拉取成功的快照。</param>
+    /// <summary>写缓存，磁盘错误仅影响下次启动的缓存回退，不影响本次刷新结果。</summary>
+    /// <param name="snapshot">最新获取成功的快照。</param>
     private void TrySaveCache(WeatherSnapshot snapshot)
     {
         try
@@ -437,7 +440,7 @@ public sealed class WeatherCapsuleService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 缓存写不进去时继续运行，下次刷新仍会尝试。
+            // 缓存写入失败时忽略，后续刷新仍会重试。
         }
     }
 
@@ -453,7 +456,7 @@ public sealed class WeatherCapsuleService
         return next is null || now >= next;
     }
 
-    /// <summary>不加锁地计算下次刷新时刻。</summary>
+    /// <summary>不加锁计算下次刷新时刻。</summary>
     private DateTimeOffset? ComputeNextCore()
     {
         if (_lastAttemptAt is not DateTimeOffset last)
@@ -461,20 +464,7 @@ public sealed class WeatherCapsuleService
             return null;
         }
 
-        TimeSpan interval = ComputeInterval();
-        DateTimeOffset next = last + interval;
-
-        if (_consecutiveFailures > 0)
-        {
-            // 指数退避，最多翻 64 倍但被 MaxBackoff 截断，避免断网时高频重试。
-            double factor = Math.Pow(2.0, Math.Min(_consecutiveFailures, 6));
-            TimeSpan backoff = TimeSpan.FromTicks((long)Math.Min(interval.Ticks * factor, MaxBackoff.Ticks));
-            DateTimeOffset retry = last + backoff;
-            if (retry > next)
-            {
-                next = retry;
-            }
-        }
+        DateTimeOffset next = BackoffCalculator.ComputeNextAttempt(last, ComputeInterval(), _consecutiveFailures, MaxBackoff);
 
         if (_provider.PausedUntil is DateTimeOffset pausedUntil && pausedUntil > next)
         {
@@ -484,7 +474,7 @@ public sealed class WeatherCapsuleService
         return next;
     }
 
-    /// <summary>按配置计算刷新间隔，并把越界值裁剪到合法区间。</summary>
+    /// <summary>按配置计算刷新间隔，并将越界值裁剪到合法区间。</summary>
     private TimeSpan ComputeInterval() => TimeSpan.FromMinutes(Math.Clamp(
         _settings.RefreshIntervalMinutes,
         WeatherSettings.MinRefreshIntervalMinutes,

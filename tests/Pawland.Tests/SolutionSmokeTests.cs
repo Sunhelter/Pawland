@@ -10,7 +10,7 @@ public sealed class SolutionSmokeTests
     [Fact]
     public void CoreAssembly_IsReferenced()
     {
-        var assembly = Assembly.Load("Pawland.Core");
+        Assembly assembly = Assembly.Load("Pawland.Core");
 
         Assert.NotNull(assembly);
     }

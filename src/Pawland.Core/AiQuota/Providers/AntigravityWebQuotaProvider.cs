@@ -5,35 +5,35 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.AiQuota.Providers;
 
 /// <summary>
-/// Antigravity Web 额度源（ADR-0008）：只保留 <c>GetUserQuotaSummary</c> 响应的纯函数解析与协议常量。
+/// Antigravity Web 额度源（ADR-0008）：提供 <c>GetUserQuotaSummary</c> 响应的纯函数解析与协议常量。
 /// </summary>
 /// <remarks>
-/// <para>数据由篡改猴脚本在浏览器内请求后台接口后推来，应用不再持 Cookie、不连浏览器、不发任何外部请求。
-/// 请求形式由 2026-12-02 与真实页面联调确认：<c>POST</c> 空 body，
-/// <c>Content-Type: application/json+protobuf</c>，带 <c>x-goog-api-key</c>、
+/// <para>数据由篡改猴脚本在浏览器内请求后台接口后推送，应用不持有凭据也不发起外部请求。
+/// 接口约定为 <c>POST</c> 空正文，<c>Content-Type: application/json+protobuf</c>，携带 <c>x-goog-api-key</c>、
 /// <c>x-user-agent: grpc-web-javascript/0.1</c>、<c>Origin: https://antigravity.google.com</c>
 /// 与 <c>Authorization: SAPISIDHASH &lt;ts&gt;_&lt;sha1(ts + " " + SAPISID + " " + origin)&gt;</c>；
-/// 摘要由脚本在其扩展环境里现算，宿主只保留这些常量作为协议事实的单一出处。</para>
-/// <para>接口响应不含套餐名与账号，<c>PlanName</c> 与账号栏留空，不猜。</para>
+/// 请求签名由脚本在扩展环境内实时计算。</para>
+/// <para>接口响应不含套餐名称与账号信息，<c>PlanName</c> 与账号标识保持为空，不做推断。</para>
 /// </remarks>
 public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
 {
-    /// <summary>额度页面地址，引导用户回浏览器登录时使用。</summary>
+    /// <summary>额度页面地址，用于引导用户在浏览器中重新登录。</summary>
     public const string RemotePageUrl = "https://antigravity.google.com/remote";
 
+    /// <summary>Antigravity 额度接口地址。</summary>
     public const string QuotaApiUrl =
         "https://aicode.clients6.google.com/$rpc/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/GetUserQuotaSummary";
 
-    /// <summary>站点源，参与 <c>SAPISIDHASH</c> 计算并作为 <c>Origin</c> 发送。</summary>
+    /// <summary>站点源，参与请求签名计算并作为 <c>Origin</c> 发送。</summary>
     public const string SiteOrigin = "https://antigravity.google.com";
 
-    /// <summary>页面内置的公开 API Key（非用户凭据），接口要求随请求带上。</summary>
+    /// <summary>页面内置公开密钥（非用户凭据），接口要求随请求携带。</summary>
     public const string ApiKey = "AIzaSyCUicsvglkMf8CM2MPlGjopIcIxu3VJEDU";
 
-    /// <summary>页面使用的 <c>x-user-agent</c>，接口按此识别调用方。</summary>
+    /// <summary>接口要求的 <c>x-user-agent</c> 请求头值。</summary>
     public const string ApiUserAgent = "grpc-web-javascript/0.1";
 
-    /// <summary>多账号下的身份索引，单账号为 0。</summary>
+    /// <summary>单账号下的默认身份索引。</summary>
     public const int AuthUserIndex = 0;
 
     /// <inheritdoc />
@@ -42,7 +42,10 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public string DisplayName => "Antigravity";
 
-    /// <returns>快照；结构不符或没有任何额度行时返回失败快照。</returns>
+    /// <summary>解析 Antigravity 额度接口响应正文。</summary>
+    /// <param name="json">接口响应正文，可以为 <see langword="null"/>。</param>
+    /// <param name="fetchedAt">快照时刻。</param>
+    /// <returns>额度快照；结构不符或无可用额度行时返回失败快照。</returns>
     public static AiQuotaSnapshot ParseQuotaSummary(string? json, DateTimeOffset fetchedAt)
     {
         var snapshot = new AiQuotaSnapshot
@@ -54,7 +57,7 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
 
         if (string.IsNullOrWhiteSpace(json))
         {
-            return Fail(snapshot, "Antigravity 额度接口没有返回内容，请稍后重试。");
+            return snapshot.AsFailure("Antigravity 额度接口未返回内容，请稍后重试。");
         }
 
         JsonDocument document;
@@ -64,14 +67,14 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         }
         catch (JsonException)
         {
-            return Fail(snapshot, "Antigravity 额度接口返回的数据不是合法 JSON，接口结构可能已变更。");
+            return snapshot.AsFailure("Antigravity 额度接口返回的内容无法解析，接口结构可能已变更。");
         }
 
         using (document)
         {
             if (!TryFindGroups(document.RootElement, out JsonElement groups))
             {
-                return Fail(snapshot, "Antigravity 额度接口返回的数据结构无法识别，接口结构可能已变更。");
+                return snapshot.AsFailure("Antigravity 额度接口返回的数据结构无法识别，接口结构可能已变更。");
             }
 
             var windows = new List<QuotaWindow>();
@@ -97,7 +100,7 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
 
             if (windows.Count == 0)
             {
-                return Fail(snapshot, "Antigravity 额度接口没有返回可用的额度行。");
+                return snapshot.AsFailure("Antigravity 额度接口未返回可用的额度行。");
             }
 
             snapshot.Windows = windows;
@@ -132,7 +135,7 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
                 continue;
             }
 
-            var window = new QuotaWindow
+            QuotaWindow window = new()
             {
                 Group = groupName.Length > 0 ? groupName : null,
                 Label = label,
@@ -199,9 +202,9 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>在响应里定位分组数组。</summary>
+    /// <summary>在响应中定位分组数组。</summary>
     /// <returns>找到时为 <see langword="true"/>。</returns>
-    /// <remarks>联调得到的形态是 <c>[[[null, [groups...], "说明"]]]</c>：逐层取首项，兼容多包一层的情况。</remarks>
+    /// <remarks>响应结构形如 <c>[[[null, [groups...], "说明"]]]</c>：逐层取首项，兼容外层多包一层的结构。</remarks>
     private static bool TryFindGroups(JsonElement root, out JsonElement groups)
     {
         groups = default;
@@ -226,14 +229,5 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         }
 
         return false;
-    }
-
-    /// <summary>把快照标记为失败。</summary>
-    private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
-    {
-        snapshot.Succeeded = false;
-        snapshot.ErrorMessage = message;
-        snapshot.Windows = [];
-        return snapshot;
     }
 }

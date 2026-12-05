@@ -76,7 +76,7 @@ public sealed class PetFormMachineTests
         machine.BeginDrag(new PixelPoint(1750.0, 870.0));
 
         var releasePosition = new PixelPoint(960.0, 480.0);
-        var evaluation = SnapEvaluator.Evaluate(
+        SnapEvaluation evaluation = SnapEvaluator.Evaluate(
             releasePosition,
             new PixelRect(releasePosition.X, releasePosition.Y, WindowSize.Width, WindowSize.Height),
             WorkArea,
@@ -99,7 +99,7 @@ public sealed class PetFormMachineTests
         machine.BeginDrag(new PixelPoint(1750.0, 870.0));
 
         var releasePosition = new PixelPoint(6.0, 600.0);
-        var evaluation = SnapEvaluator.Evaluate(
+        SnapEvaluation evaluation = SnapEvaluator.Evaluate(
             releasePosition,
             new PixelRect(releasePosition.X, releasePosition.Y, WindowSize.Width, WindowSize.Height),
             WorkArea,
@@ -225,7 +225,7 @@ public sealed class PetFormMachineTests
         machine.UpdateDrag(new PixelPoint(900.0, 200.0), new PixelPoint(860.0, 180.0));
 
         var releasePosition = new PixelPoint(960.0, 480.0);
-        var evaluation = SnapEvaluator.Evaluate(
+        SnapEvaluation evaluation = SnapEvaluator.Evaluate(
             releasePosition,
             new PixelRect(releasePosition.X, releasePosition.Y, WindowSize.Width, WindowSize.Height),
             WorkArea,
@@ -377,7 +377,7 @@ public sealed class PetFormMachineTests
     {
         var machine = new PetFormMachine(FreeHome);
 
-        // 强制转换出来的非法枚举值也必须拦下，不能写进 Form。
+        // 强制转换出来的非法枚举值也必须拦下，不得写入 Form。
         Assert.Throws<ArgumentOutOfRangeException>(() => machine.Restore((PetForm)999, FreeHome));
     }
 

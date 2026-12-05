@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.ExceptionServices;
 using System.Text;
-using System.Threading.Channels;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Security;
@@ -115,7 +114,7 @@ internal sealed class RecordingHttpMessageHandler : HttpMessageHandler
         HttpRequestMessage request,
         CancellationToken cancellationToken)
     {
-        var headers = request.Headers.ToDictionary(
+        Dictionary<string, string> headers = request.Headers.ToDictionary(
             header => header.Key,
             header => string.Equals(header.Key, "User-Agent", StringComparison.OrdinalIgnoreCase)
                 ? string.Join(' ', header.Value)
@@ -194,36 +193,6 @@ internal sealed class InMemorySecretStore : ISecretStore
         SecretSlots.EnsureValid(slot, nameof(slot));
         ArgumentNullException.ThrowIfNull(value);
         _values[slot] = value.ToArray();
-    }
-
-    /// <inheritdoc />
-    public bool Delete(string slot)
-    {
-        SecretSlots.EnsureValid(slot, nameof(slot));
-        return _values.Remove(slot);
-    }
-}
-
-/// <summary>写入一律失败的凭据存储，用来验证「凭据落盘失败」时必须留下可诊断的痕迹。</summary>
-internal sealed class WriteFailingSecretStore : ISecretStore
-{
-    private readonly Dictionary<string, byte[]> _values = new(StringComparer.Ordinal);
-
-    /// <summary>是否被尝试写过。</summary>
-    public bool WriteAttempted { get; private set; }
-
-    /// <inheritdoc />
-    public byte[]? Read(string slot)
-    {
-        SecretSlots.EnsureValid(slot, nameof(slot));
-        return _values.TryGetValue(slot, out byte[]? value) ? value.ToArray() : null;
-    }
-
-    /// <inheritdoc />
-    public void Write(string slot, byte[] value)
-    {
-        WriteAttempted = true;
-        throw new IOException("凭据目录不可写。");
     }
 
     /// <inheritdoc />

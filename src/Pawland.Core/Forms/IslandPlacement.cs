@@ -41,7 +41,7 @@ public static class IslandPlacement
             return WorkAreaGeometry.TopCenter(flyoutSize, workArea);
         }
 
-        var centered = new PixelPoint(
+        PixelPoint centered = new(
             capsuleBounds.CenterX - (flyoutSize.Width / 2.0),
             capsuleBounds.Bottom + gapPixels);
 
@@ -49,7 +49,7 @@ public static class IslandPlacement
     }
 
     /// <summary>
-    /// 按收起态外观、停靠边与留白计算胶囊落点（ADR-0002 / ADR-0006 变更记录）。
+    /// 按收起态外观、停靠边与留白计算胶囊落点（ADR-0002、ADR-0006）。
     /// 悬浮胶囊态应用 <paramref name="edgeMarginPixels"/>，物理刘海附着态固定 0px 平齐贴边。
     /// 水平边居中，垂直边按工作区中轴居中，最终一律钳制在 <c>rcWork</c> 内。
     /// </summary>
@@ -90,14 +90,14 @@ public static class IslandPlacement
     }
 
     /// <summary>
-    /// 计算展开态 Flyout 的弹出方向与落点：优先沿停靠边向外弹出，空间不足时按工作区剩余空间改向，
-    /// 始终钳制在 <c>rcWork</c> 内（ADR-0006 变更记录）。
+    /// 计算展开态 Flyout 的弹出方向与落点：优先沿停靠边向外弹出，空间不足时按工作区剩余空间调整方向，
+    /// 始终钳制在 <c>rcWork</c> 内（ADR-0006）。
     /// </summary>
     /// <param name="capsuleBounds">胶囊当前矩形（物理像素）。</param>
     /// <param name="flyoutSize">Flyout 尺寸（物理像素）。</param>
     /// <param name="workArea">胶囊所在显示器的工作区 <c>rcWork</c>。</param>
     /// <param name="gapPixels">胶囊与卡片的间距（物理像素）。</param>
-    /// <param name="dockEdge">当前停靠边；为 <see langword="null"/> 时纯按剩余空间选方向。</param>
+    /// <param name="dockEdge">当前停靠边；为 <see langword="null"/> 时纯按剩余空间选择方向。</param>
     /// <returns>弹出方向与窗口左上角。</returns>
     public static FlyoutPlacement ResolveFlyout(
         PixelRect capsuleBounds,
@@ -113,7 +113,7 @@ public static class IslandPlacement
             return new FlyoutPlacement(FlyoutDirection.Down, WorkAreaGeometry.TopCenter(flyoutSize, workArea));
         }
 
-        var space = new Dictionary<FlyoutDirection, double>
+        Dictionary<FlyoutDirection, double> space = new()
         {
             [FlyoutDirection.Down] = workArea.Bottom - capsuleBounds.Bottom - gapPixels,
             [FlyoutDirection.Up] = capsuleBounds.Top - workArea.Top - gapPixels,
@@ -121,7 +121,7 @@ public static class IslandPlacement
             [FlyoutDirection.Left] = capsuleBounds.Left - workArea.Left - gapPixels,
         };
 
-        var ordered = DirectionsByPreference(dockEdge, space);
+        List<FlyoutDirection> ordered = DirectionsByPreference(dockEdge, space);
 
         FlyoutDirection direction = ordered.FirstOrDefault(
             candidate => space[candidate] >= RequiredExtent(candidate, flyoutSize),
@@ -131,7 +131,7 @@ public static class IslandPlacement
         return new FlyoutPlacement(direction, WorkAreaGeometry.ClampToWorkArea(position, flyoutSize, workArea));
     }
 
-    /// <summary>按停靠边优先、其余方向按剩余空间从大到小排序。</summary>
+    /// <summary>按停靠边优先，其余方向按剩余空间从大到小排序。</summary>
     /// <param name="dockEdge">停靠边，可以为 <see langword="null"/>。</param>
     /// <param name="space">各方向的可用空间。</param>
     private static List<FlyoutDirection> DirectionsByPreference(
@@ -147,7 +147,7 @@ public static class IslandPlacement
             _ => null,
         };
 
-        var directions = new List<FlyoutDirection>(4);
+        List<FlyoutDirection> directions = new(4);
         if (preferred is FlyoutDirection first)
         {
             directions.Add(first);
@@ -161,11 +161,11 @@ public static class IslandPlacement
         return directions;
     }
 
-    /// <summary>取某个方向需要的卡片跨度。</summary>
+    /// <summary>获取指定方向所需的卡片跨度。</summary>
     private static double RequiredExtent(FlyoutDirection direction, PixelSize flyoutSize)
         => direction is FlyoutDirection.Down or FlyoutDirection.Up ? flyoutSize.Height : flyoutSize.Width;
 
-    /// <summary>按方向算出卡片的理想左上角（尚未钳制）。</summary>
+    /// <summary>按方向计算卡片的理想左上角（尚未钳制）。</summary>
     private static PixelPoint Offset(
         PixelRect capsule,
         PixelSize flyoutSize,
@@ -185,5 +185,4 @@ public static class IslandPlacement
             capsule.CenterX - (flyoutSize.Width / 2.0),
             capsule.Bottom + gap),
     };
-
 }

@@ -16,14 +16,13 @@ public sealed class JsonSettingsStore : ISettingsStore
     /// <summary>损坏文件被隔离时追加的后缀。</summary>
     public const string CorruptFileSuffix = ".corrupt";
 
-    private const string TempFileSuffix = ".tmp";
-
     /// <summary>源生成的序列化入口，见 <see cref="SettingsJsonContext"/>。</summary>
     private static readonly JsonTypeInfo<PawlandSettings> SettingsTypeInfo = SettingsJsonContext.Default.PawlandSettings;
 
     private readonly Lock _gate = new();
     private readonly string _filePath;
 
+    /// <summary>构造 JSON 配置文件存储实例。</summary>
     /// <param name="filePath">配置文件完整路径，目录由保存时自动创建。</param>
     public JsonSettingsStore(string filePath)
     {
@@ -45,7 +44,7 @@ public sealed class JsonSettingsStore : ISettingsStore
     {
         lock (_gate)
         {
-            // 文件不存在属于首次启动的正常情况，直接用默认值，不去翻备份。
+            // 文件不存在属于首次启动的正常情况，直接返回默认值，不读取备份。
             if (!File.Exists(_filePath))
             {
                 return PawlandSettings.CreateDefault();
@@ -57,7 +56,7 @@ public sealed class JsonSettingsStore : ISettingsStore
                 return settings!;
             }
 
-            // 只有内容确实无法解析才隔离；文件被占用这类临时故障保持原样，下次启动再读。
+            // 仅在内容无法解析时隔离；文件被占用等临时故障保持原样。
             if (outcome == ReadOutcome.Corrupt)
             {
                 QuarantineCorruptFile();
@@ -68,8 +67,8 @@ public sealed class JsonSettingsStore : ISettingsStore
                 return PawlandSettings.CreateDefault();
             }
 
-            // 主文件已被隔离时把备份回写成主文件，否则本次会话没触发保存的话，下次启动又会退回默认值。
-            // 仅「损坏」才回写：只是被占用时主文件可能完好，不能拿备份覆盖它。
+            // 主文件已被隔离时将备份回写为主文件，确保恢复结果在下次启动时依然有效；
+            // 仅「损坏」时回写，避免占用态下覆盖可能完好的主文件。
             if (outcome == ReadOutcome.Corrupt)
             {
                 RestorePrimaryFromBackup();
@@ -86,33 +85,11 @@ public sealed class JsonSettingsStore : ISettingsStore
 
         lock (_gate)
         {
-            string? directory = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            // 临时文件名带 GUID：多实例或并发保存时互不覆盖。
-            string tempPath = _filePath + "." + Guid.NewGuid().ToString("N") + TempFileSuffix;
-            try
-            {
-                using (var stream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    JsonSerializer.Serialize(stream, settings, SettingsTypeInfo);
-                    // 落盘后再替换，避免断电时留下只有文件名没有内容的配置。
-                    stream.Flush(flushToDisk: true);
-                }
-
-                AtomicFile.Commit(tempPath, _filePath, BackupFilePath);
-            }
-            finally
-            {
-                TryDelete(tempPath);
-            }
+            AtomicFile.WriteJson(_filePath, settings, SettingsTypeInfo, BackupFilePath);
         }
     }
 
-    /// <summary>读取并解析一个配置文件，失败时区分「内容损坏」与「暂时读不到」两种情形。</summary>
+    /// <summary>读取并解析配置文件，失败时区分「内容损坏」与「暂时无法读取」两种情形。</summary>
     private static ReadOutcome TryRead(string path, out PawlandSettings? settings)
     {
         settings = null;
@@ -124,7 +101,7 @@ public sealed class JsonSettingsStore : ISettingsStore
                 return ReadOutcome.Missing;
             }
 
-            // 允许删除共享：写入方用 File.Replace 换文件时读取不会互相阻塞。
+            // 允许删除共享，避免写入方通过 File.Replace 替换文件时相互阻塞。
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             PawlandSettings? parsed = JsonSerializer.Deserialize(stream, SettingsTypeInfo);
             if (parsed is null)
@@ -146,7 +123,7 @@ public sealed class JsonSettingsStore : ISettingsStore
         }
     }
 
-    /// <summary>把解析失败的文件改名隔离，保留现场供排查；隔离不成功也不影响回退。</summary>
+    /// <summary>将解析失败的文件改名隔离以便排查；隔离失败不影响回退。</summary>
     private void QuarantineCorruptFile()
     {
         try
@@ -155,11 +132,11 @@ public sealed class JsonSettingsStore : ISettingsStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 文件被其他进程占用时无法隔离，保持原样即可，下次启动会再试。
+            // 文件被其他进程占用时无法隔离，保持原样。
         }
     }
 
-    /// <summary>用备份内容补回主文件，让恢复结果活到下次启动；失败只影响这次回写，不影响本次读取。</summary>
+    /// <summary>从备份补回主文件以确保恢复结果持久化；失败仅影响本次回写，不影响本次读取。</summary>
     private void RestorePrimaryFromBackup()
     {
         try
@@ -168,19 +145,7 @@ public sealed class JsonSettingsStore : ISettingsStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 隔离失败（主文件仍在）或目录不可写时跳过，本次已经拿到备份内容。
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 临时文件残留不影响正确性，留给系统清理。
+            // 隔离失败（主文件仍在）或目录不可写时跳过，已持有内存备份副本。
         }
     }
 
@@ -190,7 +155,7 @@ public sealed class JsonSettingsStore : ISettingsStore
         /// <summary>文件不存在。</summary>
         Missing,
 
-        /// <summary>文件存在但暂时读不到（被占用、权限不足等），不代表内容损坏。</summary>
+        /// <summary>文件存在但暂时无法读取（被占用、权限不足等），不代表内容损坏。</summary>
         Unreadable,
 
         /// <summary>文件内容无法解析为配置。</summary>

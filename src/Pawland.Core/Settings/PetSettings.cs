@@ -17,14 +17,33 @@ public sealed class PetSettings
     public bool Visible { get; set; } = true;
 
     /// <summary>
-    /// 上次退出时的形态。只可能是自由态或岛态，拖拽与吸附这类中间态不落盘。
-    /// 序列化为字符串（见 <see cref="SettingsJsonContext"/>），手改配置时不必记枚举序号。
+    /// 上次退出时的形态（仅允许自由态或岛态，拖拽与吸附等中间态不落盘）。
+    /// 序列化为字符串（见 <see cref="SettingsJsonContext"/>），便于人工查阅配置文件。
     /// </summary>
     public PetForm Form { get; set; } = PetForm.Free;
 
-    /// <summary>上次窗口左上角的水平坐标（物理像素）；没有记忆时为 <see langword="null"/>。</summary>
+    /// <summary>上次窗口左上角的水平坐标（物理像素）；无记录时为 <see langword="null"/>。</summary>
     public double? X { get; set; }
 
-    /// <summary>上次窗口左上角的垂直坐标（物理像素）；没有记忆时为 <see langword="null"/>。</summary>
+    /// <summary>上次窗口左上角的垂直坐标（物理像素）；无记录时为 <see langword="null"/>。</summary>
     public double? Y { get; set; }
+
+    /// <summary>修正反序列化后的异常状态：非稳定形态回落为 <see cref="PetForm.Free"/>，非有限坐标置空。</summary>
+    internal void Normalize()
+    {
+        if (Form is not (PetForm.Free or PetForm.Islanded))
+        {
+            Form = PetForm.Free;
+        }
+
+        if (X is double x && !double.IsFinite(x))
+        {
+            X = null;
+        }
+
+        if (Y is double y && !double.IsFinite(y))
+        {
+            Y = null;
+        }
+    }
 }

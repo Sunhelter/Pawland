@@ -5,8 +5,8 @@ namespace Pawland.Core.AiQuota;
 /// <summary>
 /// 一次外部快照摄入的结论（ADR-0008）：是否真的生效，以及生效后的快照。
 /// </summary>
-/// <param name="Applied">是否写进了胶囊列表；来源未启用或未注册时为 <see langword="false"/>。</param>
-/// <param name="Snapshot">生效后的快照；未生效时是调用方送来的原件，没有被采纳。</param>
+/// <param name="Applied">是否已写入胶囊列表；来源未启用或未注册时为 <see langword="false"/>。</param>
+/// <param name="Snapshot">生效后的快照；未生效时为调用方传入的原件，未被采纳。</param>
 /// <param name="Message">未生效时的中文原因；生效时为 <see langword="null"/>。</param>
 public readonly record struct AiQuotaIngestResult(bool Applied, AiQuotaSnapshot Snapshot, string? Message)
 {
@@ -25,6 +25,7 @@ public readonly record struct AiQuotaIngestResult(bool Applied, AiQuotaSnapshot 
 /// </summary>
 public sealed class AiQuotaSnapshotIngestedEventArgs : EventArgs
 {
+    /// <summary>初始化外部快照摄入事件参数。</summary>
     /// <param name="snapshot">本次生效后的快照。</param>
     public AiQuotaSnapshotIngestedEventArgs(AiQuotaSnapshot snapshot)
     {

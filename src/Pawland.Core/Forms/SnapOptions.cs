@@ -8,11 +8,12 @@ public readonly record struct SnapOptions
     /// <summary>默认吸附阈值，24 逻辑像素（ADR-0002）。</summary>
     public const double DefaultThresholdDip = 24.0;
 
+    /// <summary>初始化吸附判定参数。</summary>
     /// <param name="allowedEdges">允许参与判定的边缘。</param>
     /// <param name="thresholdPixels">吸附阈值，物理像素，必须为有限且非负的数。</param>
     public SnapOptions(SnapEdges allowedEdges, double thresholdPixels)
     {
-        // NaN 会让所有距离比较恒为 false、判定静默失效，所以在这里就拦掉。
+        // NaN 会使所有距离比较恒为 false、判定静默失效，因此在此处拦截。
         NumericGuard.NonNegative(thresholdPixels, nameof(thresholdPixels));
 
         AllowedEdges = allowedEdges;

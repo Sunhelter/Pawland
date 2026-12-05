@@ -3,13 +3,13 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.Settings;
 
 /// <summary>
-/// AI 额度胶囊的配置（ADR-0007、ADR-0008）。只保存各来源的开关、备注与刷新节奏，
-/// 网页数据由篡改猴脚本经本地回环桥接推送，个人 API Key 一律经由
-/// <see cref="Pawland.Core.Security.ISecretStore"/>，都不落这里。
+/// 模型用量胶囊的配置（ADR-0007、ADR-0008）。仅保存各来源的开关、备注与刷新节奏；
+/// 网页数据由篡改猴脚本经本地回环桥接推送，个人 API Key 均经由
+/// <see cref="Pawland.Core.Security.ISecretStore"/> 保存，不写入配置文件。
 /// </summary>
 /// <remarks>
 /// 各来源默认全部未接入：设置页「已接入账号」初始为空，用户添加账号时才启用对应来源，
-/// 后台错峰轮询也只刷新已接入的来源（ADR-0007 变更记录）。
+/// 后台错峰轮询也仅刷新已接入来源（ADR-0007）。
 /// </remarks>
 public sealed class AiQuotaSettings
 {
@@ -22,13 +22,13 @@ public sealed class AiQuotaSettings
     /// <summary>默认刷新间隔（分钟）。</summary>
     public const int DefaultRefreshIntervalMinutes = 5;
 
-    /// <summary>错峰轮询间隔下限（分钟）：一次只刷新一个来源，过快会高频打扰站点。</summary>
+    /// <summary>错峰轮询间隔下限（分钟）：单次仅刷新一个来源，避免过高频率请求站点。</summary>
     public const int MinStaggeredPollIntervalMinutes = 1;
 
     /// <summary>错峰轮询间隔上限（分钟）。</summary>
     public const int MaxStaggeredPollIntervalMinutes = 60;
 
-    /// <summary>默认错峰轮询间隔（分钟）：每次只刷新一个已接入来源，按接入数量依次轮转。</summary>
+    /// <summary>默认错峰轮询间隔（分钟）：单次仅刷新一个已接入来源，按接入数量依次轮转。</summary>
     public const int DefaultStaggeredPollIntervalMinutes = 2;
 
     /// <summary>收起态自定义轮播间隔下限（秒）。</summary>
@@ -44,11 +44,11 @@ public sealed class AiQuotaSettings
     public const int MaxAccountLabelLength = 24;
 
     /// <summary>
-    /// Google 家族共享备注在 <see cref="AccountLabels"/> 里的键名。
+    /// Google 家族共享备注在 <see cref="AccountLabels"/> 中的键名。
     /// </summary>
     /// <remarks>
-    /// 聚合卡片只有一处备注可填，因此 Google 子产品不再各存一份，统一写在 <c>Google</c> 名下；
-    /// 旧配置里写在 <c>GeminiWeb</c> / <c>AntigravityWeb</c> 上的备注由
+    /// 聚合卡片仅提供一处备注输入，因此 Google 子产品统一存储在 <c>Google</c> 键下；
+    /// 历史配置中写在 <c>GeminiWeb</c> / <c>AntigravityWeb</c> 上的备注由
     /// <see cref="GetGoogleAccountLabel"/> 兼容读取。
     /// </remarks>
     public const string GoogleAccountLabelKey = "Google";
@@ -63,11 +63,11 @@ public sealed class AiQuotaSettings
     public const int MaxBridgePort = 65535;
 
     /// <summary>是否启用 Gemini Web 额度源。</summary>
-    /// <remarks>默认关闭：没有接入的账号不参与轮询，添加账号时才打开。</remarks>
+    /// <remarks>默认关闭：未接入的账号不参与轮询，添加账号时启用。</remarks>
     public bool GeminiWebEnabled { get; set; }
 
     /// <summary>是否启用 WorkBuddy 额度源。</summary>
-    /// <remarks>默认关闭：没有接入的账号不参与轮询，添加账号时才打开。</remarks>
+    /// <remarks>默认关闭：未接入的账号不参与轮询，添加账号时启用。</remarks>
     public bool WorkBuddyEnabled { get; set; }
 
     /// <summary>是否启用 OpenCode Go 额度源。</summary>
@@ -80,22 +80,22 @@ public sealed class AiQuotaSettings
     public bool DeepSeekWebEnabled { get; set; }
 
     /// <summary>是否启用 Google Stitch 网页额度源（今日积分，由篡改猴脚本同步）。</summary>
-    /// <remarks>默认关闭：旧版 <c>settings.json</c> 没有这个字段，加载后按「未接入」处理。</remarks>
+    /// <remarks>默认关闭：缺省配置无此字段时，加载后按「未接入」处理。</remarks>
     public bool StitchWebEnabled { get; set; }
 
     /// <summary>
-    /// 已接入（添加过账号）的来源，元素为 <see cref="AiQuotaProviderKind"/> 的枚举名。
+    /// 已接入（已添加账号）的来源，元素为 <see cref="AiQuotaProviderKind"/> 的枚举名。
     /// </summary>
     /// <remarks>
-    /// <para>网页源没有本地凭据可以判断「账号是否还在」，因此单独记一份已接入清单：关掉卡片开关只是
-    /// 「暂停更新」，来源仍留在这里，卡片不会因为它被关掉就从列表里消失。</para>
-    /// <para>旧版 <c>settings.json</c> 没有这个字段，加载时把已启用的来源补进来（<see cref="Normalize"/>）。</para>
+    /// <para>网页源无本地凭据可供判断账号状态，因此单独记录已接入清单：关闭卡片开关仅表示
+    /// 「暂停更新」，来源仍保留在此，卡片不会因此从列表中移除。</para>
+    /// <para>历史配置缺少此字段时，加载期间会自动将已启用来源补入（见 <see cref="Normalize"/>）。</para>
     /// </remarks>
     public List<string> AttachedProviders { get; set; } = [];
 
     /// <summary>
-    /// 各来源的备注别名，键为 <see cref="AiQuotaProviderKind"/> 的枚举名，值为用户填的简短备注。
-    /// 只用于界面区分同名账号，不属于敏感信息，因此与开关一起落 <c>settings.json</c>。
+    /// 各来源的备注别名，键为 <see cref="AiQuotaProviderKind"/> 的枚举名，值为用户填写的简短备注。
+    /// 仅用于界面区分同名账号，不属于敏感信息，与开关一同持久化到 <c>settings.json</c>。
     /// </summary>
     public Dictionary<string, string> AccountLabels { get; set; } = [];
 
@@ -104,11 +104,11 @@ public sealed class AiQuotaSettings
 
     /// <summary>
     /// 错峰轮询间隔（分钟），落在 [<see cref="MinStaggeredPollIntervalMinutes"/>, <see cref="MaxStaggeredPollIntervalMinutes"/>]。
-    /// 每次调度只刷新队列中的下一个已启用来源。
+    /// 每次调度仅刷新队列中的下一个已启用来源。
     /// </summary>
     public int StaggeredPollIntervalMinutes { get; set; } = DefaultStaggeredPollIntervalMinutes;
 
-    /// <summary>收起态 AI 槽位的轮播模式。</summary>
+    /// <summary>收起态模型用量槽位的轮播模式。</summary>
     public AiQuotaCarouselMode CarouselMode { get; set; } = AiQuotaCarouselMode.OnLatestRefresh;
 
     /// <summary><see cref="AiQuotaCarouselMode.Timed"/> 模式下的轮播间隔（秒）。</summary>
@@ -119,9 +119,9 @@ public sealed class AiQuotaSettings
 
     /// <summary>
     /// 篡改猴脚本本地回环桥接服务的监听端口（ADR-0008），落在
-    /// [<see cref="MinBridgePort"/>, <see cref="MaxBridgePort"/>]。服务恒绑定 <c>127.0.0.1</c>。
+    /// [<see cref="MinBridgePort"/>, <see cref="MaxBridgePort"/>]。服务仅绑定 <c>127.0.0.1</c>。
     /// </summary>
-    /// <remarks>旧版 <c>settings.json</c> 没有这个字段，取默认值即可保持向后兼容。</remarks>
+    /// <remarks>配置文件缺失该字段时使用默认值，保持向后兼容。</remarks>
     public int BridgePort { get; set; } = DefaultBridgePort;
 
     /// <summary>判断某个来源在当前配置下是否启用。</summary>
@@ -177,9 +177,9 @@ public sealed class AiQuotaSettings
     public bool IsProviderAttached(AiQuotaProviderKind kind)
         => Enum.IsDefined(kind) && AttachedProviders.Contains(kind.ToString(), StringComparer.Ordinal);
 
-    /// <summary>把来源记入已接入清单，供「添加账号」保存时调用。</summary>
-    /// <param name="kind">AI 额度来源。</param>
-    /// <returns>确实新增了记录时为 <see langword="true"/>；重复添加或未定义的来源返回 <see langword="false"/>。</returns>
+    /// <summary>将来源加入已接入清单，供「添加账号」保存时调用。</summary>
+    /// <param name="kind">模型用量来源。</param>
+    /// <returns>确实新增记录时为 <see langword="true"/>；重复添加或未定义的来源返回 <see langword="false"/>。</returns>
     public bool AttachProvider(AiQuotaProviderKind kind)
     {
         if (!Enum.IsDefined(kind) || IsProviderAttached(kind))
@@ -191,19 +191,19 @@ public sealed class AiQuotaSettings
         return true;
     }
 
-    /// <summary>从已接入清单里移除来源，供「移除账号 / 清空 Key」调用。</summary>
-    /// <param name="kind">AI 额度来源。</param>
-    /// <returns>确实删掉了记录时为 <see langword="true"/>。</returns>
+    /// <summary>从已接入清单中移除来源，供「移除账号 / 清除 API Key」调用。</summary>
+    /// <param name="kind">模型用量来源。</param>
+    /// <returns>确实删除记录时为 <see langword="true"/>。</returns>
     public bool DetachProvider(AiQuotaProviderKind kind)
         => Enum.IsDefined(kind) && AttachedProviders.Remove(kind.ToString());
 
-    /// <summary>读取某个来源的备注别名；没有填过时返回空串。</summary>
-    /// <param name="kind">AI 额度来源。</param>
-    /// <returns>用户在「添加账号」里填的备注，未填写时为空串。</returns>
+    /// <summary>读取某个来源的备注别名；未填写时返回空串。</summary>
+    /// <param name="kind">模型用量来源。</param>
+    /// <returns>用户在「添加账号」中填写的备注，未填写时为空串。</returns>
     public string GetAccountLabel(AiQuotaProviderKind kind) => ReadLabel(kind.ToString());
 
     /// <summary>写入或清除某个来源的备注别名。</summary>
-    /// <param name="kind">AI 额度来源。</param>
+    /// <param name="kind">模型用量来源。</param>
     /// <param name="label">备注别名；空白表示清除。</param>
     public void SetAccountLabel(AiQuotaProviderKind kind, string? label)
     {
@@ -221,19 +221,19 @@ public sealed class AiQuotaSettings
             : trimmed;
     }
 
-    /// <summary>Google 家族里是否有任一子产品已接入（添加过账号）。</summary>
-    /// <returns>至少一个子产品在已接入清单里时为 <see langword="true"/>。</returns>
-    /// <remarks>聚合卡片的去留看这个方法：关掉子产品开关只是暂停更新，卡片不该因此消失。</remarks>
+    /// <summary>Google 家族中是否有任一子产品已接入（已添加账号）。</summary>
+    /// <returns>至少一个子产品在已接入清单中时为 <see langword="true"/>。</returns>
+    /// <remarks>聚合卡片的保留取决于该方法：关闭子产品开关仅暂停更新，卡片不会因此隐藏。</remarks>
     public bool HasAnyAttachedGoogleProvider() => AiQuotaSettingsText.GoogleProviders.Any(IsProviderAttached);
 
-    /// <summary>Google 家族里是否有任一子产品处于启用状态。</summary>
+    /// <summary>Google 家族中是否有任一子产品处于启用状态。</summary>
     /// <returns>至少一个子产品参与更新时为 <see langword="true"/>。</returns>
     public bool HasAnyEnabledGoogleProvider() => AiQuotaSettingsText.GoogleProviders.Any(IsProviderEnabled);
 
     /// <summary>读取 Google 家族共享备注。</summary>
-    /// <returns>聚合卡片上应显示的备注；都没填过时为空串。</returns>
+    /// <returns>聚合卡片上应显示的备注；均未填写时为空串。</returns>
     /// <remarks>
-    /// 先读共享键，再按展示顺序回退到子产品各自的备注，兼容旧配置把备注写在一张卡上的情形。
+    /// 优先读取共享键，再按展示顺序回退至子产品各自的备注，兼容历史配置写在单张卡片上的记录。
     /// </remarks>
     public string GetGoogleAccountLabel()
     {
@@ -257,7 +257,7 @@ public sealed class AiQuotaSettings
 
     /// <summary>写入或清除 Google 家族共享备注。</summary>
     /// <param name="label">备注别名；空白表示清除。</param>
-    /// <remarks>同时清掉子产品上的旧备注，避免两处说法不一致。</remarks>
+    /// <remarks>同时清除子产品上的旧备注，避免两端备注不一致。</remarks>
     public void SetGoogleAccountLabel(string? label)
     {
         string trimmed = label?.Trim() ?? string.Empty;
@@ -279,10 +279,10 @@ public sealed class AiQuotaSettings
         }
     }
 
-    /// <summary>批量启停 Google 家族里已接入的子产品，供聚合卡片的总开关使用。</summary>
-    /// <param name="enabled">要切换到的状态。</param>
-    /// <returns>确实改动了配置时为 <see langword="true"/>。</returns>
-    /// <remarks>只动已接入的子产品：没添加过的来源不该因为一次总开关就被悄悄启用。</remarks>
+    /// <summary>批量启停 Google 家族中已接入的子产品，供聚合卡片总开关使用。</summary>
+    /// <param name="enabled">目标开关状态。</param>
+    /// <returns>确实改动配置时为 <see langword="true"/>。</returns>
+    /// <remarks>仅修改已接入子产品：未添加过的来源不会因总开关而被意外启用。</remarks>
     public bool SetGoogleProvidersEnabled(bool enabled)
     {
         bool changed = false;
@@ -298,8 +298,8 @@ public sealed class AiQuotaSettings
         return changed;
     }
 
-    /// <summary>统一移除全部 Google 子产品：停用、退出已接入清单并清掉备注。</summary>
-    /// <returns>确实改动了配置时为 <see langword="true"/>。</returns>
+    /// <summary>统一移除全部 Google 子产品：停用、移出已接入清单并清除备注。</summary>
+    /// <returns>确实改动配置时为 <see langword="true"/>。</returns>
     public bool DetachAllGoogleProviders()
     {
         bool changed = false;
@@ -315,16 +315,15 @@ public sealed class AiQuotaSettings
         return changed;
     }
 
-    /// <summary>读取备注键对应的清洗过的值；没有记录时为空串。</summary>
-    /// <param name="key">备注键，通常是枚举名或 <see cref="GoogleAccountLabelKey"/>。</param>
+    /// <summary>读取备注键对应的清洗值；无记录时为空串。</summary>
+    /// <param name="key">备注键，通常为枚举名或 <see cref="GoogleAccountLabelKey"/>。</param>
     private string ReadLabel(string key)
         => AccountLabels.TryGetValue(key, out string? label) ? label?.Trim() ?? string.Empty : string.Empty;
 
     /// <summary>
     /// 修正反序列化后的非法取值：未定义的枚举退回各自默认值，所有间隔裁剪到合法区间。
     /// </summary>
-    /// <remarks>旧版配置里的 <c>browser</c> / <c>userDataDirectory</c> 字段已随 CDP 清理移除，
-    /// 反序列化时会作为未知字段被忽略，加载不受影响。</remarks>
+    /// <remarks>历史配置中可能包含已移除的字段，反序列化时作为未知字段自动忽略，加载不受影响。</remarks>
     internal void Normalize()
     {
         if (!Enum.IsDefined(CarouselMode))
@@ -337,13 +336,13 @@ public sealed class AiQuotaSettings
             FixedCarouselProvider = AiQuotaProviderKind.GeminiWeb;
         }
 
-        // 已接入清单来自手改或旧版配置：只保留定义过的来源，并把「已启用」的补进来（旧配置迁移）。
+        // 已接入清单来自手工修改或历史配置迁移：仅保留已定义来源，并补入已启用来源。
         AttachedProviders = [.. Enum.GetValues<AiQuotaProviderKind>()
             .Where(kind => IsProviderEnabled(kind)
                 || (AttachedProviders?.Contains(kind.ToString(), StringComparer.Ordinal) ?? false))
             .Select(kind => kind.ToString())];
 
-        // 备注别名来自手改配置，可能为空、带空白或超长：逐条清洗，空值直接丢弃。
+        // 备注别名来自手工配置，可能为空、含有空白或超长：逐条清理，空白项移除。
         if (AccountLabels is null)
         {
             AccountLabels = [];
@@ -379,7 +378,7 @@ public sealed class AiQuotaSettings
             MinCarouselIntervalSeconds,
             MaxCarouselIntervalSeconds);
 
-        // 手改配置可能把端口写成 0、80 或 70000 这类绑不上或需要管理员权限的值：一律回退默认端口。
+        // 手工配置可能写入越界或受限端口：均回退至默认端口。
         if (BridgePort is < MinBridgePort or > MaxBridgePort)
         {
             BridgePort = DefaultBridgePort;

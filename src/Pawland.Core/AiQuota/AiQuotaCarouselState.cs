@@ -8,7 +8,7 @@ namespace Pawland.Core.AiQuota;
 /// 由外部时钟调用 <see cref="Tick"/>，或由刷新完成事件调用 <see cref="OnProviderRefreshed"/>。
 /// </summary>
 /// <remarks>
-/// 候选来源由快照列表与配置开关共同决定：被禁用的来源、没有快照的来源都不会被展示。
+/// 候选来源由快照列表与配置开关共同决定：被禁用的来源、无快照的来源都不会被展示。
 /// 当前展示源失效时回退到固定来源（若可用）或候选列表首项；全部不可用时回到空态。
 /// </remarks>
 public sealed class AiQuotaCarouselState
@@ -17,21 +17,22 @@ public sealed class AiQuotaCarouselState
     private AiQuotaProviderKind? _current;
     private DateTimeOffset? _switchedAt;
 
-    /// <param name="settings">AI 额度配置，读取时实时取值。</param>
+    /// <summary>初始化单源轮播状态机。</summary>
+    /// <param name="settings">模型用量配置，读取时实时取值。</param>
     public AiQuotaCarouselState(AiQuotaSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
         _settings = settings;
     }
 
-    /// <summary>当前展示的来源；没有可用来源时为 <see langword="null"/>。</summary>
+    /// <summary>当前展示的来源；无可用来源时为 <see langword="null"/>。</summary>
     public AiQuotaProviderKind? CurrentProvider => _current;
 
     /// <summary>最近一次切换的时刻；从未切换时为 <see langword="null"/>。</summary>
     public DateTimeOffset? SwitchedAt => _switchedAt;
 
     /// <summary>
-    /// 刷新完成事件：默认「按最新更新切换」模式下切到刚刷新的来源，其余模式只做可用性回退。
+    /// 刷新完成事件：默认「按最新更新切换」模式下切换至刚刷新的来源，其余模式仅做可用性回退。
     /// </summary>
     /// <param name="snapshots">当前已启用来源的快照。</param>
     /// <param name="provider">本次完成刷新的来源。</param>
@@ -57,7 +58,7 @@ public sealed class AiQuotaCarouselState
     }
 
     /// <summary>
-    /// 外部时钟推进：自定义间隔轮播模式下到点切到下一个来源，其余模式只做可用性回退。
+    /// 外部时钟推进：自定义间隔轮播模式下到期切换至下一个来源，其余模式仅做可用性回退。
     /// </summary>
     /// <param name="snapshots">当前已启用来源的快照。</param>
     /// <param name="now">当前时刻。</param>
@@ -80,16 +81,16 @@ public sealed class AiQuotaCarouselState
         _switchedAt = null;
     }
 
-    /// <summary>当前配置对应的轮播间隔，非法值由配置层裁剪，这里再做一次区间限制。</summary>
+    /// <summary>当前配置对应的轮播间隔，非法值由配置层裁剪，此处再次做区间限制。</summary>
     private TimeSpan Interval => TimeSpan.FromSeconds(Math.Clamp(
         _settings.CarouselIntervalSeconds,
         AiQuotaSettings.MinCarouselIntervalSeconds,
         AiQuotaSettings.MaxCarouselIntervalSeconds));
 
-    /// <summary>按快照顺序取「已启用且有快照」的来源，同一来源只保留一次。</summary>
+    /// <summary>按快照顺序取「已启用且有快照」的来源，同一来源仅保留一次。</summary>
     private List<AiQuotaProviderKind> Eligible(IReadOnlyList<AiQuotaSnapshot> snapshots)
     {
-        var eligible = new List<AiQuotaProviderKind>(snapshots.Count);
+        List<AiQuotaProviderKind> eligible = new(snapshots.Count);
 
         foreach (AiQuotaSnapshot snapshot in snapshots)
         {

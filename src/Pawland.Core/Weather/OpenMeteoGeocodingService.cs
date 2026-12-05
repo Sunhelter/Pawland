@@ -4,8 +4,8 @@ using System.Text.Json;
 namespace Pawland.Core.Weather;
 
 /// <summary>
-/// Open-Meteo 城市搜索与 IP 自动定位（ADR-0007）。两者都只做只读查询，
-/// 失败一律降级为「没有结果」，由上层提示用户手动选择城市。
+/// Open-Meteo 城市搜索与 IP 自动定位服务（ADR-0007）。两者仅执行只读查询，
+/// 失败时统一降级为无结果，由上层提示用户手动选择城市。
 /// </summary>
 public sealed class OpenMeteoGeocodingService : IGeocodingService
 {
@@ -21,6 +21,7 @@ public sealed class OpenMeteoGeocodingService : IGeocodingService
     private readonly HttpClient _httpClient;
     private readonly string _ipLocationEndpoint;
 
+    /// <summary>初始化 Open-Meteo 地理编码与定位服务。</summary>
     /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
     /// <param name="ipLocationEndpoint">IP 定位接口地址，默认 <see cref="DefaultIpLocationEndpoint"/>。</param>
     public OpenMeteoGeocodingService(HttpClient httpClient, string ipLocationEndpoint = DefaultIpLocationEndpoint)
@@ -61,7 +62,9 @@ public sealed class OpenMeteoGeocodingService : IGeocodingService
         return outcome.IsSuccess ? ParseLocation(outcome.Body) : null;
     }
 
-    /// <returns>候选位置；没有结果或内容不合法时返回空集合。</returns>
+    /// <summary>解析城市搜索响应正文。</summary>
+    /// <param name="body">响应正文。</param>
+    /// <returns>候选位置列表；无结果或内容不合法时返回空集合。</returns>
     private static List<WeatherLocation> ParseSearch(string? body)
     {
         if (string.IsNullOrWhiteSpace(body))
@@ -108,6 +111,8 @@ public sealed class OpenMeteoGeocodingService : IGeocodingService
         }
     }
 
+    /// <summary>解析 IP 自动定位响应正文。</summary>
+    /// <param name="body">响应正文。</param>
     /// <returns>定位到的位置；缺少坐标或内容不合法时返回 <see langword="null"/>。</returns>
     private static WeatherLocation? ParseLocation(string? body)
     {

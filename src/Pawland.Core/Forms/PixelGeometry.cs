@@ -18,6 +18,7 @@ public readonly record struct PixelSize(double Width, double Height)
 /// </summary>
 public readonly record struct PixelRect(double Left, double Top, double Width, double Height)
 {
+    /// <summary>空矩形（宽高为 0）。</summary>
     public static PixelRect Empty => default;
 
     /// <summary>右边界（不含）。</summary>
@@ -35,10 +36,13 @@ public readonly record struct PixelRect(double Left, double Top, double Width, d
     /// <summary>宽或高不为正。</summary>
     public bool IsEmpty => Width <= 0.0 || Height <= 0.0;
 
+    /// <summary>矩形尺寸。</summary>
     public PixelSize Size => new(Width, Height);
 
+    /// <summary>左上角坐标。</summary>
     public PixelPoint TopLeft => new(Left, Top);
 
+    /// <summary>右下角坐标。</summary>
     public PixelPoint BottomRight => new(Right, Bottom);
 
     /// <summary>

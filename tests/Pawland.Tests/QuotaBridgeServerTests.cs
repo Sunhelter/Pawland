@@ -66,9 +66,9 @@ public sealed class QuotaBridgeServerTests
         Assert.Contains("default-src 'none'", policy!.Single(), StringComparison.Ordinal);
 
         string html = await response.Content.ReadAsStringAsync(TestRuntime.Token);
-        Assert.Contains("没有收到配对码", html, StringComparison.Ordinal);
+        Assert.Contains("未收到配对码", html, StringComparison.Ordinal);
         Assert.DoesNotContain("<script", html, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("Access-Control-Allow-Origin", html, StringComparison.Ordinal);
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
     }
 
     [Fact]
@@ -453,7 +453,25 @@ public sealed class QuotaBridgeServerTests
             () => new QuotaBridgeServer(auth, new UserscriptQuotaIngestor(), capsules, 80));
     }
 
-    /// <summary>把一段原始 HTTP 报文写进回环端口，返回服务端回包文本。</summary>
+    [Fact]
+    public async Task Start_WhenPortAlreadyInUse_SanitizesFailureReasonWithoutSocketDetails()
+    {
+        await using Host host = await Host.StartAsync();
+        using var duplicate = new QuotaBridgeServer(
+            new QuotaBridgeAuth(new InMemorySecretStore()),
+            new UserscriptQuotaIngestor(),
+            host.Capsules,
+            port: host.Server.BoundPort,
+            clock: () => Now);
+
+        Assert.False(duplicate.Start());
+        Assert.NotNull(duplicate.FailureReason);
+        Assert.Contains("端口已被其他程序占用", duplicate.FailureReason!, StringComparison.Ordinal);
+        Assert.DoesNotContain("AddressAlreadyInUse", duplicate.FailureReason!, StringComparison.Ordinal);
+        Assert.DoesNotContain("SocketException", duplicate.FailureReason!, StringComparison.Ordinal);
+    }
+
+    /// <summary>将原始 HTTP 报文写入回环端口，返回服务端响应正文。</summary>
     /// <param name="port">服务端端口。</param>
     /// <param name="request">原始请求文本。</param>
     private static async Task<string> SendRawAsync(int port, string request)
@@ -537,20 +555,21 @@ public sealed class QuotaBridgeServerTests
             return document.RootElement.GetProperty("token").GetString()!;
         }
 
-        public Task<HttpResponseMessage> PostPairAsync(string code)
-            => Client.PostAsync(
-                "/v1/bridge/pair",
-                new StringContent(
-                    JsonSerializer.Serialize(
-                        new QuotaBridgePairRequest { Code = code, ScriptVersion = "1.4.0" },
-                        BridgeJsonContext.Default.QuotaBridgePairRequest),
-                    Encoding.UTF8,
-                    "application/json"),
-                TestRuntime.Token);
-
-        public Task<HttpResponseMessage> PostIngestAsync(QuotaBridgeIngestRequest request, string? token)
+        public async Task<HttpResponseMessage> PostPairAsync(string code)
         {
-            var message = new HttpRequestMessage(HttpMethod.Post, "/v1/bridge/ingest")
+            using var content = new StringContent(
+                JsonSerializer.Serialize(
+                    new QuotaBridgePairRequest { Code = code, ScriptVersion = "1.4.0" },
+                    BridgeJsonContext.Default.QuotaBridgePairRequest),
+                Encoding.UTF8,
+                "application/json");
+
+            return await Client.PostAsync("/v1/bridge/pair", content, TestRuntime.Token).ConfigureAwait(false);
+        }
+
+        public async Task<HttpResponseMessage> PostIngestAsync(QuotaBridgeIngestRequest request, string? token)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, "/v1/bridge/ingest")
             {
                 Content = new StringContent(
                     JsonSerializer.Serialize(request, BridgeJsonContext.Default.QuotaBridgeIngestRequest),
@@ -563,7 +582,7 @@ public sealed class QuotaBridgeServerTests
                 message.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
             }
 
-            return Client.SendAsync(message, TestRuntime.Token);
+            return await Client.SendAsync(message, TestRuntime.Token).ConfigureAwait(false);
         }
 
         /// <summary>直接读缓存文件，验证桥接服务确实把成功快照落盘。</summary>

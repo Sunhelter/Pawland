@@ -6,23 +6,24 @@ using Pawland.Core.Security;
 namespace Pawland.Core.AiQuota.Providers;
 
 /// <summary>
-/// OpenCode Go 额度源（ADR-0007）。使用 Console 官方只读接口
-/// <c>GET https://opencode.ai/inference/go/v1/usage</c>，用个人 API Key 做 Bearer 认证，
-/// 不再依赖浏览器远程调试。
+/// OpenCode Go 额度源（ADR-0007、ADR-0008）：通过 Console 官方只读接口
+/// <c>GET https://opencode.ai/inference/go/v1/usage</c>，使用个人 API Key 进行 Bearer 认证。
 /// </summary>
 /// <remarks>
-/// <para>接口返回每个限制项的**已用**百分比（<c>percent</c>）与重置时刻（<c>resetsAt</c>）；
-/// 快照统一用剩余比例表达，因此写入前换算成 <c>100 - percent</c>。</para>
-/// <para>该接口不提供独立的订阅续期信息、套餐档位（Go / Go Plus）与账户余额；
-/// 月度额度重置时刻已经落在 <c>monthly</c> 窗口上，不再单独记录续期时间，
-/// 其余缺失字段一律留空，不用猜测值填充。</para>
+/// <para>接口返回每个限制项的<b>已用</b>百分比（<c>percent</c>）与重置时刻（<c>resetsAt</c>）；
+/// 快照统一以剩余比例表达，写入前换算为 <c>100 - percent</c>。</para>
+/// <para>接口不提供独立的订阅续期时间、套餐档位或账户余额；月度重置时刻记录于
+/// <c>monthly</c> 窗口，其余缺失字段保持为空，不做推断。</para>
 /// </remarks>
 public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
 {
+    /// <summary>OpenCode Go 官方用量查询接口地址。</summary>
     public const string UsageApiUrl = "https://opencode.ai/inference/go/v1/usage";
 
-    /// <summary>接口里的三个限制项字段名，顺序即展示顺序。</summary>
+    /// <summary>接口返回的限制项字段名，顺序即展示顺序。</summary>
     private static readonly string[] MeterNames = ["rolling", "weekly", "monthly"];
+
+    private const int MaxRemoteErrorLength = 160;
 
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
@@ -45,12 +46,13 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public string DisplayName => "OpenCode Go";
 
-    /// <summary>唯一由应用主动发 HTTP 请求的来源：用个人 API Key 直连，无需浏览器（ADR-0008）。</summary>
+    /// <summary>由应用主动发起 HTTP 请求的来源：使用个人 API Key 直连，无需浏览器（ADR-0008）。</summary>
     public AiQuotaProviderTransport Transport => AiQuotaProviderTransport.HttpPull;
 
+    /// <summary>解析 OpenCode Go 用量接口 JSON 响应。</summary>
     /// <param name="json">响应正文，可以为 <see langword="null"/>。</param>
     /// <param name="fetchedAt">快照时刻。</param>
-    /// <returns>快照；没有任何限制项时返回失败快照，不抛异常。</returns>
+    /// <returns>额度快照；无任何限制项时返回失败快照，不抛出异常。</returns>
     public static AiQuotaSnapshot ParseUsage(string? json, DateTimeOffset fetchedAt)
     {
         var snapshot = new AiQuotaSnapshot
@@ -62,7 +64,7 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
 
         if (string.IsNullOrWhiteSpace(json))
         {
-            return Fail(snapshot, "OpenCode Go 额度接口没有返回内容。");
+            return snapshot.AsFailure("OpenCode Go 额度接口未返回内容。");
         }
 
         JsonDocument document;
@@ -72,7 +74,7 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         }
         catch (JsonException)
         {
-            return Fail(snapshot, "OpenCode Go 额度接口返回的数据不是合法 JSON。");
+            return snapshot.AsFailure("OpenCode Go 额度接口返回的内容无法解析。");
         }
 
         using (document)
@@ -80,7 +82,7 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
             JsonElement root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object)
             {
-                return Fail(snapshot, "OpenCode Go 额度接口返回的数据结构无法识别。");
+                return snapshot.AsFailure("OpenCode Go 额度接口返回的数据结构无法识别。");
             }
 
             JsonElement usage = root;
@@ -103,7 +105,7 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
                 double? usedPercent = AiQuotaText.ReadNumber(meterElement, "percent");
                 string status = AiQuotaText.ReadString(meterElement, "status");
 
-                // 被限流但没给百分比时按「已用满」处理，与接口把 rate-limited 与 100 配对的语义一致。
+                // 被限流且未返回百分比时按「已用满」处理。
                 if (usedPercent is null
                     && string.Equals(status, "rate-limited", StringComparison.OrdinalIgnoreCase))
                 {
@@ -123,7 +125,7 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
                     RemainingPercent = 100.0 - Math.Clamp(usedValue, 0.0, 100.0),
                     ResetsAt = resetsAt,
 
-                    // 接口返回的是 ISO 时间戳，不存在页面文案那种精度损失。
+                    // 接口直接返回 ISO 时间戳，精度为秒。
                     ResetPrecision = resetsAt is null ? ResetTimePrecision.Unknown : ResetTimePrecision.Second,
                     ResetCountdown = resetsAt is DateTimeOffset at && at > fetchedAt
                         ? AiQuotaText.AlignDown(at - fetchedAt, ResetTimePrecision.Second)
@@ -133,7 +135,7 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
 
             if (windows.Count == 0)
             {
-                return Fail(snapshot, "OpenCode Go 额度接口没有返回滚动 / 每周 / 每月中的任何一项，接口结构可能已变更。");
+                return snapshot.AsFailure("OpenCode Go 额度接口未返回滚动、每周或每月中的任何一项，接口结构可能已变更。");
             }
 
             snapshot.Windows = windows;
@@ -157,7 +159,7 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return Failure(now, "读取 OpenCode Go API Key 失败，请重新保存 Key 后重试。");
+            return Failure(now, "读取 OpenCode Go API Key 失败，请重新保存 API Key 后重试。");
         }
 
         if (string.IsNullOrWhiteSpace(apiKey))
@@ -216,7 +218,7 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>把 403 响应翻译成中文原因，优先使用服务端给出的说明。</summary>
+    /// <summary>将 403 响应翻译为中文原因，优先附带清洗后的服务端说明。</summary>
     private static async Task<string> DescribeForbiddenAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken)
@@ -226,11 +228,11 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
 
         return message.Length > 0
             ? $"OpenCode Go 拒绝了该 API Key：{message}"
-            : "该 API Key 无法读取 Go 额度，请确认它属于有效的 Go 订阅，并有 Usage 读取权限。";
+            : "该 API Key 无法读取 OpenCode Go 额度，请确认其对应有效的 Go 订阅且具备 Usage 读取权限。";
     }
 
-    /// <summary>从错误响应里取服务端说明。</summary>
-    /// <returns>错误说明；解析不到时为空串。</returns>
+    /// <summary>从错误响应中提取并清洗服务端说明（移除控制字符并限长）。</summary>
+    /// <returns>清洗后的错误说明；无法解析时为空串。</returns>
     private static string ReadErrorMessage(string? body)
     {
         if (string.IsNullOrWhiteSpace(body))
@@ -247,6 +249,8 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
                 return string.Empty;
             }
 
+            string raw = string.Empty;
+
             if (AiQuotaText.TryGetProperty(root, "error", out JsonElement error))
             {
                 if (error.ValueKind == JsonValueKind.Object)
@@ -254,16 +258,21 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
                     string nested = AiQuotaText.ReadString(error, "message");
                     if (nested.Length > 0)
                     {
-                        return nested;
+                        raw = nested;
                     }
                 }
                 else if (error.ValueKind == JsonValueKind.String)
                 {
-                    return error.GetString() ?? string.Empty;
+                    raw = error.GetString() ?? string.Empty;
                 }
             }
 
-            return AiQuotaText.ReadString(root, "message");
+            if (raw.Length == 0)
+            {
+                raw = AiQuotaText.ReadString(root, "message");
+            }
+
+            return SanitizeRemoteMessage(raw);
         }
         catch (JsonException)
         {
@@ -271,7 +280,35 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>把接口的限制项名映射成中文标签。</summary>
+    /// <summary>过滤远端错误消息中的控制字符并截断超长文本。</summary>
+    private static string SanitizeRemoteMessage(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return string.Empty;
+        }
+
+        Span<char> buffer = stackalloc char[Math.Min(message.Length, MaxRemoteErrorLength)];
+        int written = 0;
+
+        foreach (char ch in message.Trim())
+        {
+            if (char.IsControl(ch))
+            {
+                continue;
+            }
+
+            buffer[written++] = ch;
+            if (written == MaxRemoteErrorLength)
+            {
+                break;
+            }
+        }
+
+        return new string(buffer[..written]);
+    }
+
+    /// <summary>将接口限制项标识映射为中文标签。</summary>
     private static string MapMeterLabel(string meter) => meter switch
     {
         "rolling" => "滚动 5 小时",
@@ -281,21 +318,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     };
 
     /// <summary>构造失败快照。</summary>
-    private static AiQuotaSnapshot Failure(DateTimeOffset now, string message) => Fail(
-        new AiQuotaSnapshot
-        {
-            Provider = AiQuotaProviderKind.OpenCodeGo,
-            DisplayName = "OpenCode Go",
-            FetchedAt = now,
-        },
-        message);
-
-    /// <summary>把快照标记为失败。</summary>
-    private static AiQuotaSnapshot Fail(AiQuotaSnapshot snapshot, string message)
-    {
-        snapshot.Succeeded = false;
-        snapshot.ErrorMessage = message;
-        snapshot.Windows = [];
-        return snapshot;
-    }
+    private static AiQuotaSnapshot Failure(DateTimeOffset now, string message)
+        => AiQuotaSnapshot.CreateFailure(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go", now, message);
 }

@@ -23,7 +23,7 @@ public sealed class HoverLatchTests
     public void ShouldDismiss_BeforeGraceElapsed_ReturnsFalse()
     {
         var latch = new HoverLatch(Grace);
-        var leftAt = TimeSpan.FromSeconds(10);
+        TimeSpan leftAt = TimeSpan.FromSeconds(10);
 
         latch.NotifyPointerOutside(leftAt);
 
@@ -34,7 +34,7 @@ public sealed class HoverLatchTests
     public void ShouldDismiss_AfterGraceElapsed_ReturnsTrue()
     {
         var latch = new HoverLatch(Grace);
-        var leftAt = TimeSpan.FromSeconds(10);
+        TimeSpan leftAt = TimeSpan.FromSeconds(10);
 
         latch.NotifyPointerOutside(leftAt);
 
@@ -45,7 +45,7 @@ public sealed class HoverLatchTests
     public void NotifyPointerInside_CancelsPendingDismiss()
     {
         var latch = new HoverLatch(Grace);
-        var leftAt = TimeSpan.Zero;
+        TimeSpan leftAt = TimeSpan.Zero;
 
         latch.NotifyPointerOutside(leftAt);
         latch.NotifyPointerInside();
@@ -58,7 +58,7 @@ public sealed class HoverLatchTests
     public void NotifyPointerOutside_KeepsEarliestLeaveTimestamp()
     {
         var latch = new HoverLatch(Grace);
-        var leftAt = TimeSpan.FromSeconds(5);
+        TimeSpan leftAt = TimeSpan.FromSeconds(5);
 
         latch.NotifyPointerOutside(leftAt);
         latch.NotifyPointerOutside(leftAt + TimeSpan.FromMilliseconds(100));
@@ -71,7 +71,7 @@ public sealed class HoverLatchTests
     public void ShouldDismiss_WhenTimestampGoesBackwards_ReturnsFalse()
     {
         var latch = new HoverLatch(Grace);
-        var leftAt = TimeSpan.FromSeconds(5);
+        TimeSpan leftAt = TimeSpan.FromSeconds(5);
 
         latch.NotifyPointerOutside(leftAt);
 
@@ -82,7 +82,7 @@ public sealed class HoverLatchTests
     public void ZeroGrace_DismissesImmediatelyAfterLeave()
     {
         var latch = new HoverLatch(TimeSpan.Zero);
-        var leftAt = TimeSpan.FromSeconds(1);
+        TimeSpan leftAt = TimeSpan.FromSeconds(1);
 
         latch.NotifyPointerOutside(leftAt);
 

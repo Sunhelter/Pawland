@@ -2,7 +2,7 @@ using Pawland.Core.Diagnostics;
 
 namespace Pawland.Tests;
 
-/// <summary>日志的级别过滤、单行格式、按天分文件与写失败兜底。</summary>
+/// <summary>日志的级别过滤、单行格式、按天分文件与写入失败保护。</summary>
 /// <remarks>
 /// 时间口径：文件名与行首时间戳都换算成本机时间后取值，因此测试里的时刻一律用本机时区构造，
 /// 断言不依赖运行机时区；跨时区一致性另由 <see cref="Write_KeepsFileNameAndLineDateOnSameDay"/> 用固定偏移覆盖。
@@ -53,7 +53,7 @@ public sealed class LogTests : IDisposable
         log.Write(Now, LogLevel.Debug, "scope", "调试细节");
         log.Write(Now, LogLevel.Information, "scope", "信息");
         log.Write(Now, LogLevel.Warning, "scope", "单源采集失败");
-        log.Write(Now, LogLevel.Error, "scope", new IOException("抛了"));
+        log.Write(Now, LogLevel.Error, "scope", new IOException("发生异常"));
 
         string path = Path.Combine(_directory, "20261203.log");
         string[] lines = File.ReadAllLines(path);
@@ -64,16 +64,16 @@ public sealed class LogTests : IDisposable
     }
 
     [Fact]
-    public void MinimumLevel_CanBeRaisedAtRuntime()
+    public void MinimumLevel_CanBeLoweredAtRuntime()
     {
         var log = new Log(_directory, LogLevel.Error);
 
-        log.Write(Now, LogLevel.Warning, "scope", "先被丢掉");
+        log.Write(Now, LogLevel.Warning, "scope", "被过滤");
         log.MinimumLevel = LogLevel.Debug;
         log.Write(Now, LogLevel.Debug, "scope", "放宽后写入");
 
         string content = File.ReadAllText(Path.Combine(_directory, "20261203.log"));
-        Assert.DoesNotContain("先被丢掉", content, StringComparison.Ordinal);
+        Assert.DoesNotContain("被过滤", content, StringComparison.Ordinal);
         Assert.Contains("[Debug]", content, StringComparison.Ordinal);
     }
 

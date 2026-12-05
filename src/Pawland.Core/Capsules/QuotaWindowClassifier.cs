@@ -17,13 +17,14 @@ public enum QuotaWindowRole
 }
 
 /// <summary>
-/// 双环窗口的挑选（ADR-0007）。各站点的窗口标签随界面语言变化（「滚动 5 小时」「每周」
-/// 「Five Hour Limit Remaining」「Weekly Limit Remaining」），这里统一按语义归类，
-/// 认不出来时按接口顺序回退，保证圆环始终有可展示的窗口。
+/// 双环窗口选取器（ADR-0007）。各站点的窗口标签随界面语言变化（「滚动 5 小时」「每周」
+/// 「Five Hour Limit Remaining」「Weekly Limit Remaining」），此处统一按语义归类，
+/// 无法识别时按接口顺序回退，确保圆环始终拥有可展示的窗口。
 /// </summary>
 public static class QuotaWindowClassifier
 {
     /// <summary>按标签判断窗口的周期角色。</summary>
+    /// <param name="window">待分类的额度窗口。</param>
     /// <returns>识别出的角色；标签为空或无法识别时为 <see cref="QuotaWindowRole.Unknown"/>。</returns>
     public static QuotaWindowRole Classify(QuotaWindow window)
     {
@@ -35,8 +36,8 @@ public static class QuotaWindowClassifier
             return QuotaWindowRole.Unknown;
         }
 
-        // 先判周与月：中文的「每周」含「周」、「每月」含「月」，与时长词没有交集，
-        // 英文的 weekly / monthly 也不会命中 hour。
+        // 先判周与月：中文「每周」含「周」、「每月」含「月」，与时长词无交集；
+        // 英文 weekly / monthly 也不会命中 hour。
         if (ContainsAny(label, "周", "week"))
         {
             return QuotaWindowRole.Weekly;
@@ -56,10 +57,10 @@ public static class QuotaWindowClassifier
     }
 
     /// <summary>
-    /// 从来源的窗口中挑出外环与内环要用的两个百分比窗口。
+    /// 从来源窗口中选取外环与内环使用的两个百分比窗口。
     /// </summary>
     /// <param name="windows">来源的全部额度窗口。</param>
-    /// <returns>外环（5 小时 / 滚动）与内环（每周）窗口；来源只有一个窗口时内环为空。</returns>
+    /// <returns>外环（5 小时 / 滚动）与内环（每周）窗口；仅有一个窗口时内环为空。</returns>
     public static RingWindows SelectRingWindows(IReadOnlyList<QuotaWindow> windows)
     {
         ArgumentNullException.ThrowIfNull(windows);
@@ -87,8 +88,7 @@ public static class QuotaWindowClassifier
             }
         }
 
-        // 标签认不出来（或站点只给了窗口没给名字）时按接口顺序回退：
-        // 第一个窗口当外环、第二个当内环，至少让用户看到最近的额度变化。
+        // 标签无法识别或窗口未命名时按接口顺序回退：首个窗口作外环、第二个作内环。
         foreach (QuotaWindow window in windows)
         {
             if (shortWindow is null && IsUsable(window, except: weeklyWindow))

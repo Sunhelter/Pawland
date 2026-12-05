@@ -48,7 +48,7 @@ public sealed class QuotaResetFormatterTests
             ResetTimePrecision.Minute,
             Now);
 
-        Assert.Equal("21 分后重置", text);
+        Assert.Equal("21 分钟后重置", text);
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public sealed class QuotaResetFormatterTests
             ResetTimePrecision.Day,
             Now);
 
-        Assert.Equal("不到 1 天后重置", text);
+        Assert.Equal("不足 1 天后重置", text);
     }
 
     [Fact]
@@ -81,7 +81,7 @@ public sealed class QuotaResetFormatterTests
             ResetTimePrecision.Minute,
             Now);
 
-        Assert.Equal("30 分后重置", text);
+        Assert.Equal("30 分钟后重置", text);
     }
 
     [Fact]

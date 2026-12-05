@@ -12,7 +12,7 @@ namespace Pawland.Tests;
 
 /// <summary>
 /// 脚本设置壳页（<c>GET /settings</c>）、已接入账号清单（<c>GET /v1/bridge/accounts</c>）与
-/// 脚本轮询间隔上报（<c>X-Pawland-Poll-Seconds</c>）的真实环回测试（ADR-0008 演进）。
+/// 脚本轮询间隔上报（<c>X-Pawland-Poll-Seconds</c>）的真实环回测试（ADR-0008）。
 /// </summary>
 public sealed class QuotaBridgeSettingsConsoleTests
 {
@@ -109,19 +109,37 @@ public sealed class QuotaBridgeSettingsConsoleTests
     [Fact]
     public void BuildSettingsUri_PointsAtTheBoundPort()
     {
-        using var server = new QuotaBridgeServer(
-            new QuotaBridgeAuth(new InMemorySecretStore()),
-            new UserscriptQuotaIngestor(),
-            ConsoleHost.CreateCapsules(new AiQuotaSettings(), () => Start),
-            port: 0);
+        string directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var server = new QuotaBridgeServer(
+                new QuotaBridgeAuth(new InMemorySecretStore()),
+                new UserscriptQuotaIngestor(),
+                ConsoleHost.CreateCapsules(new AiQuotaSettings(), directory, () => Start),
+                port: 0);
 
-        // 未启动时没有可打开的地址。
-        Assert.Null(server.BuildSettingsUri());
+            // 未启动时没有可打开的地址。
+            Assert.Null(server.BuildSettingsUri());
 
-        Assert.True(server.Start());
-        Assert.Equal(
-            $"http://127.0.0.1:{server.BoundPort}/settings",
-            server.BuildSettingsUri()?.AbsoluteUri);
+            Assert.True(server.Start());
+            Assert.Equal(
+                $"http://127.0.0.1:{server.BoundPort}/settings",
+                server.BuildSettingsUri()?.AbsoluteUri);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(directory))
+                {
+                    Directory.Delete(directory, recursive: true);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 临时目录清理失败不影响测试结论。
+            }
+        }
     }
 
     [Fact]
@@ -146,7 +164,7 @@ public sealed class QuotaBridgeSettingsConsoleTests
         string token = await host.PairAsync();
 
         using var content = new StringContent("{}", Encoding.UTF8, "application/json");
-        var request = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.AccountsPath) { Content = content };
+        using var request = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.AccountsPath) { Content = content };
         request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
 
         using HttpResponseMessage response = await host.Client.SendAsync(request, TestRuntime.Token);
@@ -405,7 +423,7 @@ public sealed class QuotaBridgeSettingsConsoleTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(120, host.Server.ScriptPollIntervalSeconds);
 
-        // 摄入不该顺手把「计划检查时刻」也记上：那反映的是脚本有没有来问计划。
+        // 摄入请求不应附带更新「计划检查时刻」，该字段仅反映脚本轮询计划的时刻。
         Assert.Null(host.Server.LastPlanCheckAt);
     }
 
@@ -553,7 +571,7 @@ public sealed class QuotaBridgeSettingsConsoleTests
 
             string directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
 
-            AiQuotaCapsuleService capsules = CreateCapsules(settings, () => clock.Now);
+            AiQuotaCapsuleService capsules = CreateCapsules(settings, directory, () => clock.Now);
 
             var auth = new QuotaBridgeAuth(new InMemorySecretStore(), () => clock.Now);
             var server = new QuotaBridgeServer(auth, new UserscriptQuotaIngestor(), capsules, port: 0, clock: () => clock.Now);
@@ -573,10 +591,14 @@ public sealed class QuotaBridgeSettingsConsoleTests
             return Task.FromResult(new ConsoleHost(directory, server, auth, settings, client, clock));
         }
 
-        /// <summary>按给定配置装配胶囊服务；测试缓存落在临时目录。</summary>
+        /// <summary>按给定配置装配胶囊服务；测试缓存落在指定临时目录。</summary>
         /// <param name="settings">AI 额度配置。</param>
+        /// <param name="directory">测试缓存根目录。</param>
         /// <param name="clock">取当前时间的委托，与桥接服务共用同一个可控时钟。</param>
-        public static AiQuotaCapsuleService CreateCapsules(AiQuotaSettings settings, Func<DateTimeOffset> clock)
+        public static AiQuotaCapsuleService CreateCapsules(
+            AiQuotaSettings settings,
+            string directory,
+            Func<DateTimeOffset> clock)
         {
             IAiQuotaProvider[] providers =
             [
@@ -592,7 +614,7 @@ public sealed class QuotaBridgeSettingsConsoleTests
                 settings,
                 providers,
                 new JsonFileCache<AiQuotaCacheState>(
-                    Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"), "ai-quota-cache.json"),
+                    Path.Combine(directory, "ai-quota-cache.json"),
                     CapsulesJsonContext.Default.AiQuotaCacheState),
                 clock);
         }
@@ -647,16 +669,16 @@ public sealed class QuotaBridgeSettingsConsoleTests
         /// <summary>发一个 GET 请求，可按需带令牌。</summary>
         /// <param name="path">请求路径。</param>
         /// <param name="token">持久令牌，<see langword="null"/> 表示不带。</param>
-        public Task<HttpResponseMessage> GetAsync(string path, string? token = null)
+        public async Task<HttpResponseMessage> GetAsync(string path, string? token = null)
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, path);
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
 
             if (token is not null)
             {
                 request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
             }
 
-            return Client.SendAsync(request, TestRuntime.Token);
+            return await Client.SendAsync(request, TestRuntime.Token).ConfigureAwait(false);
         }
 
         /// <summary>读一段需要令牌的响应正文。</summary>
@@ -672,9 +694,9 @@ public sealed class QuotaBridgeSettingsConsoleTests
         /// <summary>请求刷新计划，可按需带上脚本上报的轮询间隔。</summary>
         /// <param name="token">持久令牌，<see langword="null"/> 表示不带。</param>
         /// <param name="pollSeconds">上报的轮询间隔原文，<see langword="null"/> 表示不带该头。</param>
-        public Task<HttpResponseMessage> GetPlanAsync(string? token, string? pollSeconds = null)
+        public async Task<HttpResponseMessage> GetPlanAsync(string? token, string? pollSeconds = null)
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.PlanPath);
+            using var request = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.PlanPath);
 
             if (token is not null)
             {
@@ -686,15 +708,15 @@ public sealed class QuotaBridgeSettingsConsoleTests
                 request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.PollSecondsHeaderName, pollSeconds);
             }
 
-            return Client.SendAsync(request, TestRuntime.Token);
+            return await Client.SendAsync(request, TestRuntime.Token).ConfigureAwait(false);
         }
 
         /// <summary>请求已接入账号清单，可按需带上脚本上报的轮询间隔。</summary>
         /// <param name="token">持久令牌，<see langword="null"/> 表示不带。</param>
         /// <param name="pollSeconds">上报的轮询间隔原文，<see langword="null"/> 表示不带该头。</param>
-        public Task<HttpResponseMessage> GetAccountsAsync(string? token, string? pollSeconds = null)
+        public async Task<HttpResponseMessage> GetAccountsAsync(string? token, string? pollSeconds = null)
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.AccountsPath);
+            using var request = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.AccountsPath);
 
             if (token is not null)
             {
@@ -706,19 +728,19 @@ public sealed class QuotaBridgeSettingsConsoleTests
                 request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.PollSecondsHeaderName, pollSeconds);
             }
 
-            return Client.SendAsync(request, TestRuntime.Token);
+            return await Client.SendAsync(request, TestRuntime.Token).ConfigureAwait(false);
         }
 
         /// <summary>推送一份快照，可按需带上脚本上报的轮询间隔。</summary>
         /// <param name="request">摄入请求。</param>
         /// <param name="token">持久令牌。</param>
         /// <param name="pollSeconds">上报的轮询间隔原文，<see langword="null"/> 表示不带该头。</param>
-        public Task<HttpResponseMessage> PostIngestAsync(
+        public async Task<HttpResponseMessage> PostIngestAsync(
             QuotaBridgeIngestRequest request,
             string? token,
             string? pollSeconds = null)
         {
-            var message = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.IngestPath)
+            using var message = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.IngestPath)
             {
                 Content = new StringContent(
                     JsonSerializer.Serialize(request, BridgeJsonContext.Default.QuotaBridgeIngestRequest),
@@ -736,7 +758,7 @@ public sealed class QuotaBridgeSettingsConsoleTests
                 message.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.PollSecondsHeaderName, pollSeconds);
             }
 
-            return Client.SendAsync(message, TestRuntime.Token);
+            return await Client.SendAsync(message, TestRuntime.Token).ConfigureAwait(false);
         }
 
         public async ValueTask DisposeAsync()

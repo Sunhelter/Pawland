@@ -107,7 +107,7 @@ public sealed class GeminiWebQuotaProviderTests
     [Fact]
     public void ParseGraphQlResponse_WhenLoginPageHtml_ReportsExpired()
     {
-        // 会话失效时接口回登录页 HTML 而不是 JSON，必须判为失效而不是「结构变更」。
+        // 登录失效时接口返回登录页 HTML 而非 JSON，必须判定为登录失效而非接口结构变更。
         GeminiGraphQlResult result = GeminiWebQuotaProvider.ParseGraphQlResponse(
             "<!doctype html><html><body>Sign in</body></html>",
             HttpStatusCode.OK,
@@ -116,7 +116,7 @@ public sealed class GeminiWebQuotaProviderTests
 
         Assert.Equal(GeminiSessionState.Expired, result.State);
         Assert.False(result.Snapshot.Succeeded);
-        Assert.Contains("会话已失效", result.Snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("网页登录已失效", result.Snapshot.ErrorMessage!, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -140,7 +140,7 @@ public sealed class GeminiWebQuotaProviderTests
             Now);
 
         Assert.Equal(GeminiSessionState.Expired, result.State);
-        Assert.Contains("会话已失效", result.Snapshot.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("网页登录已失效", result.Snapshot.ErrorMessage!, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -152,7 +152,7 @@ public sealed class GeminiWebQuotaProviderTests
             null,
             Now);
 
-        // 无权限与登录失效不同：不能清掉还能用的会话。
+        // 无权限与登录失效不同，不能清除仍有效的会话。
         Assert.Equal(GeminiSessionState.Forbidden, result.State);
         Assert.Contains("无权", result.Snapshot.ErrorMessage!, StringComparison.Ordinal);
     }

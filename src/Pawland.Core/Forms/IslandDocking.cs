@@ -53,13 +53,13 @@ public static class IslandDocking
             return new IslandDockPlacement(IslandPositionMode.Free, IslandDockEdge.Top, free);
         }
 
-        var candidates = new (IslandDockEdge Edge, double Distance)[4]
-        {
+        (IslandDockEdge Edge, double Distance)[] candidates =
+        [
             (IslandDockEdge.Top, Math.Abs(windowPosition.Y - workArea.Top)),
             (IslandDockEdge.Bottom, Math.Abs(workArea.Bottom - (windowPosition.Y + windowSize.Height))),
             (IslandDockEdge.Left, Math.Abs(windowPosition.X - workArea.Left)),
             (IslandDockEdge.Right, Math.Abs(workArea.Right - (windowPosition.X + windowSize.Width))),
-        };
+        ];
 
         IslandDockEdge nearest = IslandDockEdge.Top;
         double nearestDistance = double.PositiveInfinity;

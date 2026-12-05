@@ -12,21 +12,23 @@ public sealed class PawlandSettings
     /// <summary>配置结构版本，用于后续做字段迁移。</summary>
     public int Version { get; set; } = CurrentVersion;
 
+    /// <summary>启动与窗口关闭行为配置。</summary>
     public StartupSettings Startup { get; set; } = new();
 
+    /// <summary>小猫状态与位置记忆配置。</summary>
     public PetSettings Pet { get; set; } = new();
 
-    /// <summary>岛态与信息胶囊的开关。</summary>
+    /// <summary>灵动岛形态、布局与信息胶囊配置。</summary>
     public IslandSettings Island { get; set; } = new();
 
+    /// <summary>诊断日志级别与保留策略配置。</summary>
     public DiagnosticsSettings Diagnostics { get; set; } = new();
 
     /// <summary>创建一份全部取默认值的配置。</summary>
     public static PawlandSettings CreateDefault() => new();
 
     /// <summary>
-    /// 补齐反序列化后仍为 <c>null</c> 的分组（JSON 里显式写成 <c>null</c>），并修正非法版本号。
-    /// 文件里缺失的字段已由属性初始化器给出默认值，这里只处理显式空值。
+    /// 补齐反序列化后为 <see langword="null"/> 的分组，并归一化各分组内的边界值。
     /// </summary>
     internal void Normalize()
     {
@@ -55,6 +57,7 @@ public sealed class PawlandSettings
             Diagnostics = new DiagnosticsSettings();
         }
 
+        Pet.Normalize();
         Island.Normalize();
         Diagnostics.Normalize();
     }

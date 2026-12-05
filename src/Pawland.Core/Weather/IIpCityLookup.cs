@@ -4,8 +4,8 @@ namespace Pawland.Core.Weather;
 /// 按出口 IP 查询归属城市的只读契约（ADR-0007）。
 /// </summary>
 /// <remarks>
-/// 本步只取 IP 与城市，不解析经纬度：把城市匹配到天气接口的坐标属于后续步骤，
-/// 因此这里不依赖 <see cref="IGeocodingService"/>，也不会发起天气请求。
+/// 本步骤仅获取 IP 与城市，不解析经纬度：将城市匹配到天气接口坐标属于后续步骤，
+/// 因此不依赖 <see cref="IGeocodingService"/>，也不会发起天气请求。
 /// </remarks>
 public interface IIpCityLookup
 {
@@ -16,7 +16,7 @@ public interface IIpCityLookup
 }
 
 /// <summary>出口 IP 的归属地查询结果。</summary>
-/// <param name="Ip">出口 IP 地址，接口没给时为空串。</param>
+/// <param name="Ip">出口 IP 地址；接口未返回时为空串。</param>
 /// <param name="City">城市名，如「西安」。</param>
-/// <param name="Region">省级行政区，如「陕西」；接口没给时为空串。</param>
+/// <param name="Region">省级行政区，如「陕西」；接口未返回时为空串。</param>
 public sealed record IpCityResult(string Ip, string City, string Region);

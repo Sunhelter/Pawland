@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
@@ -11,18 +12,18 @@ using Pawland.Core.Settings;
 namespace Pawland.Core.AiQuota.Bridge;
 
 /// <summary>
-/// 篡改猴脚本专用的本地回环 HTTP 服务（ADR-0008）：只绑 <c>127.0.0.1</c>，提供健康检查、
-/// 一次性配对、额度快照摄入、按需刷新计划与已接入账号清单五个业务端点（外加配对引导页与脚本设置壳页）。
+/// 篡改猴脚本专用的本地回环 HTTP 服务（ADR-0008）：仅绑定 <c>127.0.0.1</c>，提供健康检查、
+/// 一次性配对、额度快照摄入、按需刷新计划与已接入账号清单五个业务端点（另附配对引导页与脚本设置壳页）。
 /// </summary>
 /// <remarks>
-/// <para><b>为什么不用 HttpListener</b>：<c>HttpListener</c> 在 Windows 上要 URL ACL，普通权限跑不起来；
-/// 这里用 <see cref="TcpListener"/> 手工实现最小 HTTP/1.1，零管理员依赖、零外部包，
-/// 也能在测试里用 <c>port = 0</c> 让系统分配端口做真实环回验证。</para>
-/// <para><b>安全边界</b>：恒绑回环地址；不返回任何 <c>Access-Control-Allow-Origin</c>，普通网页的跨站请求
-/// 由浏览器同源策略拦掉（脚本走扩展后台请求，不受此限）；请求头上限 16 KiB、正文上限 256 KiB，
-/// 单连接 5 秒超时，并发连接数受限；日志不写令牌、配对码与响应正文。</para>
-/// <para><b>启动失败不阻断应用</b>：端口被占用等绑定失败只记 Warning 并暴露 <see cref="FailureReason"/>，
-/// 由设置页展示，不抛未捕获异常。</para>
+/// <para><b>为何不使用 HttpListener</b>：<c>HttpListener</c> 在 Windows 上依赖 URL ACL，普通权限无法运行；
+/// 此处使用 <see cref="TcpListener"/> 实现最小 HTTP/1.1，无管理员权限与外部包依赖，
+/// 也可在测试中使用 <c>port = 0</c> 由系统分配端口完成环回验证。</para>
+/// <para><b>安全边界</b>：仅绑定回环地址；不返回任何 <c>Access-Control-Allow-Origin</c>，普通网页跨站请求
+/// 由浏览器同源策略拦截（脚本经扩展后台发起请求，不受此限）；请求头上限 16 KiB、正文上限 256 KiB，
+/// 单连接 5 秒超时，限制并发连接数；日志不记录令牌、配对码与响应正文。</para>
+/// <para><b>启动失败不阻断应用</b>：端口被占用等绑定失败仅记录 Warning 并暴露 <see cref="FailureReason"/>，
+/// 供设置页展示，不抛出未捕获异常。</para>
 /// </remarks>
 public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 {
@@ -32,7 +33,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <summary>单次请求正文的字节上限；超出立即返回 413。</summary>
     public const int MaxBodyBytes = 256 * 1024;
 
-    /// <summary>单连接从读到写完的时间上限，防止慢连接长期占用线程。</summary>
+    /// <summary>单连接从读取到写完响应的时间上限，防止慢连接长期占用线程。</summary>
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>同时处理的连接数上限。</summary>
@@ -50,16 +51,16 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <summary>额度快照摄入端点。</summary>
     public const string IngestPath = "/v1/bridge/ingest";
 
-    /// <summary>按需刷新计划端点：脚本据此决定这一轮刷哪个来源。</summary>
+    /// <summary>按需刷新计划端点：脚本据此决定本轮刷新的来源。</summary>
     public const string PlanPath = "/v1/bridge/plan";
 
-    /// <summary>脚本设置壳页端点：由篡改猴脚本接管为可视化设置页（ADR-0008 演进）。</summary>
+    /// <summary>脚本设置壳页端点：由篡改猴脚本渲染为可视化设置页（ADR-0008）。</summary>
     public const string SettingsPath = "/settings";
 
     /// <summary>已接入账号只读清单端点，供脚本设置页列出账号。</summary>
     public const string AccountsPath = "/v1/bridge/accounts";
 
-    /// <summary>参与计划与脚本同步的网页源，按展示顺序排列；OpenCode Go 走 API Key 直连，不在此列。</summary>
+    /// <summary>参与计划与脚本同步的网页源，按展示顺序排列；OpenCode Go 使用 API Key 直连，不在此列。</summary>
     private static readonly AiQuotaProviderKind[] WebProviderKinds =
     [
         AiQuotaProviderKind.GeminiWeb,
@@ -75,23 +76,20 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
     private const string HtmlContentType = "text/html; charset=utf-8";
 
-    /// <summary>配对页的 CSP：不加载任何外部资源，也不允许内联脚本执行。</summary>
-    private const string PairPagePolicy =
+    /// <summary>本地引导页与设置壳页的 CSP：禁用外部资源与内联脚本，且禁止被其他页面嵌入。</summary>
+    private const string PageSecurityPolicy =
         "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-    /// <summary>设置壳页的 CSP：同样零脚本、零外部资源，且不允许被任何页面嵌入。</summary>
-    private const string SettingsPagePolicy =
-        "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-
-    /// <summary>页面里展示配对码的最大长度，避免超长 query 把页面撑坏。</summary>
+    /// <summary>页面中展示配对码的最大长度，避免超长参数破坏排版。</summary>
     private const int MaxPairingCodeDisplayLength = 128;
 
     /// <summary>脚本版本号的最大保留长度。</summary>
     private const int MaxScriptVersionLength = 32;
 
+    /// <summary>单次请求行的最大字符数。</summary>
     private const int MaxRequestLineLength = 2048;
 
-    /// <summary>账号标识的最大保留长度，避免脚本侧的超长脏值把计划响应撑大。</summary>
+    /// <summary>账号标识的最大保留长度，避免超长文本使计划响应膨胀。</summary>
     private const int MaxAccountIdLength = 64;
 
     private readonly QuotaBridgeAuth _auth;
@@ -106,19 +104,19 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     private readonly SemaphoreSlim _slots = new(MaxConcurrentConnections, MaxConcurrentConnections);
     private readonly ConcurrentDictionary<Task, byte> _connections = new();
 
-    /// <summary>各来源最近一次被接受的同步时刻与账号标识，计划据此算到期。</summary>
+    /// <summary>各来源最近一次被接受的同步时刻与账号标识，计划据此计算到期时间。</summary>
     private readonly ConcurrentDictionary<AiQuotaProviderKind, SyncStamp> _syncStamps = new();
 
     /// <summary>
-    /// 用户在设置页点「立即刷新」后排队的手动来源，值为入队时刻（按先后顺序追加在常规任务之后）。
-    /// 派发时消费；该来源被正常摄入时也会清除，避免重复派一次已同步的任务。
+    /// 用户在设置页点击「立即刷新」后排队的手动来源，值为入队时刻（按先后顺序追加在常规任务之后）。
+    /// 派发时消费；该来源正常摄入时也会清除，避免重复派发已同步任务。
     /// </summary>
     private readonly ConcurrentDictionary<AiQuotaProviderKind, DateTimeOffset> _manualQueue = new();
 
     /// <summary>
-    /// 手动任务已派发但脚本还没回包的时刻，仅用于界面判断「还在等结果」。
-    /// 脚本缺缓存或网络失败时不会回 <c>POST /v1/bridge/ingest</c>，超过
-    /// <see cref="ManualDispatchLease"/> 就让按钮恢复可点，用户可以再试一次。
+    /// 手动任务已派发但脚本尚未回传结果的时刻，仅用于界面判断等待状态。
+    /// 若脚本缺缓存或网络失败而未回传 <c>POST /v1/bridge/ingest</c>，超过
+    /// <see cref="ManualDispatchLease"/> 后按钮恢复可点击状态，允许重新发起。
     /// </summary>
     private readonly ConcurrentDictionary<AiQuotaProviderKind, DateTimeOffset> _manualDispatchedAt = new();
 
@@ -126,22 +124,22 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     private static readonly TimeSpan ManualDispatchLease = TimeSpan.FromMinutes(3);
 
     /// <summary>
-    /// 各来源最近一次被下发到脚本的时刻，作为队列的轮转位。
+    /// 各来源最近一次被下发至脚本的时刻，作为队列的轮转位。
     /// </summary>
     /// <remarks>
-    /// 脚本在缺缓存、算不出 <c>SAPISIDHASH</c>、站点请求失败等情况下不会回 <c>POST /v1/bridge/ingest</c>，
-    /// 只靠「摄入时刻」排序会让这类来源永远停在队首，把其余来源饿死。因此排序键取
-    /// 「上次同步」与「上次派发」中较晚的一个：派出去就算让位，下一轮自然轮到别人。
+    /// 脚本在缺缓存、无法计算 <c>SAPISIDHASH</c>、站点请求失败等情况下不会回传 <c>POST /v1/bridge/ingest</c>，
+    /// 仅依据摄入时刻排序会使此类来源长期滞留队首，导致其他来源无法获得调度机会。因此排序键取
+    /// 「上次同步」与「上次派发」中的较晚者：派发即让位，确保队列轮转推进。
     /// </remarks>
     private readonly ConcurrentDictionary<AiQuotaProviderKind, DateTimeOffset> _lastDispatchedAt = new();
 
     /// <summary>
-    /// 全局最近一次「常规任务」派发时刻（<see cref="DateTimeOffset.UtcTicks"/>，<c>0</c> 表示还没派过）。
+    /// 全局最近一次「常规任务」派发时刻（<see cref="DateTimeOffset.UtcTicks"/>，<c>0</c> 表示尚未派发）。
     /// </summary>
     /// <remarks>
-    /// 常规任务之间至少隔一个更新间隔（<see cref="AiQuotaCapsuleService.StaggeredInterval"/>）：
-    /// 脚本可能按 15 秒轮询，而来源轮转是按分钟计的，没有这层门控就会每次询问都多刷一个站点。
-    /// 手动队列（用户点「立即刷新」）不受这个门控限制。仅内存，重启即清。
+    /// 常规任务之间至少间隔一个更新周期（<see cref="AiQuotaCapsuleService.StaggeredInterval"/>）：
+    /// 脚本通常按 15 秒轮询，而来源轮转按分钟计算，若无该门控，每次计划请求都会额外派发站点刷新。
+    /// 手动队列（用户点击「立即刷新」）不受此门控限制。该状态仅保存在内存中，重启即清空。
     /// </remarks>
     private long _lastRegularDispatchedTicks;
 
@@ -154,20 +152,21 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     private volatile QuotaBridgeRuntimeState _state = QuotaBridgeRuntimeState.Empty;
 
     /// <summary>
-    /// 运行态的读-改-写闸门：每个连接都在独立任务里处理，计划与摄入会同时更新同一份记录，
-    /// 只靠 <see langword="volatile"/> 挡不住「读到旧值再整体写回」造成的字段丢失。
+    /// 运行态的读-改-写同步锁：每个连接均在独立任务中处理，计划与摄入会并发更新同一份状态，
+    /// 仅依赖 <see langword="volatile"/> 无法避免读旧写回引起的字段丢失。
     /// </summary>
     private readonly Lock _stateGate = new();
 
+    /// <summary>初始化本地回环桥接 HTTP 服务。</summary>
     /// <param name="auth">配对状态机，提供令牌校验与一次性配对码。</param>
     /// <param name="ingestor">原始响应到快照的分发器。</param>
-    /// <param name="capsules">胶囊服务，摄入后的快照写进它的内存与磁盘缓存。</param>
+    /// <param name="capsules">胶囊服务，摄入后的快照写入其内存与磁盘缓存。</param>
     /// <param name="port">监听端口；<c>0</c> 表示由系统分配临时端口（仅测试使用）。</param>
     /// <param name="log">诊断日志；为 <see langword="null"/> 时静默。</param>
-    /// <param name="appVersion">配对响应里回给脚本的应用版本；为 <see langword="null"/> 时取程序集版本。</param>
+    /// <param name="appVersion">配对响应中返回给脚本的应用版本；为 <see langword="null"/> 时取程序集版本。</param>
     /// <param name="clock">取当前时间的委托，便于测试。</param>
     /// <exception cref="ArgumentNullException">任一必需依赖为 <see langword="null"/>。</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="port"/> 不在 0 或 [1024, 65535] 内。</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="port"/> 不在 0 或 [1024, 65535] 范围内。</exception>
     public QuotaBridgeServer(
         QuotaBridgeAuth auth,
         UserscriptQuotaIngestor ingestor,
@@ -297,11 +296,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// 某个网页源是否还「没有结果」：排在手动队列里，或刚派发出去还没回包（租约内）。
+    /// 某个网页源是否尚未返回结果：位于手动队列中，或已派发尚在等待结果租约内。
     /// </summary>
     /// <param name="kind">要查询的来源。</param>
-    /// <returns>桥接未运行或该来源既不排队也不在途时为 <see langword="false"/>。</returns>
-    /// <remarks>设置页用它给「立即刷新」按钮做兜底：脚本迟迟不回包时，租约到期后按钮可以重试。</remarks>
+    /// <returns>桥接运行中且该来源处于排队或等待结果状态时为 <see langword="true"/>；否则为 <see langword="false"/>。</returns>
+    /// <remarks>设置页据此提供「立即刷新」按钮的超时重置保护：脚本长期未回传结果时，租约到期后按钮恢复可重试。</remarks>
     public bool IsRefreshQueued(AiQuotaProviderKind kind)
     {
         if (!IsRunning || !IsWebProvider(kind))
@@ -335,7 +334,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <returns>桥接运行中且该来源仍在手动队列里时为 <see langword="true"/>。</returns>
     /// <remarks>
     /// 与 <see cref="IsRefreshQueued"/> 的差别在于：任务已被 <c>/v1/bridge/plan</c> 取走、
-    /// 处于等待回包租约内时返回 <see langword="false"/>，避免设置页按钮重新从满周期倒计时。
+    /// 处于等待结果租约内时返回 <see langword="false"/>，避免设置页按钮重新从满周期倒计时。
     /// </remarks>
     public bool IsRefreshAwaitingPlan(AiQuotaProviderKind kind)
         => IsRunning && IsWebProvider(kind) && _manualQueue.ContainsKey(kind);
@@ -369,17 +368,26 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             catch (SocketException ex)
             {
                 listener.Dispose();
+                string detail = DescribeSocketError(ex.SocketErrorCode);
                 Volatile.Write(
                     ref _failureReason,
+                    $"端口 {_port} 绑定失败（{detail}），额度同步桥接未启动。");
+                _log?.Write(
+                    _clock(),
+                    LogLevel.Warning,
+                    LogScope,
                     $"端口 {_port} 绑定失败（{ex.SocketErrorCode}），额度同步桥接未启动。");
-                _log?.Write(_clock(), LogLevel.Warning, LogScope, _failureReason);
                 return false;
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 listener.Dispose();
-                Volatile.Write(ref _failureReason, $"端口 {_port} 绑定失败（{ex.GetType().Name}），额度同步桥接未启动。");
-                _log?.Write(_clock(), LogLevel.Warning, LogScope, _failureReason);
+                Volatile.Write(ref _failureReason, $"端口 {_port} 启动失败，额度同步桥接未启动。");
+                _log?.Write(
+                    _clock(),
+                    LogLevel.Warning,
+                    LogScope,
+                    $"端口 {_port} 绑定失败（{ex.GetType().Name}），额度同步桥接未启动。");
                 return false;
             }
 
@@ -393,7 +401,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>停止服务并释放端口；未启动时什么也不做。</summary>
+    /// <summary>停止服务并释放端口；未启动时不执行任何操作。</summary>
     /// <returns>停止流程完成的任务。</returns>
     public async ValueTask StopAsync()
     {
@@ -420,11 +428,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             }
             catch (ObjectDisposedException)
             {
-                // 已经释放过，忽略。
+                // 已释放，忽略。
             }
         }
 
-        // 先停监听器，端口立即释放，随后到达的连接不会被接受。
+        // 先停止监听器，立即释放端口，避免后续到达的连接被接收。
         listener?.Stop();
 
         if (accept is not null)
@@ -440,7 +448,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         cancellation?.Dispose();
 
-        // 与 BoundPort 的 Volatile.Read 对称，避免停止后仍读到旧端口。
+        // 与 BoundPort 的 Volatile.Read 对称，避免停止后仍读取到旧端口。
         Volatile.Write(ref _boundPort, 0);
     }
 
@@ -459,7 +467,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         await StopAsync().ConfigureAwait(false);
 
-        // 停止后不会再有新连接；连接任务都已经自行释放信号量，此刻释放才不会与在途的 Release 抢。
+        // 停止后不再接收新连接；待现有连接任务全部释放信号量后再释放实例。
         if (_connections.IsEmpty)
         {
             _slots.Dispose();
@@ -472,6 +480,16 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <summary>默认的应用版本，取程序集版本的前三段。</summary>
     private static string DefaultAppVersion()
         => typeof(QuotaBridgeServer).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+
+    /// <summary>将套接字错误码映射为面向用户的中文原因，避免暴露底层枚举名。</summary>
+    /// <param name="error">套接字错误码。</param>
+    private static string DescribeSocketError(SocketError error) => error switch
+    {
+        SocketError.AddressAlreadyInUse => "端口已被其他程序占用",
+        SocketError.AccessDenied => "访问受系统策略限制",
+        SocketError.AddressNotAvailable => "本机回环地址不可用",
+        _ => "本地监听端口绑定失败",
+    };
 
     /// <summary>等待任务结束，同时吞掉停止流程里预期会出现的取消与套接字异常。</summary>
     /// <param name="task">要等待的任务。</param>
@@ -516,7 +534,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>处理单个连接：限并发、限时读取请求、路由、回包，最后关闭连接。</summary>
+    /// <summary>处理单个连接：限制并发与超时、读取请求、路由并写回响应，最后关闭连接。</summary>
     /// <param name="client">已接受的连接。</param>
     /// <param name="token">服务停止令牌。</param>
     private async Task HandleClientAsync(TcpClient client, CancellationToken token)
@@ -529,7 +547,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             {
                 slotHeld = await _slots.WaitAsync(TimeSpan.Zero, token).ConfigureAwait(false);
 
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                using CancellationTokenSource deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(RequestTimeout);
 
                 client.NoDelay = true;
@@ -560,7 +578,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             }
             catch (OperationCanceledException)
             {
-                // 读写超时或服务关闭：直接断开，慢连接不占用资源。
+                // 读写超时或服务关闭：直接断开，防止慢连接占用资源。
             }
             catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
             {
@@ -580,14 +598,14 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>读取并解析一个 HTTP/1.1 请求；超出上限时抛 <see cref="BridgeRequestException"/>。</summary>
+    /// <summary>读取并解析一个 HTTP/1.1 请求；超出上限时抛出 <see cref="BridgeRequestException"/>。</summary>
     /// <param name="stream">连接的数据流。</param>
     /// <param name="token">带超时的取消令牌。</param>
     /// <exception cref="BridgeRequestException">请求格式错误、超出上限或提前断开。</exception>
     private static async Task<BridgeRequest> ReadRequestAsync(NetworkStream stream, CancellationToken token)
     {
-        var buffer = new byte[4096];
-        using var received = new MemoryStream(4096);
+        byte[] buffer = new byte[4096];
+        using MemoryStream received = new(4096);
         int headerEnd = -1;
         int scanned = 0;
 
@@ -602,21 +620,22 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             received.Write(buffer, 0, read);
             headerEnd = FindHeaderEnd(received.GetBuffer(), (int)received.Length, ref scanned);
 
-            // 先找结束标记再判上限：同一轮读取可能把正文也读进来，不能把正文长度算进请求头。
+            // 先查找结束标记再校验上限：单次读取可能包含部分正文，不能将正文计入请求头长度。
             if (headerEnd < 0 && received.Length > MaxHeaderBytes)
             {
-                throw new BridgeRequestException(413, "请求头超出 16 KiB 上限。");
+                throw new BridgeRequestException(413, $"请求头超出 {MaxHeaderBytes / 1024} KiB 上限。");
             }
         }
 
         if (headerEnd + 4 > MaxHeaderBytes)
         {
-            throw new BridgeRequestException(413, "请求头超出 16 KiB 上限。");
+            throw new BridgeRequestException(413, $"请求头超出 {MaxHeaderBytes / 1024} KiB 上限。");
         }
 
         byte[] headerBytes = received.GetBuffer();
         string headerText = Encoding.UTF8.GetString(headerBytes, 0, headerEnd);
         string[] lines = headerText.Split("\r\n", StringSplitOptions.None);
+
         if (lines.Length == 0 || lines[0].Length == 0)
         {
             throw new BridgeRequestException(400, "请求行缺失。");
@@ -644,10 +663,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             received.Write(buffer, 0, read);
         }
 
-        var body = new byte[contentLength];
+        byte[] body = new byte[contentLength];
         if (contentLength > 0)
         {
-            // 读正文时 MemoryStream 可能扩容，缓冲区要在这之后重新取一次。
+            // 读取正文期间 MemoryStream 可能扩容，需在此后重新获取底层缓冲区引用。
             Buffer.BlockCopy(received.GetBuffer(), bodyStart, body, 0, contentLength);
         }
 
@@ -663,7 +682,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return new BridgeRequest(method, path, query, headers, body);
     }
 
-    /// <summary>在已读到的字节里找请求头结束位置（<c>\r\n\r\n</c>），只扫描新增部分。</summary>
+    /// <summary>在已读取字节中查找请求头结束标记（<c>\r\n\r\n</c>），仅扫描新增部分。</summary>
     /// <param name="buffer">已读缓冲区。</param>
     /// <param name="length">有效长度。</param>
     /// <param name="scanned">上次扫描到的位置，调用后更新。</param>
@@ -688,9 +707,9 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return -1;
     }
 
-    /// <summary>解析请求行，取出方法与请求目标。</summary>
+    /// <summary>解析请求行，提取方法与请求目标。</summary>
     /// <param name="line">请求行。</param>
-    /// <exception cref="BridgeRequestException">格式不是 <c>METHOD SP TARGET SP HTTP/1.x</c>。</exception>
+    /// <exception cref="BridgeRequestException">格式不符合 <c>METHOD SP TARGET SP HTTP/1.x</c>。</exception>
     private static (string Method, string Target) ParseRequestLine(string line)
     {
         string[] parts = line.Split(' ');
@@ -702,18 +721,18 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         if (!parts[2].StartsWith("HTTP/1.", StringComparison.Ordinal))
         {
-            throw new BridgeRequestException(400, "只支持 HTTP/1.x 请求。");
+            throw new BridgeRequestException(400, "仅支持 HTTP/1.x 请求。");
         }
 
         return (parts[0], parts[1]);
     }
 
-    /// <summary>解析请求头，同名头保留第一个。</summary>
-    /// <param name="lines">按 <c>\r\n</c> 切开的请求文本，第 0 行是请求行。</param>
+    /// <summary>解析请求头，同名字段保留首个值。</summary>
+    /// <param name="lines">按 <c>\r\n</c> 拆分的请求文本，第 0 行为请求行。</param>
     /// <exception cref="BridgeRequestException">头部格式不正确。</exception>
     private static Dictionary<string, string> ParseHeaders(string[] lines)
     {
-        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> headers = new(StringComparer.OrdinalIgnoreCase);
 
         for (int index = 1; index < lines.Length; index++)
         {
@@ -741,7 +760,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return headers;
     }
 
-    /// <summary>取正文长度并校验上限；分块传输直接拒绝。</summary>
+    /// <summary>获取正文长度并校验上限；分块传输直接拒绝。</summary>
     /// <param name="headers">请求头。</param>
     /// <exception cref="BridgeRequestException">分块传输、长度非法或超出上限。</exception>
     private static int ReadContentLength(Dictionary<string, string> headers)
@@ -765,13 +784,13 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         if (length > MaxBodyBytes)
         {
-            throw new BridgeRequestException(413, "请求正文超出 256 KiB 上限。");
+            throw new BridgeRequestException(413, $"请求正文超出 {MaxBodyBytes / 1024} KiB 上限。");
         }
 
         return length;
     }
 
-    /// <summary>按路径与方法分派；未知路径 404，方法不匹配 405。</summary>
+    /// <summary>按路径与方法分派；未知路径返回 404，方法不匹配返回 405。</summary>
     /// <param name="request">已解析的请求。</param>
     private BridgeResponse Route(BridgeRequest request)
     {
@@ -787,14 +806,14 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             PlanPath => isGet ? HandlePlan(request) : MethodNotAllowed("GET"),
             SettingsPath => isGet ? HandleSettings() : MethodNotAllowed("GET"),
             AccountsPath => isGet ? HandleAccounts(request) : MethodNotAllowed("GET"),
-            _ => Error(404, "没有这个接口。"),
+            _ => Error(404, "请求的接口不存在。"),
         };
     }
 
-    /// <summary>健康检查：只回非敏感状态，不需要令牌。</summary>
+    /// <summary>健康检查：仅返回非敏感状态，不需要令牌。</summary>
     private BridgeResponse HandleHealth()
     {
-        var payload = new QuotaBridgeHealthResponse
+        QuotaBridgeHealthResponse payload = new()
         {
             App = QuotaBridgeProtocol.AppId,
             Protocol = QuotaBridgeProtocol.Version,
@@ -804,7 +823,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return Json(200, payload, BridgeJsonContext.Default.QuotaBridgeHealthResponse);
     }
 
-    /// <summary>配对引导页：把 query 里的配对码当纯文本展示，脚本从同一地址读取。</summary>
+    /// <summary>配对引导页：将 query 中的配对码作为纯文本展示，脚本从同一地址读取。</summary>
     /// <param name="query">原始 query 串。</param>
     private BridgeResponse HandlePairPage(string query)
     {
@@ -818,10 +837,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         bool hasCode = code.Length > 0;
         string html = QuotaBridgePairPage.Build(code, hasCode, hasCode && _auth.IsActivePairingCode(code));
-        return new BridgeResponse(200, HtmlContentType, html, PairPagePolicy);
+        return new BridgeResponse(200, HtmlContentType, html, PageSecurityPolicy);
     }
 
-    /// <summary>用一次性配对码换持久令牌。</summary>
+    /// <summary>使用一次性配对码换取持久令牌。</summary>
     /// <param name="body">请求正文。</param>
     private BridgeResponse HandlePair(byte[] body)
     {
@@ -846,7 +865,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             return Error(401, "配对码无效或已过期，请在 Pawland 设置页重新生成。");
         }
 
-        var response = new QuotaBridgePairResponse
+        QuotaBridgePairResponse response = new()
         {
             Token = token,
             Port = BoundPort,
@@ -859,13 +878,13 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             LogScope,
             $"脚本配对成功：端口 {BoundPort}，应用版本 {_appVersion}。");
 
-        // 配对发生在脚本那侧，界面只能靠这个事件把「未配对」刷成「已配对」。
+        // 配对发生在脚本侧，界面通过该事件将「未配对」刷新为「已配对」。
         RaisePaired();
 
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePairResponse);
     }
 
-    /// <summary>触发 <see cref="Paired"/>；订阅方抛异常只丢弃，不影响配对结果。</summary>
+    /// <summary>触发 <see cref="Paired"/>；订阅方抛出异常时忽略，不影响配对结果。</summary>
     private void RaisePaired()
     {
         EventHandler? handler = Paired;
@@ -880,7 +899,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // 订阅方（界面刷新）出错不该让配对请求变成 500，令牌已经生效。
+            // 订阅方（界面刷新）异常不应导致配对请求返回 500，令牌已生效。
         }
     }
 
@@ -890,15 +909,15 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             200,
             HtmlContentType,
             QuotaBridgeSettingsPage.Build(BoundPort),
-            SettingsPagePolicy,
+            PageSecurityPolicy,
             FrameOptions: "DENY");
 
     /// <summary>已接入账号只读清单，供脚本设置页列出卡片；需要令牌，不返回任何凭据。</summary>
-    /// <param name="request">已解析的请求，用于取 <c>X-Pawland-Token</c>。</param>
+    /// <param name="request">已解析的请求，用于读取 <c>X-Pawland-Token</c>。</param>
     /// <remarks>
-    /// 只列已接入（添加过账号）的网页源，顺序与计划轮转一致；暂停更新的来源照样返回但标
+    /// 仅列出已接入（已添加账号）的网页源，顺序与计划轮转一致；暂停更新的来源仍返回但标记
     /// <see cref="QuotaBridgeAccountItem.Enabled"/> 为 <see langword="false"/>，
-    /// 这样脚本能把它显示成「已暂停」而不是凭空消失。OpenCode Go 走 API Key 直连，不在此列。
+    /// 使脚本将其显示为「已暂停」。OpenCode Go 使用 API Key 直连，不在此列。
     /// </remarks>
     private BridgeResponse HandleAccounts(BridgeRequest request)
     {
@@ -908,13 +927,13 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             return Error(401, "配对令牌无效或已失效，请重新配对。");
         }
 
-        // 脚本改完轮询间隔后走这里上报：账号清单是只读端点，没有计划检查的派发副作用。
+        // 脚本修改轮询间隔后通过此处上报：账号清单为只读端点，不触发计划检查的派发逻辑。
         if (RememberScriptPoll(request.Header(QuotaBridgeProtocol.PollSecondsHeaderName)))
         {
             RaisePlanChecked();
         }
 
-        var accounts = new List<QuotaBridgeAccountItem>(WebProviderKinds.Length);
+        List<QuotaBridgeAccountItem> accounts = new(WebProviderKinds.Length);
 
         foreach (AiQuotaProviderKind kind in WebProviderKinds)
         {
@@ -935,15 +954,15 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 Enabled = _capsules.IsEnabled(kind),
                 LastSyncAt = ResolveSnapshotTime(snapshot),
 
-                // 失败后保留的历史快照 Succeeded 仍为真：这个字段要回答的是「最近一次同步成不成」，
-                // 不是「有没有数据」，所以只要有失败原因就按失败算。
+                // 失败后保留的历史快照 Succeeded 仍为真：此处应表示最近一次同步是否成功，
+                // 因此存在失败原因即按失败处理。
                 Succeeded = snapshot is null ? null : snapshot.Succeeded && errorMessage.Length == 0,
                 Summary = AiQuotaSettingsText.FormatWindowSummary(snapshot),
                 ErrorMessage = errorMessage,
             });
         }
 
-        var response = new QuotaBridgeAccountsResponse
+        QuotaBridgeAccountsResponse response = new()
         {
             Protocol = QuotaBridgeProtocol.Version,
             ServerTime = _clock(),
@@ -954,33 +973,32 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgeAccountsResponse);
     }
 
-    /// <summary>取快照的采集时刻；没有快照或时刻缺失时返回 <see langword="null"/>。</summary>
+    /// <summary>获取快照的采集时刻；无快照或时刻缺失时返回 <see langword="null"/>。</summary>
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
     private static DateTimeOffset? ResolveSnapshotTime(AiQuotaSnapshot? snapshot)
         => snapshot is null || snapshot.FetchedAt == default ? null : snapshot.FetchedAt;
 
-    /// <summary>取快照的中文失败原因：只有失败或退化成缓存时才给，正常数据返回空串。</summary>
+    /// <summary>获取快照的中文失败原因：仅失败或回退为缓存时返回，正常数据返回空串。</summary>
     /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
     /// <remarks>
-    /// 失败后若保留历史窗口，快照的 <see cref="AiQuotaSnapshot.Succeeded"/> 仍为真、失败原因只留在
-    /// <see cref="AiQuotaSnapshot.ErrorMessage"/>；因此过期分支也要一并检查，否则脚本设置页会把
-    /// 「会话失效」显示成一切正常。
+    /// 失败后保留历史窗口时，快照的 <see cref="AiQuotaSnapshot.Succeeded"/> 仍为真，失败原因保存在
+    /// <see cref="AiQuotaSnapshot.ErrorMessage"/>；因此需一并检查过期状态，避免将失效账号显示为正常。
     /// </remarks>
     private static string ResolveSnapshotError(AiQuotaSnapshot? snapshot)
         => snapshot is not null && (!snapshot.Succeeded || snapshot.IsStale)
             ? snapshot.ErrorMessage ?? string.Empty
             : string.Empty;
 
-    /// <summary>校验令牌，按「更新间隔」的错峰门控给出这一轮该刷哪些来源。</summary>
-    /// <param name="request">已解析的请求，用于取 <c>X-Pawland-Token</c> 与轮询间隔上报头。</param>
+    /// <summary>校验令牌，按「更新间隔」的错峰门控决定本轮需刷新的来源。</summary>
+    /// <param name="request">已解析的请求，用于读取 <c>X-Pawland-Token</c> 与轮询间隔上报头。</param>
     /// <remarks>
-    /// <para>响应固定「常规任务至多一条 + 手动任务若干条」。常规任务的节奏由「模型用量」里的更新间隔
-    /// （<see cref="AiQuotaCapsuleService.StaggeredInterval"/>，默认 2 分钟）决定：距上次常规派发未满这个间隔时
-    /// 本轮不派常规任务，到期后在已启用且过了冷却期的来源里按轮转位选一条，排法是
-    /// 「上次同步 / 上次派发」中较晚的那个从早到晚（都没记过的最先），派出去就算让位。</para>
-    /// <para>手动任务来自用户在设置页点「立即刷新」，按入队先后追加在常规任务之后，不受上面的门控限制，
-    /// 同一来源不会重复派发；脚本一次把这几条依次刷完。响应不带凭据与额度数据，未启用来源与
-    /// OpenCode Go 一律不出现。</para>
+    /// <para>响应包含「至多一条常规任务 + 手动任务若干条」。常规任务的节奏由「模型用量」里的更新间隔
+    /// （<see cref="AiQuotaCapsuleService.StaggeredInterval"/>，默认 2 分钟）决定：距上次常规派发未满该间隔时
+    /// 本轮不派发常规任务，到期后在已启用且已过冷却期的来源中按轮转位选一条，排序依据为
+    /// 「上次同步 / 上次派发」中的较晚者从早到晚（未记录者最先），派发即让位。</para>
+    /// <para>手动任务源自用户在设置页点击「立即刷新」，按入队顺序追加在常规任务之后，不受上述门控限制，
+    /// 同一来源不重复派发；脚本按序完成这批任务。响应不含凭据与额度数据，未启用来源与
+    /// OpenCode Go 均不出现。</para>
     /// </remarks>
     private BridgeResponse HandlePlan(BridgeRequest request)
     {
@@ -993,7 +1011,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         DateTimeOffset now = _clock();
         RememberScriptPoll(request.Header(QuotaBridgeProtocol.PollSecondsHeaderName));
 
-        // 计划检查时刻是「立即刷新」排队倒计时的锚点，但要等本轮队列真正下发之后再记（见下方）。
+        // 计划检查时刻是「立即刷新」排队倒计时的锚点，须在本轮队列实际下发后再记录（见下方）。
         TimeSpan updateInterval = _capsules.StaggeredInterval;
         int refreshIntervalSeconds = Math.Max(1, (int)updateInterval.TotalSeconds);
 
@@ -1007,8 +1025,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         int enabledCount = 0;
         int dueCount = 0;
 
-        // 常规任务：只在门控开放、且来源自己过了冷却期时才选。手动队列不参与这里的优先级，
-        // 它只负责在常规任务之后追加。
+        // 常规任务：仅在门控开放且来源已过冷却期时选取。手动队列不参与此处优先级，仅追加在常规任务之后。
         foreach (AiQuotaProviderKind kind in WebProviderKinds)
         {
             if (!_capsules.IsEnabled(kind))
@@ -1048,27 +1065,26 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             regularServed = served;
         }
 
-        var tasks = new List<QuotaBridgePlanTask>(1 + WebProviderKinds.Length);
+        List<QuotaBridgePlanTask> tasks = new(1 + WebProviderKinds.Length);
         bool regularLostRace = false;
 
         if (regular is not null)
         {
             if (TryClaimRegularSlot(lastRegularTicks, now, updateInterval))
             {
-                // 派发即记账：脚本有没有回包都不影响下一轮轮到别人，也不影响下一次门控的计算。
+                // 派发即记账：无论脚本是否回传，都不影响下一轮轮转其他来源，也不影响下次门控计算。
                 tasks.Add(regular);
                 _lastDispatchedAt[regularKind] = now;
             }
             else
             {
-                // 并发请求抢先派过常规任务：本轮让位，不能把「更新间隔」击穿成两条一起刷。
+                // 并发请求抢先派发常规任务：本轮让位，避免同一间隔内派发多条任务。
                 regular = null;
                 regularLostRace = true;
             }
         }
 
-        // 手动任务按入队先后追加在常规任务之后。常规任务已经覆盖同一来源时不再重复派发，
-        // 但标记照样消费掉，避免下一轮又把它当成待办。
+        // 手动任务按入队顺序追加在常规任务之后。常规任务已覆盖同一来源时不再重复派发，但仍消费标记。
         int manualCount = 0;
         foreach (AiQuotaProviderKind kind in PendingManualKinds())
         {
@@ -1080,7 +1096,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 continue;
             }
 
-            // 常规任务已经覆盖它时不再重复下发，但仍算「本轮已响应」，界面继续等结果。
+            // 常规任务已覆盖时不再重复下发，仍视作本轮已响应，界面继续等待结果。
             if (regular is not null && kind == regularKind)
             {
                 _manualDispatchedAt[kind] = now;
@@ -1096,12 +1112,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             manualCount++;
         }
 
-        // 计划检查时刻与事件放在任务组装、手动队列消费之后：订阅方在回调里读到的排队状态，
-        // 就是这一轮真正下发出去之后的状态，不会看到还没被取走的旧队列。
+        // 计划检查时刻与事件放在任务组装与手动队列消费之后，确保订阅方读取到下发后的最新排队状态。
         RecordPlanCheck(now);
         RaisePlanChecked();
 
-        var response = new QuotaBridgePlanResponse
+        QuotaBridgePlanResponse response = new()
         {
             Protocol = QuotaBridgeProtocol.Version,
             PollIntervalSeconds = _state.ScriptPollIntervalSeconds ?? QuotaBridgeProtocol.DefaultPollIntervalSeconds,
@@ -1109,7 +1124,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             Tasks = tasks,
         };
 
-        // 每分钟一行 Debug：脚本是否还在轮询、这一轮派了谁、有没有手动任务，联调看这一行就够。
+        // 每分钟记录一行 Debug 日志，便于排查脚本轮询状态与派发结果。
         string detail = regular is not null
             ? manualCount == 0
                 ? $"{regular.Provider}（常规）"
@@ -1118,7 +1133,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 ? regularLostRace
                     ? "常规任务已被并发请求派发"
                     : regularAllowed
-                        ? "没有可下发来源"
+                        ? "无可下发来源"
                         : "常规门控未到期"
                 : $"仅手动 {manualCount} 条";
 
@@ -1153,7 +1168,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>记下这一次计划检查的时刻。</summary>
+    /// <summary>记录本次计划检查时刻。</summary>
     /// <param name="now">本次请求的处理时刻。</param>
     private void RecordPlanCheck(DateTimeOffset now)
     {
@@ -1164,13 +1179,13 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// 记下一次被接受的摄入：同步时刻、脚本版本、来源，并顺带更新脚本上报的轮询间隔。
+    /// 记录一次被接受的摄入：同步时刻、脚本版本与来源，并同步更新脚本上报的轮询间隔。
     /// </summary>
     /// <param name="pollSecondsRaw">请求头 <c>X-Pawland-Poll-Seconds</c> 的原文。</param>
     /// <param name="now">本次摄入时刻。</param>
     /// <param name="scriptVersion">脚本上报的版本，可为 <see langword="null"/>。</param>
     /// <param name="provider">本次生效的来源。</param>
-    /// <remarks>计划检查时刻与轮询间隔一起参与同一次原子迁移，摄入不该把它们冲掉。</remarks>
+    /// <remarks>计划检查时刻与轮询间隔共同参与同一份运行态的原子迁移，避免互相覆盖。</remarks>
     private void RecordIngest(
         string? pollSecondsRaw,
         DateTimeOffset now,
@@ -1197,17 +1212,17 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>用 CAS 抢占本轮「常规任务」的名额，抢到才允许真正派发。</summary>
-    /// <param name="observedTicks">判定门控时读到的上一次常规派发时刻，<c>0</c> 表示还没派过。</param>
+    /// <summary>使用 CAS 抢占本轮「常规任务」的名额，成功抢占后才允许派发。</summary>
+    /// <param name="observedTicks">判定门控时读到的上一次常规派发时刻，<c>0</c> 表示尚未派发。</param>
     /// <param name="now">本轮时刻。</param>
-    /// <param name="interval">两次常规派发之间至少相隔的时长。</param>
+    /// <param name="interval">两次常规派发之间至少间隔的时长。</param>
     /// <returns>
-    /// 抢到名额时为 <see langword="true"/>；期间已被别的请求派过（或仍不足间隔）时为
-    /// <see langword="false"/>，本轮不再派常规任务。
+    /// 抢占成功时为 <see langword="true"/>；期间已被其他请求派发（或仍不足间隔）时为
+    /// <see langword="false"/>，本轮不再派发常规任务。
     /// </returns>
     /// <remarks>
-    /// 判定与提交之间隔着整段候选遍历，多个标签页同时轮询时都会读到「门控开放」；
-    /// 只用先读后写会让它们各自派出一个来源，把「更新间隔」击穿成同一时刻刷好几条。
+    /// 判定与提交之间跨越候选遍历，多标签页并发轮询时可能同时读到「门控开放」；
+    /// 仅先读后写会导致并发请求各自派发一个来源，破坏更新间隔限制。
     /// </remarks>
     private bool TryClaimRegularSlot(long observedTicks, DateTimeOffset now, TimeSpan interval)
     {
@@ -1221,7 +1236,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return Interlocked.CompareExchange(ref _lastRegularDispatchedTicks, claimed, observedTicks) == observedTicks;
     }
 
-    /// <summary>触发 <see cref="PlanChecked"/>；订阅方抛异常只丢弃，不影响计划响应。</summary>
+    /// <summary>触发 <see cref="PlanChecked"/>；订阅方抛出异常时忽略，不影响计划响应。</summary>
     private void RaisePlanChecked()
     {
         EventHandler? handler = PlanChecked;
@@ -1236,18 +1251,18 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // 订阅方（界面刷新）出错不该让计划请求变成 500。
+            // 订阅方（界面刷新）异常不应导致计划请求返回 500。
         }
     }
 
-    /// <summary>按入队先后列出还排在手动队列里的来源；同一时刻入队的按来源固定顺序。</summary>
+    /// <summary>按入队顺序返回仍排在手动队列中的来源；同一时刻入队时按来源固定顺序排列。</summary>
     private AiQuotaProviderKind[] PendingManualKinds()
         => [.. _manualQueue
             .OrderBy(pair => pair.Value)
             .ThenBy(pair => Array.IndexOf(WebProviderKinds, pair.Key))
             .Select(pair => pair.Key)];
 
-    /// <summary>构造一条计划任务；手动任务与常规任务的差别只有 <see cref="QuotaBridgePlanTask.Manual"/>。</summary>
+    /// <summary>构造一条计划任务；手动任务与常规任务的唯一差异在于 <see cref="QuotaBridgePlanTask.Manual"/>。</summary>
     private static QuotaBridgePlanTask BuildPlanTask(
         AiQuotaProviderKind kind,
         SyncStamp? stamp,
@@ -1265,7 +1280,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             Manual = manual,
         };
 
-    /// <summary>队列排序键：上次同步与上次派发里较晚的一个；两者都没有时按最久远处理。</summary>
+    /// <summary>队列排序键：上次同步与上次派发中的较晚者；均无记录时按最久远处理。</summary>
     /// <param name="kind">来源。</param>
     /// <param name="lastSyncAt">上次同步时刻，可能为 <see langword="null"/>。</param>
     private DateTimeOffset QueueRank(AiQuotaProviderKind kind, DateTimeOffset? lastSyncAt)
@@ -1280,14 +1295,13 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return rank;
     }
 
-    /// <summary>取某来源最近一次同步时刻：优先桥接摄入记录，其次胶囊里上次成功的采集时刻。</summary>
+    /// <summary>获取某来源最近一次同步时刻：优先桥接摄入记录，其次胶囊中上次成功的采集时刻。</summary>
     /// <param name="kind">来源。</param>
     /// <param name="stamp">桥接摄入记录，可能为 <see langword="null"/>。</param>
     /// <remarks>
-    /// 去 CDP 之后网页源只有脚本这一条采集通道，胶囊里的成功快照本身就来自摄入；这里仍取两者中较晚的一个，
-    /// 是为了兼容磁盘缓存预填与将来可能新增的采集通道。失败快照不算同步，否则 401 的来源会一直停在
-    /// 「未到期」；重启后从磁盘恢复的旧快照带 <see cref="AiQuotaSnapshot.IsStale"/>，它是「上次的数据」
-    /// 而不是「刚同步过」，同样不能挡住脚本的首轮刷新。
+    /// 网页源通过篡改猴脚本经本地回环桥接同步，胶囊中的成功快照即源自摄入；此处取两者较晚者，
+    /// 以兼容磁盘缓存预填及其他采集通道。失败快照不计入同步时间，避免 401 来源长期处于「未到期」状态；
+    /// 重启后恢复的旧快照带有 <see cref="AiQuotaSnapshot.IsStale"/>，也不应阻碍脚本首轮刷新。
     /// </remarks>
     private DateTimeOffset? ResolveLastSyncAt(AiQuotaProviderKind kind, SyncStamp? stamp)
     {
@@ -1376,20 +1390,19 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 BridgeJsonContext.Default.QuotaBridgeIngestResponse);
         }
 
-        // 计划侧记账：只对真正生效的摄入记时刻（含生效的失败快照）。
-        // 未生效（来源已关闭）的请求若也记账，重新开启后会被判成「未到期」而空等一整轮。
-        // 失败同样记账并清掉强制标记，否则 401 的来源会被脚本每分钟重试，反倒把站点打得更狠。
+        // 计划侧记账：仅记录真正生效的摄入（含生效的失败快照）。
+        // 未生效（来源已关闭）的请求若记账，重新启用后将被误判为「未到期」；
+        // 失败快照同样记账并清除强制刷新标记，避免 401 来源高频重试。
         RecordSync(result.Provider, ingest.AccountId, now);
 
-        // 计划检查时刻与轮询间隔一起参与同一次状态迁移：摄入只是顺带带上上报头，不该把计划侧的状态清空。
+        // 计划检查时刻与轮询间隔共同迁移，确保摄入响应头不会覆盖计划侧状态。
         RecordIngest(
             request.Header(QuotaBridgeProtocol.PollSecondsHeaderName),
             now,
             scriptVersion,
             applied.Snapshot.Provider);
 
-        // 成功与「采集失败但已生效」都能从这一行看出：状态码来自脚本抓到的原始响应，
-        // 消息是解析侧给的中文原因，联调时不用再去翻脚本菜单。
+        // 在同一条日志中记录 HTTP 状态码与解析层给出的中文原因，便于排查问题。
         _log?.Write(
             now,
             result.Succeeded ? LogLevel.Information : LogLevel.Warning,
@@ -1405,7 +1418,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 scriptVersion ?? "未知",
                 result.Succeeded ? "。" : string.Concat("，原因：", result.Message ?? "未说明", "。")));
 
-        // 对外派发合并后的生效快照：失败时它带着历史窗口与 IsStale，与胶囊服务的事件同一口径。
+        // 对外派发合并后的生效快照：失败时保留历史窗口与 IsStale，与胶囊服务事件保持一致。
         RaiseSnapshotIngested(applied.Snapshot, _state);
 
         return Json(
@@ -1420,7 +1433,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             BridgeJsonContext.Default.QuotaBridgeIngestResponse);
     }
 
-    /// <summary>触发摄入事件；订阅方抛出的异常只丢弃，不影响已经返回给脚本的结果。</summary>
+    /// <summary>触发摄入事件；订阅方抛出异常时忽略，不影响返回给脚本的结果。</summary>
     /// <param name="snapshot">本次生效后的快照。</param>
     /// <param name="state">更新后的运行态。</param>
     private void RaiseSnapshotIngested(AiQuotaSnapshot snapshot, QuotaBridgeRuntimeState state)
@@ -1441,9 +1454,9 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
     }
 
-    /// <summary>记一次被接受的同步，并清掉该来源的强制到期标记。</summary>
-    /// <param name="providerName">协议里的来源名；未知或非网页源直接忽略。</param>
-    /// <param name="accountId">请求里带的账号标识，缺省归一为 <see cref="QuotaBridgeProtocol.DefaultAccountId"/>。</param>
+    /// <summary>记录一次被接受的同步，并清除该来源的强制到期标记。</summary>
+    /// <param name="providerName">协议中的来源名；未知或非网页源直接忽略。</param>
+    /// <param name="accountId">请求提交的账号标识，缺省归并至 <see cref="QuotaBridgeProtocol.DefaultAccountId"/>。</param>
     /// <param name="now">本次摄入的服务端时刻。</param>
     private void RecordSync(string providerName, string? accountId, DateTimeOffset now)
     {
@@ -1461,8 +1474,8 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <param name="kind">来源。</param>
     private static bool IsWebProvider(AiQuotaProviderKind kind) => Array.IndexOf(WebProviderKinds, kind) >= 0;
 
-    /// <summary>归一账号标识：空白回落到默认值，超长截断，保证计划响应里的值可控。</summary>
-    /// <param name="accountId">请求里带的账号标识，可以为 <see langword="null"/>。</param>
+    /// <summary>规范化账号标识：空白回落至默认值，超长截断以控制计划响应体体积。</summary>
+    /// <param name="accountId">请求中的账号标识，可以为 <see langword="null"/>。</param>
     private static string NormalizeAccountId(string? accountId)
     {
         string trimmed = accountId?.Trim() ?? string.Empty;
@@ -1475,9 +1488,9 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return trimmed.Length > MaxAccountIdLength ? trimmed[..MaxAccountIdLength] : trimmed;
     }
 
-    /// <summary>清洗脚本版本：去掉控制字符并截断，避免脏值进入状态展示。</summary>
-    /// <param name="value">请求里带的版本串。</param>
-    /// <returns>可展示的版本串；为空时返回 <see langword="null"/>。</returns>
+    /// <summary>清理脚本版本字符串：去除控制字符并截断，避免异常字符进入状态展示。</summary>
+    /// <param name="value">请求提交的版本字符串。</param>
+    /// <returns>可展示的版本字符串；为空时返回 <see langword="null"/>。</returns>
     private static string? SanitizeScriptVersion(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -1485,7 +1498,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             return null;
         }
 
-        var builder = new StringBuilder(MaxScriptVersionLength);
+        StringBuilder builder = new(MaxScriptVersionLength);
         foreach (char character in value.Trim())
         {
             if (builder.Length >= MaxScriptVersionLength)
@@ -1546,7 +1559,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     {
         byte[] body = Encoding.UTF8.GetBytes(response.Body);
 
-        var head = new StringBuilder(256);
+        StringBuilder head = new(256);
         head.Append("HTTP/1.1 ")
             .Append(response.StatusCode.ToString(CultureInfo.InvariantCulture))
             .Append(' ')
@@ -1602,7 +1615,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         _ => "Unknown",
     };
 
-    /// <summary>构造 JSON 响应，序列化走源生成元数据。</summary>
+    /// <summary>构造 JSON 响应，序列化使用源生成元数据。</summary>
     /// <typeparam name="TPayload">响应模型类型。</typeparam>
     /// <param name="status">状态码。</param>
     /// <param name="payload">响应模型。</param>
@@ -1610,7 +1623,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     private static BridgeResponse Json<TPayload>(
         int status,
         TPayload payload,
-        System.Text.Json.Serialization.Metadata.JsonTypeInfo<TPayload> typeInfo)
+        JsonTypeInfo<TPayload> typeInfo)
         => new(status, JsonContentType, JsonSerializer.Serialize(payload, typeInfo));
 
     /// <summary>构造错误响应。</summary>
@@ -1625,7 +1638,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     /// <summary>构造 405 响应，并给出该路径允许的方法。</summary>
     /// <param name="allow">允许的方法。</param>
     private static BridgeResponse MethodNotAllowed(string allow)
-        => new BridgeResponse(
+        => new(
             405,
             JsonContentType,
             JsonSerializer.Serialize(
@@ -1636,10 +1649,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
     /// <summary>某个来源最近一次被接受的同步记录。</summary>
     /// <param name="At">同步时刻。</param>
-    /// <param name="AccountId">同步时脚本带的账号标识，计划原样回填。</param>
+    /// <param name="AccountId">同步时脚本提交的账号标识，计划原样回填。</param>
     private sealed record SyncStamp(DateTimeOffset At, string AccountId);
 
-    /// <summary>一次可回包的 HTTP 响应。</summary>
+    /// <summary>一次可回传的 HTTP 响应。</summary>
     /// <param name="StatusCode">状态码。</param>
     /// <param name="ContentType">内容类型。</param>
     /// <param name="Body">响应正文。</param>
@@ -1673,9 +1686,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         public string? Header(string name) => Headers.TryGetValue(name, out string? value) ? value : null;
     }
 
-    /// <summary>请求层面的可回包错误：带上要返回的状态码与中文说明。</summary>
+    /// <summary>请求层面的可返回错误：附带状态码与中文说明。</summary>
     private sealed class BridgeRequestException : Exception
     {
+        /// <summary>初始化可返回给客户端的请求异常。</summary>
         /// <param name="statusCode">要返回的 HTTP 状态码。</param>
         /// <param name="message">中文说明。</param>
         public BridgeRequestException(int statusCode, string message)

@@ -3,7 +3,7 @@ using Pawland.Core.Forms;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 轮廓换算：视图的局部分 DIP 包围盒要能准确落到屏幕物理像素上，否则穿透边界会和画面错位（ADR-0002、ADR-0003）。
+/// 轮廓换算：视图的局部 DIP 包围盒要能准确落到屏幕物理像素上，否则穿透边界会和画面错位（ADR-0002、ADR-0003）。
 /// </summary>
 public sealed class OutlineComposerTests
 {
@@ -41,7 +41,7 @@ public sealed class OutlineComposerTests
     }
 
     [Fact]
-    public void ToScreen_SkipsEmptyRects()
+    public void ToScreen_LeavesEmptyRectEntriesAsEmpty()
     {
         IReadOnlyList<PixelRect> screen = OutlineComposer.ToScreen([PixelRect.Empty], new PixelPoint(0.0, 0.0), 2.0);
 

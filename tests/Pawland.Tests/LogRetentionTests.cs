@@ -274,6 +274,7 @@ public sealed class LogRetentionTests : IDisposable
     [Fact]
     public void Cleanup_SkipsFileThatCannotBeDeleted()
     {
+        Assert.SkipWhen(!OperatingSystem.IsWindows(), "POSIX 允许删除已打开的文件，该用例仅在 Windows 文件锁语义下验证。");
         var log = new Log(_directory, LogLevel.Error, new RetentionPolicy(20, LogSizeUnit.MB, 1, LogRetentionUnit.Days));
 
         DateOnly stale = Today.AddDays(-10);
@@ -289,6 +290,28 @@ public sealed class LogRetentionTests : IDisposable
         }
 
         Assert.True(File.Exists(path));
+    }
+
+    [Fact]
+    public void DefaultPolicy_FallsBackToDefaultCapacityAndRetention()
+    {
+        RetentionPolicy policy = default;
+
+        Assert.Equal(RetentionPolicy.Default, policy.Normalized());
+        Assert.Equal(RetentionPolicy.Default.CapacityBytes, policy.CapacityBytes);
+        Assert.Equal(Today.AddDays(-RetentionPolicy.DefaultRetentionValue), policy.GetCutoffDate(Today));
+    }
+
+    [Fact]
+    public void NonPositiveValues_FallBackToDefaultCapacityAndRetention()
+    {
+        var nonPositive = new RetentionPolicy(0, LogSizeUnit.MB, -5, LogRetentionUnit.Days);
+        var invalidUnits = new RetentionPolicy(-1, (LogSizeUnit)99, 0, (LogRetentionUnit)99);
+
+        Assert.Equal(RetentionPolicy.Default, nonPositive.Normalized());
+        Assert.Equal(RetentionPolicy.Default, invalidUnits.Normalized());
+        Assert.Equal(RetentionPolicy.Default.CapacityBytes, nonPositive.CapacityBytes);
+        Assert.Equal(Today.AddDays(-RetentionPolicy.DefaultRetentionValue), invalidUnits.GetCutoffDate(Today));
     }
 
     private static string FileNameFor(DateOnly date)

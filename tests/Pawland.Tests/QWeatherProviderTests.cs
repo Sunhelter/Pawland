@@ -380,6 +380,77 @@ public sealed class QWeatherProviderTests : IDisposable
         Assert.False(provider.IsPaused);
     }
 
+    [Fact]
+    public async Task FetchAsync_WhenSecretReadThrows_ReturnsMissingCredentialWithoutThrowing()
+    {
+        using var client = new HttpClient(new RecordingHttpMessageHandler(_ => HttpResponses.Json(NowPayload)));
+        var location = new WeatherLocation("北京", 39.9042, 116.4074);
+
+        foreach (Exception ex in new Exception[]
+        {
+            new IOException("凭据文件不可读。"),
+            new InvalidOperationException("凭据解密失败。"),
+        })
+        {
+            var provider = new QWeatherProvider(
+                client,
+                new ThrowingReadSecretStore(ex),
+                CreateTracker(),
+                Host,
+                _clock.Read);
+
+            WeatherFetchResult result = await provider.FetchAsync(location, TestRuntime.Token);
+
+            Assert.False(result.Succeeded);
+            Assert.Equal(WeatherFailureKind.MissingCredential, result.FailureKind);
+            Assert.Contains("读取和风天气 API Key 失败", result.ErrorMessage!, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenPausedUntilUsesOtherOffset_FormatsMessageInLocalTime()
+    {
+        DateTimeOffset resumeAt = new(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
+        _clock.Now = resumeAt.AddHours(-1);
+
+        using var client = new HttpClient(new RecordingHttpMessageHandler(_ =>
+            HttpResponses.Json("{}", HttpStatusCode.TooManyRequests, retryAfterDate: resumeAt)));
+        QWeatherProvider provider = CreateProvider(client);
+        var location = new WeatherLocation("北京", 39.9042, 116.4074);
+
+        WeatherFetchResult rateLimited = await provider.FetchAsync(location, TestRuntime.Token);
+        Assert.False(rateLimited.Succeeded);
+        Assert.Equal(WeatherFailureKind.RateLimited, rateLimited.FailureKind);
+
+        WeatherFetchResult paused = await provider.FetchAsync(location, TestRuntime.Token);
+        Assert.False(paused.Succeeded);
+        Assert.Equal(WeatherFailureKind.Paused, paused.FailureKind);
+        Assert.Contains(
+            resumeAt.ToLocalTime().ToString("MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture),
+            paused.ErrorMessage!,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task FetchAsync_WhenApiCodeHasControlCharsAndExceedsLimit_SanitizesAndTruncates()
+    {
+        const string badCode = "999\n\rBadVeryLongCodeValue12345678901234567890";
+        using var client = new HttpClient(new RecordingHttpMessageHandler(_ =>
+            HttpResponses.Json($$"""{"code":"{{badCode.Replace("\n", "\\n").Replace("\r", "\\r")}}"}""")));
+        QWeatherProvider provider = CreateProvider(client);
+
+        WeatherFetchResult result = await provider.FetchAsync(
+            new WeatherLocation("北京", 39.9042, 116.4074),
+            TestRuntime.Token);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(WeatherFailureKind.InvalidResponse, result.FailureKind);
+        Assert.Contains("999BadVeryLongCodeValue123456789", result.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("1234567890", result.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain('\n', result.ErrorMessage!);
+        Assert.DoesNotContain('\r', result.ErrorMessage!);
+    }
+
     /// <summary>按路径返回实况或逐日预报。</summary>
     private static HttpResponseMessage RespondByPath(RecordedRequest request)
         => request.Uri.AbsolutePath.EndsWith("/v7/weather/now", StringComparison.Ordinal)
@@ -398,5 +469,15 @@ public sealed class QWeatherProviderTests : IDisposable
     {
         _secrets.WriteString(SecretSlots.QWeatherKey, ApiKey);
         return new QWeatherProvider(client, _secrets, tracker ?? CreateTracker(), Host, _clock.Read);
+    }
+
+    /// <summary>读取凭据时固定抛出指定异常的存储桩。</summary>
+    private sealed class ThrowingReadSecretStore(Exception toThrow) : ISecretStore
+    {
+        public byte[]? Read(string slot) => throw toThrow;
+
+        public void Write(string slot, byte[] value) { }
+
+        public bool Delete(string slot) => false;
     }
 }

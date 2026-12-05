@@ -30,8 +30,8 @@ public static class OutlineComposer
             return [];
         }
 
-        var screen = new PixelRect[localBounds.Count];
-        for (var i = 0; i < localBounds.Count; i++)
+        PixelRect[] screen = new PixelRect[localBounds.Count];
+        for (int i = 0; i < localBounds.Count; i++)
         {
             PixelRect local = localBounds[i];
             if (local.IsEmpty)

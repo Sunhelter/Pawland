@@ -88,12 +88,12 @@ public sealed class SettingsPanelTextTests
     public void FormatBridgeStatus_AppendsReportedPollInterval()
     {
         Assert.Equal(
-            "已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒检查",
+            "已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒轮询",
             AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, null, null, null, 60));
 
         string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
         Assert.Equal(
-            $"已配对 · 运行在 127.0.0.1:19820 · 脚本每 45 秒检查 · 最近同步 {clock}（Gemini · v0.3.0）",
+            $"已配对 · 运行在 127.0.0.1:19820 · 脚本每 45 秒轮询 · 最近同步 {clock}（Gemini · v0.3.0）",
             AiQuotaSettingsText.FormatBridgeStatus(
                 true,
                 19820,
@@ -179,7 +179,7 @@ public sealed class SettingsPanelTextTests
         Assert.StartsWith(AiQuotaSettingsText.BridgeWaiting, pending, StringComparison.Ordinal);
         Assert.Contains(clock, pending, StringComparison.Ordinal);
 
-        // 带失效原因时用分号接「当前显示…」，避免两句话粘成一句。
+        // 带失效原因时以中文括号追加缓存时刻，不粘连正文。
         var staleWithReason = new AiQuotaSnapshot
         {
             Provider = AiQuotaProviderKind.GeminiWeb,
@@ -191,7 +191,7 @@ public sealed class SettingsPanelTextTests
         };
 
         string withReason = AiQuotaSettingsText.FormatBridgeSnapshotStatus(staleWithReason);
-        Assert.Contains("后重新同步；当前显示", withReason, StringComparison.Ordinal);
+        Assert.Contains("后重新同步（缓存于 ", withReason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -618,8 +618,10 @@ public sealed class SettingsPanelTextTests
         string stale = AiQuotaSettingsText.FormatSnapshotStatus(
             new AiQuotaSnapshot { Succeeded = true, IsStale = true, FetchedAt = Now });
 
-        Assert.StartsWith("显示 ", stale, StringComparison.Ordinal);
-        Assert.EndsWith(" 的缓存数据", stale, StringComparison.Ordinal);
+        Assert.StartsWith("缓存于 ", stale, StringComparison.Ordinal);
+        Assert.Equal(
+            string.Create(CultureInfo.InvariantCulture, $"缓存于 {Now.ToLocalTime():HH:mm}"),
+            stale);
     }
 
     [Fact]
@@ -636,10 +638,10 @@ public sealed class SettingsPanelTextTests
         });
 
         Assert.StartsWith(
-            "Antigravity 网页会话已失效（HTTP 401），请在设置页「模型用量」中重新连接该账号；当前显示 ",
+            "Antigravity 网页会话已失效（HTTP 401），请在设置页「模型用量」中重新连接该账号（缓存于 ",
             status,
             StringComparison.Ordinal);
-        Assert.EndsWith(" 的数据。", status, StringComparison.Ordinal);
+        Assert.EndsWith("）。", status, StringComparison.Ordinal);
         Assert.DoesNotContain("缓存数据", status, StringComparison.Ordinal);
     }
 

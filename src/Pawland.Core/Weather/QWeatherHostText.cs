@@ -11,10 +11,10 @@ namespace Pawland.Core.Weather;
 public static class QWeatherHostText
 {
     /// <summary>未填写时的提示。</summary>
-    public const string MissingMessage = "未填写专属 Host：和风天气不可用，当前会回退为 Open-Meteo。";
+    public const string MissingMessage = "未填写专属 Host，和风天气暂不可用，当前将回退至 Open-Meteo。";
 
     /// <summary>格式不合法时的提示。</summary>
-    public const string InvalidMessage = "Host 格式不合法：必须是 *.qweatherapi.com 的子域名。";
+    public const string InvalidMessage = "专属 Host 格式不正确：须为 *.qweatherapi.com 子域名。";
 
     /// <summary>校验并给出提示文案。</summary>
     /// <param name="input">用户输入，可为空或 <see langword="null"/>。</param>

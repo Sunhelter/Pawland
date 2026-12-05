@@ -6,15 +6,15 @@ using Pawland.Core.Settings;
 namespace Pawland.Tests;
 
 /// <summary>
-/// Phase 2 增量配置的默认值、序列化往返与非法值兜底（ADR-0006 / ADR-0007 变更记录）。
+/// 灵动岛与模型用量配置的默认值、序列化往返与非法值回退（ADR-0006、ADR-0007）。
 /// 每个测试使用独立临时目录，不触碰用户的 <c>%APPDATA%</c>。
 /// </summary>
-public sealed class Phase2CoreDeltaSettingsTests : IDisposable
+public sealed class IslandAndQuotaSettingsTests : IDisposable
 {
     private readonly string _directory;
     private readonly string _settingsPath;
 
-    public Phase2CoreDeltaSettingsTests()
+    public IslandAndQuotaSettingsTests()
     {
         _directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
         _settingsPath = Path.Combine(_directory, "settings.json");
@@ -99,7 +99,7 @@ public sealed class Phase2CoreDeltaSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Load_ClampsNewIntervalsAndFallsBackToInvalidEnums()
+    public void Load_ClampsNewIntervalsAndInvalidEnumsFallBackToDefaults()
     {
         Directory.CreateDirectory(_directory);
         File.WriteAllText(
@@ -166,8 +166,9 @@ public sealed class Phase2CoreDeltaSettingsTests : IDisposable
     [InlineData(AiQuotaProviderKind.OpenCodeGo, false)]
     [InlineData(AiQuotaProviderKind.AntigravityWeb, false)]
     [InlineData(AiQuotaProviderKind.DeepSeekWeb, false)]
+    [InlineData(AiQuotaProviderKind.StitchWeb, false)]
     [InlineData((AiQuotaProviderKind)99, false)]
-    public void IsProviderEnabled_CoversAllFiveSources(AiQuotaProviderKind kind, bool expected)
+    public void IsProviderEnabled_CoversAllSources(AiQuotaProviderKind kind, bool expected)
     {
         AiQuotaSettings quota = PawlandSettings.CreateDefault().Island.AiQuota;
 
