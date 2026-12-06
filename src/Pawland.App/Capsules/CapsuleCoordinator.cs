@@ -46,6 +46,8 @@ internal sealed class CapsuleCoordinator : IDisposable
     private AiQuotaCapsuleService _quota;
     private QuotaBridgeServer? _bridge;
     private string _weatherSignature;
+    private string _weatherLocationSignature;
+    private WeatherLocationMode _weatherLocationMode;
     private int _bridgePort;
 
     private CancellationTokenSource? _session;
@@ -69,6 +71,8 @@ internal sealed class CapsuleCoordinator : IDisposable
         _dispatcher = dispatcher;
 
         _weatherSignature = BuildWeatherSignature();
+        _weatherLocationSignature = BuildWeatherLocationSignature();
+        _weatherLocationMode = settings.Island.Weather.LocationMode;
         _weather = composition.CreateWeatherService();
         _quota = composition.CreateAiQuotaService();
         _carousel = new AiQuotaCarouselState(settings.Island.AiQuota);
@@ -308,7 +312,8 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     /// <summary>
-    /// 配置变化后重新应用：天气数据源变化时重建服务，补启新打开的胶囊循环，并按新间隔重设轮播计时。
+    /// 配置变化后重新应用：天气数据源、定位方式与手动区划变化时重装配或重置天气服务，
+    /// 补启新打开的胶囊循环，并按新间隔重设轮播计时。
     /// 已经在跑的循环不会被取消，避免设置页连续调参时不断抛取消异常。
     /// </summary>
     public void ApplySettings()
@@ -318,12 +323,9 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        string signature = BuildWeatherSignature();
-        if (!string.Equals(signature, _weatherSignature, StringComparison.Ordinal))
+        if (ApplyWeatherSettings())
         {
-            _weatherSignature = signature;
-            _weather = _composition.CreateWeatherService();
-            _weather.RestoreFromCache();
+            StartWeatherRefresh();
         }
 
         // 桥接端口变化要重建监听：旧端口的监听必须先停，否则新服务会因独占绑定失败。
@@ -350,6 +352,27 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         UpdateCarouselTimer();
         PublishUpdated();
+    }
+
+    /// <summary>
+    /// 和风天气 API Key 保存或清除后重建天气服务并立即刷新：凭据变化只影响数据源实现内部的
+    /// 熔断状态，仅重置刷新节拍无法解除原凭据失败留下的暂停。
+    /// </summary>
+    /// <remarks>供设置页在写入或清除凭据后直接调用，不经过配置保存流程。</remarks>
+    public void ResetWeatherAfterCredentialChange()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RebuildWeatherService(clearAutoLocation: false);
+        _weatherSignature = BuildWeatherSignature();
+        _weatherLocationSignature = BuildWeatherLocationSignature();
+        _weatherLocationMode = _settings.Island.Weather.LocationMode;
+
+        PublishUpdated();
+        StartWeatherRefresh();
     }
 
     /// <summary>
@@ -925,5 +948,83 @@ internal sealed class CapsuleCoordinator : IDisposable
     {
         WeatherSettings weather = _settings.Island.Weather;
         return string.Concat(weather.Provider.ToString(), "|", weather.QWeatherHost);
+    }
+
+    /// <summary>天气刷新的重置判据：定位方式与手动区划共同决定目标位置。</summary>
+    private string BuildWeatherLocationSignature()
+    {
+        WeatherSettings weather = _settings.Island.Weather;
+        return string.Concat(
+            weather.LocationMode.ToString(),
+            "|",
+            weather.RegionCode,
+            "|",
+            weather.Province,
+            "|",
+            weather.City,
+            "|",
+            weather.District);
+    }
+
+    /// <summary>
+    /// 按当前天气配置重应用：数据源或专属 Host 变化时重装配服务，定位方式或手动区划变化时
+    /// 清掉刷新节拍与过期的定位结果。
+    /// </summary>
+    /// <returns>天气相关配置是否变化，供调用方决定是否立即刷新。</returns>
+    private bool ApplyWeatherSettings()
+    {
+        WeatherSettings weather = _settings.Island.Weather;
+        string signature = BuildWeatherSignature();
+        string locationSignature = BuildWeatherLocationSignature();
+        bool providerChanged = !string.Equals(signature, _weatherSignature, StringComparison.Ordinal);
+        bool locationChanged = !string.Equals(locationSignature, _weatherLocationSignature, StringComparison.Ordinal);
+        bool modeChanged = weather.LocationMode != _weatherLocationMode;
+
+        if (!providerChanged && !locationChanged)
+        {
+            return false;
+        }
+
+        _weatherSignature = signature;
+        _weatherLocationSignature = locationSignature;
+        _weatherLocationMode = weather.LocationMode;
+
+        if (providerChanged)
+        {
+            // 数据源变化会换掉实现类，旧实现内部的熔断与退避随之失效；自动定位结果与数据源无关，保留缓存。
+            RebuildWeatherService(clearAutoLocation: false);
+            return true;
+        }
+
+        // 切换定位方式必须重新定位；只改手动区划时自动定位结果与本次选择无关，保留缓存。
+        _weather.ResetSchedule(clearAutoLocation: modeChanged);
+        return true;
+    }
+
+    /// <summary>重装配天气服务并预填磁盘缓存，随后按需丢弃自动定位结果。</summary>
+    /// <param name="clearAutoLocation">为 <see langword="true"/> 时同时丢弃内存与磁盘中的自动定位结果。</param>
+    private void RebuildWeatherService(bool clearAutoLocation)
+    {
+        _weather = _composition.CreateWeatherService();
+        _weather.RestoreFromCache();
+        _weather.ResetSchedule(clearAutoLocation);
+    }
+
+    /// <summary>天气胶囊启用时立即刷新一次，让新地区或新数据源马上反映到灵动岛与设置页。</summary>
+    private void StartWeatherRefresh()
+    {
+        if (!_settings.Island.WeatherCapsuleEnabled)
+        {
+            return;
+        }
+
+        CancellationToken token;
+        lock (_gate)
+        {
+            token = _session is { } session ? session.Token : _lifetime.Token;
+        }
+
+        // 刷新主体自行收敛异常并发布更新，这里不等待结果。
+        _ = Task.Run(() => RefreshWeatherAsync(force: true, token), CancellationToken.None);
     }
 }

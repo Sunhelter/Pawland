@@ -5,9 +5,9 @@
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
         分组四：天气服务（ADR-0006、ADR-0007），对照 docs/design/03-4-settings-weather-service.html：
-        总开关置顶，其后「数据来源」「城市」「更新间隔」各一张卡片，卡片间距 6。
+        总开关置顶，其后「数据来源」「地区」「更新间隔」各一张卡片，卡片间距 6。
         和风天气的专属 Host 与 API Key 是数据来源卡片内的折叠子区，只在选中和风天气时展开；
-        城市按定位方式二选一，自动定位显示当前城市，手动选择显示可搜索的输入框。
+        地区按定位方式二选一，自动定位显示已匹配的区划，手动选择显示单行可编辑的地区下拉框。
         API Key 仅经 Windows 本地加密保存（ADR-0005），界面永远只显示已配置 / 未配置。
     -->
     <StackPanel Margin="32,8,32,32">
@@ -154,7 +154,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- 城市：自动定位与手动选择各一行，互斥显示 -->
+            <!-- 地区：自动定位与手动选择各一行，互斥显示 -->
             <Border Margin="0,6,0,0" Style="{StaticResource SettingsCardStyle}">
                 <StackPanel>
                     <Border Style="{StaticResource SettingsRowStyle}">
@@ -165,9 +165,9 @@
                             </Grid.ColumnDefinitions>
 
                             <StackPanel Margin="0,0,16,0">
-                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="城市" />
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="地区" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="自动定位当前城市，或手动输入并选择目标城市" />
+                                           Text="自动定位当前地区，或手动输入并选择目标地区" />
                             </StackPanel>
 
                             <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
@@ -189,7 +189,7 @@
                         </Grid>
                     </Border>
 
-                    <!-- 自动定位：只读展示当前生效城市 -->
+                    <!-- 自动定位：只读展示当前生效地区 -->
                     <Border x:Name="AutoCityRow"
                             Padding="16,12"
                             Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
@@ -206,7 +206,7 @@
                                        FontSize="13"
                                        FontWeight="Medium"
                                        Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                       Text="当前定位城市" />
+                                       Text="当前定位地区" />
 
                             <Border Grid.Column="1"
                                     Padding="10,4"
@@ -239,7 +239,7 @@
                         </Grid>
                     </Border>
 
-                    <!-- 手动选择：搜索并选中城市 -->
+                    <!-- 手动选择：单行可编辑下拉框，候选由本地行政区划目录过滤 -->
                     <Border x:Name="ManualCityRow"
                             Padding="16,12"
                             Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
@@ -247,47 +247,30 @@
                             BorderThickness="0,1,0,0"
                             CornerRadius="0,0,7,7"
                             Visibility="Collapsed">
-                        <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                                <TextBlock VerticalAlignment="Center"
-                                           FontSize="13"
-                                           FontWeight="Medium"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                           Text="选中城市" />
+                            <TextBlock VerticalAlignment="Center"
+                                       FontSize="13"
+                                       FontWeight="Medium"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Text="选中地区" />
 
-                                <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                    <TextBox x:Name="CitySearchBox"
-                                             Width="224"
-                                             Height="34"
-                                             VerticalContentAlignment="Center"
-                                             KeyDown="OnCitySearchKeyDown"
-                                             TextChanged="OnCitySearchTextChanged" />
-                                    <Button x:Name="CitySearchButton"
-                                            Height="34"
-                                            MinWidth="72"
-                                            Margin="8,0,0,0"
-                                            Padding="12,3"
-                                            Click="OnCitySearchClick"
-                                            Content="搜索城市" />
-                                </StackPanel>
-                            </Grid>
-
-                            <ListBox x:Name="CityResults"
-                                     MaxHeight="132"
-                                     Margin="0,8,0,0"
-                                     DisplayMemberPath="Display"
-                                     SelectionChanged="OnCitySelected"
-                                     Visibility="Collapsed" />
-
-                            <TextBlock x:Name="CitySearchStatusText"
-                                       Style="{StaticResource SettingsHintStyle}"
-                                       Text="输入城市名后按回车或点击「搜索城市」，从候选中选择" />
-                        </StackPanel>
+                            <ComboBox x:Name="CityBox"
+                                      Grid.Column="1"
+                                      Width="320"
+                                      Height="34"
+                                      VerticalAlignment="Center"
+                                      DisplayMemberPath="FullName"
+                                      IsEditable="True"
+                                      IsTextSearchEnabled="False"
+                                      KeyDown="OnCityKeyDown"
+                                      SelectionChanged="OnCitySelectionChanged"
+                                      StaysOpenOnEdit="True" />
+                        </Grid>
                     </Border>
                 </StackPanel>
             </Border>
@@ -345,12 +328,6 @@
                     </Border>
                 </StackPanel>
             </Border>
-
-            <!-- 保存与刷新结果的统一提示 -->
-            <TextBlock x:Name="StatusText"
-                       Margin="2,10,0,0"
-                       Style="{StaticResource SettingsHintStyle}"
-                       Visibility="Collapsed" />
 
             <!-- 数据来源声明 -->
             <TextBlock Margin="2,10,0,0"

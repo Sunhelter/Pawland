@@ -40,6 +40,9 @@ internal sealed class CapsuleComposition : IDisposable
     private readonly PawlandSettings _settings;
     private readonly HttpClient _httpClient;
 
+    /// <summary>和风天气的月度请求计数：天气请求与位置转换共用同一实例，重建服务不会出现两份计数。</summary>
+    private MonthlyQuotaTracker? _qweatherQuota;
+
     /// <summary>初始化胶囊服务组合根并创建共享安全存储、日志与 HTTP 客户端。</summary>
     /// <param name="settings">已加载的配置，运行期修改后按最新值装配服务。</param>
     public CapsuleComposition(PawlandSettings settings)
@@ -123,7 +126,7 @@ internal sealed class CapsuleComposition : IDisposable
             CapsulesJsonContext.Default.AutoLocationCacheState);
 
         // 天气请求与位置转换共用同一月度配额计数，避免两条路径各自记账。
-        MonthlyQuotaTracker? quotaTracker = CreateQWeatherQuotaTracker();
+        MonthlyQuotaTracker? quotaTracker = GetQWeatherQuotaTracker();
 
         return new WeatherCapsuleService(
             _settings.Island.Weather,
@@ -223,15 +226,22 @@ internal sealed class CapsuleComposition : IDisposable
         return new WeatherLocationResolver(resolvers, cache);
     }
 
-    /// <summary>按当前配置创建和风天气的月度请求计数，配置不完整时返回 <see langword="null"/>。</summary>
+    /// <summary>
+    /// 取和风天气的月度请求计数实例，配置不完整时返回 <see langword="null"/>。
+    /// 同一进程内只保留一份：天气服务重建时沿用原实例，计数文件不会被两个实例各自累加。
+    /// </summary>
     /// <returns>共用的计数实例；未选择和风天气或专属 Host 不合法时为 <see langword="null"/>。</returns>
-    private MonthlyQuotaTracker? CreateQWeatherQuotaTracker()
+    private MonthlyQuotaTracker? GetQWeatherQuotaTracker()
     {
         WeatherSettings weather = _settings.Island.Weather;
 
-        return weather.Provider == WeatherProviderKind.QWeather
-            && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out _)
-            ? new MonthlyQuotaTracker(Path.Combine(PawlandPaths.CacheDirectory, QWeatherQuotaFileName))
-            : null;
+        if (weather.Provider != WeatherProviderKind.QWeather
+            || !QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out _))
+        {
+            return null;
+        }
+
+        return _qweatherQuota ??= new MonthlyQuotaTracker(
+            Path.Combine(PawlandPaths.CacheDirectory, QWeatherQuotaFileName));
     }
 }
