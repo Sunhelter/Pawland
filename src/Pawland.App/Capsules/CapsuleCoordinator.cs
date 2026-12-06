@@ -655,7 +655,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         try
         {
-            await service.RefreshAsync(force, token).ConfigureAwait(false);
+            LogWeatherOutcome(await service.RefreshAsync(force, token).ConfigureAwait(false));
         }
         catch (OperationCanceledException)
         {
@@ -670,6 +670,25 @@ internal sealed class CapsuleCoordinator : IDisposable
             EndRefresh();
             PublishUpdated();
         }
+    }
+
+    /// <summary>记录一次天气刷新的结果：失败原因按 Warning 落盘，成功只记使用的地区。</summary>
+    /// <param name="snapshot">刷新后的快照。</param>
+    private void LogWeatherOutcome(WeatherSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
+        {
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "weather/refresh", snapshot.ErrorMessage);
+            return;
+        }
+
+        string city = string.IsNullOrWhiteSpace(snapshot.CityName) ? WeatherLocation.DefaultName : snapshot.CityName;
+        Diagnostics.Write(DateTimeOffset.Now, LogLevel.Information, "weather/refresh", string.Concat("天气已更新：", city));
     }
 
     /// <summary>错峰刷新队列中的下一个来源，并让轮播切到刚完成刷新的来源。</summary>

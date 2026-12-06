@@ -200,6 +200,63 @@ public sealed class RegionCatalogTests : IDisposable
     }
 
     [Fact]
+    public void ParseCatalog_HandlesTwelveDigitCodesAndProvinceLevelDistricts()
+    {
+        const string payload =
+            """
+            {
+              "status": 200,
+              "data": {
+                "children": [
+                  {
+                    "code": "110000000000",
+                    "name": "北京市",
+                    "level": 1,
+                    "type": "直辖市",
+                    "children": [
+                      { "code": "110101000000", "name": "东城区", "level": 3, "type": "市辖区", "children": [] },
+                      { "code": "110105000000", "name": "朝阳区", "level": 3, "type": "市辖区", "children": [] }
+                    ]
+                  },
+                  {
+                    "code": "420000000000",
+                    "name": "湖北省",
+                    "level": 1,
+                    "children": [
+                      {
+                        "code": "420100000000",
+                        "name": "武汉市",
+                        "level": 2,
+                        "children": [
+                          { "code": "420102000000", "name": "江岸区", "level": 3, "children": [] }
+                        ]
+                      },
+                      { "code": "429004000000", "name": "仙桃市", "level": 3, "type": "县级市", "children": [] }
+                    ]
+                  },
+                  { "code": "810000000000", "name": "香港特别行政区", "level": 1, "children": [] },
+                  { "code": "资料暂缺", "name": "台湾省", "level": 1, "children": null }
+                ]
+              }
+            }
+            """;
+
+        IReadOnlyList<AdministrativeRegion> regions = McaRegionCatalogService.ParseCatalog(payload);
+
+        Assert.Collection(
+            regions,
+            region => AssertRegion(region, "110101", "北京市", "东城区", "北京市 东城区"),
+            region => AssertRegion(region, "110105", "北京市", "朝阳区", "北京市 朝阳区"),
+            region => AssertRegion(region, "420102", "湖北省", "江岸区", "湖北省 武汉市 江岸区"),
+            region => AssertRegion(region, "429004", "湖北省", "仙桃市", "湖北省 仙桃市"),
+            region => AssertRegion(region, "810000", "香港特别行政区", "香港特别行政区", "香港特别行政区"));
+
+        // 区划代码统一为六位，代码缺失的省级节点不生成条目。
+        Assert.All(regions, region => Assert.Equal(AdministrativeRegion.CodeLength, region.Code.Length));
+        Assert.DoesNotContain(regions, region => region.FullName.Contains("台湾省", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ParseCatalog_DeduplicatesCodesAndSkipsInvalidNodes()
     {
         IReadOnlyList<AdministrativeRegion> regions = McaRegionCatalogService.ParseCatalog(CatalogPayload);

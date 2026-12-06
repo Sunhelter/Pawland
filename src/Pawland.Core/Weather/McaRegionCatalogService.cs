@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 
 namespace Pawland.Core.Weather;
 
@@ -10,6 +12,8 @@ namespace Pawland.Core.Weather;
 /// <remarks>
 /// <para>目录接口免 API Key，默认地址见 <see cref="DefaultEndpoint"/>，构造时可替换以支持离线测试。</para>
 /// <para>并发触发刷新时共用同一个拉取任务，避免首次加载或过期瞬间重复请求。</para>
+/// <para>接口返回的区划代码为 12 位（六位代码补零），解析时归一化为六位；直辖市与省直辖县级行政区的
+/// 区县直接挂在省级节点下，没有地级市层。</para>
 /// </remarks>
 public sealed class McaRegionCatalogService : IRegionCatalogService
 {
@@ -44,6 +48,7 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
     private readonly JsonFileCache<RegionCatalogCacheState>? _cache;
     private readonly string _endpoint;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly Log? _log;
 
     private IReadOnlyList<AdministrativeRegion> _regions = [];
     private DateTimeOffset? _fetchedAt;
@@ -55,12 +60,14 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
     /// <param name="cache">目录磁盘缓存；不传时只使用内存中的目录。</param>
     /// <param name="endpoint">目录接口地址，默认 <see cref="DefaultEndpoint"/>。</param>
     /// <param name="clock">取当前时间的委托，便于测试缓存有效期。</param>
+    /// <param name="log">诊断日志；不传时拉取结果只体现在返回值上。</param>
     /// <exception cref="ArgumentException"><paramref name="endpoint"/> 为空或仅含空白。</exception>
     public McaRegionCatalogService(
         HttpClient httpClient,
         JsonFileCache<RegionCatalogCacheState>? cache = null,
         string endpoint = DefaultEndpoint,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        Log? log = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
@@ -69,6 +76,7 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
         _cache = cache;
         _endpoint = endpoint;
         _clock = clock ?? (() => DateTimeOffset.Now);
+        _log = log;
     }
 
     /// <inheritdoc />
@@ -244,6 +252,7 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             // 网络、超时与解析异常一律降级为使用既有缓存，不阻塞本地检索与自动定位匹配。
+            _log?.Write(DateTimeOffset.Now, LogLevel.Warning, "catalog/fetch", ex);
             parsed = null;
         }
 
@@ -262,7 +271,7 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
     }
 
     /// <summary>请求目录接口并解析响应正文。</summary>
-    /// <returns>区划条目；请求失败或响应结构无效时为 <see langword="null"/>。</returns>
+    /// <returns>区划条目；请求失败、响应结构无效或无可用条目时为 <see langword="null"/>。</returns>
     private async Task<IReadOnlyList<AdministrativeRegion>?> FetchAsync()
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_endpoint));
@@ -272,11 +281,32 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
 
         if (!outcome.IsSuccess)
         {
+            _log?.Write(
+                DateTimeOffset.Now,
+                LogLevel.Warning,
+                "catalog/fetch",
+                string.Concat(
+                    "区划目录接口返回 ",
+                    outcome.StatusCode.ToString(CultureInfo.InvariantCulture),
+                    "，沿用本地缓存。"));
+
             return null;
         }
 
         IReadOnlyList<AdministrativeRegion> regions = ParseCatalog(outcome.Body);
-        return regions.Count > 0 ? regions : null;
+        if (regions.Count == 0)
+        {
+            _log?.Write(DateTimeOffset.Now, LogLevel.Warning, "catalog/parse", "区划目录响应没有可用条目，沿用本地缓存。");
+            return null;
+        }
+
+        _log?.Write(
+            DateTimeOffset.Now,
+            LogLevel.Information,
+            "catalog/fetch",
+            string.Concat("区划目录已更新，共 ", regions.Count.ToString(CultureInfo.InvariantCulture), " 条。"));
+
+        return regions;
     }
 
     /// <summary>等待共享拉取任务，仅按当前调用方的令牌取消等待。</summary>
@@ -382,17 +412,38 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
             return;
         }
 
-        List<JsonElement> cities = ReadChildren(node, 2);
-        if (cities.Count == 0)
+        bool collected = false;
+        if (node.TryGetProperty("children", out JsonElement array) && array.ValueKind == JsonValueKind.Array)
         {
-            // 没有下级区划的省级节点（如特别行政区）以自身作为条目。
-            AddRegion(regions, codes, ReadCode(node), provinceName, string.Empty, string.Empty);
-            return;
+            foreach (JsonElement child in array.EnumerateArray())
+            {
+                switch (ReadLevel(child))
+                {
+                    case 2:
+                        CollectCity(child, provinceName, regions, codes);
+                        collected = true;
+                        break;
+
+                    // 直辖市与省直辖县级行政区没有地级市层，区县直接挂在省级节点下。
+                    case 3:
+                        AddRegion(
+                            regions,
+                            codes,
+                            ReadCode(child),
+                            provinceName,
+                            string.Empty,
+                            WeatherJson.ReadString(child, "name"));
+
+                        collected = true;
+                        break;
+                }
+            }
         }
 
-        foreach (JsonElement city in cities)
+        if (!collected)
         {
-            CollectCity(city, provinceName, regions, codes);
+            // 没有下级区划的省级节点（如香港特别行政区）以自身作为条目。
+            AddRegion(regions, codes, ReadCode(node), provinceName, string.Empty, string.Empty);
         }
     }
 
@@ -510,10 +561,17 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
             ? (int)Math.Round(level, MidpointRounding.AwayFromZero)
             : -1;
 
-    /// <summary>读取节点的行政区划代码。</summary>
+    /// <summary>读取节点的行政区划代码，超过六位时取前六位。</summary>
     /// <param name="node">区划节点。</param>
-    /// <returns>代码文本；缺失时为空串。</returns>
-    private static string ReadCode(JsonElement node) => WeatherJson.ReadString(node, "code");
+    /// <returns>六位代码文本；缺失或不足六位时原样返回。</returns>
+    private static string ReadCode(JsonElement node)
+    {
+        string code = WeatherJson.ReadString(node, "code");
+
+        return code.Length > AdministrativeRegion.CodeLength
+            ? code[..AdministrativeRegion.CodeLength]
+            : code;
+    }
 
     /// <summary>判断名称是否为虚拟归集层。</summary>
     /// <param name="name">节点名称。</param>

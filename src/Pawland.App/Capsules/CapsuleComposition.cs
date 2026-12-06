@@ -69,7 +69,8 @@ internal sealed class CapsuleComposition : IDisposable
             _httpClient,
             new JsonFileCache<RegionCatalogCacheState>(
                 Path.Combine(PawlandPaths.CacheDirectory, McaRegionCatalogService.CacheFileName),
-                CapsulesJsonContext.Default.RegionCatalogCacheState));
+                CapsulesJsonContext.Default.RegionCatalogCacheState),
+            log: Diagnostics);
 
         IpCity = new ItdogIpCityLookup(_httpClient);
 

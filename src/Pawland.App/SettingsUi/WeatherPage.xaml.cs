@@ -46,6 +46,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     private bool _manualCityPending;
     private bool _fillingCity;
     private bool _autoLocationRequested;
+    private bool _autoLocationFailed;
     private bool _autoLocationFailureLogged;
     private int _refreshCooldownRemaining;
 
@@ -549,10 +550,11 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         if (weather.AutoLocation is { } region)
         {
+            _autoLocationFailed = false;
             return region.FullName;
         }
 
-        if (weather.LastAutoLocationFailed)
+        if (weather.LastAutoLocationFailed || _autoLocationFailed)
         {
             LogAutoLocationFailure();
             return "自动定位失败，请手动选择地区";
@@ -578,6 +580,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         _autoLocationRequested = true;
+        _autoLocationFailed = false;
+        WriteLog(LogLevel.Information, "自动定位补刷新已发起。");
         _ = RefreshForAutoLocationAsync(coordinator);
     }
 
@@ -597,7 +601,6 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         {
             if (!_session.IsClosed)
             {
-                _autoLocationRequested = false;
                 _session.Composition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "weather/auto-location", ex);
             }
         }
@@ -605,6 +608,13 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         {
             if (!_session.IsClosed)
             {
+                // 补定位结束仍无结果时按失败展示，下次进页面可以重新发起。
+                _autoLocationRequested = false;
+                _autoLocationFailed = coordinator.Weather.AutoLocation is null;
+                WriteLog(
+                    _autoLocationFailed ? LogLevel.Warning : LogLevel.Information,
+                    _autoLocationFailed ? "自动定位补刷新结束，未获得区划。" : "自动定位补刷新结束，已获得区划。");
+
                 UpdateAutoCityText();
             }
         }
@@ -619,12 +629,14 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         _autoLocationFailureLogged = true;
-        _session.Composition?.Diagnostics.Write(
-            DateTimeOffset.Now,
-            LogLevel.Warning,
-            "weather/auto-location",
-            "自动定位没有匹配到区划，界面提示手动选择地区。");
+        WriteLog(LogLevel.Warning, "自动定位没有匹配到区划，界面提示手动选择地区。");
     }
+
+    /// <summary>写一条设置页诊断日志；组合根缺失时忽略。</summary>
+    /// <param name="level">日志级别。</param>
+    /// <param name="message">日志内容。</param>
+    private void WriteLog(LogLevel level, string message)
+        => _session.Composition?.Diagnostics.Write(DateTimeOffset.Now, level, "weather/auto-location", message);
 
     /// <summary>确保本地行政区划目录已载入；目录不可用时只提示，不阻塞输入。</summary>
     private async Task EnsureRegionCatalogAsync()
