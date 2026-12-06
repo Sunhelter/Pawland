@@ -237,3 +237,24 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - **自动定位组合与回退**：`IpCityGeocodingService` 先取 IP 归属城市，再按「和风（带 `adm`，无结果去掉 `adm` 重查）→ Open-Meteo（`admin1` 与省名按后缀归一化比较，未命中时取首项，城市查不到再按省名查一次）」解析坐标；手动搜索同样在主搜索器返回空集合时回退备用搜索器。
   - **定位缓存**：成功结果按 `(City, Region)` 与 `WeatherCapsuleService.LocationLifetime`（6 小时）复用，内存命中优先、其次磁盘 `autolocation.json`，避免每次刷新重复消耗地理编码请求；缓存只写 IP、城市、省名、展示名、经纬度、时区与定位时刻，不含凭据，写盘失败仅降级为下次启动无缓存。IP 查询失败或全部地理编码未命中时回退最近一次有效定位，仍无数据则返回空，由界面提示手动选择城市。
   - **调度侧联动**：`WeatherCapsuleService.RestoreFromCache` 同步预载自动定位缓存作为回退候选（坐标合法性校验后才采用），并对外暴露只读 `AutoLocation` 与 `LastAutoLocationFailed` 作为设置页的单一真源；新增 `ResetSchedule(bool clearAutoLocation = false)`，在切换城市、定位方式、数据源或凭据后清除刷新退避与节拍并使下次刷新立即到期，需要时一并丢弃内存与磁盘的定位缓存。重置会递增代际版本号，在途的定位结果返回时据此丢弃，不再回写状态与缓存；定位缓存的有效期按「当前时间 − 定位时刻」落在 `[0, 6 小时)` 判定，时钟回拨或未来时间戳一律按过期处理并重新定位。
+
+- 2026-12-06：天气位置架构升级为「自有行政区划目录 + 数据源接口位置转换」两层解耦设计：
+  - **第一层：Pawland 自有行政区划位置定义（区县级封顶）**：
+    - **权威目录数据源**：接入民政部「中国·国家地名信息库」公开只读 REST 接口（文档页 `https://dmfw.mca.gov.cn/interface.html`），调用 `GET https://dmfw.mca.gov.cn/9095/xzqh/getList?code=&maxLevel=3`（可选 `year`，缺省为最新年版，免 API Key；响应满足 `status == 200` 且根节点为 `data.children[]`，节点含 `code`、`name`、`level`、`children`）。
+    - **区县级封顶与层级归一化**：仅解析至区县级（`level <= 3`），不对不设区的地级市下钻街道/镇级（`level >= 4`）。结构化位置字段为标准行政区划代码 `Code` 及 `Province`、`City`、`District`：
+      - 普通三级省市区（如 `浙江省` / `杭州市` / `西湖区`）：完整展示名为 `浙江省 杭州市 西湖区`，简短展示名为 `西湖区`。
+      - 直辖市（北京、天津、上海、重庆）：去除虚拟「市辖区」与同级重名，完整展示名为两段（如 `北京市 朝阳区`），简短展示名为末级区县（如 `朝阳区`）。
+      - 不设区的地级市（如东莞、中山、儋州、嘉峪关）与省直辖县级行政区（如仙桃、济源、石河子）：按实际层级展示、不补空占位段（如 `广东省 东莞市`、`湖北省 仙桃市`），简短展示名为末级名称（如 `东莞市`、`仙桃市`）。
+    - **本地目录缓存（1 天刷新一次）**：解析后的扁平化行政区划目录经 `JsonFileCache` 原子写入 `%APPDATA%\Pawland\cache\regions.json`，有效期 **1 天（24 小时）**；有效期内直接复用本地目录，过期后重新拉取民政部接口刷新；网络异常或接口不可用时继续回退使用既有本地缓存（即使已超过 1 天），不阻塞本地搜索与自动定位匹配。
+    - **展示分层口径**：设置页手动选择下拉框与自动定位城市胶囊统一展示完整展示名（`浙江省 杭州市 西湖区` / `北京市 朝阳区` / `广东省 东莞市`）；灵动岛展开卡片（`CapsuleFlyoutModel`）与收起态悬停提示（`CapsuleContentView`）统一只展示最末级简短展示名（如 `西湖区` / `朝阳区` / `东莞市`）。
+    - **自动定位匹配与主城区补齐**：沿用 `ItdogIpCityLookup` 获取公网 IP 归属省/市，在自有行政区划目录中按省/市归一匹配；当自动定位仅精确到地级市（或直辖市）而未到区县时，**自动取该市下区县列表的第一项**（按官方区划代码序首项，通常为主城区）；命中不设区的地级市时直接使用该市本身。
+  - **第二层：天气数据源接口位置转换与扩展缓存**：
+    - 按当前选中的天气数据源（`OpenMeteo` / `QWeather`）将第一层标准区划条目转换为对应天气接口所需的目标参数，并按 `(区划代码, Provider)` 持久化缓存在本地（如 `%APPDATA%\Pawland\cache\weather-location-map.json`），避免重复请求第三方地理编码接口并降低和风天气月度配额消耗。
+    - **数据源标识与参数扩展字段**：在转换缓存记录与解析后的目标位置模型中新增 **`Provider`**（`WeatherProviderKind`，标识对应天气数据源）与 **`ProviderRemark`**（`string`，记录该数据源专用位置参数或补充元数据，为后续扩展更多天气数据源预留能力）：
+      - **和风天气（`QWeather`）**：经专属 Host 调用 `/geo/v2/city/lookup`（结合区县名与上级省/市消歧）解析，将官方 `LocationID` 及对应参数记入 `ProviderRemark`，天气实况与逐日预报请求优先使用官方 `LocationID`（缺失时回退经纬度坐标）。
+      - **Open-Meteo（`OpenMeteo`）**：经 Open-Meteo Geocoding 结合区县与省/市消歧解析经纬度与时区，转换结果与对应参数同步记录至缓存与 `ProviderRemark`。
+  - **配置模型更新（无存量迁移）**：
+    - 项目尚未正式发布、无存量用户，`WeatherSettings` 直接改为保存结构化自有区划字段（如区划代码与 `省 / 市 / 区县`），**直接移除旧的手动 `CityName`、`Latitude`、`Longitude`、`TimeZone` 配置项，不做旧配置迁移**；`Normalize()` 遇到手动模式但区划信息不完整时直接回退至 `WeatherLocationMode.Auto`。
+  - **设置页 UI 形态约束**：
+    - 手动选择保留单行可编辑 `ComboBox`（`CityBox`，`Width="320"`、`Height="34"`、`IsEditable="True"`、`IsTextSearchEnabled="False"`、`StaysOpenOnEdit="True"`），后端过滤完全由本地自有行政区划目录驱动，不再请求第三方天气接口搜城市；
+    - 保留 `AutoCityRow` 定位城市胶囊与设置窗口顶部浮层 `SettingsWindow.ShowHint(...)`，移除页面底部 `StatusText`。
