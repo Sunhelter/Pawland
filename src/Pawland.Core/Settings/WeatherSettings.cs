@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Pawland.Core.Weather;
 
 namespace Pawland.Core.Settings;
@@ -7,8 +8,8 @@ namespace Pawland.Core.Settings;
 /// 和风天气的 API Key 经由 <see cref="Pawland.Core.Security.ISecretStore"/>。
 /// </summary>
 /// <remarks>
-/// <para>手动定位保存第一层的结构化区划（区划代码与省、市、区县），不再保存地名与经纬度；
-/// 坐标由第二层按当前数据源转换得到并单独缓存。</para>
+/// <para>手动定位保存第一层的结构化区划（区划代码与省、市、区县）；坐标与数据源专用位置参数
+/// 由第二层按当前数据源转换并单独缓存。</para>
 /// <para>手动模式下区划信息不完整时，<see cref="Normalize"/> 会将定位方式回退至
 /// <see cref="WeatherLocationMode.Auto"/>，避免出现「已选手动但没有任何可用区划」的状态。</para>
 /// </remarks>
@@ -54,6 +55,7 @@ public sealed class WeatherSettings
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
 
     /// <summary>是否已配置完整可用的手动区划。</summary>
+    [JsonIgnore]
     public bool HasManualRegion => ToRegion() is not null;
 
     /// <summary>把配置中的结构化字段转换为区划条目。</summary>

@@ -140,9 +140,10 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         string json = File.ReadAllText(_settingsPath);
 
-        // 手改配置时不必记枚举序号。
+        // 手改配置时不必记枚举序号，计算属性不写入配置文件。
         Assert.Contains("\"qWeather\"", json, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\"timed\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("hasManualRegion", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

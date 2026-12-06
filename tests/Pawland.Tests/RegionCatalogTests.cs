@@ -160,6 +160,46 @@ public sealed class RegionCatalogTests : IDisposable
     }
 
     [Fact]
+    public void ParseCatalog_DropsSameNameIntermediateCityLevel()
+    {
+        const string payload =
+            """
+            {
+              "status": 200,
+              "data": {
+                "children": [
+                  {
+                    "code": "110000",
+                    "name": "北京市",
+                    "level": 1,
+                    "children": [
+                      {
+                        "code": "110100",
+                        "name": "北京市",
+                        "level": 2,
+                        "children": [
+                          { "code": "110105", "name": "朝阳区", "level": 3 }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+            """;
+
+        IReadOnlyList<AdministrativeRegion> regions = McaRegionCatalogService.ParseCatalog(payload);
+
+        AdministrativeRegion region = Assert.Single(regions);
+        Assert.Equal("110105", region.Code);
+        Assert.Equal("北京市", region.Province);
+        Assert.Equal(string.Empty, region.City);
+        Assert.Equal("朝阳区", region.District);
+        Assert.Equal("北京市 朝阳区", region.FullName);
+        Assert.Equal("朝阳区", region.ShortName);
+    }
+
+    [Fact]
     public void ParseCatalog_DeduplicatesCodesAndSkipsInvalidNodes()
     {
         IReadOnlyList<AdministrativeRegion> regions = McaRegionCatalogService.ParseCatalog(CatalogPayload);

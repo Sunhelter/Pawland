@@ -31,7 +31,7 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
     /// <summary>归集层名称的固定后缀，如「省直辖县级行政区划」「自治区直辖县级行政区划」。</summary>
     private const string VirtualAggregationSuffix = "直辖县级行政区划";
 
-    /// <summary>自动定位匹配时的层级优先顺序：先市名，再区县，最后才按省名兜底。</summary>
+    /// <summary>自动定位匹配时的层级优先顺序：先市名，再区县，最后按省名回退。</summary>
     private static readonly RegionMatchLevel[] MatchLevels =
     [
         RegionMatchLevel.City,
@@ -173,7 +173,7 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
 
         string cityText = city.Trim();
 
-        // 存在省名时先在全层级内限定同省，避免跨省同名地区互相顶掉；
+        // 存在省名时先在全层级内限定同省，避免跨省同名地区产生误匹配；
         // 同省无匹配时再放开省名重试，覆盖 IP 归属省与目录省名写法不一致的情形。
         if (!string.IsNullOrWhiteSpace(province))
         {
@@ -413,10 +413,11 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
             return;
         }
 
-        if (IsVirtualAggregation(cityName))
+        List<JsonElement> districts = ReadChildren(node, 3);
+        if (IsVirtualAggregation(cityName) || string.Equals(cityName, provinceName, StringComparison.Ordinal))
         {
-            // 「市辖区」「县」「省直辖县级行政区划」只是归集层，其区县直接挂在省下，不补空占位层。
-            foreach (JsonElement district in ReadChildren(node, 3))
+            // 「市辖区」「县」「省直辖县级行政区划」及与直辖市同名的中间层仅作归集，其区县直接挂在省下，不补空占位层。
+            foreach (JsonElement district in districts)
             {
                 AddRegion(
                     regions,
@@ -427,10 +428,14 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
                     WeatherJson.ReadString(district, "name"));
             }
 
+            if (districts.Count == 0 && string.Equals(cityName, provinceName, StringComparison.Ordinal))
+            {
+                AddRegion(regions, codes, ReadCode(node), provinceName, string.Empty, string.Empty);
+            }
+
             return;
         }
 
-        List<JsonElement> districts = ReadChildren(node, 3);
         if (districts.Count == 0)
         {
             // 不设区的地级市：街道与镇级不下钻，以市本身作为条目。
@@ -587,7 +592,7 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
             RegionMatchLevel.City => RegionName.Matches(region.City, city),
             RegionMatchLevel.District => RegionName.Matches(region.District, city),
 
-            // 直辖市与特别行政区的条目没有市级段，只有这类条目才允许按省名兜底，
+            // 直辖市与特别行政区的条目没有市级段，只有这类条目才允许按省名回退，
             // 避免「吉林省 吉林市」被省内的长春市抢先命中。
             _ => region.City.Length == 0 && RegionName.Matches(region.Province, city),
         };

@@ -244,7 +244,7 @@ public sealed class QWeatherGeocodingService : IWeatherLocationResolver
     /// <returns>转换得到的位置；没有同省候选时为 <see langword="null"/>。</returns>
     /// <remarks>
     /// 去掉 <c>adm</c> 重查时接口可能返回其他省份的同名地点，因此省份均已知且不一致的候选一律拒绝，
-    /// 只有接口未给出省份的候选才作为兜底，避免把错误省份的 <c>LocationID</c> 长期写进缓存。
+    /// 只有接口未给出省份的候选才作为回退，避免把错误省份的 <c>LocationID</c> 长期写进缓存。
     /// </remarks>
     private static WeatherLocation? Pick(IReadOnlyList<QWeatherPlace> places, AdministrativeRegion region)
     {

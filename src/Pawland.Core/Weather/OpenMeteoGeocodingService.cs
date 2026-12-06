@@ -169,7 +169,7 @@ public sealed class OpenMeteoGeocodingService : IWeatherLocationResolver
             }
         }
 
-        // 同名地区可能跨省，省名已知时不接受其他省份的候选，只保留接口未给出省份的兜底项。
+        // 同名地区可能跨省，省名已知时不接受其他省份的候选，只保留接口未给出省份的回退项。
         return scoped?.ToLocation(region) ?? unknownRegion?.ToLocation(region);
     }
 
