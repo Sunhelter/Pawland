@@ -31,6 +31,14 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
     /// <summary>归集层名称的固定后缀，如「省直辖县级行政区划」「自治区直辖县级行政区划」。</summary>
     private const string VirtualAggregationSuffix = "直辖县级行政区划";
 
+    /// <summary>自动定位匹配时的层级优先顺序：先市名，再区县，最后才按省名兜底。</summary>
+    private static readonly RegionMatchLevel[] MatchLevels =
+    [
+        RegionMatchLevel.City,
+        RegionMatchLevel.District,
+        RegionMatchLevel.Province,
+    ];
+
     private readonly Lock _gate = new();
     private readonly HttpClient _httpClient;
     private readonly JsonFileCache<RegionCatalogCacheState>? _cache;
@@ -165,17 +173,18 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
 
         string cityText = city.Trim();
 
-        // 存在省名时优先同省匹配，避免跨省同名地区互相顶掉。
+        // 存在省名时先在全层级内限定同省，避免跨省同名地区互相顶掉；
+        // 同省无匹配时再放开省名重试，覆盖 IP 归属省与目录省名写法不一致的情形。
         if (!string.IsNullOrWhiteSpace(province))
         {
-            AdministrativeRegion? scoped = FindFirst(regions, cityText, province.Trim());
+            AdministrativeRegion? scoped = FindByLevel(regions, cityText, province.Trim());
             if (scoped is not null)
             {
                 return scoped;
             }
         }
 
-        return FindFirst(regions, cityText, null);
+        return FindByLevel(regions, cityText, null);
     }
 
     /// <summary>解析民政部区划目录响应，按官方顺序扁平化为区划条目。</summary>
@@ -517,15 +526,17 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
         return name.EndsWith(VirtualAggregationSuffix, StringComparison.Ordinal);
     }
 
-    /// <summary>在目录中找第一条匹配 IP 城市名的条目。</summary>
+    /// <summary>在目录中找第一条按指定层级匹配 IP 城市名的条目。</summary>
     /// <param name="regions">区划目录。</param>
     /// <param name="city">IP 归属城市名。</param>
     /// <param name="province">限定省份；为 <see langword="null"/> 时不限定。</param>
+    /// <param name="level">参与比较的层级。</param>
     /// <returns>匹配到的条目；无匹配时为 <see langword="null"/>。</returns>
     private static AdministrativeRegion? FindFirst(
         IReadOnlyList<AdministrativeRegion> regions,
         string city,
-        string? province)
+        string? province,
+        RegionMatchLevel level)
     {
         foreach (AdministrativeRegion region in regions)
         {
@@ -534,7 +545,7 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
                 continue;
             }
 
-            if (MatchesCityName(region, city))
+            if (MatchesCityName(region, city, level))
             {
                 return region;
             }
@@ -543,14 +554,43 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
         return null;
     }
 
-    /// <summary>判断条目的省、市或区县名是否与 IP 城市名指向同一地区。</summary>
+    /// <summary>按「市 → 区县 → 省」的优先级逐层匹配，省名已给出时先限定同省。</summary>
+    /// <param name="regions">区划目录。</param>
+    /// <param name="city">IP 归属城市名。</param>
+    /// <param name="province">限定省份；为 <see langword="null"/> 时不限定。</param>
+    /// <returns>匹配到的条目；无匹配时为 <see langword="null"/>。</returns>
+    private static AdministrativeRegion? FindByLevel(
+        IReadOnlyList<AdministrativeRegion> regions,
+        string city,
+        string? province)
+    {
+        foreach (RegionMatchLevel level in MatchLevels)
+        {
+            AdministrativeRegion? found = FindFirst(regions, city, province, level);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>判断条目的指定层级名称是否与 IP 城市名指向同一地区。</summary>
     /// <param name="region">区划条目。</param>
     /// <param name="city">IP 归属城市名。</param>
-    /// <returns>任一级名称归一化后与城市名相同时为 <see langword="true"/>。</returns>
-    private static bool MatchesCityName(AdministrativeRegion region, string city)
-        => RegionName.Matches(region.City, city)
-            || RegionName.Matches(region.District, city)
-            || RegionName.Matches(region.Province, city);
+    /// <param name="level">参与比较的层级。</param>
+    /// <returns>该层级名称归一化后与城市名相同时为 <see langword="true"/>。</returns>
+    private static bool MatchesCityName(AdministrativeRegion region, string city, RegionMatchLevel level)
+        => level switch
+        {
+            RegionMatchLevel.City => RegionName.Matches(region.City, city),
+            RegionMatchLevel.District => RegionName.Matches(region.District, city),
+
+            // 直辖市与特别行政区的条目没有市级段，只有这类条目才允许按省名兜底，
+            // 避免「吉林省 吉林市」被省内的长春市抢先命中。
+            _ => region.City.Length == 0 && RegionName.Matches(region.Province, city),
+        };
 
     /// <summary>计算条目对所有关键词的匹配总分，任一词不匹配即淘汰。</summary>
     /// <param name="region">区划条目。</param>
@@ -665,4 +705,17 @@ public sealed class McaRegionCatalogService : IRegionCatalogService
     /// <param name="Score">匹配总分，越小越相关。</param>
     /// <param name="Index">在目录中的原始序号，用于同分时保持官方顺序。</param>
     private readonly record struct RegionMatch(AdministrativeRegion Region, int Score, int Index);
+
+    /// <summary>自动定位匹配时参与比较的层级。</summary>
+    private enum RegionMatchLevel
+    {
+        /// <summary>地级市名称。</summary>
+        City,
+
+        /// <summary>区县名称，覆盖普通区县与省直辖县级行政区。</summary>
+        District,
+
+        /// <summary>省级名称，只用于没有市级段的直辖市、特别行政区与省直辖行政单位的条目。</summary>
+        Province,
+    }
 }

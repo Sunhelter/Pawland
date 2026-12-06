@@ -103,7 +103,17 @@ public sealed class QWeatherGeocodingService : IWeatherLocationResolver
             }
         }
 
-        return lookup.Status == LookupStatus.Found ? Pick(lookup.Places, region) : null;
+        WeatherLocation? resolved = lookup.Status == LookupStatus.Found ? Pick(lookup.Places, region) : null;
+        if (resolved is not null || region.District.Length == 0 || region.City.Length == 0)
+        {
+            return resolved;
+        }
+
+        // 区县在和风侧没有同省条目时降级到上级地级市，坐标取市中心。
+        string cityAdm = RegionName.Matches(region.Province, region.City) ? string.Empty : region.Province;
+        RegionLookup cityLookup = await LookupAsync(region.City, cityAdm, cancellationToken).ConfigureAwait(false);
+
+        return cityLookup.Status == LookupStatus.Found ? Pick(cityLookup.Places, region) : null;
     }
 
     /// <summary>按关键词与上级行政区查询地点。</summary>
@@ -214,6 +224,7 @@ public sealed class QWeatherGeocodingService : IWeatherLocationResolver
                     WeatherJson.ReadString(item, "id"),
                     WeatherJson.ReadString(item, "name"),
                     WeatherJson.ReadString(item, "adm1"),
+                    WeatherJson.ReadString(item, "adm2"),
                     latitude,
                     longitude,
                     WeatherJson.ReadString(item, "tz")));
@@ -230,32 +241,52 @@ public sealed class QWeatherGeocodingService : IWeatherLocationResolver
     /// <summary>从候选地点中挑选与区划条目最接近的一个。</summary>
     /// <param name="places">候选地点。</param>
     /// <param name="region">第一层的区划条目。</param>
-    /// <returns>转换得到的位置；候选为空时为 <see langword="null"/>。</returns>
+    /// <returns>转换得到的位置；没有同省候选时为 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// 去掉 <c>adm</c> 重查时接口可能返回其他省份的同名地点，因此省份均已知且不一致的候选一律拒绝，
+    /// 只有接口未给出省份的候选才作为兜底，避免把错误省份的 <c>LocationID</c> 长期写进缓存。
+    /// </remarks>
     private static WeatherLocation? Pick(IReadOnlyList<QWeatherPlace> places, AdministrativeRegion region)
     {
-        if (places.Count == 0)
-        {
-            return null;
-        }
+        WeatherLocation? sameProvince = null;
+        WeatherLocation? sameCity = null;
 
-        QWeatherPlace? fallback = null;
         foreach (QWeatherPlace place in places)
         {
-            if (!RegionName.Matches(place.Name, region.ShortName))
+            if (!IsSameProvince(place, region))
             {
                 continue;
             }
 
-            if (RegionName.Matches(place.Province, region.Province))
+            bool sameName = RegionName.Matches(place.Name, region.ShortName);
+            bool sameCityName = region.City.Length > 0 && RegionName.Matches(place.City, region.City);
+
+            if (sameName && (region.City.Length == 0 || sameCityName))
             {
                 return place.ToLocation(region);
             }
 
-            fallback ??= place;
+            if (sameName)
+            {
+                sameProvince ??= place.ToLocation(region);
+            }
+            else if (sameCityName)
+            {
+                sameCity ??= place.ToLocation(region);
+            }
         }
 
-        return (fallback ?? places[0]).ToLocation(region);
+        return sameProvince ?? sameCity;
     }
+
+    /// <summary>判断候选地点是否可能属于目标省份。</summary>
+    /// <param name="place">候选地点。</param>
+    /// <param name="region">第一层的区划条目。</param>
+    /// <returns>省份一致，或任一方缺少省份信息时为 <see langword="true"/>。</returns>
+    private static bool IsSameProvince(QWeatherPlace place, AdministrativeRegion region)
+        => region.Province.Length == 0
+            || place.Province.Length == 0
+            || RegionName.Matches(place.Province, region.Province);
 
     /// <summary>城市查询的分类，用于区分「没有候选」与「请求失败」。</summary>
     private enum LookupStatus
@@ -286,6 +317,7 @@ public sealed class QWeatherGeocodingService : IWeatherLocationResolver
     /// <param name="Id">官方 <c>LocationID</c>；接口未返回时为空串。</param>
     /// <param name="Name">地点名称。</param>
     /// <param name="Province">所属省级行政区名（<c>adm1</c>）。</param>
+    /// <param name="City">所属地级市名（<c>adm2</c>）；省级地点为空串。</param>
     /// <param name="Latitude">纬度。</param>
     /// <param name="Longitude">经度。</param>
     /// <param name="TimeZone">时区标识。</param>
@@ -293,6 +325,7 @@ public sealed class QWeatherGeocodingService : IWeatherLocationResolver
         string Id,
         string Name,
         string Province,
+        string City,
         double Latitude,
         double Longitude,
         string TimeZone)

@@ -28,8 +28,9 @@ public interface IRegionCatalogService
     /// <param name="city">IP 归属城市名，如「杭州」。</param>
     /// <param name="province">IP 归属省级行政区名，如「浙江」；未知时可为空或 <see langword="null"/>。</param>
     /// <returns>
-    /// 匹配到的条目，按官方区划代码顺序取首项；仅精确到地级市或直辖市时取该市下区县首项，
-    /// 命中不设区的地级市或省直辖县级行政区时返回其自身；无匹配时为 <see langword="null"/>。
+    /// 匹配到的条目，按「市名 → 区县名 → 省名」的优先级分层匹配，同层按官方区划代码顺序取首项；
+    /// 仅精确到地级市或直辖市时取该市下区县首项，命中不设区的地级市或省直辖县级行政区时返回其自身；
+    /// 无匹配时为 <see langword="null"/>。
     /// </returns>
     AdministrativeRegion? MatchCity(string city, string? province);
 }

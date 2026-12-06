@@ -4,8 +4,9 @@ namespace Pawland.Core.Weather;
 /// 按出口 IP 查询归属城市的只读契约（ADR-0007）。
 /// </summary>
 /// <remarks>
-/// 本步骤仅获取 IP 与城市，不解析经纬度：将城市匹配到天气接口坐标属于后续步骤，
-/// 因此不依赖 <see cref="IGeocodingService"/>，也不会发起天气请求。
+/// 本接口只获取 IP 与归属城市，不解析经纬度：城市到区划条目的匹配由
+/// <see cref="IRegionCatalogService"/> 完成，再由 <see cref="IWeatherLocationResolver"/> 按数据源转换，
+/// 因此本接口不会发起地理编码或天气请求。
 /// </remarks>
 public interface IIpCityLookup
 {

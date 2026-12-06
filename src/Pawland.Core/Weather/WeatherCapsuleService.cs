@@ -513,8 +513,15 @@ public sealed class WeatherCapsuleService
             {
                 if (matched is not null)
                 {
+                    DateTimeOffset matchedAt = _clock();
                     _autoRegion = matched;
-                    _autoRegionAt = _clock();
+                    _autoRegionAt = matchedAt;
+
+                    // 写盘在锁内完成：排序在重置（清除缓存文件）之前或之后，避免在途写盘把刚删除的缓存重新写回。
+                    if (ipCity is not null)
+                    {
+                        TrySaveAutoLocation(matched, ipCity, matchedAt);
+                    }
                 }
 
                 _lastAutoLocationFailed = matched is null;
@@ -528,6 +535,37 @@ public sealed class WeatherCapsuleService
 
         // 重置可能已清除既有缓存，此时不返回缓存中的区划。
         return resetDuringLocate ? null : cached;
+    }
+
+    /// <summary>把本次匹配结果写入自动定位缓存，写盘失败只影响下次启动能否立即复用。</summary>
+    /// <param name="region">匹配到的区划条目。</param>
+    /// <param name="ipCity">本次 IP 归属查询结果。</param>
+    /// <param name="resolvedAt">本次定位完成的时刻。</param>
+    private void TrySaveAutoLocation(AdministrativeRegion region, IpCityResult ipCity, DateTimeOffset resolvedAt)
+    {
+        if (_autoLocationCache is null)
+        {
+            return;
+        }
+
+        var state = new AutoLocationCacheState
+        {
+            Ip = ipCity.Ip,
+            RegionCode = region.Code,
+            Province = region.Province,
+            City = region.City,
+            District = region.District,
+            ResolvedAt = resolvedAt,
+        };
+
+        try
+        {
+            _autoLocationCache.Save(state);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 缓存仅用于重启后快速回退，写盘失败时保持内存结果即可。
+        }
     }
 
     /// <summary>记录一次失败并返回可展示的快照：存在有效数据时标注过期，否则返回仅含错误原因的空快照。</summary>

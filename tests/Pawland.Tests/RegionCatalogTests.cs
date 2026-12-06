@@ -38,6 +38,12 @@ public sealed class RegionCatalogTests : IDisposable
                     "children": [
                       { "code": "220104", "name": "朝阳区", "level": 3 }
                     ]
+                  },
+                  {
+                    "code": "220200", "name": "吉林市", "level": 2,
+                    "children": [
+                      { "code": "220204", "name": "船营区", "level": 3 }
+                    ]
                   }
                 ]
               },
@@ -129,6 +135,7 @@ public sealed class RegionCatalogTests : IDisposable
             region => AssertRegion(region, "110105", "北京市", "朝阳区", "北京市 朝阳区"),
             region => AssertRegion(region, "110101", "北京市", "东城区", "北京市 东城区"),
             region => AssertRegion(region, "220104", "吉林省", "朝阳区", "吉林省 长春市 朝阳区"),
+            region => AssertRegion(region, "220204", "吉林省", "船营区", "吉林省 吉林市 船营区"),
             region => AssertRegion(region, "330102", "浙江省", "上城区", "浙江省 杭州市 上城区"),
             region => AssertRegion(region, "330106", "浙江省", "西湖区", "浙江省 杭州市 西湖区"),
             region => AssertRegion(region, "330108", "浙江省", "滨江区", "浙江省 杭州市 滨江区"),
@@ -157,7 +164,7 @@ public sealed class RegionCatalogTests : IDisposable
     {
         IReadOnlyList<AdministrativeRegion> regions = McaRegionCatalogService.ParseCatalog(CatalogPayload);
 
-        Assert.Equal(8, regions.Count);
+        Assert.Equal(9, regions.Count);
         Assert.Single(regions, region => region.Code == "330106");
         Assert.DoesNotContain(regions, region => region.FullName.Contains("异常区", StringComparison.Ordinal));
         Assert.DoesNotContain(regions, region => region.FullName.Contains("余杭区", StringComparison.Ordinal));
@@ -273,6 +280,19 @@ public sealed class RegionCatalogTests : IDisposable
     }
 
     [Fact]
+    public async Task MatchCity_PrefersCityNameOverSameProvinceName()
+    {
+        McaRegionCatalogService service = await CreateLoadedServiceAsync();
+
+        // 「吉林省 吉林市」的省名与市名相同：必须按市名命中，不能被同省长春市的区县抢走。
+        AdministrativeRegion? region = service.MatchCity("吉林", "吉林");
+
+        Assert.NotNull(region);
+        Assert.Equal("220204", region.Code);
+        Assert.Equal("吉林省 吉林市 船营区", region.FullName);
+    }
+
+    [Fact]
     public async Task MatchCity_NormalizesAdministrativeSuffix()
     {
         McaRegionCatalogService service = await CreateLoadedServiceAsync();
@@ -290,6 +310,49 @@ public sealed class RegionCatalogTests : IDisposable
 
         Assert.Null(service.MatchCity("不存在的城市", "浙江"));
         Assert.Null(service.MatchCity("   ", null));
+    }
+
+    [Fact]
+    public async Task MatchCity_DoesNotStripRepeatedAdministrativeSuffixes()
+    {
+        const string payload =
+            """
+            {
+              "status": 200,
+              "data": {
+                "children": [
+                  {
+                    "code": "420000", "name": "湖北省", "level": 1,
+                    "children": [
+                      {
+                        "code": "421000", "name": "荆州市", "level": 2,
+                        "children": [
+                          { "code": "421002", "name": "沙市区", "level": 3 }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "code": "350000", "name": "福建省", "level": 1,
+                    "children": [
+                      {
+                        "code": "350400", "name": "三明市", "level": 2,
+                        "children": [
+                          { "code": "350405", "name": "沙县区", "level": 3 }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+            """;
+        McaRegionCatalogService service = CreateService(_ => HttpResponses.Json(payload));
+        await service.GetRegionsAsync(TestRuntime.Token);
+
+        // 「沙县区」只剥离一次后缀得到「沙县」，与「沙市区」的「沙市」不是同一地区。
+        Assert.Equal("350405", Assert.IsType<AdministrativeRegion>(service.MatchCity("沙县区", null)).Code);
+        Assert.Equal("421002", Assert.IsType<AdministrativeRegion>(service.MatchCity("沙市", null)).Code);
     }
 
     [Fact]

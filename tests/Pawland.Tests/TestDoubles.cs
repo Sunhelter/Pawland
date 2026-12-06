@@ -353,14 +353,23 @@ internal sealed class StubWeatherLocationResolver : IWeatherLocationResolver
     /// <summary>最近一次转换的区划条目。</summary>
     public AdministrativeRegion? LastRegion { get; private set; }
 
+    /// <summary>设置后 <see cref="ResolveAsync"/> 会等它完成才返回，用于构造转换途中清除缓存的场景。</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
     /// <inheritdoc />
-    public Task<WeatherLocation?> ResolveAsync(
+    public async Task<WeatherLocation?> ResolveAsync(
         AdministrativeRegion region,
         CancellationToken cancellationToken = default)
     {
         CallCount++;
         LastRegion = region;
-        return Task.FromResult(Location);
+
+        if (Gate is TaskCompletionSource gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return Location;
     }
 }
 

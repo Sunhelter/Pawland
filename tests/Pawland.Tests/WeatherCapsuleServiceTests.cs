@@ -212,6 +212,45 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Refresh_WhenAutoLocationSucceeds_PersistsRegionForRestart()
+    {
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        AutoLocationCacheState saved = Assert.IsType<AutoLocationCacheState>(CreateAutoLocationCache().Load());
+        Assert.Equal("330106", saved.RegionCode);
+        Assert.Equal("浙江省", saved.Province);
+        Assert.Equal("杭州市", saved.City);
+        Assert.Equal("西湖区", saved.District);
+        Assert.Equal("203.0.113.10", saved.Ip);
+        Assert.Equal(_clock.Now, saved.ResolvedAt);
+
+        // 重启后先由缓存预填区划，即使 IP 查询尚未完成也能按上次地区刷新。
+        WeatherCapsuleService restarted = CreateService();
+        restarted.RestoreFromCache();
+
+        Assert.Equal("330106", Assert.IsType<AdministrativeRegion>(restarted.AutoLocation).Code);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenResetDuringLocate_DoesNotPersistRegion()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ipCity.Gate = gate;
+        WeatherCapsuleService service = CreateService();
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        Task<WeatherSnapshot> refresh = service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        service.ResetSchedule(clearAutoLocation: true);
+        gate.SetResult();
+        await refresh;
+
+        Assert.False(File.Exists(_autoLocationCachePath));
+    }
+
+    [Fact]
     public async Task Refresh_FillsSnapshotCityNameWithShortName()
     {
         WeatherCapsuleService service = CreateService();

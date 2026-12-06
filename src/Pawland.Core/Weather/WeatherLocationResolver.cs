@@ -24,6 +24,7 @@ public sealed class WeatherLocationResolver
 
     private WeatherLocationMapState _state = new();
     private bool _loaded;
+    private int _generation;
 
     /// <summary>构造位置转换调度器。</summary>
     /// <param name="resolvers">各数据源的位置转换实现，同一数据源只保留最后一个。</param>
@@ -73,13 +74,19 @@ public sealed class WeatherLocationResolver
             return null;
         }
 
+        int generation;
+        lock (_gate)
+        {
+            generation = _generation;
+        }
+
         WeatherLocation? resolved = await resolver.ResolveAsync(region, cancellationToken).ConfigureAwait(false);
         if (resolved is null)
         {
             return null;
         }
 
-        Store(WeatherLocationMapping.FromLocation(region, provider, resolved, _clock()));
+        Store(WeatherLocationMapping.FromLocation(region, provider, resolved, _clock()), generation);
         return resolved;
     }
 
@@ -90,6 +97,9 @@ public sealed class WeatherLocationResolver
         {
             _state = new WeatherLocationMapState();
             _loaded = true;
+
+            // 代际加一：让仍在途的转换结果在返回时识别到清除，不再回写缓存。
+            _generation++;
         }
 
         _cache?.Delete();
@@ -126,10 +136,16 @@ public sealed class WeatherLocationResolver
 
     /// <summary>写入一条转换结果并尝试落盘；同一键始终只保留最新一条。</summary>
     /// <param name="mapping">本次转换得到的结果。</param>
-    private void Store(WeatherLocationMapping mapping)
+    /// <param name="generation">转换开始时代际版本号，与当前值不一致说明期间已清除缓存。</param>
+    private void Store(WeatherLocationMapping mapping, int generation)
     {
         lock (_gate)
         {
+            if (generation != _generation)
+            {
+                return;
+            }
+
             EnsureLoaded();
 
             _state.Mappings.RemoveAll(existing => existing is null

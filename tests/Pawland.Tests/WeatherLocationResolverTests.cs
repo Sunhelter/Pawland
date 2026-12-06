@@ -191,6 +191,29 @@ public sealed class WeatherLocationResolverTests : IDisposable
         Assert.Equal(2, stub.CallCount);
     }
 
+    [Fact]
+    public async Task ClearCache_DuringConversion_DoesNotWriteBack()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stub = new StubWeatherLocationResolver
+        {
+            Kind = WeatherProviderKind.OpenMeteo,
+            Location = CreateLocation("西湖区", "浙江省", WeatherProviderKind.OpenMeteo),
+            Gate = gate,
+        };
+        WeatherLocationResolver resolver = CreateResolver(stub);
+
+        Task<WeatherLocation?> pending = resolver.ResolveAsync(WestLake, WeatherProviderKind.OpenMeteo, TestRuntime.Token);
+        resolver.ClearCache();
+        gate.SetResult();
+
+        Assert.NotNull(await pending);
+
+        // 转换还在途时缓存被清除：旧结果返回后不得重新写回。
+        Assert.False(File.Exists(_cachePath));
+        Assert.Empty(ReadState().Mappings);
+    }
+
     /// <summary>构造一个可复用的成功转换结果。</summary>
     private static WeatherLocation CreateLocation(string name, string remark, WeatherProviderKind provider)
         => new(name, 30.27410, 120.15510, "Asia/Shanghai", provider, remark);

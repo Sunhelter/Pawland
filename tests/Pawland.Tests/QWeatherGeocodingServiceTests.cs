@@ -45,6 +45,16 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
         }
         """;
 
+    private const string HangzhouCityPayload =
+        """
+        {
+          "code": "200",
+          "location": [
+            { "name": "杭州", "id": "101210101", "lat": "30.27410", "lon": "120.15510", "adm2": "杭州", "adm1": "浙江省", "tz": "Asia/Shanghai" }
+          ]
+        }
+        """;
+
     private const string HongKongPayload =
         """
         {
@@ -140,6 +150,46 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
         WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
         Assert.Equal("101010300", resolved.ProviderRemark);
         Assert.Equal(39.921, resolved.Latitude, 6);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WhenOnlyOtherProvinceCandidatesRemain_ReturnsNull()
+    {
+        // 去掉 adm 重查后只剩其他省份的同名区县：不能把它的 LocationID 写进当前区划的缓存槽。
+        const string body =
+            """
+            {
+              "code": "200",
+              "location": [
+                { "name": "西湖区", "id": "101240101", "lat": "28.68", "lon": "115.85", "adm2": "南昌市", "adm1": "江西省", "tz": "Asia/Shanghai" }
+              ]
+            }
+            """;
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
+        QWeatherGeocodingService service = CreateService(handler);
+
+        Assert.Null(await service.ResolveAsync(WestLake, TestRuntime.Token));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WhenDistrictHasNoSameProvinceEntry_FallsBackToCity()
+    {
+        var handler = new RecordingHttpMessageHandler(request =>
+            Uri.UnescapeDataString(request.Uri.Query).Contains("location=西湖区", StringComparison.Ordinal)
+                ? HttpResponses.Json("""{ "code": "200", "location": [] }""")
+                : HttpResponses.Json(HangzhouCityPayload));
+        QWeatherGeocodingService service = CreateService(handler);
+
+        WeatherLocation? location = await service.ResolveAsync(WestLake, TestRuntime.Token);
+
+        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
+        Assert.Equal("西湖区", resolved.Name);
+        Assert.Equal("101210101", resolved.ProviderRemark);
+        Assert.Equal(3, handler.CallCount);
+
+        string lastQuery = Uri.UnescapeDataString(handler.Requests[2].Uri.Query);
+        Assert.Contains("location=杭州市", lastQuery, StringComparison.Ordinal);
+        Assert.Contains("adm=浙江省", lastQuery, StringComparison.Ordinal);
     }
 
     [Fact]
