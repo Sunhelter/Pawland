@@ -189,7 +189,12 @@ public sealed class OpenMeteoTests
         Assert.Equal("Asia/Shanghai", resolved.TimeZone);
         Assert.Equal(WeatherProviderKind.OpenMeteo, resolved.Provider);
         Assert.Equal("浙江省", resolved.ProviderRemark);
-        Assert.Contains("name=", handler.Requests[0].Uri.Query, StringComparison.Ordinal);
+
+        // 查询关键词剥离行政级别后缀：接口对「西湖区」这类全称没有结果。
+        Assert.Contains(
+            "name=西湖&",
+            Uri.UnescapeDataString(handler.Requests[0].Uri.Query),
+            StringComparison.Ordinal);
     }
 
     [Fact]
@@ -218,29 +223,35 @@ public sealed class OpenMeteoTests
     }
 
     [Fact]
-    public async Task ResolveAsync_WhenDistrictIsNotFound_FallsBackToCity()
+    public async Task ResolveAsync_WhenDistrictIsNotFound_FallsBackToCityCandidate()
     {
         var handler = new RecordingHttpMessageHandler(request =>
         {
             string query = Uri.UnescapeDataString(request.Uri.Query);
-            return query.Contains("name=西湖区", StringComparison.Ordinal)
+            return query.Contains("name=新城&", StringComparison.Ordinal)
                 ? HttpResponses.Json("""{ "results": [] }""")
                 : HttpResponses.Json(
                     """
-                    { "results": [ { "name": "杭州", "latitude": 30.27410, "longitude": 120.15510, "admin1": "浙江省", "timezone": "Asia/Shanghai" } ] }
+                    {
+                      "results": [
+                        { "name": "西安", "latitude": 34.25833, "longitude": 108.92861, "admin1": "陕西", "admin2": "西安市", "timezone": "Asia/Shanghai" },
+                        { "name": "西安", "latitude": 29.5, "longitude": 111.2, "admin1": "湖南", "admin2": "常德市", "timezone": "Asia/Shanghai" }
+                      ]
+                    }
                     """);
         });
         using var client = new HttpClient(handler);
         var service = new OpenMeteoGeocodingService(client);
         var region = Assert.IsType<AdministrativeRegion>(
-            AdministrativeRegion.TryCreate("330106", "浙江省", "杭州市", "西湖区"));
+            AdministrativeRegion.TryCreate("610102", "陕西省", "西安市", "新城区"));
 
         WeatherLocation? location = await service.ResolveAsync(region, TestRuntime.Token);
 
-        // 区县未命中时回退上级地级市，展示名仍取第一层的简短展示名。
+        // 区县未命中时取同市条目，同名候选按 admin1 + admin2 消歧，展示名仍取第一层的简短展示名。
         WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
-        Assert.Equal("西湖区", resolved.Name);
-        Assert.Equal(30.27410, resolved.Latitude, 6);
+        Assert.Equal("新城区", resolved.Name);
+        Assert.Equal(34.25833, resolved.Latitude, 6);
+        Assert.Equal("陕西", resolved.ProviderRemark);
         Assert.Equal(2, handler.CallCount);
     }
 
