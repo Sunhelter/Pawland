@@ -164,139 +164,130 @@ public sealed class OpenMeteoTests
     }
 
     [Fact]
-    public async Task Search_ParsesCandidatesWithRegionAndTimeZone()
+    public async Task ResolveAsync_ParsesDistrictAndRemembersProvince()
     {
         const string body =
             """
             {
               "results": [
-                { "name": "深圳", "latitude": 22.54554, "longitude": 114.0683, "admin1": "广东省", "timezone": "Asia/Shanghai" },
-                { "name": "深圳镇", "latitude": 24.1, "longitude": 115.2, "admin1": "江西省", "timezone": "Asia/Shanghai" }
+                { "name": "西湖区", "latitude": 30.25961, "longitude": 120.13031, "admin1": "浙江省", "timezone": "Asia/Shanghai" }
               ]
             }
             """;
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
         using var client = new HttpClient(handler);
         var service = new OpenMeteoGeocodingService(client);
+        var region = Assert.IsType<AdministrativeRegion>(
+            AdministrativeRegion.TryCreate("330106", "浙江省", "杭州市", "西湖区"));
 
-        IReadOnlyList<WeatherLocation> results = await service.SearchAsync("深圳", TestRuntime.Token);
+        WeatherLocation? location = await service.ResolveAsync(region, TestRuntime.Token);
 
-        Assert.Equal(2, results.Count);
-        Assert.Equal("深圳, 广东省", results[0].Name);
-        Assert.Equal(22.54554, results[0].Latitude, 6);
-        Assert.Equal(114.0683, results[0].Longitude, 6);
-        Assert.Equal("Asia/Shanghai", results[0].TimeZone);
+        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
+        Assert.Equal("西湖区", resolved.Name);
+        Assert.Equal(30.25961, resolved.Latitude, 6);
+        Assert.Equal(120.13031, resolved.Longitude, 6);
+        Assert.Equal("Asia/Shanghai", resolved.TimeZone);
+        Assert.Equal(WeatherProviderKind.OpenMeteo, resolved.Provider);
+        Assert.Equal("浙江省", resolved.ProviderRemark);
         Assert.Contains("name=", handler.Requests[0].Uri.Query, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Search_ForMunicipality_DoesNotRepeatRegionName()
+    public async Task ResolveAsync_WhenSameNameInOtherProvince_PicksMatchingProvince()
     {
         const string body =
             """
             {
               "results": [
-                { "name": "北京", "latitude": 39.9042, "longitude": 116.4074, "admin1": "北京市", "timezone": "Asia/Shanghai" }
+                { "name": "朝阳区", "latitude": 43.833, "longitude": 125.288, "admin1": "吉林省", "timezone": "Asia/Shanghai" },
+                { "name": "朝阳区", "latitude": 39.921, "longitude": 116.443, "admin1": "北京市", "timezone": "Asia/Shanghai" }
               ]
             }
             """;
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
         using var client = new HttpClient(handler);
         var service = new OpenMeteoGeocodingService(client);
+        var region = Assert.IsType<AdministrativeRegion>(
+            AdministrativeRegion.TryCreate("110105", "北京市", string.Empty, "朝阳区"));
 
-        IReadOnlyList<WeatherLocation> results = await service.SearchAsync("北京", TestRuntime.Token);
+        WeatherLocation? location = await service.ResolveAsync(region, TestRuntime.Token);
 
-        // 省级名与城市名指向同一地区时不再拼接，避免出现「北京, 北京市」。
-        Assert.Equal("北京", Assert.Single(results).Name);
+        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
+        Assert.Equal(39.921, resolved.Latitude, 6);
+        Assert.Equal("北京市", resolved.ProviderRemark);
     }
 
     [Fact]
-    public async Task Search_WhenQueryBlank_ReturnsEmptyWithoutRequest()
+    public async Task ResolveAsync_WhenDistrictIsNotFound_FallsBackToCity()
     {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("{}"));
+        var handler = new RecordingHttpMessageHandler(request =>
+        {
+            string query = Uri.UnescapeDataString(request.Uri.Query);
+            return query.Contains("name=西湖区", StringComparison.Ordinal)
+                ? HttpResponses.Json("""{ "results": [] }""")
+                : HttpResponses.Json(
+                    """
+                    { "results": [ { "name": "杭州", "latitude": 30.27410, "longitude": 120.15510, "admin1": "浙江省", "timezone": "Asia/Shanghai" } ] }
+                    """);
+        });
         using var client = new HttpClient(handler);
         var service = new OpenMeteoGeocodingService(client);
+        var region = Assert.IsType<AdministrativeRegion>(
+            AdministrativeRegion.TryCreate("330106", "浙江省", "杭州市", "西湖区"));
 
-        Assert.Empty(await service.SearchAsync("   ", TestRuntime.Token));
-        Assert.Equal(0, handler.CallCount);
+        WeatherLocation? location = await service.ResolveAsync(region, TestRuntime.Token);
+
+        // 区县未命中时回退上级地级市，展示名仍取第一层的简短展示名。
+        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
+        Assert.Equal("西湖区", resolved.Name);
+        Assert.Equal(30.27410, resolved.Latitude, 6);
+        Assert.Equal(2, handler.CallCount);
     }
 
     [Fact]
-    public async Task Search_WhenPayloadIsBroken_ReturnsEmpty()
+    public async Task ResolveAsync_WhenNoCandidateSharesProvince_ReturnsNull()
+    {
+        const string body =
+            """
+            {
+              "results": [
+                { "name": "朝阳区", "latitude": 43.833, "longitude": 125.288, "admin1": "吉林省", "timezone": "Asia/Shanghai" }
+              ]
+            }
+            """;
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
+        using var client = new HttpClient(handler);
+        var service = new OpenMeteoGeocodingService(client);
+        var region = Assert.IsType<AdministrativeRegion>(
+            AdministrativeRegion.TryCreate("110105", "北京市", string.Empty, "朝阳区"));
+
+        Assert.Null(await service.ResolveAsync(region, TestRuntime.Token));
+        Assert.Null(await service.ResolveAsync(region, TestRuntime.Token));
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WhenPayloadIsBroken_ReturnsNull()
     {
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("{ not json"));
         using var client = new HttpClient(handler);
         var service = new OpenMeteoGeocodingService(client);
+        var region = Assert.IsType<AdministrativeRegion>(
+            AdministrativeRegion.TryCreate("330106", "浙江省", "杭州市", "西湖区"));
 
-        Assert.Empty(await service.SearchAsync("深圳", TestRuntime.Token));
+        Assert.Null(await service.ResolveAsync(region, TestRuntime.Token));
     }
 
     [Fact]
-    public async Task Search_SkipsCandidatesWithInvalidCoordinates()
+    public async Task ResolveAsync_WhenRegionIsInvalid_ReturnsNullWithoutRequest()
     {
-        const string body =
-            """
-            {
-              "results": [
-                { "name": "越界", "latitude": 120.0, "longitude": 200.0, "timezone": "Asia/Shanghai" },
-                { "name": "深圳", "latitude": 22.5, "longitude": 114.0, "timezone": "Asia/Shanghai" }
-              ]
-            }
-            """;
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("""{ "results": [] }"""));
         using var client = new HttpClient(handler);
         var service = new OpenMeteoGeocodingService(client);
 
-        IReadOnlyList<WeatherLocation> results = await service.SearchAsync("深圳", TestRuntime.Token);
-
-        Assert.Single(results);
-        Assert.Equal("深圳", results[0].Name);
-    }
-
-    [Fact]
-    public async Task Locate_ParsesCityFromIpResponse()
-    {
-        const string body =
-            """
-            {
-              "city": "深圳",
-              "region": "广东省",
-              "country_name": "中国",
-              "latitude": 22.54554,
-              "longitude": 114.0683,
-              "timezone": "Asia/Shanghai"
-            }
-            """;
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
-        using var client = new HttpClient(handler);
-        var service = new OpenMeteoGeocodingService(client, "https://ip.example.test/json/");
-
-        WeatherLocation? location = await service.LocateAsync(TestRuntime.Token);
-
-        Assert.NotNull(location);
-        Assert.Equal("深圳", location.Name);
-        Assert.Equal(22.54554, location.Latitude, 6);
-        Assert.Equal("https://ip.example.test/json/", handler.Requests[0].Uri.ToString());
-    }
-
-    [Fact]
-    public async Task Locate_WhenRequestFails_ReturnsNull()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("{}", HttpStatusCode.InternalServerError));
-        using var client = new HttpClient(handler);
-        var service = new OpenMeteoGeocodingService(client, "https://ip.example.test/json/");
-
-        Assert.Null(await service.LocateAsync(TestRuntime.Token));
-    }
-
-    [Fact]
-    public async Task Locate_WhenCoordinatesMissing_ReturnsNull()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("""{ "city": "深圳" }"""));
-        using var client = new HttpClient(handler);
-        var service = new OpenMeteoGeocodingService(client, "https://ip.example.test/json/");
-
-        Assert.Null(await service.LocateAsync(TestRuntime.Token));
+        Assert.Null(await service.ResolveAsync(
+            new AdministrativeRegion("bad", "浙江省", "杭州市", "西湖区"),
+            TestRuntime.Token));
+        Assert.Equal(0, handler.CallCount);
     }
 
     [Theory]

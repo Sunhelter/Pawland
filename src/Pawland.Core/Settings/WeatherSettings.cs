@@ -1,12 +1,17 @@
+using System.Text.Json.Serialization;
+using Pawland.Core.Weather;
+
 namespace Pawland.Core.Settings;
 
 /// <summary>
-/// 天气胶囊的配置（ADR-0007）。只保存数据源、定位与刷新这类非敏感元信息，
+/// 天气胶囊的配置（ADR-0007）。只保存数据源、定位方式与刷新这类非敏感元信息，
 /// 和风天气的 API Key 经由 <see cref="Pawland.Core.Security.ISecretStore"/>。
 /// </summary>
 /// <remarks>
-/// 手动模式下经纬度必须同时有效，否则 <see cref="Normalize"/> 会将定位方式回退至
-/// <see cref="WeatherLocationMode.Auto"/>，避免出现仅选定手动城市却无有效坐标的状态。
+/// <para>手动定位保存第一层的结构化区划（区划代码与省、市、区县）；坐标与数据源专用位置参数
+/// 由第二层按当前数据源转换并单独缓存。</para>
+/// <para>手动模式下区划信息不完整时，<see cref="Normalize"/> 会将定位方式回退至
+/// <see cref="WeatherLocationMode.Auto"/>，避免出现「已选手动但没有任何可用区划」的状态。</para>
 /// </remarks>
 public sealed class WeatherSettings
 {
@@ -25,32 +30,38 @@ public sealed class WeatherSettings
     /// <summary>默认刷新间隔（分钟）。</summary>
     public const int DefaultRefreshIntervalMinutes = 15;
 
-    /// <summary>由数据源按坐标自动判定时区时使用的取值。</summary>
-    public const string AutomaticTimeZone = "auto";
-
     /// <summary>天气数据源，默认 Open-Meteo（免 Key）。</summary>
     public WeatherProviderKind Provider { get; set; } = WeatherProviderKind.OpenMeteo;
 
     /// <summary>定位方式，默认自动定位。</summary>
     public WeatherLocationMode LocationMode { get; set; } = WeatherLocationMode.Auto;
 
-    /// <summary>手动指定的城市名称；自动定位时仅用于展示。</summary>
-    public string CityName { get; set; } = string.Empty;
+    /// <summary>手动选定的标准行政区划代码；未选择时为空串。</summary>
+    public string RegionCode { get; set; } = string.Empty;
 
-    /// <summary>手动指定的纬度（-90 到 90）；无手动坐标时为 <see langword="null"/>。</summary>
-    public double? Latitude { get; set; }
+    /// <summary>手动选定的省级名称；未选择时为空串。</summary>
+    public string Province { get; set; } = string.Empty;
 
-    /// <summary>手动指定的经度（-180 到 180）；无手动坐标时为 <see langword="null"/>。</summary>
-    public double? Longitude { get; set; }
+    /// <summary>手动选定的地级市名称；直辖市与省直辖县级行政区为空串。</summary>
+    public string City { get; set; } = string.Empty;
 
-    /// <summary>城市时区，默认 <see cref="AutomaticTimeZone"/> 由数据源按坐标判定。</summary>
-    public string TimeZone { get; set; } = AutomaticTimeZone;
+    /// <summary>手动选定的区县名称；不设区的地级市为空串。</summary>
+    public string District { get; set; } = string.Empty;
 
     /// <summary>和风天气控制台分配的专属 Host（形如 <c>abcd.qweatherapi.com</c>），不含协议与路径。</summary>
     public string QWeatherHost { get; set; } = string.Empty;
 
     /// <summary>刷新间隔（分钟），始终为 <see cref="RefreshIntervalOptions"/> 中的一档。</summary>
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
+
+    /// <summary>是否已配置完整可用的手动区划。</summary>
+    [JsonIgnore]
+    public bool HasManualRegion => ToRegion() is not null;
+
+    /// <summary>把配置中的结构化字段转换为区划条目。</summary>
+    /// <returns>可用的区划条目；区划代码或各级名称不完整时为 <see langword="null"/>。</returns>
+    public AdministrativeRegion? ToRegion()
+        => AdministrativeRegion.TryCreate(RegionCode, Province, City, District);
 
     /// <summary>
     /// 把任意分钟数收敛到最近的合法档位：越界值落到首档或末档，中间值取最近一档。
@@ -76,8 +87,8 @@ public sealed class WeatherSettings
     }
 
     /// <summary>
-    /// 修正反序列化后的非法取值：未定义的枚举退回默认值，越界或非有限的坐标置空，
-    /// 刷新间隔收敛到最近档位，手动模式缺坐标时退回自动定位。
+    /// 修正反序列化后的非法取值：未定义的枚举退回默认值，区划字段清洗空白，
+    /// 刷新间隔收敛到最近档位，手动模式缺区划时退回自动定位。
     /// </summary>
     internal void Normalize()
     {
@@ -91,28 +102,16 @@ public sealed class WeatherSettings
             LocationMode = WeatherLocationMode.Auto;
         }
 
-        CityName = string.IsNullOrWhiteSpace(CityName) ? string.Empty : CityName.Trim();
-        TimeZone = string.IsNullOrWhiteSpace(TimeZone) ? AutomaticTimeZone : TimeZone.Trim();
+        RegionCode = string.IsNullOrWhiteSpace(RegionCode) ? string.Empty : RegionCode.Trim();
+        Province = string.IsNullOrWhiteSpace(Province) ? string.Empty : Province.Trim();
+        City = string.IsNullOrWhiteSpace(City) ? string.Empty : City.Trim();
+        District = string.IsNullOrWhiteSpace(District) ? string.Empty : District.Trim();
         QWeatherHost = string.IsNullOrWhiteSpace(QWeatherHost) ? string.Empty : QWeatherHost.Trim();
         RefreshIntervalMinutes = SnapRefreshIntervalMinutes(RefreshIntervalMinutes);
 
-        if (!IsValidLatitude(Latitude) || !IsValidLongitude(Longitude))
-        {
-            Latitude = null;
-            Longitude = null;
-        }
-
-        if (LocationMode == WeatherLocationMode.Manual && (Latitude is null || Longitude is null))
+        if (LocationMode == WeatherLocationMode.Manual && !HasManualRegion)
         {
             LocationMode = WeatherLocationMode.Auto;
         }
     }
-
-    /// <summary>纬度为有限数且落在 [-90, 90]。</summary>
-    private static bool IsValidLatitude(double? value)
-        => value is double latitude && double.IsFinite(latitude) && latitude is >= -90.0 and <= 90.0;
-
-    /// <summary>经度为有限数且落在 [-180, 180]。</summary>
-    private static bool IsValidLongitude(double? value)
-        => value is double longitude && double.IsFinite(longitude) && longitude is >= -180.0 and <= 180.0;
 }

@@ -115,6 +115,95 @@ public sealed class QWeatherProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task Fetch_UsesOfficialLocationIdWhenAvailable()
+    {
+        var handler = new RecordingHttpMessageHandler(RespondByPath);
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+        var location = new WeatherLocation(
+            "西湖区",
+            30.25961,
+            120.13031,
+            "Asia/Shanghai",
+            WeatherProviderKind.QWeather,
+            "101210106");
+
+        WeatherFetchResult result = await provider.FetchAsync(location, TestRuntime.Token);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, handler.CallCount);
+        Assert.All(
+            handler.Requests,
+            request => Assert.Contains("location=101210106", request.Uri.Query, StringComparison.Ordinal));
+        Assert.All(
+            handler.Requests,
+            request => Assert.DoesNotContain("30.26", request.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Fetch_FallsBackToCoordinatesWhenLocationIdIsMissing()
+    {
+        var handler = new RecordingHttpMessageHandler(RespondByPath);
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+        var location = new WeatherLocation(
+            "西湖区",
+            30.25961,
+            120.13031,
+            "Asia/Shanghai",
+            WeatherProviderKind.QWeather,
+            "   ");
+
+        await provider.FetchAsync(location, TestRuntime.Token);
+
+        Assert.All(
+            handler.Requests,
+            request => Assert.Contains("location=120.13,30.26", request.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Fetch_RejectsNonNumericLocationIdAndUsesCoordinates()
+    {
+        var handler = new RecordingHttpMessageHandler(RespondByPath);
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+        var location = new WeatherLocation(
+            "西湖区",
+            30.25961,
+            120.13031,
+            "Asia/Shanghai",
+            WeatherProviderKind.QWeather,
+            "浙江省");
+
+        await provider.FetchAsync(location, TestRuntime.Token);
+
+        Assert.All(
+            handler.Requests,
+            request => Assert.Contains("location=120.13,30.26", request.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Fetch_DailyForecastCacheKeyDistinguishesLocationId()
+    {
+        var handler = new RecordingHttpMessageHandler(RespondByPath);
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+        var first = new WeatherLocation("西湖区", 30.26, 120.13, "Asia/Shanghai", WeatherProviderKind.QWeather, "101210106");
+        var second = new WeatherLocation("上城区", 30.24, 120.17, "Asia/Shanghai", WeatherProviderKind.QWeather, "101210102");
+
+        await provider.FetchAsync(first, TestRuntime.Token);
+        Assert.Equal(2, handler.CallCount);
+
+        // 换到另一个地点时缓存键不同，逐日预报必须重新请求，不能复用上一个地点的结果。
+        await provider.FetchAsync(second, TestRuntime.Token);
+        Assert.Equal(4, handler.CallCount);
+
+        // 再回到第一个地点时同样已不是当前缓存键，仍需一次逐日预报请求。
+        await provider.FetchAsync(first, TestRuntime.Token);
+        Assert.Equal(6, handler.CallCount);
+    }
+
+    [Fact]
     public async Task Fetch_CountsRequestsAgainstQuotaAndReusesDailyForecast()
     {
         var handler = new RecordingHttpMessageHandler(RespondByPath);

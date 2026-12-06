@@ -43,11 +43,13 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.Equal(WeatherProviderKind.OpenMeteo, weather.Provider);
         Assert.Equal(WeatherLocationMode.Auto, weather.LocationMode);
         Assert.Equal(WeatherSettings.DefaultRefreshIntervalMinutes, weather.RefreshIntervalMinutes);
-        Assert.Equal(WeatherSettings.AutomaticTimeZone, weather.TimeZone);
-        Assert.Equal(string.Empty, weather.CityName);
+        Assert.Equal(string.Empty, weather.RegionCode);
+        Assert.Equal(string.Empty, weather.Province);
+        Assert.Equal(string.Empty, weather.City);
+        Assert.Equal(string.Empty, weather.District);
         Assert.Equal(string.Empty, weather.QWeatherHost);
-        Assert.Null(weather.Latitude);
-        Assert.Null(weather.Longitude);
+        Assert.False(weather.HasManualRegion);
+        Assert.Null(weather.ToRegion());
     }
 
     [Fact]
@@ -81,10 +83,10 @@ public sealed class CapsuleSettingsTests : IDisposable
                 {
                     Provider = WeatherProviderKind.QWeather,
                     LocationMode = WeatherLocationMode.Manual,
-                    CityName = "深圳",
-                    Latitude = 22.5455,
-                    Longitude = 114.0683,
-                    TimeZone = "Asia/Shanghai",
+                    RegionCode = "330106",
+                    Province = "浙江省",
+                    City = "杭州市",
+                    District = "西湖区",
                     QWeatherHost = "abc123.qweatherapi.com",
                     RefreshIntervalMinutes = 30,
                 },
@@ -106,10 +108,11 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         Assert.Equal(WeatherProviderKind.QWeather, actual.Island.Weather.Provider);
         Assert.Equal(WeatherLocationMode.Manual, actual.Island.Weather.LocationMode);
-        Assert.Equal("深圳", actual.Island.Weather.CityName);
-        Assert.Equal(22.5455, actual.Island.Weather.Latitude!.Value, 6);
-        Assert.Equal(114.0683, actual.Island.Weather.Longitude!.Value, 6);
-        Assert.Equal("Asia/Shanghai", actual.Island.Weather.TimeZone);
+        Assert.Equal("330106", actual.Island.Weather.RegionCode);
+        Assert.Equal("浙江省", actual.Island.Weather.Province);
+        Assert.Equal("杭州市", actual.Island.Weather.City);
+        Assert.Equal("西湖区", actual.Island.Weather.District);
+        Assert.Equal("浙江省 杭州市 西湖区", actual.Island.Weather.ToRegion()!.FullName);
         Assert.Equal("abc123.qweatherapi.com", actual.Island.Weather.QWeatherHost);
         Assert.Equal(30, actual.Island.Weather.RefreshIntervalMinutes);
 
@@ -137,9 +140,10 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         string json = File.ReadAllText(_settingsPath);
 
-        // 手改配置时不必记枚举序号。
+        // 手改配置时不必记枚举序号，计算属性不写入配置文件。
         Assert.Contains("\"qWeather\"", json, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\"timed\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("hasManualRegion", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -420,8 +424,9 @@ public sealed class CapsuleSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Load_DropsInvalidCoordinatesAndFallsBackToAuto()
+    public void Load_LegacyManualCoordinates_AreIgnoredAndFallBackToAuto()
     {
+        // 旧配置只有地名与经纬度：未知字段必须被忽略、不触发损坏隔离，手动模式因缺区划退回自动定位。
         Directory.CreateDirectory(_directory);
         File.WriteAllText(
             _settingsPath,
@@ -432,7 +437,8 @@ public sealed class CapsuleSettingsTests : IDisposable
                   "locationMode": "manual",
                   "cityName": "不存在的地方",
                   "latitude": 100.0,
-                  "longitude": 200.0
+                  "longitude": 200.0,
+                  "timeZone": "Asia/Shanghai"
                 }
               }
             }
@@ -441,13 +447,14 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         PawlandSettings settings = store.Load();
 
-        Assert.Null(settings.Island.Weather.Latitude);
-        Assert.Null(settings.Island.Weather.Longitude);
         Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
+        Assert.False(settings.Island.Weather.HasManualRegion);
+        Assert.Null(settings.Island.Weather.ToRegion());
+        Assert.False(File.Exists(store.CorruptFilePath));
     }
 
     [Fact]
-    public void Load_KeepsValidManualLocation()
+    public void Load_KeepsCompleteManualRegionAndTrimsFields()
     {
         Directory.CreateDirectory(_directory);
         File.WriteAllText(
@@ -457,9 +464,10 @@ public sealed class CapsuleSettingsTests : IDisposable
               "island": {
                 "weather": {
                   "locationMode": "manual",
-                  "cityName": "  上海  ",
-                  "latitude": 31.2304,
-                  "longitude": 121.4737
+                  "regionCode": " 330106 ",
+                  "province": " 浙江省 ",
+                  "city": " 杭州市 ",
+                  "district": " 西湖区 "
                 }
               }
             }
@@ -468,9 +476,40 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         PawlandSettings settings = store.Load();
 
-        Assert.Equal(WeatherLocationMode.Manual, settings.Island.Weather.LocationMode);
-        Assert.Equal("上海", settings.Island.Weather.CityName);
-        Assert.Equal(31.2304, settings.Island.Weather.Latitude!.Value, 6);
+        WeatherSettings weather = settings.Island.Weather;
+        Assert.Equal(WeatherLocationMode.Manual, weather.LocationMode);
+        Assert.Equal("330106", weather.RegionCode);
+        Assert.Equal("浙江省", weather.Province);
+        Assert.Equal("杭州市", weather.City);
+        Assert.Equal("西湖区", weather.District);
+        Assert.Equal("浙江省 杭州市 西湖区", weather.ToRegion()!.FullName);
+    }
+
+    [Fact]
+    public void Load_WhenManualRegionIsIncomplete_FallsBackToAuto()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "island": {
+                "weather": {
+                  "locationMode": "manual",
+                  "regionCode": "330106",
+                  "province": "",
+                  "city": "",
+                  "district": ""
+                }
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
+        Assert.False(settings.Island.Weather.HasManualRegion);
     }
 
     [Fact]
