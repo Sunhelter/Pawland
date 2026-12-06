@@ -1,0 +1,1020 @@
+<!DOCTYPE html><html lang="zh-CN"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>2. Dynamic Island - Collapsed and Expanded — Pawland</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'success': '#107C10',
+        'warning': '#BC4B09',
+        'brand-ink': '#191C21',
+        'brand-paper': '#FFFFFF',
+        'light-primary': '#A43D00',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#F7630C',
+        'light-on-primary-container': '#4F1A00',
+        'light-secondary': '#974822',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FE996D',
+        'light-on-secondary-container': '#76300B',
+        'light-tertiary': '#0060AB',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#4D95E8',
+        'light-on-tertiary-container': '#002C54',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD5',
+        'light-on-error-container': '#930009',
+        'light-background': '#F9F9FF',
+        'light-on-background': '#161C25',
+        'light-surface': '#F9F9FF',
+        'light-surface-dim': '#D4DAE8',
+        'light-surface-bright': '#F9F9FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F0F3FF',
+        'light-surface-container': '#E8EEFC',
+        'light-surface-container-high': '#E3E8F6',
+        'light-surface-container-highest': '#DDE2F0',
+        'light-on-surface': '#161C25',
+        'light-surface-variant': '#FFDBCD',
+        'light-on-surface-variant': '#5A4137',
+        'light-outline': '#8E7165',
+        'light-outline-variant': '#E2BFB1',
+        'light-inverse-surface': '#2B313B',
+        'light-inverse-on-surface': '#EBF1FF',
+        'light-inverse-primary': '#FFB597',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#FFB597',
+        'dark-on-primary': '#581D00',
+        'dark-primary-container': '#F7630C',
+        'dark-on-primary-container': '#4F1A00',
+        'dark-secondary': '#FFB597',
+        'dark-on-secondary': '#581D00',
+        'dark-secondary-container': '#7B330F',
+        'dark-on-secondary-container': '#FFA178',
+        'dark-tertiary': '#A3C9FF',
+        'dark-on-tertiary': '#00315C',
+        'dark-tertiary-container': '#4D95E8',
+        'dark-on-tertiary-container': '#002C54',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690004',
+        'dark-error-container': '#930009',
+        'dark-on-error-container': '#FFDAD5',
+        'dark-background': '#0D141D',
+        'dark-on-background': '#DDE2F0',
+        'dark-surface': '#0D141D',
+        'dark-surface-dim': '#0D141D',
+        'dark-surface-bright': '#333944',
+        'dark-surface-container-lowest': '#080E18',
+        'dark-surface-container-low': '#161C25',
+        'dark-surface-container': '#1A202A',
+        'dark-surface-container-high': '#242A34',
+        'dark-surface-container-highest': '#2F353F',
+        'dark-on-surface': '#DDE2F0',
+        'dark-surface-variant': '#5A4137',
+        'dark-on-surface-variant': '#E2BFB1',
+        'dark-outline': '#A98A7E',
+        'dark-outline-variant': '#5A4137',
+        'dark-inverse-surface': '#DDE2F0',
+        'dark-inverse-on-surface': '#2B313B',
+        'dark-inverse-primary': '#A43D00',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Display"', 'sans-serif'],
+        'headline': ['"Red Hat Display"', 'sans-serif'],
+        'title': ['"Radio Canada Big"', 'sans-serif'],
+        'body': ['"Radio Canada Big"', 'sans-serif'],
+        'label': ['"Radio Canada Big"', 'sans-serif'],
+        'mono': ['"Red Hat Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '48px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['34px', { lineHeight: '42px', letterSpacing: '-0.25px', fontWeight: '600' }],
+        'headline-lg-mobile': ['24px', { lineHeight: '32px', letterSpacing: '0px', fontWeight: '600' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '250ms',
+        'surface-exit': '150ms',
+        'spring-dock': '320ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+        'spring-dock': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'cubic-bezier(0.33, 0, 0.67, 1)',
+        'surface-enter': 'cubic-bezier(0.1, 0.9, 0.2, 1)',
+        'surface-exit': 'cubic-bezier(0.9, 0.1, 1, 0.2)',
+        'spring-dock': 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@600;700&amp;family=Radio+Canada+Big:wght@400;500;600&amp;family=Red+Hat+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="min-h-[1024px] bg-[#E9ECEF] text-[#1B1B1B] p-page-margin flex items-center justify-center" style="font-family: &#34;Segoe UI Variable&#34;, &#34;Segoe UI&#34;, &#34;Microsoft YaHei UI&#34;, sans-serif;" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+  <!-- Windows 11 原生 Light Mica 展示窗口框架 -->
+  <div class="w-full max-w-6xl rounded-xl bg-gradient-to-br from-[#F7F9FC] via-[#F3F3F3] to-[#EEF1F5] border border-black/[0.08] shadow-2xl overflow-hidden flex flex-col">
+
+    <!-- Windows 11 无边框感标题栏 -->
+    <header class="h-11 px-4 flex items-center justify-between select-none">
+      <div class="flex items-center gap-2.5">
+        <img src="https://lh3.googleusercontent.com/aida/ALJJyrBqOIjYK2P4o-7P5FnrWjEs-GGgnSOc5snjZ33WXSEBiW8TzsO6OgHRvfVjO2RPlPUbzVxvazVcj55YNgNUD85ZeSaIri45U1m4shnUJHRvJpwQJa0L--yuu_721T1bfVeU5Ykp3dT1ObzguSQyH-Zgj57ow398M1GgzC5kOBOae7eoyCxU_8Z090E4NvMO_08ql2ugwxITnDT1295EnT-NIGkSF4AujdFiTzHumIhSxf_mOaeqWqdi30U" alt="Pawland" class="w-4 h-4 object-contain">
+        <span class="text-[12px] font-normal text-[#1B1B1B]">Pawland · 灵动岛</span>
+      </div>
+      <div class="flex items-center gap-5 text-[#1B1B1B]/80 pr-1">
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">remove</span>
+        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">crop_square</span>
+        <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+      </div>
+    </header>
+
+    <!-- 内容区 -->
+    <div class="px-8 pt-2 pb-8 flex flex-col gap-5">
+      <!-- 页头与槽位控制栏 -->
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 class="text-[28px] font-semibold tracking-tight text-[#1B1B1B] leading-tight">灵动岛</h1>
+          <p class="text-[13px] text-[#5F5F5F] mt-0.5">收起态单源轮播；额度配色：&lt; 80% 绿色 · 80–99% 黄色 · ≥ 100% 红色</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 bg-white/95 border border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.03)] px-2.5 py-1.5 rounded-[8px]">
+          <span class="text-[12px] text-[#5F5F5F] px-1">胶囊槽位</span>
+          <button id="slot-time" type="button" onclick="toggleSlot(&#39;time&#39;)" class="px-2.5 py-1 rounded-[5px] bg-light-primary text-white text-[12px] font-medium">时间</button>
+          <button id="slot-weather" type="button" onclick="toggleSlot(&#39;weather&#39;)" class="px-2.5 py-1 rounded-[5px] bg-light-primary text-white text-[12px] font-medium">天气</button>
+          <button id="slot-ai" type="button" onclick="toggleSlot(&#39;ai&#39;)" class="px-2.5 py-1 rounded-[5px] bg-light-primary text-white text-[12px] font-medium">AI 轮播</button>
+          <span class="w-px h-4 bg-black/[0.08] mx-0.5"></span>
+          <button id="btn-next-carousel" type="button" onclick="nextCarousel()" class="px-2.5 py-1 rounded-[5px] bg-[#FAFAFA] border border-black/[0.08] text-[#1B1B1B] hover:bg-black/[0.04] text-[12px] font-medium inline-flex items-center gap-1">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">autorenew</span>
+            <span id="carousel-label" class="font-mono text-[12px] tabular-nums">1/5 Gemini</span>
+          </button>
+          <button id="btn-stale-toggle" type="button" onclick="toggleStalePreview()" class="px-2.5 py-1 rounded-[5px] bg-[#FAFAFA] border border-black/[0.08] text-[#5F5F5F] hover:text-[#1B1B1B] hover:bg-black/[0.04] text-[12px] font-medium inline-flex items-center gap-1">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">schedule</span>
+            <span>模拟过期</span>
+          </button>
+          <span class="w-px h-4 bg-black/[0.08] mx-0.5"></span>
+          <div class="flex items-center gap-0.5 bg-black/[0.04] p-0.5 rounded-[5px]" role="tablist" aria-label="额度展示风格">
+            <button id="island-style-rings" type="button" role="tab" aria-selected="true" onclick="setIslandQuotaStyle(&#39;rings&#39;)" class="px-2 py-0.5 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-[12px] font-medium transition-all">双环</button>
+            <button id="island-style-numeric" type="button" role="tab" aria-selected="false" onclick="setIslandQuotaStyle(&#39;numeric&#39;)" class="px-2 py-0.5 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px] transition-all">数值</button>
+          </div>
+          <button id="btn-add-block" type="button" onclick="addDemoBlock()" class="px-2.5 py-1 rounded-[5px] bg-[#FAFAFA] border border-black/[0.08] text-[#1B1B1B] hover:bg-black/[0.04] text-[12px] font-medium inline-flex items-center gap-1" title="模拟添加多账号积木">
+            <span class="material-symbols-outlined text-[15px]" aria-hidden="true">add_box</span>
+            <span>+ 积木</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 第一部分：收起态双形态对比（Light & Dark Acrylic） -->
+      <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+
+        <!-- 浅色收起态 -->
+        <div class="rounded-[8px] bg-white/95 border border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col">
+          <div class="px-4 py-3 border-b border-black/[0.05] flex items-center justify-between">
+            <span class="text-[14px] font-semibold text-[#1B1B1B]">收起态双形态 · Light Acrylic</span>
+            <span class="font-mono text-[12px] text-[#5F5F5F] tabular-nums">单源轮播 · 每 4s 切换</span>
+          </div>
+
+          <div class="p-5 flex flex-col gap-5">
+            <!-- 形态 A：悬浮胶囊态 -->
+            <div class="flex flex-col items-center gap-2">
+              <span class="text-[12px] text-[#5F5F5F]">形态 A · 悬浮胶囊态</span>
+              <div class="h-9 px-4 rounded-full bg-white/95 backdrop-blur-xl border border-black/[0.08] shadow-md inline-flex items-center gap-3">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrBqOIjYK2P4o-7P5FnrWjEs-GGgnSOc5snjZ33WXSEBiW8TzsO6OgHRvfVjO2RPlPUbzVxvazVcj55YNgNUD85ZeSaIri45U1m4shnUJHRvJpwQJa0L--yuu_721T1bfVeU5Ykp3dT1ObzguSQyH-Zgj57ow398M1GgzC5kOBOae7eoyCxU_8Z090E4NvMO_08ql2ugwxITnDT1295EnT-NIGkSF4AujdFiTzHumIhSxf_mOaeqWqdi30U" alt="Pawland 小猫" class="w-5 h-5 object-contain shrink-0">
+                <span class="capsule-time font-mono text-[13px] text-[#1B1B1B] tabular-nums">14:28</span>
+                <span class="capsule-sep-1 w-px h-3.5 bg-black/[0.1]"></span>
+                <span class="capsule-weather inline-flex items-center gap-1 font-mono text-[13px] text-[#1B1B1B] tabular-nums">
+                  <span class="material-symbols-outlined text-[16px] text-light-tertiary" aria-hidden="true">partly_cloudy_day</span>
+                  <span>23°C</span>
+                </span>
+                <span class="capsule-sep-2 w-px h-3.5 bg-black/[0.1]"></span>
+                <button type="button" onclick="nextCarousel()" aria-label="切换轮播 AI 额度" class="capsule-ai inline-flex items-center gap-1.5 font-mono text-[13px] text-success tabular-nums hover:opacity-80">
+                  <span class="carousel-capsule-slot inline-flex items-center gap-1.5">
+                    <svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0" fill="currentColor" aria-hidden="true">
+                      <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"></path>
+                    </svg>
+                    <span>64%</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 形态 B：附着刘海态 -->
+            <div class="flex flex-col items-center gap-2 border-t border-black/[0.05] pt-4">
+              <div class="w-full bg-[#EEF1F5] rounded-[6px] border border-black/[0.06] pb-4 flex justify-center overflow-hidden">
+                <div class="inline-flex items-start">
+                  <svg viewBox="0 0 14 14" class="w-3.5 h-3.5 shrink-0 relative z-10 text-white" style="margin-right: -1px;" aria-hidden="true">
+                    <path d="M0,0 L14,0 L14,14 A14,14 0 0,0 0,0 Z" fill="currentColor"></path>
+                    <path d="M0,0 A14,14 0 0,1 14,14" fill="none" stroke="rgba(0,0,0,0.08)" stroke-width="1"></path>
+                  </svg>
+                  <div class="h-10 px-4 rounded-b-lg bg-white border-x border-b border-black/[0.08] shadow-md inline-flex items-center gap-3">
+                    <img src="https://lh3.googleusercontent.com/aida/ALJJyrBqOIjYK2P4o-7P5FnrWjEs-GGgnSOc5snjZ33WXSEBiW8TzsO6OgHRvfVjO2RPlPUbzVxvazVcj55YNgNUD85ZeSaIri45U1m4shnUJHRvJpwQJa0L--yuu_721T1bfVeU5Ykp3dT1ObzguSQyH-Zgj57ow398M1GgzC5kOBOae7eoyCxU_8Z090E4NvMO_08ql2ugwxITnDT1295EnT-NIGkSF4AujdFiTzHumIhSxf_mOaeqWqdi30U" alt="Pawland 小猫" class="w-5 h-5 object-contain shrink-0">
+                    <span class="capsule-time font-mono text-[13px] text-[#1B1B1B] tabular-nums">14:28</span>
+                    <span class="capsule-sep-1 w-px h-3.5 bg-black/[0.1]"></span>
+                    <span class="capsule-weather inline-flex items-center gap-1 font-mono text-[13px] text-[#1B1B1B] tabular-nums">
+                      <span class="material-symbols-outlined text-[16px] text-light-tertiary" aria-hidden="true">partly_cloudy_day</span>
+                      <span>23°C</span>
+                    </span>
+                    <span class="capsule-sep-2 w-px h-3.5 bg-black/[0.1]"></span>
+                    <button type="button" onclick="nextCarousel()" aria-label="轮播当前 AI 额度" class="capsule-ai inline-flex items-center gap-1.5 hover:opacity-80">
+                      <span class="carousel-attached-slot-light inline-flex items-center gap-1.5">
+                        <span class="relative w-6 h-6 flex items-center justify-center">
+                          <svg viewBox="0 0 28 28" class="w-6 h-6" aria-hidden="true">
+                            <circle cx="14" cy="14" r="11.5" fill="none" stroke="#107C10" stroke-opacity="0.2" stroke-width="2.4"></circle>
+                            <circle cx="14" cy="14" r="11.5" fill="none" stroke="#107C10" stroke-width="2.4" stroke-dasharray="72.2" stroke-dashoffset="26" stroke-linecap="round" transform="rotate(-90 14 14)"></circle>
+                            <circle cx="14" cy="14" r="8" fill="none" stroke="#EAB308" stroke-opacity="0.22" stroke-width="2.2"></circle>
+                            <circle cx="14" cy="14" r="8" fill="none" stroke="#EAB308" stroke-width="2.2" stroke-dasharray="50.2" stroke-dashoffset="4" stroke-linecap="round" transform="rotate(-90 14 14)"></circle>
+                          </svg>
+                          <svg viewBox="0 0 24 24" class="w-2.5 h-2.5 absolute text-success" fill="currentColor" aria-hidden="true">
+                            <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"></path>
+                          </svg>
+                        </span>
+                        <span class="font-mono text-[12px] text-success tabular-nums">64%</span>
+                      </span>
+                    </button>
+                  </div>
+                  <svg viewBox="0 0 14 14" class="w-3.5 h-3.5 shrink-0 relative z-10 text-white" style="margin-left: -1px;" aria-hidden="true">
+                    <path d="M14,0 L0,0 L0,14 A14,14 0 0,1 14,0 Z" fill="currentColor"></path>
+                    <path d="M0,14 A14,14 0 0,1 14,0" fill="none" stroke="rgba(0,0,0,0.08)" stroke-width="1"></path>
+                  </svg>
+                </div>
+              </div>
+              <span class="text-[12px] text-[#5F5F5F]">形态 B · 附着刘海态（向外延伸圆角）</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 深色收起态 -->
+        <div class="rounded-[8px] bg-[#202020] border border-white/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.12)] overflow-hidden flex flex-col">
+          <div class="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between">
+            <span class="text-[14px] font-semibold text-white">收起态双形态 · Dark Acrylic</span>
+            <span class="font-mono text-[12px] text-white/60 tabular-nums">轮流展示 · 展开见全部</span>
+          </div>
+
+          <div class="p-5 flex flex-col gap-5">
+            <!-- 形态 A：深色悬浮胶囊态 -->
+            <div class="flex flex-col items-center gap-2">
+              <span class="text-[12px] text-white/60">形态 A · 悬浮胶囊态</span>
+              <div class="h-9 px-4 rounded-full bg-[#2C2C2C]/95 backdrop-blur-xl border border-white/[0.1] shadow-lg inline-flex items-center gap-3">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrAjQqjGkUqZwIZe3WJSGRb9tEqE58HBH0NCOQBHnqYrddLl65CSLrqBaSngsaFnLl3JxFG7t3djT0kiImzcQCYLgennxOvXQx7EK5ACiqjHpAi9cQIodJZdB4YptAGcnLiMQDhozfFPlDbmgq6DFYaXQ0YJigJdSPaYvmJnqgY8dODu5cRJPRan_XNJdwQjLaRlj8gepboZyORMazTBQ0U_wochFv527168C-79N1jOZE1f4du3yDsO9DU" alt="Pawland 小猫" class="w-5 h-5 object-contain shrink-0">
+                <span class="capsule-time font-mono text-[13px] text-white tabular-nums">14:28</span>
+                <span class="capsule-sep-1 w-px h-3.5 bg-white/[0.14]"></span>
+                <span class="capsule-weather inline-flex items-center gap-1 font-mono text-[13px] text-white tabular-nums">
+                  <span class="material-symbols-outlined text-[16px] text-dark-tertiary" aria-hidden="true">partly_cloudy_day</span>
+                  <span>23°C</span>
+                </span>
+                <span class="capsule-sep-2 w-px h-3.5 bg-white/[0.14]"></span>
+                <button type="button" onclick="nextCarousel()" aria-label="切换轮播 AI 额度" class="capsule-ai inline-flex items-center gap-1.5 font-mono text-[13px] text-[#4ADE80] tabular-nums hover:opacity-80">
+                  <span class="carousel-capsule-slot inline-flex items-center gap-1.5">
+                    <svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0" fill="currentColor" aria-hidden="true">
+                      <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"></path>
+                    </svg>
+                    <span>64%</span>
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 形态 B：深色附着刘海态 -->
+            <div class="flex flex-col items-center gap-2 border-t border-white/[0.08] pt-4">
+              <div class="w-full bg-[#161616] rounded-[6px] border border-white/[0.08] pb-4 flex justify-center overflow-hidden">
+                <div class="inline-flex items-start">
+                  <svg viewBox="0 0 14 14" class="w-3.5 h-3.5 shrink-0 relative z-10 text-[#2C2C2C]" style="margin-right: -1px;" aria-hidden="true">
+                    <path d="M0,0 L14,0 L14,14 A14,14 0 0,0 0,0 Z" fill="currentColor"></path>
+                    <path d="M0,0 A14,14 0 0,1 14,14" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="1"></path>
+                  </svg>
+                  <div class="h-10 px-4 rounded-b-lg bg-[#2C2C2C] border-x border-b border-white/[0.1] shadow-lg inline-flex items-center gap-3">
+                    <img src="https://lh3.googleusercontent.com/aida/ALJJyrAjQqjGkUqZwIZe3WJSGRb9tEqE58HBH0NCOQBHnqYrddLl65CSLrqBaSngsaFnLl3JxFG7t3djT0kiImzcQCYLgennxOvXQx7EK5ACiqjHpAi9cQIodJZdB4YptAGcnLiMQDhozfFPlDbmgq6DFYaXQ0YJigJdSPaYvmJnqgY8dODu5cRJPRan_XNJdwQjLaRlj8gepboZyORMazTBQ0U_wochFv527168C-79N1jOZE1f4du3yDsO9DU" alt="Pawland 小猫" class="w-5 h-5 object-contain shrink-0">
+                    <span class="capsule-time font-mono text-[13px] text-white tabular-nums">14:28</span>
+                    <span class="capsule-sep-1 w-px h-3.5 bg-white/[0.14]"></span>
+                    <span class="capsule-weather inline-flex items-center gap-1 font-mono text-[13px] text-white tabular-nums">
+                      <span class="material-symbols-outlined text-[16px] text-dark-tertiary" aria-hidden="true">partly_cloudy_day</span>
+                      <span>23°C</span>
+                    </span>
+                    <span class="capsule-sep-2 w-px h-3.5 bg-white/[0.14]"></span>
+                    <button type="button" onclick="nextCarousel()" aria-label="轮播当前 AI 额度" class="capsule-ai inline-flex items-center gap-1.5 hover:opacity-80">
+                      <span class="carousel-attached-slot-dark inline-flex items-center gap-1.5">
+                        <span class="relative w-6 h-6 flex items-center justify-center">
+                          <svg viewBox="0 0 28 28" class="w-6 h-6" aria-hidden="true">
+                            <circle cx="14" cy="14" r="11.5" fill="none" stroke="#4ADE80" stroke-opacity="0.22" stroke-width="2.4"></circle>
+                            <circle cx="14" cy="14" r="11.5" fill="none" stroke="#4ADE80" stroke-width="2.4" stroke-dasharray="72.2" stroke-dashoffset="26" stroke-linecap="round" transform="rotate(-90 14 14)"></circle>
+                            <circle cx="14" cy="14" r="8" fill="none" stroke="#FACC15" stroke-opacity="0.22" stroke-width="2.2"></circle>
+                            <circle cx="14" cy="14" r="8" fill="none" stroke="#FACC15" stroke-width="2.2" stroke-dasharray="50.2" stroke-dashoffset="4" stroke-linecap="round" transform="rotate(-90 14 14)"></circle>
+                          </svg>
+                          <svg viewBox="0 0 24 24" class="w-2.5 h-2.5 absolute text-[#4ADE80]" fill="currentColor" aria-hidden="true">
+                            <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"></path>
+                          </svg>
+                        </span>
+                        <span class="font-mono text-[12px] text-[#4ADE80] tabular-nums">64%</span>
+                      </span>
+                    </button>
+                  </div>
+                  <svg viewBox="0 0 14 14" class="w-3.5 h-3.5 shrink-0 relative z-10 text-[#2C2C2C]" style="margin-left: -1px;" aria-hidden="true">
+                    <path d="M14,0 L0,0 L0,14 A14,14 0 0,1 14,0 Z" fill="currentColor"></path>
+                    <path d="M0,14 A14,14 0 0,1 14,0" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="1"></path>
+                  </svg>
+                </div>
+              </div>
+              <span class="text-[12px] text-white/60">形态 B · 附着刘海态（向外延伸圆角）</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 第二部分：展开态卡片（2 页幻灯片切换：天气 / 额度） -->
+      <section class="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+
+        <!-- 浅色展开态卡片（默认第 1 页：天气） -->
+        <div class="flex flex-col items-center gap-2.5">
+          <div class="w-full max-w-md flex items-center justify-between">
+            <span class="text-[12px] font-medium text-[#5F5F5F]">浅色展开态 · 幻灯片第 1 页（天气）</span>
+            <div class="flex items-center gap-1 bg-black/[0.04] p-0.5 rounded-[6px]">
+              <button id="tab-light-0" type="button" onclick="setIslandPage(&#39;light&#39;, 0)" class="px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-[12px] font-medium">1. 天气</button>
+              <button id="tab-light-1" type="button" onclick="setIslandPage(&#39;light&#39;, 1)" class="px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px]">2. 额度</button>
+            </div>
+          </div>
+
+          <article data-component-id="card-island-expanded-light" data-component-type="card" data-component-variant="elevated" class="w-full max-w-md rounded-[12px] bg-white/95 backdrop-blur-xl border border-black/[0.06] shadow-xl p-4 flex flex-col gap-3">
+            <!-- 顶部栏 -->
+            <header class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-full bg-[#FAFAFA] border border-black/[0.06] flex items-center justify-center p-1">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrBqOIjYK2P4o-7P5FnrWjEs-GGgnSOc5snjZ33WXSEBiW8TzsO6OgHRvfVjO2RPlPUbzVxvazVcj55YNgNUD85ZeSaIri45U1m4shnUJHRvJpwQJa0L--yuu_721T1bfVeU5Ykp3dT1ObzguSQyH-Zgj57ow398M1GgzC5kOBOae7eoyCxU_8Z090E4NvMO_08ql2ugwxITnDT1295EnT-NIGkSF4AujdFiTzHumIhSxf_mOaeqWqdi30U" alt="Pawland 小猫" class="w-full h-full object-contain">
+                </div>
+                <div>
+                  <h2 id="title-light" class="text-[14px] font-semibold text-[#1B1B1B]">天气 · 上海</h2>
+                  <p id="subtitle-light" class="text-[11px] text-[#5F5F5F]">Open-Meteo · 14:05 已更新</p>
+                </div>
+              </div>
+              <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="手动刷新当前页" class="inline-flex items-center justify-center w-8 h-8 rounded-[6px] text-[#5F5F5F] hover:bg-black/[0.04] hover:text-[#1B1B1B] transition-colors">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
+              </button>
+            </header>
+
+            <!-- 幻灯片主体 + 左右切换箭头 -->
+            <div class="relative flex items-center gap-1.5 border-t border-black/[0.05] pt-3">
+              <button type="button" onclick="stepIslandPage(&#39;light&#39;, -1)" aria-label="上一页" class="w-7 h-7 shrink-0 rounded-full bg-[#FAFAFA] border border-black/[0.06] text-[#5F5F5F] hover:text-[#1B1B1B] hover:bg-black/[0.04] flex items-center justify-center transition-colors">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">chevron_left</span>
+              </button>
+
+              <div class="flex-1 min-w-0">
+                <!-- 第 1 页：天气 -->
+                <div id="slide-light-0" class="flex flex-col gap-2.5">
+                  <div class="rounded-[8px] bg-[#FAFAFA] border border-black/[0.05] p-3 flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                      <span class="material-symbols-outlined text-[32px] text-light-tertiary" aria-hidden="true">partly_cloudy_day</span>
+                      <div>
+                        <div class="text-[14px] font-semibold text-[#1B1B1B]">晴转多云</div>
+                        <div class="text-[12px] text-[#5F5F5F] font-mono tabular-nums">最低 18°C · 最高 25°C</div>
+                      </div>
+                    </div>
+                    <span class="font-mono text-[28px] font-semibold text-[#1B1B1B] tabular-nums">23°C</span>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-1.5">
+                    <div class="rounded-[6px] bg-[#FAFAFA] border border-black/[0.05] px-2.5 py-2 flex flex-col gap-0.5">
+                      <span class="text-[11px] text-[#5F5F5F]">降水概率</span>
+                      <span class="font-mono text-[13px] font-semibold text-[#1B1B1B] tabular-nums">10%</span>
+                    </div>
+                    <div class="rounded-[6px] bg-[#FAFAFA] border border-black/[0.05] px-2.5 py-2 flex flex-col gap-0.5">
+                      <span class="text-[11px] text-[#5F5F5F]">风向风力</span>
+                      <span class="text-[13px] font-semibold text-[#1B1B1B]">东南风 2 级</span>
+                    </div>
+                    <div class="rounded-[6px] bg-[#FAFAFA] border border-black/[0.05] px-2.5 py-2 flex flex-col gap-0.5">
+                      <span class="text-[11px] text-[#5F5F5F]">相对湿度</span>
+                      <span class="font-mono text-[13px] font-semibold text-[#1B1B1B] tabular-nums">58%</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 第 2 页：额度（积木自由搭配） -->
+                <div id="slide-light-1" class="hidden flex-col gap-2">
+                  <div id="bento-light" class="grid grid-cols-6 gap-1.5 max-h-[212px] overflow-y-auto pr-0.5"></div>
+                </div>
+              </div>
+
+              <button type="button" onclick="stepIslandPage(&#39;light&#39;, 1)" aria-label="下一页" class="w-7 h-7 shrink-0 rounded-full bg-[#FAFAFA] border border-black/[0.06] text-[#5F5F5F] hover:text-[#1B1B1B] hover:bg-black/[0.04] flex items-center justify-center transition-colors">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">chevron_right</span>
+              </button>
+            </div>
+
+            <!-- 底部页码指示器（小圆点 + 当前页扩展为横线） -->
+            <footer class="border-t border-black/[0.05] pt-2.5 flex items-center justify-between text-[11px] text-[#5F5F5F]">
+              <span>向下拖离顶边还原小猫</span>
+              <div class="flex items-center gap-1.5" role="tablist" aria-label="灵动岛页面切换">
+                <button id="dot-light-0" type="button" onclick="setIslandPage(&#39;light&#39;, 0)" aria-label="第 1 页：天气" class="h-1.5 w-4 rounded-full bg-light-primary transition-all"></button>
+                <button id="dot-light-1" type="button" onclick="setIslandPage(&#39;light&#39;, 1)" aria-label="第 2 页：额度" class="h-1.5 w-1.5 rounded-full bg-black/20 hover:bg-black/35 transition-all"></button>
+              </div>
+              <span id="page-num-light" class="font-mono tabular-nums">1 / 2</span>
+            </footer>
+          </article>
+        </div>
+
+        <!-- 深色展开态卡片（默认第 2 页：额度） -->
+        <div class="flex flex-col items-center gap-2.5">
+          <div class="w-full max-w-md flex items-center justify-between">
+            <span class="text-[12px] font-medium text-[#5F5F5F]">深色展开态 · 幻灯片第 2 页（额度）</span>
+            <div class="flex items-center gap-1 bg-black/[0.04] p-0.5 rounded-[6px]">
+              <button id="tab-dark-0" type="button" onclick="setIslandPage(&#39;dark&#39;, 0)" class="px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px]">1. 天气</button>
+              <button id="tab-dark-1" type="button" onclick="setIslandPage(&#39;dark&#39;, 1)" class="px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-[12px] font-medium">2. 额度</button>
+            </div>
+          </div>
+
+          <article data-component-id="card-island-expanded-dark" data-component-type="card" data-component-variant="elevated" class="w-full max-w-md rounded-[12px] bg-[#202020]/95 backdrop-blur-xl border border-white/[0.08] shadow-xl p-4 flex flex-col gap-3">
+            <!-- 顶部栏 -->
+            <header class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-full bg-[#2C2C2C] border border-white/[0.1] flex items-center justify-center p-1">
+                  <img src="https://lh3.googleusercontent.com/aida/ALJJyrAjQqjGkUqZwIZe3WJSGRb9tEqE58HBH0NCOQBHnqYrddLl65CSLrqBaSngsaFnLl3JxFG7t3djT0kiImzcQCYLgennxOvXQx7EK5ACiqjHpAi9cQIodJZdB4YptAGcnLiMQDhozfFPlDbmgq6DFYaXQ0YJigJdSPaYvmJnqgY8dODu5cRJPRan_XNJdwQjLaRlj8gepboZyORMazTBQ0U_wochFv527168C-79N1jOZE1f4du3yDsO9DU" alt="Pawland 小猫" class="w-full h-full object-contain">
+                </div>
+                <div>
+                  <h2 id="title-dark" class="text-[14px] font-semibold text-white">AI 额度与余额（5 源）</h2>
+                  <p id="subtitle-dark" class="text-[11px] text-white/60">仅双环 · 进度条见设置页</p>
+                </div>
+              </div>
+              <button type="button" aria-label="手动刷新当前页" class="inline-flex items-center justify-center w-8 h-8 rounded-[6px] text-white/70 hover:bg-white/[0.08] hover:text-white transition-colors">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">refresh</span>
+              </button>
+            </header>
+
+            <!-- 幻灯片主体 + 左右切换箭头 -->
+            <div class="relative flex items-center gap-1.5 border-t border-white/[0.08] pt-3">
+              <button type="button" onclick="stepIslandPage(&#39;dark&#39;, -1)" aria-label="上一页" class="w-7 h-7 shrink-0 rounded-full bg-[#2C2C2C] border border-white/[0.1] text-white/70 hover:text-white hover:bg-white/[0.12] flex items-center justify-center transition-colors">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">chevron_left</span>
+              </button>
+
+              <div class="flex-1 min-w-0">
+                <!-- 第 1 页：天气 -->
+                <div id="slide-dark-0" class="hidden flex-col gap-2.5">
+                  <div class="rounded-[8px] bg-[#2C2C2C] border border-white/[0.08] p-3 flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                      <span class="material-symbols-outlined text-[32px] text-dark-tertiary" aria-hidden="true">partly_cloudy_day</span>
+                      <div>
+                        <div class="text-[14px] font-semibold text-white">晴转多云</div>
+                        <div class="text-[12px] text-white/60 font-mono tabular-nums">最低 18°C · 最高 25°C</div>
+                      </div>
+                    </div>
+                    <span class="font-mono text-[28px] font-semibold text-white tabular-nums">23°C</span>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-1.5">
+                    <div class="rounded-[6px] bg-[#2C2C2C] border border-white/[0.08] px-2.5 py-2 flex flex-col gap-0.5">
+                      <span class="text-[11px] text-white/60">降水概率</span>
+                      <span class="font-mono text-[13px] font-semibold text-white tabular-nums">10%</span>
+                    </div>
+                    <div class="rounded-[6px] bg-[#2C2C2C] border border-white/[0.08] px-2.5 py-2 flex flex-col gap-0.5">
+                      <span class="text-[11px] text-white/60">风向风力</span>
+                      <span class="text-[13px] font-semibold text-white">东南风 2 级</span>
+                    </div>
+                    <div class="rounded-[6px] bg-[#2C2C2C] border border-white/[0.08] px-2.5 py-2 flex flex-col gap-0.5">
+                      <span class="text-[11px] text-white/60">相对湿度</span>
+                      <span class="font-mono text-[13px] font-semibold text-white tabular-nums">58%</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 第 2 页：额度（积木自由搭配） -->
+                <div id="slide-dark-1" class="flex flex-col gap-2">
+                  <div id="bento-dark" class="grid grid-cols-6 gap-1.5 max-h-[212px] overflow-y-auto pr-0.5"></div>
+                </div>
+              </div>
+
+              <button type="button" onclick="stepIslandPage(&#39;dark&#39;, 1)" aria-label="下一页" class="w-7 h-7 shrink-0 rounded-full bg-[#2C2C2C] border border-white/[0.1] text-white/70 hover:text-white hover:bg-white/[0.12] flex items-center justify-center transition-colors">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">chevron_right</span>
+              </button>
+            </div>
+
+            <!-- 底部页码指示器（小圆点 + 当前页扩展为横线） -->
+            <footer class="border-t border-white/[0.08] pt-2.5 flex items-center justify-between text-[11px] text-white/60">
+              <span>向下拖离顶边还原小猫</span>
+              <div class="flex items-center gap-1.5" role="tablist" aria-label="灵动岛页面切换">
+                <button id="dot-dark-0" type="button" onclick="setIslandPage(&#39;dark&#39;, 0)" aria-label="第 1 页：天气" class="h-1.5 w-1.5 rounded-full bg-white/30 hover:bg-white/50 transition-all"></button>
+                <button id="dot-dark-1" type="button" onclick="setIslandPage(&#39;dark&#39;, 1)" aria-label="第 2 页：额度" class="h-1.5 w-4 rounded-full bg-dark-primary transition-all"></button>
+              </div>
+              <span id="page-num-dark" class="font-mono tabular-nums">2 / 2</span>
+            </footer>
+          </article>
+        </div>
+      </section>
+
+      <!-- 第三部分：数据过期与离线缓存降级样式 -->
+      <section class="rounded-[8px] bg-white/95 border border-black/[0.06] shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden flex flex-col">
+        <div class="px-4 py-3 border-b border-black/[0.05] flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-[14px] font-semibold text-[#1B1B1B]">数据过期与离线缓存降级</span>
+            <span class="px-2 py-0.5 rounded-full bg-[#FFF4CE] text-[#9D5D00] border border-warning/20 text-[11px] font-medium">缓存 &gt; TTL / 单源失败</span>
+          </div>
+          <span class="text-[12px] text-[#5F5F5F]">保留最近成功缓存并降低对比度，单源隔离不波及正常来源</span>
+        </div>
+
+        <div class="p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+          <!-- 1. 收起态过期样式 -->
+          <div class="rounded-[8px] bg-[#FAFAFA] border border-black/[0.05] p-3.5 flex flex-col justify-between gap-3">
+            <div class="flex items-center justify-between">
+              <span class="text-[12px] font-semibold text-[#1B1B1B]">收起态 · 过期提示</span>
+              <span class="text-[11px] text-[#5F5F5F]">降对比度 + 缓存点</span>
+            </div>
+            <div class="flex flex-col items-center gap-2.5 py-1">
+              <!-- Light 过期胶囊 -->
+              <div class="h-8 px-3.5 rounded-full bg-white/95 border border-black/[0.08] shadow-sm inline-flex items-center gap-2.5">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrBqOIjYK2P4o-7P5FnrWjEs-GGgnSOc5snjZ33WXSEBiW8TzsO6OgHRvfVjO2RPlPUbzVxvazVcj55YNgNUD85ZeSaIri45U1m4shnUJHRvJpwQJa0L--yuu_721T1bfVeU5Ykp3dT1ObzguSQyH-Zgj57ow398M1GgzC5kOBOae7eoyCxU_8Z090E4NvMO_08ql2ugwxITnDT1295EnT-NIGkSF4AujdFiTzHumIhSxf_mOaeqWqdi30U" alt="Pawland 小猫" class="w-4 h-4 object-contain shrink-0">
+                <span class="font-mono text-[12px] text-[#1B1B1B] tabular-nums">14:28</span>
+                <span class="w-px h-3 bg-black/[0.1]"></span>
+                <span class="inline-flex items-center gap-1 font-mono text-[12px] text-[#5F5F5F] tabular-nums">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">partly_cloudy_day</span>
+                  <span>23°C</span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-warning" title="缓存已过期"></span>
+                </span>
+                <span class="w-px h-3 bg-black/[0.1]"></span>
+                <span class="inline-flex items-center gap-1 font-mono text-[12px] text-[#5F5F5F] tabular-nums">
+                  <span class="material-symbols-outlined text-[13px] text-warning" aria-hidden="true">schedule</span>
+                  <span>64%</span>
+                </span>
+              </div>
+              <!-- Dark 过期胶囊 -->
+              <div class="h-8 px-3.5 rounded-full bg-[#2C2C2C] border border-white/[0.1] shadow-sm inline-flex items-center gap-2.5">
+                <img src="https://lh3.googleusercontent.com/aida/ALJJyrAjQqjGkUqZwIZe3WJSGRb9tEqE58HBH0NCOQBHnqYrddLl65CSLrqBaSngsaFnLl3JxFG7t3djT0kiImzcQCYLgennxOvXQx7EK5ACiqjHpAi9cQIodJZdB4YptAGcnLiMQDhozfFPlDbmgq6DFYaXQ0YJigJdSPaYvmJnqgY8dODu5cRJPRan_XNJdwQjLaRlj8gepboZyORMazTBQ0U_wochFv527168C-79N1jOZE1f4du3yDsO9DU" alt="Pawland 小猫" class="w-4 h-4 object-contain shrink-0">
+                <span class="font-mono text-[12px] text-white tabular-nums">14:28</span>
+                <span class="w-px h-3 bg-white/[0.14]"></span>
+                <span class="inline-flex items-center gap-1 font-mono text-[12px] text-white/60 tabular-nums">
+                  <span class="material-symbols-outlined text-[14px]" aria-hidden="true">partly_cloudy_day</span>
+                  <span>23°C</span>
+                  <span class="w-1.5 h-1.5 rounded-full bg-[#FACC15]" title="缓存已过期"></span>
+                </span>
+                <span class="w-px h-3 bg-white/[0.14]"></span>
+                <span class="inline-flex items-center gap-1 font-mono text-[12px] text-white/60 tabular-nums">
+                  <span class="material-symbols-outlined text-[13px] text-[#FACC15]" aria-hidden="true">schedule</span>
+                  <span>64%</span>
+                </span>
+              </div>
+            </div>
+            <p class="text-[11px] text-[#5F5F5F] leading-relaxed">时间保持正常高亮，过期项置灰并附温和琥珀色缓存点，不弹出红点打扰。</p>
+          </div>
+
+          <!-- 2. 展开态天气过期样式 -->
+          <div class="rounded-[8px] bg-[#FAFAFA] border border-black/[0.05] p-3.5 flex flex-col justify-between gap-3">
+            <div class="flex items-center justify-between">
+              <span class="text-[12px] font-semibold text-[#1B1B1B]">展开态 · 天气过期</span>
+              <span class="px-1.5 py-0.5 rounded-[4px] bg-[#FFF4CE] text-[#9D5D00] border border-warning/20 font-mono text-[10px] tabular-nums">离线缓存 · 12:05</span>
+            </div>
+            <div class="rounded-[8px] bg-white/80 border border-dashed border-black/[0.18] p-3 flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <span class="material-symbols-outlined text-[26px] text-[#5F5F5F]" aria-hidden="true">cloud_off</span>
+                <div>
+                  <div class="text-[13px] font-semibold text-[#5F5F5F]">晴转多云（缓存）</div>
+                  <div class="text-[11px] text-[#5F5F5F] font-mono tabular-nums">18°C – 25°C · 已超 2h</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="font-mono text-[22px] font-semibold text-[#5F5F5F] tabular-nums">23°C</span>
+                <button type="button" aria-label="重试刷新天气" class="w-7 h-7 rounded-[5px] bg-[#FFF4CE] text-[#9D5D00] border border-warning/25 hover:bg-[#FDE68A]/60 flex items-center justify-center transition-colors">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">refresh</span>
+                </button>
+              </div>
+            </div>
+            <p class="text-[11px] text-[#5F5F5F] leading-relaxed">虚线边框提示当前为离线缓存，保留可读气温并在右侧高亮手动刷新按钮。</p>
+          </div>
+
+          <!-- 3. 展开态单源额度过期样式 -->
+          <div class="rounded-[8px] bg-[#FAFAFA] border border-black/[0.05] p-3.5 flex flex-col justify-between gap-3">
+            <div class="flex items-center justify-between">
+              <span class="text-[12px] font-semibold text-[#1B1B1B]">展开态 · 单源额度过期</span>
+              <span class="text-[11px] text-[#5F5F5F]">单源隔离降级</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <!-- 正常对照源 -->
+              <div class="rounded-[6px] bg-white border border-black/[0.06] p-2 flex flex-col items-center gap-1 text-center">
+                <div class="relative w-10 h-10 flex items-center justify-center">
+                  <svg viewBox="0 0 48 48" class="w-10 h-10" aria-hidden="true">
+                    <circle cx="24" cy="24" r="20" fill="none" stroke="#107C10" stroke-opacity="0.18" stroke-width="3.6"></circle>
+                    <circle cx="24" cy="24" r="20" fill="none" stroke="#107C10" stroke-width="3.6" stroke-dasharray="125.6" stroke-dashoffset="45.2" stroke-linecap="round" transform="rotate(-90 24 24)"></circle>
+                    <circle cx="24" cy="24" r="14.5" fill="none" stroke="#EAB308" stroke-opacity="0.22" stroke-width="3.2"></circle>
+                    <circle cx="24" cy="24" r="14.5" fill="none" stroke="#EAB308" stroke-width="3.2" stroke-dasharray="91.1" stroke-dashoffset="7.3" stroke-linecap="round" transform="rotate(-90 24 24)"></circle>
+                  </svg>
+                  <svg viewBox="0 0 24 24" class="w-3 h-3 absolute text-[#1B1B1B]" fill="currentColor" aria-hidden="true">
+                    <path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"></path>
+                  </svg>
+                </div>
+                <span class="text-[11px] font-medium text-[#1B1B1B]">Gemini · 正常</span>
+                <span class="font-mono text-[10px] text-[#5F5F5F] tabular-nums">5h 64% · 周 92%</span>
+              </div>
+
+              <!-- 过期降级源 -->
+              <div class="relative rounded-[6px] bg-[#F3F3F3] border border-dashed border-black/[0.18] p-2 flex flex-col items-center gap-1 text-center">
+                <button type="button" aria-label="重试 Antigravity" class="absolute top-1.5 right-1.5 w-5 h-5 rounded-[4px] bg-white border border-black/[0.08] text-[#9D5D00] hover:bg-[#FFF4CE] flex items-center justify-center">
+                  <span class="material-symbols-outlined text-[13px]" aria-hidden="true">refresh</span>
+                </button>
+                <div class="relative w-10 h-10 flex items-center justify-center opacity-55">
+                  <svg viewBox="0 0 48 48" class="w-10 h-10" aria-hidden="true">
+                    <circle cx="24" cy="24" r="20" fill="none" stroke="#8A8A8A" stroke-opacity="0.25" stroke-width="3.6"></circle>
+                    <circle cx="24" cy="24" r="20" fill="none" stroke="#8A8A8A" stroke-width="3.6" stroke-dasharray="4 4" stroke-dashoffset="0" transform="rotate(-90 24 24)"></circle>
+                    <circle cx="24" cy="24" r="14.5" fill="none" stroke="#8A8A8A" stroke-opacity="0.25" stroke-width="3.2"></circle>
+                    <circle cx="24" cy="24" r="14.5" fill="none" stroke="#8A8A8A" stroke-width="3.2" stroke-dasharray="3.5 3.5" stroke-dashoffset="0" transform="rotate(-90 24 24)"></circle>
+                  </svg>
+                  <svg viewBox="0 0 24 24" class="w-3 h-3 absolute text-[#5F5F5F]" fill="currentColor" aria-hidden="true">
+                    <path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"></path>
+                  </svg>
+                </div>
+                <span class="text-[11px] font-medium text-[#5F5F5F]">Antigravity</span>
+                <span class="px-1.5 py-0.2 rounded-[3px] bg-[#FFF4CE] text-[#9D5D00] font-mono text-[10px] tabular-nums">缓存 12:05</span>
+              </div>
+            </div>
+            <p class="text-[11px] text-[#5F5F5F] leading-relaxed text-balance">仅过期源转为虚线灰环与「缓存」时间戳，右上角提供单源重试。</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const state = { time: true, weather: true, ai: true, stale: false, quotaStyle: 'rings' };
+
+    const providerPaths = {
+      Gemini: 'M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z',
+      OpenCode: 'M16 6H8v12h8V6zm4 16H4V2h16v20z',
+      Antigravity: 'M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z',
+      WorkBuddy: 'M18.777 1.647c.28-.02.536.114.972.51 1.018.926 2.437 2.828 3.318 4.452l.34.631.482.24.11.06v3.638a5.206 5.206 0 00-5.32-1.23c-.491.166-1.021.471-2.08 1.082l-6.09 3.516c-1.057.61-1.586.916-1.975 1.259a5.208 5.208 0 00-1.493 5.572c.165.49.471 1.02 1.082 2.08l.315.543h-3.26c-.685 0-1.34-.135-1.939-.377-.169-.956-.009-1.789.469-2.335.158-.18.164-.189.13-.493a11.846 11.846 0 01-.057-1.711l.02-.444-.667-1.18C2.1 15.622 1.445 14.078 1.192 12.9c-.133-.647-.125-.934.04-1.146.1-.128.427-.261.822-.334.994-.175 3.162-.017 5.575.41l.25.043.551-.487c.915-.81 1.522-1.264 2.641-1.962 1.167-.73 2.484-1.331 3.967-1.807l.476-.152.261-.688c.937-2.471 1.896-4.293 2.58-4.9.235-.21.25-.22.422-.23z',
+      DeepSeek: 'M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588z'
+    };
+
+    const bentoAccounts = [
+      { provider: 'Gemini', alias: '个人', kind: 'quota', pct5h: 64, pace5h: 70, pctW: 92, paceW: 72 },
+      { provider: 'Gemini', alias: '工作', kind: 'quota', pct5h: 28, pace5h: 70, pctW: 41, paceW: 72 },
+      { provider: 'OpenCode', alias: '', kind: 'quota', pct5h: 100, pace5h: 70, pctW: 94, paceW: 72 },
+      { provider: 'Antigravity', alias: '', kind: 'quota', pct5h: 76, pace5h: 70, pctW: 85, paceW: 72 },
+      { provider: 'WorkBuddy', alias: '', kind: 'balance', val: '367.22', unit: '积分' },
+      { provider: 'DeepSeek', alias: '', kind: 'balance', val: '¥24.5', unit: '余额' }
+    ];
+
+    const extraDemoBlocks = [
+      { provider: 'WorkBuddy', alias: '团队', kind: 'balance', val: '1,280.0', unit: '积分' },
+      { provider: 'OpenCode', alias: '备用', kind: 'quota', pct5h: 18, pace5h: 70, pctW: 52, paceW: 72 },
+      { provider: 'Gemini', alias: '测试', kind: 'quota', pct5h: 82, pace5h: 70, pctW: 60, paceW: 72 }
+    ];
+    let extraDemoIdx = 0;
+
+    function computeBentoSpans(items) {
+      const spans = new Array(items.length).fill(2);
+      let col = 0;
+      for (let i = 0; i < items.length; i++) {
+        const cur = items[i];
+        const next = items[i + 1];
+        if (col === 0 && cur.kind === 'balance' && next && next.kind === 'balance' && (i + 2 === items.length || items[i + 2].kind !== 'balance')) {
+          spans[i] = 3;
+          spans[i + 1] = 3;
+          i++;
+          col = 0;
+          continue;
+        }
+        spans[i] = 2;
+        col = (col + 2) % 6;
+      }
+      return spans;
+    }
+
+    function renderBentoCard(item, span, theme) {
+      const isLight = theme === 'light';
+      const isNumeric = state.quotaStyle === 'numeric';
+      const cardCls = isLight
+        ? 'rounded-[8px] bg-[#FAFAFA] border border-black/[0.06] px-2 py-2 flex flex-col justify-between gap-1 min-w-0'
+        : 'rounded-[8px] bg-[#2C2C2C] border border-white/[0.08] px-2 py-2 flex flex-col justify-between gap-1 min-w-0';
+      const nameCls = isLight ? 'text-[11px] font-medium text-[#1B1B1B] truncate' : 'text-[11px] font-medium text-white truncate';
+      const mutedCls = isLight ? 'text-[10px] text-[#5F5F5F] font-mono tabular-nums' : 'text-[10px] text-white/60 font-mono tabular-nums';
+      const aliasCls = isLight
+        ? 'px-1 py-0.2 rounded-[3px] bg-black/[0.06] text-[#5F5F5F] text-[9px] font-medium shrink-0'
+        : 'px-1 py-0.2 rounded-[3px] bg-white/[0.12] text-white/75 text-[9px] font-medium shrink-0';
+      const tickColor = isLight ? 'rgba(27,27,27,0.55)' : 'rgba(255,255,255,0.65)';
+      const iconPath = providerPaths[item.provider] || providerPaths.Gemini;
+      const aliasHtml = item.alias ? '<span class="' + aliasCls + '">' + item.alias + '</span>' : '';
+
+      if (item.kind === 'balance') {
+        const valCls = isLight ? 'text-light-primary' : 'text-dark-primary';
+        return '<div class="col-span-' + span + ' ' + cardCls + '">' +
+          '<div class="flex items-center justify-between gap-1">' +
+            '<div class="flex items-center gap-1 min-w-0">' +
+              '<svg viewBox="0 0 24 24" class="w-3 h-3 shrink-0 ' + valCls + '" fill="currentColor" aria-hidden="true"><path d="' + iconPath + '"/></svg>' +
+              '<span class="' + nameCls + '">' + item.provider + '</span>' +
+            '</div>' +
+            aliasHtml +
+          '</div>' +
+          '<div class="flex items-baseline justify-between gap-1 pt-0.5">' +
+            '<span class="font-mono text-[15px] font-semibold ' + valCls + ' tabular-nums truncate">' + item.val + '</span>' +
+            '<span class="' + mutedCls + '">' + item.unit + '</span>' +
+          '</div>' +
+        '</div>';
+      }
+
+      const c5h = getQuotaColors(item.pct5h, theme);
+      const cW = getQuotaColors(item.pctW, theme);
+
+      if (isNumeric) {
+        return '<div class="col-span-' + span + ' ' + cardCls + '">' +
+          '<div class="flex items-center justify-between gap-1">' +
+            '<div class="flex items-center gap-1 min-w-0">' +
+              '<svg viewBox="0 0 24 24" class="w-3 h-3 shrink-0 ' + c5h.textCls + '" fill="currentColor" aria-hidden="true"><path d="' + iconPath + '"/></svg>' +
+              '<span class="' + nameCls + '">' + item.provider + '</span>' +
+            '</div>' +
+            aliasHtml +
+          '</div>' +
+          '<div class="flex flex-col gap-0.5 pt-0.5">' +
+            '<div class="flex items-baseline justify-between font-mono tabular-nums text-[10px]">' +
+              '<span class="' + (isLight ? 'text-[#5F5F5F]' : 'text-white/55') + '">5h</span>' +
+              '<span><strong class="' + c5h.textCls + ' font-semibold">' + item.pct5h + '%</strong><span class="' + (isLight ? 'text-[#5F5F5F]' : 'text-white/45') + '">/' + item.pace5h + '</span></span>' +
+            '</div>' +
+            '<div class="flex items-baseline justify-between font-mono tabular-nums text-[10px]">' +
+              '<span class="' + (isLight ? 'text-[#5F5F5F]' : 'text-white/55') + '">周</span>' +
+              '<span><strong class="' + cW.textCls + ' font-semibold">' + item.pctW + '%</strong><span class="' + (isLight ? 'text-[#5F5F5F]' : 'text-white/45') + '">/' + item.paceW + '</span></span>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }
+
+      const outerCirc = 125.66;
+      const innerCirc = 91.11;
+      const outerOffset = (outerCirc * (1 - Math.min(item.pct5h, 100) / 100)).toFixed(1);
+      const innerOffset = (innerCirc * (1 - Math.min(item.pctW, 100) / 100)).toFixed(1);
+      const outerTickAngle = (item.pace5h / 100) * 360;
+      const innerTickAngle = (item.paceW / 100) * 360;
+
+      return '<div class="col-span-' + span + ' ' + cardCls + ' items-center text-center">' +
+        '<div class="relative w-10 h-10 flex items-center justify-center">' +
+          '<svg viewBox="0 0 48 48" class="w-10 h-10" aria-hidden="true">' +
+            '<circle cx="24" cy="24" r="20" fill="none" stroke="' + c5h.stroke + '" stroke-opacity="0.2" stroke-width="3.4"/>' +
+            '<circle cx="24" cy="24" r="20" fill="none" stroke="' + c5h.stroke + '" stroke-width="3.4" stroke-dasharray="' + outerCirc + '" stroke-dashoffset="' + outerOffset + '" stroke-linecap="round" transform="rotate(-90 24 24)"/>' +
+            '<line x1="24" y1="1.5" x2="24" y2="6.2" stroke="' + tickColor + '" stroke-width="1.4" stroke-linecap="round" transform="rotate(' + outerTickAngle + ' 24 24)"/>' +
+            '<circle cx="24" cy="24" r="14.5" fill="none" stroke="' + cW.stroke + '" stroke-opacity="0.2" stroke-width="3"/>' +
+            '<circle cx="24" cy="24" r="14.5" fill="none" stroke="' + cW.stroke + '" stroke-width="3" stroke-dasharray="' + innerCirc + '" stroke-dashoffset="' + innerOffset + '" stroke-linecap="round" transform="rotate(-90 24 24)"/>' +
+            '<line x1="24" y1="7.4" x2="24" y2="11.6" stroke="' + tickColor + '" stroke-width="1.2" stroke-linecap="round" transform="rotate(' + innerTickAngle + ' 24 24)"/>' +
+          '</svg>' +
+          '<svg viewBox="0 0 24 24" class="w-3 h-3 absolute ' + (isLight ? 'text-[#1B1B1B]' : 'text-white') + '" fill="currentColor" aria-hidden="true"><path d="' + iconPath + '"/></svg>' +
+        '</div>' +
+        '<div class="w-full flex items-center justify-center gap-1 min-w-0">' +
+          '<span class="' + nameCls + '">' + item.provider + '</span>' +
+          aliasHtml +
+        '</div>' +
+        '<span class="' + mutedCls + ' truncate w-full">' + item.pct5h + '% · ' + item.pctW + '%</span>' +
+      '</div>';
+    }
+
+    function renderBentoBlocks() {
+      const spans = computeBentoSpans(bentoAccounts);
+      ['light', 'dark'].forEach(theme => {
+        const container = document.getElementById('bento-' + theme);
+        if (!container) return;
+        container.innerHTML = bentoAccounts.map((item, idx) => renderBentoCard(item, spans[idx], theme)).join('');
+      });
+      pageMeta[1].title = 'AI 额度与余额（' + bentoAccounts.length + ' 源）';
+      ['light', 'dark'].forEach(theme => {
+        if (islandPages[theme] === 1) {
+          const titleEl = document.getElementById('title-' + theme);
+          if (titleEl) titleEl.textContent = pageMeta[1].title;
+        }
+      });
+    }
+
+    function addDemoBlock() {
+      const nextBlock = extraDemoBlocks[extraDemoIdx % extraDemoBlocks.length];
+      extraDemoIdx++;
+      bentoAccounts.push({ ...nextBlock });
+      renderBentoBlocks();
+    }
+
+    function setIslandQuotaStyle(mode) {
+      state.quotaStyle = mode;
+      const isNumeric = mode === 'numeric';
+      const btnRings = document.getElementById('island-style-rings');
+      const btnNumeric = document.getElementById('island-style-numeric');
+      const activeCls = 'px-2 py-0.5 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-[12px] font-medium transition-all';
+      const idleCls = 'px-2 py-0.5 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px] transition-all';
+      if (btnRings && btnNumeric) {
+        btnRings.className = isNumeric ? idleCls : activeCls;
+        btnRings.setAttribute('aria-selected', String(!isNumeric));
+        btnNumeric.className = isNumeric ? activeCls : idleCls;
+        btnNumeric.setAttribute('aria-selected', String(isNumeric));
+      }
+      pageMeta[1].subtitle = isNumeric ? '高对比数值 · 积木流式排列' : '双环 + 时间刻度 · 积木流式排列';
+      ['light', 'dark'].forEach(theme => {
+        if (islandPages[theme] === 1 && !state.stale) {
+          const sub = document.getElementById('subtitle-' + theme);
+          if (sub) sub.textContent = pageMeta[1].subtitle;
+        }
+      });
+      renderBentoBlocks();
+      renderCarousel();
+    }
+    function toggleStalePreview() {
+      state.stale = !state.stale;
+      const btn = document.getElementById('btn-stale-toggle');
+      btn.className = state.stale
+        ? 'px-2.5 py-1 rounded-[5px] bg-[#FFF4CE] border border-[#BC4B09]/30 text-[#9D5D00] text-[12px] font-medium inline-flex items-center gap-1'
+        : 'px-2.5 py-1 rounded-[5px] bg-[#FAFAFA] border border-black/[0.08] text-[#5F5F5F] hover:text-[#1B1B1B] hover:bg-black/[0.04] text-[12px] font-medium inline-flex items-center gap-1';
+      document.querySelectorAll('.capsule-weather, .capsule-ai').forEach(el => {
+        el.classList.toggle('opacity-45', state.stale);
+      });
+      const subLight = document.getElementById('subtitle-light');
+      const subDark = document.getElementById('subtitle-dark');
+      if (subLight) subLight.textContent = state.stale ? '离线缓存 · 12:05（已过期）' : pageMeta[islandPages.light].subtitle;
+      if (subDark) subDark.textContent = state.stale ? '部分来源已过期 · 缓存于 12:05' : pageMeta[islandPages.dark].subtitle;
+    }
+    function toggleSlot(slot) {
+      state[slot] = !state[slot];
+      const btn = document.getElementById('slot-' + slot);
+      btn.className = state[slot]
+        ? 'px-2.5 py-1 rounded-[5px] bg-light-primary text-white text-[12px] font-medium'
+        : 'px-2.5 py-1 rounded-[5px] bg-[#FAFAFA] border border-black/[0.08] text-[#5F5F5F] text-[12px]';
+      document.querySelectorAll('.capsule-' + slot).forEach(el => {
+        el.classList.toggle('hidden', !state[slot]);
+      });
+      document.querySelectorAll('.capsule-sep-1').forEach(el => {
+        el.classList.toggle('hidden', !(state.time && state.weather));
+      });
+      document.querySelectorAll('.capsule-sep-2').forEach(el => {
+        el.classList.toggle('hidden', !((state.time || state.weather) && state.ai));
+      });
+    }
+
+    // 配色规则：已使用 < 80% 绿色，80-99% 黄色，>= 100% 红色
+    function getQuotaColors(pct, theme) {
+      if (pct >= 100) {
+        return theme === 'light'
+          ? { stroke: '#BA1A1A', textCls: 'text-light-error' }
+          : { stroke: '#F87171', textCls: 'text-[#F87171]' };
+      }
+      if (pct >= 80) {
+        return theme === 'light'
+          ? { stroke: '#EAB308', textCls: 'text-[#B45309]' }
+          : { stroke: '#FACC15', textCls: 'text-[#FACC15]' };
+      }
+      return theme === 'light'
+        ? { stroke: '#107C10', textCls: 'text-success' }
+        : { stroke: '#4ADE80', textCls: 'text-[#4ADE80]' };
+    }
+
+    const carouselItems = [
+      {
+        name: 'Gemini',
+        val: '64%',
+        pctOuter: 64,
+        pctInner: 92,
+        ring: true,
+        outerOffset: 26,
+        innerOffset: 4,
+        path: providerPaths.Gemini
+      },
+      {
+        name: 'OpenCode',
+        val: '100%',
+        pctOuter: 100,
+        pctInner: 94,
+        ring: true,
+        outerOffset: 0,
+        innerOffset: 3,
+        path: providerPaths.OpenCode
+      },
+      {
+        name: 'Antigravity',
+        val: '76%',
+        pctOuter: 76,
+        pctInner: 85,
+        ring: true,
+        outerOffset: 17.3,
+        innerOffset: 7.5,
+        path: providerPaths.Antigravity
+      },
+      {
+        name: 'WorkBuddy',
+        val: '367.22',
+        ring: false,
+        path: providerPaths.WorkBuddy
+      },
+      {
+        name: 'DeepSeek',
+        val: '¥24.5',
+        ring: false,
+        path: providerPaths.DeepSeek
+      }
+    ];
+    let carouselIdx = 0;
+
+    function renderCarousel() {
+      const item = carouselItems[carouselIdx];
+      document.getElementById('carousel-label').textContent = (carouselIdx + 1) + '/' + carouselItems.length + ' ' + item.name;
+      const capColor = item.ring ? getQuotaColors(item.pctOuter, 'light').textCls : 'text-light-primary';
+      const capsuleHtml = '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0 ' + capColor + '" fill="currentColor" aria-hidden="true"><path d="' + item.path + '"/></svg><span class="' + capColor + '">' + item.val + '</span>';
+      document.querySelectorAll('.carousel-capsule-slot').forEach(el => { el.innerHTML = capsuleHtml; });
+
+      ['light', 'dark'].forEach(theme => {
+        const slot = document.querySelector('.carousel-attached-slot-' + theme);
+        if (!slot) return;
+        if (item.ring && state.quotaStyle === 'rings') {
+          const outer = getQuotaColors(item.pctOuter, theme);
+          const inner = getQuotaColors(item.pctInner, theme);
+          slot.innerHTML = '<span class="relative w-6 h-6 flex items-center justify-center"><svg viewBox="0 0 28 28" class="w-6 h-6" aria-hidden="true"><circle cx="14" cy="14" r="11.5" fill="none" stroke="' + outer.stroke + '" stroke-opacity="0.22" stroke-width="2.4"/><circle cx="14" cy="14" r="11.5" fill="none" stroke="' + outer.stroke + '" stroke-width="2.4" stroke-dasharray="72.2" stroke-dashoffset="' + item.outerOffset + '" stroke-linecap="round" transform="rotate(-90 14 14)"/><circle cx="14" cy="14" r="8" fill="none" stroke="' + inner.stroke + '" stroke-opacity="0.22" stroke-width="2.2"/><circle cx="14" cy="14" r="8" fill="none" stroke="' + inner.stroke + '" stroke-width="2.2" stroke-dasharray="50.2" stroke-dashoffset="' + item.innerOffset + '" stroke-linecap="round" transform="rotate(-90 14 14)"/></svg><svg viewBox="0 0 24 24" class="w-2.5 h-2.5 absolute ' + outer.textCls + '" fill="currentColor" aria-hidden="true"><path d="' + item.path + '"/></svg></span><span class="font-mono text-[12px] ' + outer.textCls + ' tabular-nums">' + item.val + '</span>';
+        } else {
+          const textCls = item.ring ? getQuotaColors(item.pctOuter, theme).textCls : (theme === 'light' ? 'text-light-primary' : 'text-dark-primary');
+          slot.innerHTML = '<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 shrink-0 ' + textCls + '" fill="currentColor" aria-hidden="true"><path d="' + item.path + '"/></svg><span class="font-mono text-[12px] ' + textCls + ' tabular-nums">' + item.val + '</span>';
+        }
+      });
+    }
+
+    function nextCarousel() {
+      carouselIdx = (carouselIdx + 1) % carouselItems.length;
+      renderCarousel();
+    }
+
+    const islandPages = { light: 0, dark: 1 };
+    const pageMeta = [
+      { title: '天气 · 上海', subtitle: 'Open-Meteo · 14:05 已更新' },
+      { title: 'AI 额度与余额（6 源）', subtitle: '双环 + 时间刻度 · 积木流式排列' }
+    ];
+
+    function setIslandPage(theme, pageIdx) {
+      islandPages[theme] = pageIdx;
+      const activeTabCls = 'px-2.5 py-1 rounded-[4px] bg-white text-[#1B1B1B] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-[12px] font-medium';
+      const idleTabCls = 'px-2.5 py-1 rounded-[4px] text-[#5F5F5F] hover:text-[#1B1B1B] text-[12px]';
+
+      [0, 1].forEach(i => {
+        const slide = document.getElementById('slide-' + theme + '-' + i);
+        const tab = document.getElementById('tab-' + theme + '-' + i);
+        const dot = document.getElementById('dot-' + theme + '-' + i);
+        const isActive = i === pageIdx;
+
+        if (slide) {
+          slide.classList.toggle('hidden', !isActive);
+          slide.classList.toggle('flex', isActive);
+        }
+        if (tab) {
+          tab.className = isActive ? activeTabCls : idleTabCls;
+        }
+        if (dot) {
+          if (theme === 'light') {
+            dot.className = isActive
+              ? 'h-1.5 w-4 rounded-full bg-light-primary transition-all'
+              : 'h-1.5 w-1.5 rounded-full bg-black/20 hover:bg-black/35 transition-all';
+          } else {
+            dot.className = isActive
+              ? 'h-1.5 w-4 rounded-full bg-dark-primary transition-all'
+              : 'h-1.5 w-1.5 rounded-full bg-white/30 hover:bg-white/50 transition-all';
+          }
+        }
+      });
+
+      const titleEl = document.getElementById('title-' + theme);
+      const subtitleEl = document.getElementById('subtitle-' + theme);
+      const pageNumEl = document.getElementById('page-num-' + theme);
+      if (titleEl) titleEl.textContent = pageMeta[pageIdx].title;
+      if (subtitleEl) subtitleEl.textContent = pageMeta[pageIdx].subtitle;
+      if (pageNumEl) pageNumEl.textContent = (pageIdx + 1) + ' / 2';
+    }
+
+    function stepIslandPage(theme, delta) {
+      const next = (islandPages[theme] + delta + 2) % 2;
+      setIslandPage(theme, next);
+    }
+
+    renderBentoBlocks();
+    setIslandPage('dark', 1);
+  </script>
+
+
+</body></html>

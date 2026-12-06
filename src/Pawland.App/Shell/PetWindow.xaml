@@ -1,0 +1,24 @@
+<Window x:ClassModifier="internal"
+        x:Class="Pawland.App.Shell.PetWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pawland 小猫"
+        Width="120"
+        Height="120"
+        AllowsTransparency="True"
+        Background="Transparent"
+        FontFamily="{StaticResource AppFontFamily}"
+        ResizeMode="NoResize"
+        ShowActivated="False"
+        ShowInTaskbar="False"
+        Topmost="True"
+        UseLayoutRounding="True"
+        WindowStyle="None">
+    <!--
+        小猫本体：异形透明分层窗口，轮廓之外由 WM_NCHITTEST 判穿透（ADR-0002、ADR-0006）。
+        与亚克力岛窗分开承载，因为分层透明窗口无法使用原生 DWM 材质。
+    -->
+    <ContentControl x:Name="PetHost"
+                    Focusable="False"
+                    IsTabStop="False" />
+</Window>

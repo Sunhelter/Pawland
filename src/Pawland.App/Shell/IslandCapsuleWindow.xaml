@@ -1,0 +1,24 @@
+<Window x:ClassModifier="internal"
+        x:Class="Pawland.App.Shell.IslandCapsuleWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:Pawland.App.Shell"
+        Title="Pawland 灵动岛"
+        Width="238"
+        Height="36"
+        AllowsTransparency="False"
+        Background="Transparent"
+        FontFamily="{StaticResource AppFontFamily}"
+        ResizeMode="NoResize"
+        ShowActivated="False"
+        ShowInTaskbar="False"
+        Topmost="True"
+        UseLayoutRounding="True"
+        WindowStyle="None">
+    <!--
+        悬浮胶囊态：固定 36px 高度的原生 Acrylic 窗口（ADR-0006）。
+        内容全透明，只画标识、天气与 AI 摘要，让 DWM 亚克力材质与系统圆角透出来。
+        宽度只按槽位开关切预设档位，绝不随文本或每帧变化。
+    -->
+    <shell:CapsuleContentView x:Name="CapsuleContent" />
+</Window>

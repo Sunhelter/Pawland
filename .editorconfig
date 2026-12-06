@@ -1,0 +1,55 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+# website/ 是独立前端工程（Vue 3 + Vite + TypeScript），沿用社区惯用的 2 空格缩进。
+# 放在 [*] 之后覆盖，避免 Vite 脚手架产物每次都被编辑器改写。
+[website/**.{ts,tsx,js,mjs,cjs,vue,css,html}]
+indent_size = 2
+
+# script/ 下的篡改猴用户脚本沿用 2 空格缩进（ADR-0008）。
+[script/**.js]
+indent_size = 2
+
+[*.{json,yml,yaml,jsonc}]
+indent_size = 2
+
+[*.{md,markdown}]
+trim_trailing_whitespace = false
+
+[*.{cs,csx}]
+indent_size = 4
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+
+# C# 代码风格（与 AGENTS.md 约定一致：file-scoped namespace、var 仅用于类型明显处）
+csharp_style_namespace_declarations = file_scoped:warning
+csharp_style_var_for_built_in_types = false:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_var_elsewhere = false:suggestion
+csharp_prefer_braces = true:suggestion
+csharp_using_directive_placement = outside_namespace:suggestion
+dotnet_style_namespace_match_folder = true:warning
+
+# 命名规范：私有字段 _camelCase，常量 PascalCase，接口 I 前缀
+dotnet_naming_rule.private_fields_underscore.symbols = private_fields
+dotnet_naming_rule.private_fields_underscore.style = underscore_camel_case
+dotnet_naming_rule.private_fields_underscore.severity = suggestion
+dotnet_naming_symbols.private_fields.applicable_kinds = field
+dotnet_naming_symbols.private_fields.applicable_accessibilities = private
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+
+# 诊断规则：明确可空性、异步取消令牌
+dotnet_diagnostic.CA2007.severity = suggestion
+dotnet_diagnostic.CA1062.severity = suggestion
+dotnet_diagnostic.CA1031.severity = suggestion
+
+[*.xaml]
+indent_size = 4

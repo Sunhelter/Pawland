@@ -1,0 +1,46 @@
+# 构建产物
+bin/
+obj/
+artifacts/
+publish/
+
+# IDE / 编辑器
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# 测试与覆盖率
+TestResults/
+coverage*.xml
+coverage*.json
+coverage*.cobertura.xml
+*.trx
+*.coverage
+*.coveragexml
+
+# NuGet
+*.nupkg
+*.snupkg
+.nuget/
+packages/
+
+# MSBuild / 发布
+*_wpftmp.csproj
+*.publishsettings
+*.pubxml.user
+
+# 日志
+*.log
+logs/
+
+# 系统
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store

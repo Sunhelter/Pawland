@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 纯逻辑层：不依赖 WPF / Win32，可直接被单元测试引用。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Pawland.Core</RootNamespace>
+  </PropertyGroup>
+
+</Project>

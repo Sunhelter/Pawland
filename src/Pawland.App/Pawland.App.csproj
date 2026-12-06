@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- WPF 主程序：灵动岛窗口、托盘图标与设置窗口的组合根。 -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>Pawland.App</RootNamespace>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Pawland</AssemblyName>
+    <!-- 仅 x64；清单声明逐显示器 DPI 感知，见 app.manifest。 -->
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 可执行文件图标（资源管理器 / 快捷方式）；资产母版在仓库根 assets/logo。 -->
+    <ApplicationIcon>..\..\assets\logo\pawland.ico</ApplicationIcon>
+    <!--
+        ThemeMode（.NET 10 WPF 原生 Fluent 主题）仍是 WPF 标记为「评估中」的 API，
+        由 WPF0001 诊断拦截。ADR-0006 明确规定使用它，这里显式抑制该诊断。
+    -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 托盘图标在运行时由 Shell_NotifyIcon 按文件路径加载，因此复制到输出目录 Assets\pawland.ico（见 ADR-0004）。 -->
+    <Content Include="..\..\assets\logo\pawland.ico" Link="Assets\pawland.ico" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 设置窗口左上角的应用标识，编译进程序集即可，不需要复制到输出目录。 -->
+    <Resource Include="..\..\assets\logo\pawland-logo.png" Link="Assets\pawland-logo.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Pawland.Core\Pawland.Core.csproj" />
+    <ProjectReference Include="..\Pawland.Native\Pawland.Native.csproj" />
+    <ProjectReference Include="..\Pawland.Pet\Pawland.Pet.csproj" />
+  </ItemGroup>
+
+</Project>

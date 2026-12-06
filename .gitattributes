@@ -1,0 +1,12 @@
+# 统一换行符：仓库存储与工作区检出均为 LF（便于跨平台协作与 diff）
+* text=auto eol=lf
+
+# 二进制文件
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.webp binary
+*.ttf binary
+*.woff binary
+*.woff2 binary

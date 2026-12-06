@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 覆盖 Pawland.Native 中不依赖窗口、外壳与用户输入的纯逻辑（托盘回调编码、菜单命令分配）。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <!-- xunit.v3 测试工程自身即可执行程序，测试在当前进程内跑完，不启动 testhost。 -->
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>Pawland.Native.Tests</RootNamespace>
+    <!-- 与 Pawland.Native 保持一致：仅 x64；结构体尺寸断言需要 unsafe。 -->
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- xUnit 惯例允许测试方法使用下划线分隔，关闭 CA1707。 -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- xunit.v3 内置 Microsoft.Testing.Platform 运行器，dotnet test 直接驱动，无需 vstest 适配器。 -->
+    <PackageReference Include="xunit.v3" Version="4.0.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Pawland.Native\Pawland.Native.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+</Project>

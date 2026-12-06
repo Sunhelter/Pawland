@@ -1,0 +1,38 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # 版本由仓库 global.json 决定，不在工作流里硬编码 SDK 版本。
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: dotnet restore Pawland.sln
+
+      # 构建与测试分两步；测试用 dotnet test 驱动 xunit.v3（Microsoft.Testing.Platform）。
+      - name: Build
+        run: dotnet build Pawland.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test Pawland.sln -c Release --no-build
