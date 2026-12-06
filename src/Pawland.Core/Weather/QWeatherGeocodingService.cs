@@ -2,21 +2,23 @@ using System.Globalization;
 using System.Text.Json;
 using Pawland.Core.Capsules;
 using Pawland.Core.Security;
+using Pawland.Core.Settings;
 
 namespace Pawland.Core.Weather;
 
 /// <summary>
-/// 和风天气城市地理编码（ADR-0007，自备 Key）。通过专属 Host 调用 <c>/geo/v2/city/lookup</c>，
+/// 和风天气的位置转换（ADR-0007，自备 Key）：把第一层的区划条目换算成和风官方
+/// <c>LocationID</c> 与经纬度。通过专属 Host 调用 <c>/geo/v2/city/lookup</c>，
 /// API Key 只从 <see cref="ISecretStore"/> 读取并经请求头传递，每次出站请求先过
 /// <see cref="MonthlyQuotaTracker"/>。
 /// </summary>
 /// <remarks>
-/// <para>本服务只做城市名称到坐标的检索，不含 IP 定位：自动定位由
-/// <see cref="IpCityGeocodingService"/> 组合本服务与备用搜索器完成。</para>
-/// <para>缺 Key、配额耗尽、鉴权被拒、限流、业务码非成功、网络失败或响应格式异常一律返回空集合，
-/// 不抛异常，由上层决定是否回退到 Open-Meteo。</para>
+/// <para>查询以区县名为主关键词，带上级省级名作 <c>adm</c> 消歧；仅当接口明确表示没有匹配时
+/// 才去掉 <c>adm</c> 重查，鉴权被拒、限流、配额耗尽与网络失败直接返回 <see langword="null"/>。</para>
+/// <para>缺 Key、响应格式异常、状态码非成功一律返回 <see langword="null"/>，不抛异常，
+/// 由上层决定是否提示用户检查凭据或改用其他数据源。</para>
 /// </remarks>
-public sealed class QWeatherGeocodingService : ICityGeocodingService
+public sealed class QWeatherGeocodingService : IWeatherLocationResolver
 {
     /// <summary>API Key 的请求头名，与 <see cref="QWeatherProvider.ApiKeyHeaderName"/> 共用同一口径。</summary>
     public const string ApiKeyHeaderName = QWeatherProvider.ApiKeyHeaderName;
@@ -35,7 +37,7 @@ public sealed class QWeatherGeocodingService : ICityGeocodingService
     private readonly MonthlyQuotaTracker _quotaTracker;
     private readonly string _host;
 
-    /// <summary>构造和风天气城市地理编码服务。</summary>
+    /// <summary>构造和风天气位置转换服务。</summary>
     /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
     /// <param name="secretStore">凭据存储，API Key 取自 <see cref="SecretSlots.QWeatherKey"/>。</param>
     /// <param name="quotaTracker">月度请求计数保护器，与 <see cref="QWeatherProvider"/> 共用同一配额。</param>
@@ -65,75 +67,55 @@ public sealed class QWeatherGeocodingService : ICityGeocodingService
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<WeatherLocation>> SearchAsync(
-        string query,
-        CancellationToken cancellationToken = default)
-    {
-        CityLookup lookup = await SearchCoreAsync(query, null, cancellationToken).ConfigureAwait(false);
-
-        return lookup.Status == LookupStatus.Found ? lookup.Locations : [];
-    }
+    public WeatherProviderKind Kind => WeatherProviderKind.QWeather;
 
     /// <inheritdoc />
     /// <remarks>
-    /// 优先带 <c>adm</c> 查询同名城市较多的省份；只有接口明确表示没有匹配时才去掉该参数重查，
-    /// 鉴权、限流、配额与网络失败直接返回 <see langword="null"/>，避免重复消耗配额并拉长等待。
+    /// 候选优先按区县名与省名同时匹配挑选；带 <c>adm</c> 的查询没有结果时才去掉该参数重查一次。
+    /// 官方 <c>LocationID</c> 记入 <see cref="WeatherLocation.ProviderRemark"/>。
     /// </remarks>
-    public async Task<WeatherLocation?> ResolveCityAsync(
-        string city,
-        string? region,
+    public async Task<WeatherLocation?> ResolveAsync(
+        AdministrativeRegion region,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(city))
+        ArgumentNullException.ThrowIfNull(region);
+
+        if (!region.IsValid)
         {
             return null;
         }
 
-        string cityText = city.Trim();
-        string regionText = region?.Trim() ?? string.Empty;
+        string name = region.ShortName;
+        string adm = RegionName.Matches(region.Province, name) ? string.Empty : region.Province;
 
-        // 省名与城市名指向同一地区（如「北京」与「北京市」）时带 adm 不会改变结果，省掉这次请求。
-        if (regionText.Length > 0 && !RegionName.Matches(regionText, cityText))
+        RegionLookup lookup = await LookupAsync(name, adm, cancellationToken).ConfigureAwait(false);
+        if (lookup.Status == LookupStatus.Failed)
         {
-            CityLookup scoped = await SearchCoreAsync(
-                cityText,
-                regionText,
-                cancellationToken).ConfigureAwait(false);
+            return null;
+        }
 
-            if (scoped.Status == LookupStatus.Found)
-            {
-                return scoped.Locations[0];
-            }
-
-            if (scoped.Status == LookupStatus.Failed)
+        if (lookup.Status == LookupStatus.NotFound && adm.Length > 0)
+        {
+            lookup = await LookupAsync(name, string.Empty, cancellationToken).ConfigureAwait(false);
+            if (lookup.Status == LookupStatus.Failed)
             {
                 return null;
             }
         }
 
-        CityLookup candidates = await SearchCoreAsync(
-            cityText,
-            null,
-            cancellationToken).ConfigureAwait(false);
-
-        return candidates.Status == LookupStatus.Found ? candidates.Locations[0] : null;
+        return lookup.Status == LookupStatus.Found ? Pick(lookup.Places, region) : null;
     }
 
-    /// <summary>按关键词查询城市，并在可用时附带上级行政区。</summary>
-    /// <param name="query">城市关键词。</param>
-    /// <param name="region">上级行政区名；为空时不带 <c>adm</c> 参数。</param>
+    /// <summary>按关键词与上级行政区查询地点。</summary>
+    /// <param name="query">已去空白的区划名称。</param>
+    /// <param name="adm">上级行政区名；为空时不带 <c>adm</c> 参数。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>查询分类与候选列表；请求失败时分类为 <see cref="LookupStatus.Failed"/>。</returns>
-    private async Task<CityLookup> SearchCoreAsync(
+    /// <returns>查询分类与候选地点；请求失败时分类为 <see cref="LookupStatus.Failed"/>。</returns>
+    private async Task<RegionLookup> LookupAsync(
         string query,
-        string? region,
+        string adm,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            return CityLookup.NotFound;
-        }
-
         string? apiKey;
         try
         {
@@ -141,20 +123,20 @@ public sealed class QWeatherGeocodingService : ICityGeocodingService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return CityLookup.Failed;
+            return RegionLookup.Failed;
         }
 
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            return CityLookup.Failed;
+            return RegionLookup.Failed;
         }
 
         if (!_quotaTracker.TryConsume())
         {
-            return CityLookup.Failed;
+            return RegionLookup.Failed;
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, BuildUri(query.Trim(), region));
+        using var request = new HttpRequestMessage(HttpMethod.Get, BuildUri(query, adm));
         request.Headers.TryAddWithoutValidation(ApiKeyHeaderName, apiKey);
 
         HttpOutcome outcome = await WeatherHttp
@@ -163,46 +145,45 @@ public sealed class QWeatherGeocodingService : ICityGeocodingService
 
         if (!outcome.IsSuccess)
         {
-            return CityLookup.Failed;
+            return RegionLookup.Failed;
         }
 
         string? code = QWeatherApi.ReadCode(outcome.Body);
         if (string.Equals(code, NotFoundCode, StringComparison.Ordinal))
         {
-            return CityLookup.NotFound;
+            return RegionLookup.NotFound;
         }
 
         if (!string.Equals(code, QWeatherApi.SuccessCode, StringComparison.Ordinal))
         {
-            return CityLookup.Failed;
+            return RegionLookup.Failed;
         }
 
-        List<WeatherLocation> locations = ParseLocations(outcome.Body);
-
-        return locations.Count > 0 ? new CityLookup(LookupStatus.Found, locations) : CityLookup.NotFound;
+        List<QWeatherPlace> places = ParsePlaces(outcome.Body);
+        return places.Count > 0 ? new RegionLookup(LookupStatus.Found, places) : RegionLookup.NotFound;
     }
 
     /// <summary>拼装查询地址，API Key 只经请求头传递。</summary>
-    /// <param name="query">已去空白的城市关键词。</param>
-    /// <param name="region">上级行政区名；为空时不拼 <c>adm</c>。</param>
+    /// <param name="query">已去空白的区划名称。</param>
+    /// <param name="adm">上级行政区名；为空时不拼 <c>adm</c>。</param>
     /// <returns>完整的查询地址。</returns>
-    private Uri BuildUri(string query, string? region)
+    private Uri BuildUri(string query, string adm)
     {
-        string adm = string.IsNullOrWhiteSpace(region)
+        string admParameter = adm.Length == 0
             ? string.Empty
-            : string.Create(CultureInfo.InvariantCulture, $"&adm={Uri.EscapeDataString(region.Trim())}");
+            : string.Create(CultureInfo.InvariantCulture, $"&adm={Uri.EscapeDataString(adm)}");
 
         string url = string.Create(
             CultureInfo.InvariantCulture,
-            $"https://{_host}{LookupPath}?location={Uri.EscapeDataString(query)}&lang=zh&number={MaxSearchResults}{adm}");
+            $"https://{_host}{LookupPath}?location={Uri.EscapeDataString(query)}&lang=zh&number={MaxSearchResults}{admParameter}");
 
         return new Uri(url);
     }
 
     /// <summary>解析城市搜索结果。</summary>
     /// <param name="body">响应正文。</param>
-    /// <returns>坐标合法的候选位置；缺少 <c>location</c> 数组或内容不合法时返回空集合。</returns>
-    private static List<WeatherLocation> ParseLocations(string? body)
+    /// <returns>坐标合法的候选地点；缺少 <c>location</c> 数组或内容不合法时返回空集合。</returns>
+    private static List<QWeatherPlace> ParsePlaces(string? body)
     {
         if (string.IsNullOrWhiteSpace(body))
         {
@@ -219,28 +200,26 @@ public sealed class QWeatherGeocodingService : ICityGeocodingService
                 return [];
             }
 
-            var results = new List<WeatherLocation>();
+            var places = new List<QWeatherPlace>();
             foreach (JsonElement item in locations.EnumerateArray())
             {
                 if (!WeatherJson.TryReadNumber(item, "lat", out double latitude)
-                    || !WeatherJson.TryReadNumber(item, "lon", out double longitude))
+                    || !WeatherJson.TryReadNumber(item, "lon", out double longitude)
+                    || !WeatherLocation.IsValidCoordinate(latitude, longitude))
                 {
                     continue;
                 }
 
-                WeatherLocation? location = WeatherLocation.TryCreate(
-                    BuildDisplayName(item),
+                places.Add(new QWeatherPlace(
+                    WeatherJson.ReadString(item, "id"),
+                    WeatherJson.ReadString(item, "name"),
+                    WeatherJson.ReadString(item, "adm1"),
                     latitude,
                     longitude,
-                    WeatherJson.ReadString(item, "tz"));
-
-                if (location is not null)
-                {
-                    results.Add(location);
-                }
+                    WeatherJson.ReadString(item, "tz")));
             }
 
-            return results;
+            return places;
         }
         catch (JsonException)
         {
@@ -248,25 +227,34 @@ public sealed class QWeatherGeocodingService : ICityGeocodingService
         }
     }
 
-    /// <summary>拼接「城市, 省/直辖市」形式的展示名，去掉与城市名重复的行政区名。</summary>
-    /// <param name="item">搜索结果中的单项。</param>
-    /// <returns>展示名；省级名与城市名指向同一地区（如「北京」与「北京市」）时只保留城市名。</returns>
-    private static string BuildDisplayName(JsonElement item)
+    /// <summary>从候选地点中挑选与区划条目最接近的一个。</summary>
+    /// <param name="places">候选地点。</param>
+    /// <param name="region">第一层的区划条目。</param>
+    /// <returns>转换得到的位置；候选为空时为 <see langword="null"/>。</returns>
+    private static WeatherLocation? Pick(IReadOnlyList<QWeatherPlace> places, AdministrativeRegion region)
     {
-        string name = WeatherJson.ReadString(item, "name");
-        string region = WeatherJson.ReadString(item, "adm1");
-
-        if (name.Length == 0)
+        if (places.Count == 0)
         {
-            return region;
+            return null;
         }
 
-        if (region.Length == 0 || RegionName.Matches(region, name))
+        QWeatherPlace? fallback = null;
+        foreach (QWeatherPlace place in places)
         {
-            return name;
+            if (!RegionName.Matches(place.Name, region.ShortName))
+            {
+                continue;
+            }
+
+            if (RegionName.Matches(place.Province, region.Province))
+            {
+                return place.ToLocation(region);
+            }
+
+            fallback ??= place;
         }
 
-        return string.Concat(name, ", ", region);
+        return (fallback ?? places[0]).ToLocation(region);
     }
 
     /// <summary>城市查询的分类，用于区分「没有候选」与「请求失败」。</summary>
@@ -282,15 +270,37 @@ public sealed class QWeatherGeocodingService : ICityGeocodingService
         Failed,
     }
 
-    /// <summary>一次城市查询的结果。</summary>
+    /// <summary>一次地点查询的结果。</summary>
     /// <param name="Status">查询分类。</param>
-    /// <param name="Locations">坐标合法的候选位置，仅在 <see cref="LookupStatus.Found"/> 时非空。</param>
-    private readonly record struct CityLookup(LookupStatus Status, IReadOnlyList<WeatherLocation> Locations)
+    /// <param name="Places">坐标合法的候选地点，仅在 <see cref="LookupStatus.Found"/> 时非空。</param>
+    private readonly record struct RegionLookup(LookupStatus Status, IReadOnlyList<QWeatherPlace> Places)
     {
         /// <summary>请求失败：缺 Key、配额耗尽、鉴权被拒、限流、网络异常或业务码异常。</summary>
-        public static CityLookup Failed { get; } = new(LookupStatus.Failed, []);
+        public static RegionLookup Failed { get; } = new(LookupStatus.Failed, []);
 
         /// <summary>请求成功但没有可用候选。</summary>
-        public static CityLookup NotFound { get; } = new(LookupStatus.NotFound, []);
+        public static RegionLookup NotFound { get; } = new(LookupStatus.NotFound, []);
+    }
+
+    /// <summary>和风地理编码返回的单个地点。</summary>
+    /// <param name="Id">官方 <c>LocationID</c>；接口未返回时为空串。</param>
+    /// <param name="Name">地点名称。</param>
+    /// <param name="Province">所属省级行政区名（<c>adm1</c>）。</param>
+    /// <param name="Latitude">纬度。</param>
+    /// <param name="Longitude">经度。</param>
+    /// <param name="TimeZone">时区标识。</param>
+    private sealed record QWeatherPlace(
+        string Id,
+        string Name,
+        string Province,
+        double Latitude,
+        double Longitude,
+        string TimeZone)
+    {
+        /// <summary>转换为目标位置，展示名取区划条目的简短展示名。</summary>
+        /// <param name="region">第一层的区划条目。</param>
+        /// <returns>带官方 <c>LocationID</c> 的位置。</returns>
+        public WeatherLocation ToLocation(AdministrativeRegion region)
+            => new(region.ShortName, Latitude, Longitude, TimeZone, WeatherProviderKind.QWeather, Id);
     }
 }

@@ -265,50 +265,102 @@ internal sealed class StubIpCityLookup : IIpCityLookup
     /// <summary>查询开始时执行的回调，用于构造定位途中被重置的并发场景。</summary>
     public Action? OnLookup { get; set; }
 
+    /// <summary>设置后 <see cref="LookupAsync"/> 会等它完成才返回，用于构造定位途中被重置的场景。</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
     /// <summary>被调用次数。</summary>
     public int CallCount { get; private set; }
 
     /// <inheritdoc />
-    public Task<IpCityResult?> LookupAsync(CancellationToken cancellationToken = default)
+    public async Task<IpCityResult?> LookupAsync(CancellationToken cancellationToken = default)
     {
         CallCount++;
         OnLookup?.Invoke();
-        return Task.FromResult(Result);
-    }
-}
-
-/// <summary>可控的地理编码桩，用于验证自动定位分支而不访问网络。</summary>
-internal sealed class StubGeocodingService : IGeocodingService
-{
-    /// <summary>定位结果；为 <see langword="null"/> 时模拟定位失败。</summary>
-    public WeatherLocation? Location { get; set; }
-
-    /// <summary>被调用次数。</summary>
-    public int CallCount { get; private set; }
-
-    /// <summary>设置后 <see cref="LocateAsync"/> 会等它完成才返回，用于构造定位途中被重置的并发场景。</summary>
-    public TaskCompletionSource? Gate { get; set; }
-
-    /// <inheritdoc />
-    public Task<IReadOnlyList<WeatherLocation>> SearchAsync(
-        string query,
-        CancellationToken cancellationToken = default)
-    {
-        IReadOnlyList<WeatherLocation> results = Location is null ? [] : [Location];
-        return Task.FromResult(results);
-    }
-
-    /// <inheritdoc />
-    public async Task<WeatherLocation?> LocateAsync(CancellationToken cancellationToken = default)
-    {
-        CallCount++;
 
         if (Gate is TaskCompletionSource gate)
         {
             await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return Location;
+        return Result;
+    }
+}
+
+/// <summary>可控的行政区划目录桩，用于验证调度层的第一层定位分支而不访问网络。</summary>
+internal sealed class StubRegionCatalog : IRegionCatalogService
+{
+    /// <summary>目录内容。</summary>
+    public IReadOnlyList<AdministrativeRegion> Regions { get; } = [];
+
+    /// <summary>自动定位给出的匹配结果；为 <see langword="null"/> 时模拟无匹配。</summary>
+    public AdministrativeRegion? MatchResult { get; set; }
+
+    /// <summary>目录载入被调用次数。</summary>
+    public int LoadCount { get; private set; }
+
+    /// <summary>最近一次匹配请求的城市名。</summary>
+    public string? LastMatchCity { get; private set; }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<AdministrativeRegion>> GetRegionsAsync(CancellationToken cancellationToken = default)
+    {
+        LoadCount++;
+        return Task.FromResult<IReadOnlyList<AdministrativeRegion>>(Regions);
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<AdministrativeRegion> Search(
+        string query,
+        int maxResults = IRegionCatalogService.DefaultSearchResults)
+    {
+        List<AdministrativeRegion> results = [];
+        foreach (AdministrativeRegion region in Regions)
+        {
+            if (results.Count >= maxResults)
+            {
+                break;
+            }
+
+            if (region.FullName.Contains(query, StringComparison.Ordinal))
+            {
+                results.Add(region);
+            }
+        }
+
+        return results;
+    }
+
+    /// <inheritdoc />
+    public AdministrativeRegion? MatchCity(string city, string? province)
+    {
+        LastMatchCity = city;
+        return MatchResult;
+    }
+}
+
+/// <summary>可控的第二层位置转换桩，用于验证调度层而不访问第三方接口。</summary>
+internal sealed class StubWeatherLocationResolver : IWeatherLocationResolver
+{
+    /// <inheritdoc />
+    public WeatherProviderKind Kind { get; set; } = WeatherProviderKind.OpenMeteo;
+
+    /// <summary>转换结果；为 <see langword="null"/> 时模拟转换失败。</summary>
+    public WeatherLocation? Location { get; set; }
+
+    /// <summary>被调用次数。</summary>
+    public int CallCount { get; private set; }
+
+    /// <summary>最近一次转换的区划条目。</summary>
+    public AdministrativeRegion? LastRegion { get; private set; }
+
+    /// <inheritdoc />
+    public Task<WeatherLocation?> ResolveAsync(
+        AdministrativeRegion region,
+        CancellationToken cancellationToken = default)
+    {
+        CallCount++;
+        LastRegion = region;
+        return Task.FromResult(Location);
     }
 }
 

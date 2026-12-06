@@ -401,21 +401,67 @@ public sealed class QWeatherProvider : IWeatherProvider
     }
 
     /// <summary>拼装请求地址，API Key 仅通过请求头传递。</summary>
+    /// <param name="segment">接口路径片段。</param>
+    /// <param name="location">目标位置。</param>
+    /// <returns>完整请求地址。</returns>
     private Uri BuildUri(string segment, WeatherLocation location)
     {
-        // 和风天气位置参数格式为「经度,纬度」，保留两位小数。
         string url = string.Create(
             CultureInfo.InvariantCulture,
-            $"https://{_host}/v7/weather/{segment}?location={location.Longitude:F2},{location.Latitude:F2}&lang=zh");
+            $"https://{_host}/v7/weather/{segment}?location={BuildLocationParameter(location)}&lang=zh");
 
         return new Uri(url);
     }
 
-    /// <summary>逐日预报缓存键：同一地点在同一自然日内复用。</summary>
+    /// <summary>
+    /// 生成和风的 <c>location</c> 参数：位置来自和风官方地理编码且带有有效 <c>LocationID</c> 时
+    /// 优先使用该 ID，否则退回「经度,纬度」坐标。
+    /// </summary>
+    /// <param name="location">目标位置。</param>
+    /// <returns>直接可拼入查询串的位置参数。</returns>
+    private static string BuildLocationParameter(WeatherLocation location)
+        => TryReadOfficialLocationId(location, out string locationId)
+            ? locationId
+            : string.Create(CultureInfo.InvariantCulture, $"{location.Longitude:F2},{location.Latitude:F2}");
+
+    /// <summary>读取位置携带的和风官方 <c>LocationID</c>。</summary>
+    /// <param name="location">目标位置。</param>
+    /// <param name="locationId">读到的官方 ID；不可用时为空串。</param>
+    /// <returns>位置属于和风且附带纯数字 ID 时为 <see langword="true"/>。</returns>
+    private static bool TryReadOfficialLocationId(WeatherLocation location, out string locationId)
+    {
+        locationId = string.Empty;
+
+        if (location.Provider != WeatherProviderKind.QWeather)
+        {
+            return false;
+        }
+
+        string remark = location.ProviderRemark;
+        if (remark.Length is < 3 or > 12)
+        {
+            return false;
+        }
+
+        foreach (char ch in remark)
+        {
+            if (!char.IsAsciiDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        locationId = remark;
+        return true;
+    }
+
+    /// <summary>逐日预报缓存键：同一位置参数在同一自然日内复用，位置参数区分官方 ID 与坐标。</summary>
+    /// <param name="location">目标位置。</param>
+    /// <returns>可直接用作缓存键的文本。</returns>
     private string BuildDailyCacheKey(WeatherLocation location)
         => string.Create(
             CultureInfo.InvariantCulture,
-            $"{location.Latitude:F4},{location.Longitude:F4},{_clock():yyyy-MM-dd}");
+            $"{BuildLocationParameter(location)},{_clock():yyyy-MM-dd}");
 
     /// <summary>读取当天缓存的逐日预报正文。</summary>
     /// <returns>缓存正文；未命中时为 <see langword="null"/>。</returns>

@@ -26,6 +26,9 @@ internal sealed class CapsuleComposition : IDisposable
 {
     private const string WeatherCacheFileName = "weather.json";
 
+    /// <summary>自动定位结果的缓存文件名。</summary>
+    private const string AutoLocationCacheFileName = "autolocation.json";
+
     private const string AiQuotaCacheFileName = "ai-quota.json";
 
     /// <summary>和风天气月度请求计数文件名。</summary>
@@ -58,7 +61,13 @@ internal sealed class CapsuleComposition : IDisposable
             Timeout = NetworkTimeout,
         };
 
-        Geocoding = new OpenMeteoGeocodingService(_httpClient);
+        // 第一层：自有行政区划目录（1 天缓存）；自动定位只把 IP 归属城市匹配到该目录。
+        RegionCatalog = new McaRegionCatalogService(
+            _httpClient,
+            new JsonFileCache<RegionCatalogCacheState>(
+                Path.Combine(PawlandPaths.CacheDirectory, McaRegionCatalogService.CacheFileName),
+                CapsulesJsonContext.Default.RegionCatalogCacheState));
+
         IpCity = new ItdogIpCityLookup(_httpClient);
 
         // 桥接配对状态与脚本分发器与胶囊服务共用同一份加密安全存储（ADR-0008）。
@@ -69,8 +78,8 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>本地加密安全存储，用于保存和风天气与模型用量 API Key。</summary>
     public ISecretStore Secrets { get; }
 
-    /// <summary>城市搜索与自动定位服务。</summary>
-    public OpenMeteoGeocodingService Geocoding { get; }
+    /// <summary>第一层自有行政区划目录，供设置页检索与自动定位匹配。</summary>
+    public McaRegionCatalogService RegionCatalog { get; }
 
     /// <summary>按公网 IP 解析当前城市名称；仅返回城市名，不直接请求天气数据。</summary>
     public IIpCityLookup IpCity { get; }
@@ -102,15 +111,28 @@ internal sealed class CapsuleComposition : IDisposable
         }
     }
 
-    /// <summary>按当前配置创建天气服务（含磁盘缓存）。</summary>
+    /// <summary>按当前配置创建天气服务（含快照、自动定位与位置转换缓存）。</summary>
     /// <returns>新的天气服务实例；切换数据源后旧实例应整体丢弃。</returns>
     public WeatherCapsuleService CreateWeatherService()
     {
         var cache = new JsonFileCache<WeatherSnapshot>(
             Path.Combine(PawlandPaths.CacheDirectory, WeatherCacheFileName),
             CapsulesJsonContext.Default.WeatherSnapshot);
+        var autoLocationCache = new JsonFileCache<AutoLocationCacheState>(
+            Path.Combine(PawlandPaths.CacheDirectory, AutoLocationCacheFileName),
+            CapsulesJsonContext.Default.AutoLocationCacheState);
 
-        return new WeatherCapsuleService(_settings.Island.Weather, CreateWeatherProvider(), cache, Geocoding);
+        // 天气请求与位置转换共用同一月度配额计数，避免两条路径各自记账。
+        MonthlyQuotaTracker? quotaTracker = CreateQWeatherQuotaTracker();
+
+        return new WeatherCapsuleService(
+            _settings.Island.Weather,
+            CreateWeatherProvider(quotaTracker),
+            cache,
+            RegionCatalog,
+            CreateWeatherLocationResolver(quotaTracker),
+            IpCity,
+            autoLocationCache);
     }
 
     /// <summary>按当前配置创建模型用量服务（含磁盘缓存）。</summary>
@@ -161,19 +183,55 @@ internal sealed class CapsuleComposition : IDisposable
     /// 按当前配置选择天气数据源。和风天气缺少合法 Host 时退回 Open-Meteo：
     /// <see cref="QWeatherProvider"/> 构造即校验 Host，退回比抛异常更适合「运行期改配置」这条路径。
     /// </summary>
-    private IWeatherProvider CreateWeatherProvider()
+    /// <param name="quotaTracker">和风天气月度请求计数；未启用和风天气时为 <see langword="null"/>。</param>
+    private IWeatherProvider CreateWeatherProvider(MonthlyQuotaTracker? quotaTracker)
     {
         WeatherSettings weather = _settings.Island.Weather;
 
-        if (weather.Provider == WeatherProviderKind.QWeather
+        if (quotaTracker is not null
+            && weather.Provider == WeatherProviderKind.QWeather
             && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out string host))
         {
-            var quotaTracker = new MonthlyQuotaTracker(
-                Path.Combine(PawlandPaths.CacheDirectory, QWeatherQuotaFileName));
-
             return new QWeatherProvider(_httpClient, Secrets, quotaTracker, host);
         }
 
         return new OpenMeteoWeatherProvider(_httpClient);
+    }
+
+    /// <summary>创建第二层位置转换器，按数据源分派并复用 <c>weather-location-map.json</c> 缓存。</summary>
+    /// <param name="quotaTracker">和风天气月度请求计数；未启用和风天气时不注册和风转换器。</param>
+    /// <returns>可同时服务两个数据源的位置转换器。</returns>
+    private WeatherLocationResolver CreateWeatherLocationResolver(MonthlyQuotaTracker? quotaTracker)
+    {
+        WeatherSettings weather = _settings.Island.Weather;
+        var resolvers = new List<IWeatherLocationResolver>
+        {
+            new OpenMeteoGeocodingService(_httpClient),
+        };
+
+        if (quotaTracker is not null
+            && weather.Provider == WeatherProviderKind.QWeather
+            && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out string host))
+        {
+            resolvers.Add(new QWeatherGeocodingService(_httpClient, Secrets, quotaTracker, host));
+        }
+
+        var cache = new JsonFileCache<WeatherLocationMapState>(
+            Path.Combine(PawlandPaths.CacheDirectory, WeatherLocationResolver.CacheFileName),
+            CapsulesJsonContext.Default.WeatherLocationMapState);
+
+        return new WeatherLocationResolver(resolvers, cache);
+    }
+
+    /// <summary>按当前配置创建和风天气的月度请求计数，配置不完整时返回 <see langword="null"/>。</summary>
+    /// <returns>共用的计数实例；未选择和风天气或专属 Host 不合法时为 <see langword="null"/>。</returns>
+    private MonthlyQuotaTracker? CreateQWeatherQuotaTracker()
+    {
+        WeatherSettings weather = _settings.Island.Weather;
+
+        return weather.Provider == WeatherProviderKind.QWeather
+            && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out _)
+            ? new MonthlyQuotaTracker(Path.Combine(PawlandPaths.CacheDirectory, QWeatherQuotaFileName))
+            : null;
     }
 }

@@ -5,7 +5,7 @@ using Pawland.Core.Weather;
 namespace Pawland.Core.Capsules;
 
 /// <summary>
-/// 胶囊快照、自动定位缓存与和风天气月度配额计数的源生成序列化上下文（ADR-0007）。
+/// 胶囊快照、自动定位缓存、区划目录、位置转换缓存与和风天气月度配额计数的源生成序列化上下文（ADR-0007）。
 /// 使用源生成而非反射以降低启动期开销，并确保裁剪或 AOT 发布时读写稳定可靠。
 /// </summary>
 /// <remarks>
@@ -24,6 +24,8 @@ namespace Pawland.Core.Capsules;
 [JsonSerializable(typeof(AiQuotaCacheState))]
 [JsonSerializable(typeof(MonthlyQuotaState))]
 [JsonSerializable(typeof(AutoLocationCacheState))]
+[JsonSerializable(typeof(RegionCatalogCacheState))]
+[JsonSerializable(typeof(WeatherLocationMapState))]
 public sealed partial class CapsulesJsonContext : JsonSerializerContext
 {
 }

@@ -1,118 +1,86 @@
 using System.Globalization;
 using System.Text.Json;
+using Pawland.Core.Settings;
 
 namespace Pawland.Core.Weather;
 
 /// <summary>
-/// Open-Meteo 城市搜索与 IP 自动定位服务（ADR-0007）。两者仅执行只读查询，
-/// 失败时统一降级为无结果，由上层提示用户手动选择城市。
+/// Open-Meteo 的位置转换（ADR-0007 默认数据源，免 Key）：把第一层的区划条目换算成经纬度与时区。
+/// 只做只读查询，失败时返回 <see langword="null"/>，由上层提示用户更换数据源或调整选择。
 /// </summary>
-public sealed class OpenMeteoGeocodingService : IGeocodingService, ICityGeocodingService
+/// <remarks>
+/// 查询以区县名为主，候选按 <c>admin1</c> 与省级名归一化比较消歧；区县名没有命中时回退上级地级市，
+/// 仍未命中且省名不等于地名时再按省名查一次。命中的 <c>admin1</c> 记入
+/// <see cref="WeatherLocation.ProviderRemark"/> 作为补充元数据。
+/// </remarks>
+public sealed class OpenMeteoGeocodingService : IWeatherLocationResolver
 {
     /// <summary>Open-Meteo 地理编码接口地址。</summary>
     public const string GeocodingEndpoint = "https://geocoding-api.open-meteo.com/v1/search";
 
-    /// <summary>默认的 IP 定位接口地址。可在构造时替换，便于测试或改用自建服务。</summary>
-    public const string DefaultIpLocationEndpoint = "https://ipapi.co/json/";
-
-    /// <summary>城市搜索最多返回的候选数量。</summary>
+    /// <summary>候选数量上限。</summary>
     public const int MaxSearchResults = 5;
 
     private readonly HttpClient _httpClient;
-    private readonly string _ipLocationEndpoint;
 
-    /// <summary>初始化 Open-Meteo 地理编码与定位服务。</summary>
+    /// <summary>初始化 Open-Meteo 位置转换服务。</summary>
     /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
-    /// <param name="ipLocationEndpoint">IP 定位接口地址，默认 <see cref="DefaultIpLocationEndpoint"/>。</param>
-    public OpenMeteoGeocodingService(HttpClient httpClient, string ipLocationEndpoint = DefaultIpLocationEndpoint)
+    public OpenMeteoGeocodingService(HttpClient httpClient)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
-        ArgumentException.ThrowIfNullOrWhiteSpace(ipLocationEndpoint);
 
         _httpClient = httpClient;
-        _ipLocationEndpoint = ipLocationEndpoint;
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<WeatherLocation>> SearchAsync(
-        string query,
-        CancellationToken cancellationToken = default)
-    {
-        if (string.IsNullOrWhiteSpace(query))
-        {
-            return [];
-        }
-
-        List<CityCandidate> candidates = await SearchCandidatesAsync(query.Trim(), cancellationToken)
-            .ConfigureAwait(false);
-
-        var locations = new List<WeatherLocation>(candidates.Count);
-        foreach (CityCandidate candidate in candidates)
-        {
-            locations.Add(candidate.Location);
-        }
-
-        return locations;
-    }
+    public WeatherProviderKind Kind => WeatherProviderKind.OpenMeteo;
 
     /// <inheritdoc />
-    /// <remarks>
-    /// 按城市名搜索后在候选里优先选中省级名与 <paramref name="region"/> 一致的条目，
-    /// 未命中省级时取首项；城市名搜不到时再按省级名搜索一次。
-    /// </remarks>
-    public async Task<WeatherLocation?> ResolveCityAsync(
-        string city,
-        string? region,
+    public async Task<WeatherLocation?> ResolveAsync(
+        AdministrativeRegion region,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(city))
+        ArgumentNullException.ThrowIfNull(region);
+
+        if (!region.IsValid)
         {
             return null;
         }
 
-        string cityText = city.Trim();
-        string regionText = region?.Trim() ?? string.Empty;
-
-        List<CityCandidate> candidates = await SearchCandidatesAsync(cityText, cancellationToken)
+        List<CityCandidate> candidates = await SearchCandidatesAsync(region.ShortName, cancellationToken)
             .ConfigureAwait(false);
 
-        if (candidates.Count == 0
-            && regionText.Length > 0
-            && !RegionName.Matches(regionText, cityText))
+        WeatherLocation? matched = Match(candidates, region);
+        if (matched is not null)
         {
-            candidates = await SearchCandidatesAsync(regionText, cancellationToken).ConfigureAwait(false);
+            return matched;
         }
 
-        if (candidates.Count == 0)
+        // 区县名在 Open-Meteo 没有对应地点时回退上级地级市，坐标取市中心。
+        if (region.City.Length > 0 && region.District.Length > 0)
         {
-            return null;
-        }
-
-        if (regionText.Length > 0)
-        {
-            foreach (CityCandidate candidate in candidates)
+            candidates = await SearchCandidatesAsync(region.City, cancellationToken).ConfigureAwait(false);
+            matched = Match(candidates, region);
+            if (matched is not null)
             {
-                if (RegionName.Matches(candidate.Region, regionText))
-                {
-                    return candidate.Location;
-                }
+                return matched;
             }
         }
 
-        return candidates[0].Location;
-    }
+        // 仍未命中时按省名再查一次；省名与地名指向同一地区时这次查询不会带来新的候选。
+        if (region.Province.Length > 0
+            && !RegionName.Matches(region.Province, region.ShortName)
+            && !RegionName.Matches(region.Province, region.City))
+        {
+            candidates = await SearchCandidatesAsync(region.Province, cancellationToken).ConfigureAwait(false);
+            matched = Match(candidates, region);
+        }
 
-    /// <inheritdoc />
-    public async Task<WeatherLocation?> LocateAsync(CancellationToken cancellationToken = default)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_ipLocationEndpoint));
-        HttpOutcome outcome = await WeatherHttp.SendAsync(_httpClient, request, cancellationToken).ConfigureAwait(false);
-
-        return outcome.IsSuccess ? ParseLocation(outcome.Body) : null;
+        return matched;
     }
 
     /// <summary>按关键词请求 Open-Meteo 地理编码接口并解析候选。</summary>
-    /// <param name="query">已去空白的城市关键词。</param>
+    /// <param name="query">已去空白的地点关键词。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>候选列表；无结果或请求失败时返回空集合。</returns>
     private async Task<List<CityCandidate>> SearchCandidatesAsync(string query, CancellationToken cancellationToken)
@@ -127,7 +95,7 @@ public sealed class OpenMeteoGeocodingService : IGeocodingService, ICityGeocodin
         return outcome.IsSuccess ? ParseSearch(outcome.Body) : [];
     }
 
-    /// <summary>解析城市搜索响应正文。</summary>
+    /// <summary>解析地点搜索响应正文。</summary>
     /// <param name="body">响应正文。</param>
     /// <returns>候选列表；无结果或内容不合法时返回空集合。</returns>
     private static List<CityCandidate> ParseSearch(string? body)
@@ -151,21 +119,18 @@ public sealed class OpenMeteoGeocodingService : IGeocodingService, ICityGeocodin
             foreach (JsonElement item in results.EnumerateArray())
             {
                 if (!WeatherJson.TryReadNumber(item, "latitude", out double latitude)
-                    || !WeatherJson.TryReadNumber(item, "longitude", out double longitude))
+                    || !WeatherJson.TryReadNumber(item, "longitude", out double longitude)
+                    || !WeatherLocation.IsValidCoordinate(latitude, longitude))
                 {
                     continue;
                 }
 
-                WeatherLocation? location = WeatherLocation.TryCreate(
-                    BuildDisplayName(item),
+                candidates.Add(new CityCandidate(
+                    WeatherJson.ReadString(item, "name"),
+                    WeatherJson.ReadString(item, "admin1"),
                     latitude,
                     longitude,
-                    WeatherJson.ReadString(item, "timezone"));
-
-                if (location is not null)
-                {
-                    candidates.Add(new CityCandidate(location, WeatherJson.ReadString(item, "admin1")));
-                }
+                    WeatherJson.ReadString(item, "timezone")));
             }
 
             return candidates;
@@ -176,57 +141,55 @@ public sealed class OpenMeteoGeocodingService : IGeocodingService, ICityGeocodin
         }
     }
 
-    /// <summary>解析 IP 自动定位响应正文。</summary>
-    /// <param name="body">响应正文。</param>
-    /// <returns>定位到的位置；缺少坐标或内容不合法时返回 <see langword="null"/>。</returns>
-    private static WeatherLocation? ParseLocation(string? body)
+    /// <summary>从候选中挑选与区划条目最接近的一个。</summary>
+    /// <param name="candidates">候选地点。</param>
+    /// <param name="region">第一层的区划条目。</param>
+    /// <returns>转换得到的位置；没有同省候选时为 <see langword="null"/>。</returns>
+    private static WeatherLocation? Match(List<CityCandidate> candidates, AdministrativeRegion region)
     {
-        if (string.IsNullOrWhiteSpace(body))
-        {
-            return null;
-        }
+        CityCandidate? scoped = null;
+        CityCandidate? unknownRegion = null;
 
-        try
+        foreach (CityCandidate candidate in candidates)
         {
-            using JsonDocument document = JsonDocument.Parse(body);
-            JsonElement root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || !WeatherJson.TryReadNumber(root, "latitude", out double latitude)
-                || !WeatherJson.TryReadNumber(root, "longitude", out double longitude))
+            if (region.Province.Length == 0 || RegionName.Matches(candidate.Region, region.Province))
             {
-                return null;
+                if (RegionName.Matches(candidate.Name, region.ShortName))
+                {
+                    return candidate.ToLocation(region);
+                }
+
+                scoped ??= candidate;
+                continue;
             }
 
-            return WeatherLocation.TryCreate(
-                WeatherJson.ReadString(root, "city"),
-                latitude,
-                longitude,
-                WeatherJson.ReadString(root, "timezone"));
+            if (candidate.Region.Length == 0)
+            {
+                unknownRegion ??= candidate;
+            }
         }
-        catch (JsonException)
-        {
-            return null;
-        }
+
+        // 同名地区可能跨省，省名已知时不接受其他省份的候选，只保留接口未给出省份的兜底项。
+        return scoped?.ToLocation(region) ?? unknownRegion?.ToLocation(region);
     }
 
-    /// <summary>拼接「城市, 省/州」形式的展示名，避免同名城市无法区分。</summary>
-    /// <param name="item">搜索结果的单项。</param>
-    /// <returns>展示名；省级名与城市名指向同一地区（如「北京」与「北京市」）时只保留城市名。</returns>
-    private static string BuildDisplayName(JsonElement item)
+    /// <summary>Open-Meteo 地理编码返回的单个候选地点。</summary>
+    /// <param name="Name">地点名称。</param>
+    /// <param name="Region">接口 <c>admin1</c> 字段，用于同名地点按省份消歧。</param>
+    /// <param name="Latitude">纬度。</param>
+    /// <param name="Longitude">经度。</param>
+    /// <param name="TimeZone">时区标识。</param>
+    private sealed record CityCandidate(
+        string Name,
+        string Region,
+        double Latitude,
+        double Longitude,
+        string TimeZone)
     {
-        string name = WeatherJson.ReadString(item, "name");
-        string region = WeatherJson.ReadString(item, "admin1");
-
-        if (string.IsNullOrEmpty(region) || RegionName.Matches(region, name))
-        {
-            return name;
-        }
-
-        return name.Length == 0 ? region : string.Concat(name, ", ", region);
+        /// <summary>转换为目标位置，展示名取区划条目的简短展示名。</summary>
+        /// <param name="region">第一层的区划条目。</param>
+        /// <returns>带省份元数据的位置。</returns>
+        public WeatherLocation ToLocation(AdministrativeRegion region)
+            => new(region.ShortName, Latitude, Longitude, TimeZone, WeatherProviderKind.OpenMeteo, Region);
     }
-
-    /// <summary>一条城市搜索候选：展示用位置与接口给出的省级行政区名。</summary>
-    /// <param name="Location">候选位置，含展示名、坐标与时区。</param>
-    /// <param name="Region">接口 <c>admin1</c> 字段，用于同名城市按省份消歧。</param>
-    private sealed record CityCandidate(WeatherLocation Location, string Region);
 }

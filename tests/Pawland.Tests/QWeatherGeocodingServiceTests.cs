@@ -1,59 +1,69 @@
 using System.Net;
 using Pawland.Core.Security;
+using Pawland.Core.Settings;
 using Pawland.Core.Weather;
 
 namespace Pawland.Tests;
 
 /// <summary>
-/// 和风天气城市地理编码的离线测试：解析、<c>adm</c> 消歧、请求头携带 Key 与各类失败降级，
-/// 全部由自定义 <see cref="HttpMessageHandler"/> 拦截，不发起真实外网请求。
+/// 和风天气位置转换的离线测试：<c>/geo/v2/city/lookup</c> 请求特征、<c>adm</c> 消歧、
+/// 官方 <c>LocationID</c> 提取与各类失败降级，全部由自定义 <see cref="HttpMessageHandler"/> 拦截。
 /// </summary>
 public sealed class QWeatherGeocodingServiceTests : IDisposable
 {
     private const string Host = "abc123.qweatherapi.com";
     private const string ApiKey = "geo-key-123";
 
-    private const string HangzhouPayload =
+    private const string WestLakePayload =
         """
         {
           "code": "200",
           "location": [
             {
-              "name": "杭州",
-              "id": "101210101",
-              "lat": "30.27410",
-              "lon": "120.15510",
-              "adm2": "杭州",
+              "name": "西湖区",
+              "id": "101210106",
+              "lat": "30.25961",
+              "lon": "120.13031",
+              "adm2": "杭州市",
               "adm1": "浙江省",
               "country": "中国",
               "tz": "Asia/Shanghai",
-              "type": "city"
+              "type": "district"
             }
           ]
         }
         """;
 
-    private const string BeijingPayload =
+    private const string ChaoyangPayload =
         """
         {
           "code": "200",
           "location": [
-            {
-              "name": "北京",
-              "lat": "39.90499",
-              "lon": "116.40529",
-              "adm2": "北京",
-              "adm1": "北京市",
-              "tz": "Asia/Shanghai"
-            }
+            { "name": "朝阳区", "id": "101060401", "lat": "43.833", "lon": "125.288", "adm2": "长春市", "adm1": "吉林省", "tz": "Asia/Shanghai" },
+            { "name": "朝阳区", "id": "101010300", "lat": "39.921", "lon": "116.443", "adm2": "北京市", "adm1": "北京市", "tz": "Asia/Shanghai" }
           ]
         }
         """;
+
+    private const string HongKongPayload =
+        """
+        {
+          "code": "200",
+          "location": [
+            { "name": "香港特别行政区", "id": "101320101", "lat": "22.3193", "lon": "114.1694", "adm2": "香港特别行政区", "adm1": "香港特别行政区", "tz": "Asia/Hong_Kong" }
+          ]
+        }
+        """;
+
+    private static readonly AdministrativeRegion WestLake = CreateRegion("330106", "浙江省", "杭州市", "西湖区");
+
+    private static readonly AdministrativeRegion Chaoyang = CreateRegion("110105", "北京市", string.Empty, "朝阳区");
 
     private readonly string _directory;
     private readonly string _quotaPath;
     private readonly FakeClock _clock = new();
     private readonly InMemorySecretStore _secrets = new();
+    private readonly List<HttpClient> _clients = [];
 
     public QWeatherGeocodingServiceTests()
     {
@@ -63,6 +73,11 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
 
     public void Dispose()
     {
+        foreach (HttpClient client in _clients)
+        {
+            client.Dispose();
+        }
+
         try
         {
             if (Directory.Exists(_directory))
@@ -77,29 +92,37 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_ParsesLocationAndSendsKeyInHeader()
+    public void Kind_IsQWeather()
     {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(HangzhouPayload));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(WestLakePayload));
 
-        IReadOnlyList<WeatherLocation> results = await service.SearchAsync("杭州", TestRuntime.Token);
+        Assert.Equal(WeatherProviderKind.QWeather, CreateService(handler).Kind);
+    }
 
-        WeatherLocation location = Assert.Single(results);
-        Assert.Equal("杭州, 浙江省", location.Name);
-        Assert.Equal(30.27410, location.Latitude, 6);
-        Assert.Equal(120.15510, location.Longitude, 6);
-        Assert.Equal("Asia/Shanghai", location.TimeZone);
+    [Fact]
+    public async Task ResolveAsync_SendsDistrictNameAndAdmWithKeyInHeader()
+    {
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(WestLakePayload));
+        QWeatherGeocodingService service = CreateService(handler);
+
+        WeatherLocation? location = await service.ResolveAsync(WestLake, TestRuntime.Token);
+
+        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
+        Assert.Equal("西湖区", resolved.Name);
+        Assert.Equal(30.25961, resolved.Latitude, 6);
+        Assert.Equal(120.13031, resolved.Longitude, 6);
+        Assert.Equal("Asia/Shanghai", resolved.TimeZone);
+        Assert.Equal(WeatherProviderKind.QWeather, resolved.Provider);
+        Assert.Equal("101210106", resolved.ProviderRemark);
 
         RecordedRequest request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal($"https://{Host}{QWeatherGeocodingService.LookupPath}", request.Uri.GetLeftPart(UriPartial.Path));
-        Assert.Contains("lang=zh", request.Uri.Query, StringComparison.Ordinal);
-        Assert.Contains(
-            $"number={QWeatherGeocodingService.MaxSearchResults}",
-            request.Uri.Query,
-            StringComparison.Ordinal);
-        Assert.DoesNotContain("adm=", request.Uri.Query, StringComparison.Ordinal);
+
+        string query = Uri.UnescapeDataString(request.Uri.Query);
+        Assert.Contains("location=西湖区", query, StringComparison.Ordinal);
+        Assert.Contains("adm=浙江省", query, StringComparison.Ordinal);
+        Assert.Contains("lang=zh", query, StringComparison.Ordinal);
 
         // Key 只出现在请求头，不进入 URL，避免被日志或代理记录。
         Assert.Equal(ApiKey, request.Header(QWeatherGeocodingService.ApiKeyHeaderName));
@@ -107,46 +130,43 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Search_ForMunicipality_DoesNotRepeatRegionName()
+    public async Task ResolveAsync_PrefersCandidateMatchingProvince()
     {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(BeijingPayload));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(ChaoyangPayload));
+        QWeatherGeocodingService service = CreateService(handler);
 
-        IReadOnlyList<WeatherLocation> results = await service.SearchAsync("北京", TestRuntime.Token);
+        WeatherLocation? location = await service.ResolveAsync(Chaoyang, TestRuntime.Token);
 
-        Assert.Equal("北京", Assert.Single(results).Name);
+        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
+        Assert.Equal("101010300", resolved.ProviderRemark);
+        Assert.Equal(39.921, resolved.Latitude, 6);
     }
 
     [Fact]
-    public async Task ResolveCityAsync_SendsAdmRegion()
+    public async Task ResolveAsync_WhenProvinceEqualsName_SkipsAdm()
     {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(HangzhouPayload));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(HongKongPayload));
+        QWeatherGeocodingService service = CreateService(handler);
+        var region = Assert.IsType<AdministrativeRegion>(
+            AdministrativeRegion.TryCreate("810000", "香港特别行政区", string.Empty, string.Empty));
 
-        WeatherLocation? location = await service.ResolveCityAsync("杭州", "浙江", TestRuntime.Token);
+        WeatherLocation? location = await service.ResolveAsync(region, TestRuntime.Token);
 
         Assert.NotNull(location);
-        Assert.Equal(30.27410, location.Latitude, 6);
-
         RecordedRequest request = Assert.Single(handler.Requests);
-        string query = Uri.UnescapeDataString(request.Uri.Query);
-        Assert.Contains("location=杭州", query, StringComparison.Ordinal);
-        Assert.Contains("adm=浙江", query, StringComparison.Ordinal);
+        Assert.DoesNotContain("adm=", request.Uri.Query, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task ResolveCityAsync_WhenAdmMisses_RetriesWithoutAdm()
+    public async Task ResolveAsync_WhenAdmMisses_RetriesWithoutAdm()
     {
         var handler = new RecordingHttpMessageHandler(request =>
             request.Uri.Query.Contains("adm=", StringComparison.Ordinal)
                 ? HttpResponses.Json("""{ "code": "200", "location": [] }""")
-                : HttpResponses.Json(HangzhouPayload));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+                : HttpResponses.Json(WestLakePayload));
+        QWeatherGeocodingService service = CreateService(handler);
 
-        WeatherLocation? location = await service.ResolveCityAsync("杭州", "浙江", TestRuntime.Token);
+        WeatherLocation? location = await service.ResolveAsync(WestLake, TestRuntime.Token);
 
         Assert.NotNull(location);
         Assert.Equal(2, handler.CallCount);
@@ -155,62 +175,30 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ResolveCityAsync_WhenCityEqualsRegion_SkipsAdmQuery()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(BeijingPayload));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
-
-        WeatherLocation? location = await service.ResolveCityAsync("北京", "北京", TestRuntime.Token);
-
-        Assert.NotNull(location);
-        RecordedRequest request = Assert.Single(handler.Requests);
-        Assert.DoesNotContain("adm=", request.Uri.Query, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task ResolveCityAsync_WhenCityAndRegionDifferBySuffix_SkipsAdmQuery()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(BeijingPayload));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
-
-        WeatherLocation? location = await service.ResolveCityAsync("北京市", "北京", TestRuntime.Token);
-
-        Assert.NotNull(location);
-        RecordedRequest request = Assert.Single(handler.Requests);
-        Assert.DoesNotContain("adm=", request.Uri.Query, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task ResolveCityAsync_WhenBusinessCodeIs404_RetriesWithoutAdm()
+    public async Task ResolveAsync_WhenBusinessCodeIs404_RetriesWithoutAdm()
     {
         var handler = new RecordingHttpMessageHandler(request =>
             request.Uri.Query.Contains("adm=", StringComparison.Ordinal)
                 ? HttpResponses.Json("""{ "code": "404" }""")
-                : HttpResponses.Json(HangzhouPayload));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+                : HttpResponses.Json(WestLakePayload));
+        QWeatherGeocodingService service = CreateService(handler);
 
-        WeatherLocation? location = await service.ResolveCityAsync("杭州", "浙江", TestRuntime.Token);
-
-        Assert.NotNull(location);
+        Assert.NotNull(await service.ResolveAsync(WestLake, TestRuntime.Token));
         Assert.Equal(2, handler.CallCount);
     }
 
     [Fact]
-    public async Task ResolveCityAsync_WhenFirstQueryIsRejected_DoesNotRetryOrConsumeQuotaAgain()
+    public async Task ResolveAsync_WhenFirstQueryIsRejected_DoesNotRetryOrConsumeQuotaAgain()
     {
         var handler = new RecordingHttpMessageHandler(request =>
             request.Uri.Query.Contains("adm=", StringComparison.Ordinal)
                 ? HttpResponses.Json("{}", HttpStatusCode.Unauthorized)
-                : HttpResponses.Json(HangzhouPayload));
-        using var client = new HttpClient(handler);
+                : HttpResponses.Json(WestLakePayload));
         MonthlyQuotaTracker tracker = CreateTracker();
-        QWeatherGeocodingService service = new(client, _secrets, tracker, Host);
+        var service = new QWeatherGeocodingService(CreateClient(handler), _secrets, tracker, Host);
         _secrets.WriteString(SecretSlots.QWeatherKey, ApiKey);
 
-        WeatherLocation? location = await service.ResolveCityAsync("杭州", "浙江", TestRuntime.Token);
+        WeatherLocation? location = await service.ResolveAsync(WestLake, TestRuntime.Token);
 
         // 鉴权失败不是「没有匹配」，重查只会再消耗一次配额并拉长等待。
         Assert.Null(location);
@@ -218,65 +206,17 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
         Assert.Equal(1, tracker.ReadState().Count);
     }
 
-    [Fact]
-    public async Task ResolveCityAsync_WhenFirstQueryTimesOut_DoesNotRetry()
-    {
-        var handler = new ThrowingHandler(new HttpRequestException("timeout"));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
-
-        Assert.Null(await service.ResolveCityAsync("杭州", "浙江", TestRuntime.Token));
-        Assert.Equal(1, handler.CallCount);
-    }
-
-    [Fact]
-    public void Constructor_RejectsNonOfficialHost()
-    {
-        using var client = new HttpClient(new RecordingHttpMessageHandler(_ => HttpResponses.Json(HangzhouPayload)));
-
-        Assert.Throws<ArgumentException>(
-            () => new QWeatherGeocodingService(client, _secrets, CreateTracker(), "abc.example.com"));
-        Assert.Throws<ArgumentException>(
-            () => new QWeatherGeocodingService(client, _secrets, CreateTracker(), "https://abc.qweatherapi.com/geo"));
-    }
-
-    [Fact]
-    public async Task Search_WhenKeyMissing_ReturnsEmptyWithoutRequest()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(HangzhouPayload));
-        using var client = new HttpClient(handler);
-        var service = new QWeatherGeocodingService(client, _secrets, CreateTracker(), Host);
-
-        Assert.Empty(await service.SearchAsync("杭州", TestRuntime.Token));
-        Assert.Equal(0, handler.CallCount);
-    }
-
-    [Fact]
-    public async Task Search_WhenQuotaExhausted_ReturnsEmptyWithoutRequest()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(HangzhouPayload));
-        using var client = new HttpClient(handler);
-        MonthlyQuotaTracker tracker = CreateTracker(limit: 1);
-        Assert.True(tracker.TryConsume());
-        QWeatherGeocodingService service = new(client, _secrets, tracker, Host);
-        _secrets.WriteString(SecretSlots.QWeatherKey, ApiKey);
-
-        Assert.Empty(await service.SearchAsync("杭州", TestRuntime.Token));
-        Assert.Equal(0, handler.CallCount);
-    }
-
     [Theory]
     [InlineData(HttpStatusCode.Unauthorized)]
     [InlineData(HttpStatusCode.Forbidden)]
     [InlineData(HttpStatusCode.TooManyRequests)]
     [InlineData(HttpStatusCode.InternalServerError)]
-    public async Task Search_WhenRequestIsRejected_ReturnsEmpty(HttpStatusCode status)
+    public async Task ResolveAsync_WhenRequestIsRejected_ReturnsNull(HttpStatusCode status)
     {
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("{}", status));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+        QWeatherGeocodingService service = CreateService(handler);
 
-        Assert.Empty(await service.SearchAsync("杭州", TestRuntime.Token));
+        Assert.Null(await service.ResolveAsync(WestLake, TestRuntime.Token));
         Assert.Equal(1, handler.CallCount);
     }
 
@@ -284,109 +224,145 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
     [InlineData("401")]
     [InlineData("403")]
     [InlineData("429")]
-    [InlineData("404")]
-    public async Task Search_WhenBusinessCodeIsNotSuccess_ReturnsEmpty(string code)
+    public async Task ResolveAsync_WhenBusinessCodeIsNotSuccess_ReturnsNull(string code)
     {
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json($$"""{ "code": "{{code}}" }"""));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+        QWeatherGeocodingService service = CreateService(handler);
 
-        Assert.Empty(await service.SearchAsync("杭州", TestRuntime.Token));
+        Assert.Null(await service.ResolveAsync(WestLake, TestRuntime.Token));
     }
 
     [Fact]
-    public async Task Search_WhenBodyIsMalformed_ReturnsEmpty()
+    public async Task ResolveAsync_WhenKeyMissing_ReturnsNullWithoutRequest()
+    {
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(WestLakePayload));
+        var service = new QWeatherGeocodingService(CreateClient(handler), _secrets, CreateTracker(), Host);
+
+        Assert.Null(await service.ResolveAsync(WestLake, TestRuntime.Token));
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WhenQuotaExhausted_ReturnsNullWithoutRequest()
+    {
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(WestLakePayload));
+        MonthlyQuotaTracker tracker = CreateTracker(limit: 1);
+        Assert.True(tracker.TryConsume());
+        var service = new QWeatherGeocodingService(CreateClient(handler), _secrets, tracker, Host);
+        _secrets.WriteString(SecretSlots.QWeatherKey, ApiKey);
+
+        Assert.Null(await service.ResolveAsync(WestLake, TestRuntime.Token));
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task ResolveAsync_WhenBodyIsMalformed_ReturnsNull()
     {
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("""{ "code": "200", "location": ["""));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+        QWeatherGeocodingService service = CreateService(handler);
 
-        Assert.Empty(await service.SearchAsync("杭州", TestRuntime.Token));
+        Assert.Null(await service.ResolveAsync(WestLake, TestRuntime.Token));
     }
 
     [Fact]
-    public async Task Search_SkipsCandidatesWithInvalidCoordinates()
+    public async Task ResolveAsync_SkipsCandidatesWithInvalidCoordinates()
     {
         const string body =
             """
             {
               "code": "200",
               "location": [
-                { "name": "越界", "lat": "120.0", "lon": "200.0", "adm1": "浙江省" },
-                { "name": "杭州", "lat": "30.27410", "lon": "120.15510", "adm1": "浙江省" }
+                { "name": "越界", "id": "1", "lat": "120.0", "lon": "200.0", "adm1": "浙江省" },
+                { "name": "西湖区", "id": "101210106", "lat": "30.25961", "lon": "120.13031", "adm1": "浙江省" }
               ]
             }
             """;
         var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+        QWeatherGeocodingService service = CreateService(handler);
 
-        IReadOnlyList<WeatherLocation> results = await service.SearchAsync("杭州", TestRuntime.Token);
+        WeatherLocation? location = await service.ResolveAsync(WestLake, TestRuntime.Token);
 
-        Assert.Equal("杭州, 浙江省", Assert.Single(results).Name);
+        Assert.Equal("101210106", Assert.IsType<WeatherLocation>(location).ProviderRemark);
     }
 
     [Fact]
-    public async Task Search_WhenNetworkThrows_ReturnsEmpty()
+    public async Task ResolveAsync_WhenLocationIdIsMissing_StillReturnsCoordinates()
     {
-        var handler = new ThrowingHandler(new HttpRequestException("dns"));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+        const string body =
+            """
+            {
+              "code": "200",
+              "location": [
+                { "name": "西湖区", "lat": "30.25961", "lon": "120.13031", "adm1": "浙江省", "tz": "Asia/Shanghai" }
+              ]
+            }
+            """;
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
+        QWeatherGeocodingService service = CreateService(handler);
 
-        Assert.Empty(await service.SearchAsync("杭州", TestRuntime.Token));
+        WeatherLocation? location = await service.ResolveAsync(WestLake, TestRuntime.Token);
+
+        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
+        Assert.Equal(string.Empty, resolved.ProviderRemark);
+        Assert.Equal("西湖区", resolved.Name);
     }
 
     [Fact]
-    public async Task Search_WhenQueryIsBlank_ReturnsEmptyWithoutRequest()
+    public async Task ResolveAsync_WhenRegionIsInvalid_ReturnsNullWithoutRequest()
     {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(HangzhouPayload));
-        using var client = new HttpClient(handler);
-        QWeatherGeocodingService service = CreateService(client);
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(WestLakePayload));
+        QWeatherGeocodingService service = CreateService(handler);
 
-        Assert.Empty(await service.SearchAsync("   ", TestRuntime.Token));
+        Assert.Null(await service.ResolveAsync(new AdministrativeRegion("bad", "浙江省", "杭州市", "西湖区"), TestRuntime.Token));
         Assert.Equal(0, handler.CallCount);
     }
 
     [Fact]
-    public async Task Search_CountsRequestsAgainstSharedMonthlyQuota()
+    public async Task ResolveAsync_WhenNetworkThrows_ReturnsNull()
     {
-        // 带 adm 的查询无结果，触发去掉 adm 的第二次查询，两次都要计入配额。
-        var handler = new RecordingHttpMessageHandler(request =>
-            request.Uri.Query.Contains("adm=", StringComparison.Ordinal)
-                ? HttpResponses.Json("""{ "code": "200", "location": [] }""")
-                : HttpResponses.Json(HangzhouPayload));
-        using var client = new HttpClient(handler);
-        MonthlyQuotaTracker tracker = CreateTracker();
-        QWeatherGeocodingService service = new(client, _secrets, tracker, Host);
+        var handler = new ThrowingHandler(new HttpRequestException("dns"));
+        QWeatherGeocodingService service = CreateService(handler);
+
+        Assert.Null(await service.ResolveAsync(WestLake, TestRuntime.Token));
+    }
+
+    [Fact]
+    public void Constructor_RejectsNonOfficialHost()
+    {
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(WestLakePayload));
+
+        Assert.Throws<ArgumentException>(
+            () => new QWeatherGeocodingService(CreateClient(handler), _secrets, CreateTracker(), "abc.example.com"));
+        Assert.Throws<ArgumentException>(
+            () => new QWeatherGeocodingService(CreateClient(handler), _secrets, CreateTracker(), "https://abc.qweatherapi.com/geo"));
+    }
+
+    /// <summary>构造已写入 Key 的服务实例。</summary>
+    private QWeatherGeocodingService CreateService(HttpMessageHandler handler)
+    {
         _secrets.WriteString(SecretSlots.QWeatherKey, ApiKey);
+        return new QWeatherGeocodingService(CreateClient(handler), _secrets, CreateTracker(), Host);
+    }
 
-        await service.ResolveCityAsync("杭州", "浙江", TestRuntime.Token);
-
-        Assert.Equal(2, handler.CallCount);
-        Assert.Equal(2, tracker.ReadState().Count);
+    /// <summary>创建 HTTP 客户端并登记释放。</summary>
+    private HttpClient CreateClient(HttpMessageHandler handler)
+    {
+        var client = new HttpClient(handler);
+        _clients.Add(client);
+        return client;
     }
 
     private MonthlyQuotaTracker CreateTracker(int limit = MonthlyQuotaTracker.DefaultMonthlyLimit)
         => new(_quotaPath, limit, _clock.Read);
 
-    private QWeatherGeocodingService CreateService(HttpClient client)
-    {
-        _secrets.WriteString(SecretSlots.QWeatherKey, ApiKey);
-        return new QWeatherGeocodingService(client, _secrets, CreateTracker(), Host);
-    }
+    private static AdministrativeRegion CreateRegion(string code, string province, string city, string district)
+        => Assert.IsType<AdministrativeRegion>(AdministrativeRegion.TryCreate(code, province, city, district));
 
-    /// <summary>直接抛异常的处理器，模拟 DNS 失败这类连接层错误，并记录调用次数。</summary>
+    /// <summary>直接抛异常的处理器，模拟 DNS 失败这类连接层错误。</summary>
     private sealed class ThrowingHandler(Exception toThrow) : HttpMessageHandler
     {
-        /// <summary>已发生的请求次数。</summary>
-        public int CallCount { get; private set; }
-
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
-            CancellationToken cancellationToken)
-        {
-            CallCount++;
-            return Task.FromException<HttpResponseMessage>(toThrow);
-        }
+            CancellationToken cancellationToken) => Task.FromException<HttpResponseMessage>(toThrow);
     }
 }

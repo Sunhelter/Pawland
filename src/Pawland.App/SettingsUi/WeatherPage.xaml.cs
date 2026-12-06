@@ -19,8 +19,8 @@ namespace Pawland.App.SettingsUi;
 /// <para>数据源、定位方式、刷新间隔改动后立即写盘；和风天气的专属 Host 由
 /// <see cref="QWeatherHostValidator"/> 即时校验，API Key 只写 <see cref="ISecretStore"/>，
 /// 界面上永远只显示「已配置 / 未配置」。</para>
-/// <para>城市搜索复用宿主 <c>CapsuleComposition.Geocoding</c> 的共享 <c>HttpClient</c>，
-/// 请求带窗口级取消令牌：窗口关闭后晚到的结果不再写界面。</para>
+/// <para>地区检索由宿主 <c>CapsuleComposition.RegionCatalog</c> 的本地行政区划目录完成，
+/// 不请求第三方天气或地理编码接口；请求带窗口级取消令牌，窗口关闭后晚到的结果不再写界面。</para>
 /// </remarks>
 internal sealed partial class WeatherPage : UserControl, ISettingsPage
 {
@@ -100,10 +100,10 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         SelectInterval(weather.RefreshIntervalMinutes);
 
-        // 手动定位下把已选城市回填到输入框，否则面板里看不到当前用的是哪个城市。
-        if (weather.LocationMode == WeatherLocationMode.Manual && !string.IsNullOrWhiteSpace(weather.CityName))
+        // 手动定位下把已选地区回填到输入框，否则面板里看不到当前用的是哪个地区。
+        if (weather.LocationMode == WeatherLocationMode.Manual && weather.ToRegion() is { } region)
         {
-            CitySearchBox.Text = weather.CityName;
+            CitySearchBox.Text = region.FullName;
         }
 
         SelectedCityText.Text = BuildSelectedCityText(weather);
@@ -148,10 +148,10 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         WeatherSettings weather = _session.Settings.Island.Weather;
 
-        if (mode == WeatherLocationMode.Manual && (weather.Latitude is null || weather.Longitude is null))
+        if (mode == WeatherLocationMode.Manual && !weather.HasManualRegion)
         {
-            // 尚未配置坐标：先展开手动选择面板供用户选择城市，选中后才切换为手动定位，
-            // 并一并写入对应经纬度。
+            // 尚未配置区划：先展开手动选择面板供用户选择地区，选中后才切换为手动定位，
+            // 并一并写入结构化区划。
             _manualCityPending = true;
             UpdateDependentState();
             return;
@@ -239,17 +239,17 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         WeatherSettings weather = _session.Settings.Island.Weather;
         _manualCityPending = false;
         weather.LocationMode = WeatherLocationMode.Manual;
-        weather.CityName = choice.Location.Name;
-        weather.Latitude = choice.Location.Latitude;
-        weather.Longitude = choice.Location.Longitude;
-        weather.TimeZone = choice.Location.TimeZone;
+        weather.RegionCode = choice.Region.Code;
+        weather.Province = choice.Region.Province;
+        weather.City = choice.Region.City;
+        weather.District = choice.Region.District;
 
         _loading = true;
         ManualLocationOption.IsChecked = true;
         _loading = false;
 
         SelectedCityText.Text = BuildSelectedCityText(weather);
-        CitySearchStatusText.Text = $"已选择「{choice.Location.Name}」，正在按新城市刷新。";
+        CitySearchStatusText.Text = $"已选择「{choice.Region.FullName}」，正在按新地区刷新。";
         UpdateDependentState();
         Apply();
     }
@@ -363,7 +363,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         string query = CitySearchBox.Text.Trim();
         if (query.Length == 0)
         {
-            CitySearchStatusText.Text = "请输入城市名，例如「杭州」。";
+            CitySearchStatusText.Text = "请输入地区名，例如「杭州」。";
             return;
         }
 
@@ -373,8 +373,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         try
         {
-            IReadOnlyList<WeatherLocation> results = await composition.Geocoding
-                .SearchAsync(query, _session.Token);
+            // 检索完全由本地行政区划目录驱动，不请求第三方天气或地理编码接口。
+            await composition.RegionCatalog.GetRegionsAsync(_session.Token);
 
             // 窗口已关闭：直接丢弃结果，不再访问任何控件。
             if (_session.IsClosed)
@@ -382,18 +382,19 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
                 return;
             }
 
+            IReadOnlyList<AdministrativeRegion> regions = composition.RegionCatalog.Search(query);
             _candidates.Clear();
-            foreach (WeatherLocation location in results)
+            foreach (AdministrativeRegion region in regions)
             {
-                _candidates.Add(new CityChoice(location));
+                _candidates.Add(new CityChoice(region));
             }
 
             CityResults.ItemsSource = null;
             CityResults.ItemsSource = _candidates;
             CityResults.Visibility = _candidates.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             CitySearchStatusText.Text = _candidates.Count > 0
-                ? "请从候选中选择城市，选中后将立即切换为手动定位并刷新。"
-                : "未找到匹配的城市，请尝试更换写法或加上省份后重试。";
+                ? "请从候选中选择地区，选中后将立即切换为手动定位并刷新。"
+                : "未找到匹配的地区，请尝试更换写法或加上省份后重试。";
         }
         catch (OperationCanceledException)
         {
@@ -688,7 +689,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     private void OnLicenseAttributionClick(object sender, RoutedEventArgs e)
         => _ = SettingsSession.TryOpenUrl("https://creativecommons.org/licenses/by/4.0/");
 
-    /// <summary>自动定位下显示获取到的城市或失败提示，手动定位下显示城市与坐标。</summary>
+    /// <summary>自动定位下显示获取到的城市或失败提示，手动定位下显示完整展示名。</summary>
     private string BuildSelectedCityText(WeatherSettings weather)
     {
         if (weather.LocationMode == WeatherLocationMode.Auto)
@@ -698,18 +699,10 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
                 return _detectedCity;
             }
 
-            return _detectedCityFailed ? "自动定位失败，请手动选择城市" : "自动定位";
+            return _detectedCityFailed ? "自动定位失败，请手动选择地区" : "自动定位";
         }
 
-        if (weather.Latitude is not double latitude || weather.Longitude is not double longitude)
-        {
-            return "自动定位";
-        }
-
-        string name = string.IsNullOrWhiteSpace(weather.CityName) ? "当前位置" : weather.CityName;
-        return string.Create(
-            CultureInfo.InvariantCulture,
-            $"{name} · {latitude:0.00}, {longitude:0.00}");
+        return weather.ToRegion()?.FullName ?? "尚未选择地区";
     }
 
     private static bool TryReadTag(object sender, out string tag)
@@ -718,19 +711,19 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         return tag.Length > 0;
     }
 
-    /// <summary>城市搜索候选的展示包装：名称 + 坐标，选中后直接写回配置。</summary>
+    /// <summary>地区检索候选的展示包装：完整展示名，选中后把结构化区划写回配置。</summary>
     private sealed class CityChoice
     {
-        public CityChoice(WeatherLocation location)
+        public CityChoice(AdministrativeRegion region)
         {
-            Location = location;
-            Display = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{location.Name} · {location.Latitude:0.00}, {location.Longitude:0.00}");
+            Region = region;
+            Display = region.FullName;
         }
 
-        public WeatherLocation Location { get; }
+        /// <summary>候选对应的区划条目。</summary>
+        public AdministrativeRegion Region { get; }
 
+        /// <summary>下拉列表展示的完整展示名。</summary>
         public string Display { get; }
     }
 }
