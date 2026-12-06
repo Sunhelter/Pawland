@@ -18,6 +18,13 @@ Pawland 在设计阶段参考了以下采用 MIT 许可的开源项目。**当�
 - 版权：Copyright (c) 7paws 原作者
 - 参考范围：小猫的造型比例、配色与关节动作参数；仓库不包含其源代码与静态资源
 
+### AreaCity-JsSpider-StatsGov
+
+- 仓库：<https://github.com/xiangyuecn/AreaCity-JsSpider-StatsGov>
+- 许可：MIT License
+- 版权：Copyright (c) xiangyuecn
+- 使用范围：中国大陆 31 个省级行政区区县级行政区划名称、代码、拼音与中心坐标数据来源于该项目 Release 发布数据（`ok_data_level3-4.csv` 与 `ok_geo.csv`），经离线脚本清洗层级并将高德 `GCJ-02` 坐标转换为 `WGS-84` 后生成精简内置对照表嵌入 `Pawland.Core`（不含边界多边形与乡镇数据）。
+
 ## MIT License 正文
 
 引入第三方代码时，被复用部分的 MIT 许可正文必须在对应目录保留，其条款与本仓库 [LICENSE](./LICENSE) 相同：

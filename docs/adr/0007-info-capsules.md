@@ -258,3 +258,26 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - **设置页 UI 形态约束**：
     - 手动选择保留单行可编辑 `ComboBox`（`CityBox`，`Width="320"`、`Height="34"`、`IsEditable="True"`、`IsTextSearchEnabled="False"`、`StaysOpenOnEdit="True"`），后端过滤完全由本地自有行政区划目录驱动，不再请求第三方天气接口搜城市；
     - 保留 `AutoCityRow` 定位城市胶囊与设置窗口顶部浮层 `SettingsWindow.ShowHint(...)`，移除页面底部 `StatusText`。
+
+- 2026-12-06：定位与天气位置架构演进为「中国大陆内置对照表 + 其他地区公共服务源」双路径，并将自动定位从天气模块独立解耦：
+  - **政治中性与术语口径**：代码、注释、文档与界面文案统一使用「中国大陆」与「其他地区」作为分流口径，不使用「国家」「国别」「国内外」等限定词；外部接口返回的行政层级名称仅做同级去重拼接（如 `浙江省 杭州市 西湖区`、`北京市 朝阳区`、`广东省 东莞市`、`日本 东京都 东京`、`香港`、`台北`），不附加主权类前缀标签。
+  - **系统区域与多语言信号（`ISystemLocaleProvider`）**：
+    - 通过 `.NET` 读取系统「区域格式」（`CultureInfo.CurrentCulture` / `RegionInfo.CurrentRegion`）与「显示语言」（`CultureInfo.CurrentUICulture`），不读取与 Microsoft Store 绑定的 Windows GeoID，也无需新增 `Pawland.Native` 互操作；
+    - **区域格式仅决定首次自动定位探测的起始接口**（`CN` 优先探测 `ipv4.itdog.cn`，非 `CN` 优先探测 `ipwho.is`）；一旦拿到基础位置对象，后续全部逻辑均以该位置对象本身（是否属于中国大陆、坐标、时区与展示名）为准；
+    - 系统显示语言按各公共接口支持的语言集安全映射后透传（`ipwho.is` 的 `lang`、Open-Meteo Geocoding 的 `language` 与和风天气的 `lang`），为后续多语言能力预留基础。
+  - **路径一：中国大陆（本地内置对照表，零在线目录依赖）**：
+    - 基于开源项目 `xiangyuecn/AreaCity-JsSpider-StatsGov`（MIT 协议，融合国家地名信息库与高德坐标），通过可复跑的离线预处理脚本提取中国大陆 31 个省级行政区的区县级封顶条目（约 2,850 条，剔除第 4 级乡镇、多边形边界与补齐重复行，直辖市去除虚拟「市辖区」「县」层，不设区地级市与省直辖县按两段保留）；
+    - 预处理阶段将高德 `GCJ-02` 中心坐标离线转换为 `WGS-84` 经纬度，附带拼音与简拼后经 gzip 压缩嵌入 `Pawland.Core` 程序集资源，**彻底移除 `dmfw.mca.gov.cn` 在线拉取与 `regions.json` 磁盘缓存**；
+    - 一次解决中国大陆的本地检索（支持省/市/区县/六位代码/拼音）与精确 `WGS-84` 经纬度转换，时区固定为 `Asia/Shanghai`。
+  - **路径二：其他地区（稳定免 Key HTTPS 公共服务源）**：
+    - **IP 自动定位**：主用 `https://ipwho.is/?lang={lang}`（HTTPS、免 Key、1,000 次/天/客户端 IP、允许商用，返回地区名、`WGS-84` 经纬度与 IANA 时区），失败回退 `https://get.geojs.io/v1/ip/geo.json`（HTTPS、免 Key、无限额）；
+    - **手动地区检索**：使用 Open-Meteo Geocoding API（`https://geocoding-api.open-meteo.com/v1/search`，HTTPS、免 Key、10,000 次/天，带系统显示语言 `language`，过滤掉 `country_code == "CN"`），直接获取展示名、`WGS-84` 经纬度与 IANA 时区。
+  - **自动定位独立解耦（`Pawland.Core/Location/`）**：
+    - 自动定位从 `WeatherCapsuleService` 抽离为独立的公共基础设施服务 `AutoLocationService`，暴露显式状态机 `LocationProbeState`（`Idle` / `Locating` / `Resolved` / `Failed`）、`Current`、6 小时磁盘缓存（`autolocation.json`）、单飞去重、代际防过期回写与 `StateChanged` 事件；
+    - **双向探测纠偏**：起始走 `itdog.cn` 若命中中国大陆 31 省则匹配内置大陆表（仅到地级市时取该市代码序首项区县），若返回非大陆（如代理出口）或失败则自动回退其他地区 IP 接口；起始走 `ipwho.is` 若识别出实际出口为中国大陆则补查一次 `itdog.cn` 匹配内置大陆表以获得中国大陆运营商级精度（失败则回退 `ipwho.is` 坐标）；
+    - **按需启动与 UI 归属**：仅在存在已启用的消费方时触发探测（当前为天气胶囊开启且处于自动定位模式；天气默认开启，用户手动关闭后保持网络静默不再探测）；交互入口仍保留在「天气服务」设置页，`AutoCityRow` 直接订阅 `AutoLocationService` 状态，`CityBox` 保持单行可编辑 `ComboBox`（优先毫秒级过滤内置大陆表，本地无命中时防抖查询其他地区接口）。
+  - **统一基础位置模型与天气数据源转换（保留 `Provider` 与 `ProviderRemark`）**：
+    - 基础位置模型与 `WeatherSettings` 手动位置字段统一保存 `LocationKey`（中国大陆为六位区划代码，其他地区为规范化坐标键 `coord:{lon:F2},{lat:F2}`）、`IsMainlandChina`、`FullName`、`ShortName`、`Latitude`、`Longitude`（`WGS-84`）与 `TimeZone`；灵动岛展开卡片与收起态悬停提示仍只展示 `ShortName`；
+    - `WeatherLocation` 与 `WeatherLocationMapping`（`weather-location-map.json`）保留 **`Provider`** 与 **`ProviderRemark`** 字段：
+      - **Open-Meteo**：直接复用基础位置自带的 `WGS-84` 经纬度与时区，不再额外发起地理编码请求；
+      - **和风天气（`QWeather`）**：按 `(LocationKey, QWeather)` 查持久化缓存，未命中时以精确 `WGS-84` 坐标调用 `/geo/v2/city/lookup?location={lon:F2},{lat:F2}&lang={lang}&number=1` 反查官方 `LocationID`，将 `Provider = QWeather` 与 `ProviderRemark = <LocationID>` 写入位置信息并持久化缓存（请求计入月度配额）；天气实况与 3 日预报优先使用 `LocationID`，反查无匹配时可回退至经纬度参数，鉴权被拒、限流与配额耗尽则直接失败不回退。
