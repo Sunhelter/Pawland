@@ -12,7 +12,7 @@
 | 单元测试 | `tests/Pawland.Tests/`、`tests/Pawland.Native.Tests/` | 全量遵循代码与注释规则；文案耦合断言须与 Core 同步 |
 | 用户脚本 | `script/pawland-quota-bridge.user.js`、`script/README.md` | 遵循第 2.4 节及第 3、4 节注释与文案规则 |
 | 活跃文档 | `README.md`、`ROADMAP.md`、`AGENTS.md`、`docs/README.md` 及新增文档 | 与本规范术语及 `「」` 引号口径保持一致 |
-| 历史 ADR | `docs/adr/0001~0008` | 按 [docs/README.md](./README.md) 约定保留历史记录，不改写原正文，演进时仅追加「变更记录」；新建 ADR 须遵循本规范 |
+| 架构文档 | `docs/adr/*.md` | 作为当前架构真源维护，演进时直接更新正文、清理过时方案与修改历史，并遵循本规范术语与 `「」` 引号口径 |
 | 官网工程 | `website/` | 独立于 `.NET` 解决方案（不入 `Pawland.sln`），但对外文案与注释须同步对齐术语与 `「」` 引号口径 |
 
 ---
