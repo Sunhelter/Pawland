@@ -163,10 +163,11 @@ public sealed class AutoLocationService : IAutoLocationService
 
     /// <summary>执行一次探测，并在代际未变化时回写状态与缓存。</summary>
     /// <param name="generation">发起探测时的代际版本号。</param>
-    /// <returns>本次取得的位置；失败或结果被丢弃时为当前保留的位置。</returns>
+    /// <returns>本次取得的位置；探测失败或结果因重置被丢弃时为 <see langword="null"/>。</returns>
     private async Task<LocationPlace?> ProbeAsync(int generation)
     {
-        // 先让出执行：调用方在持有状态锁时创建本任务，锁不可重入，不能在其同步路径上继续运行。
+        // 先让出执行：若探测在调用方赋值 _pending 之前同步完成，回写时就清不掉在途标记，
+        // 之后每次调用都会复用一个已完成的任务而不再重新探测。
         await Task.Yield();
 
         LocationPlace? resolved;
