@@ -95,8 +95,9 @@ public sealed class LocationPlace
                 return false;
             }
 
-            if (RegionCode.Length > 0 && !IsValidRegionCode(RegionCode))
+            if (RegionCode.Length > 0 && (!IsMainlandChina || !IsValidRegionCode(RegionCode)))
             {
+                // 区划代码只属于中国大陆条目；其他地区出现代码说明字段自相矛盾。
                 return false;
             }
 

@@ -148,6 +148,49 @@ public sealed class AutoLocationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task EnsureLocated_WhenMainlandLookupThrows_FallsBackToOtherRegion()
+    {
+        _mainlandLookup.Exception = new HttpRequestException("模拟解析失败。");
+        AutoLocationService service = CreateService();
+
+        LocationPlace place = Assert.IsType<LocationPlace>(await service.EnsureLocatedAsync(cancellationToken: TestRuntime.Token));
+
+        Assert.Equal("东京", place.ShortName);
+        Assert.Equal(LocationProbeState.Resolved, service.State);
+        Assert.Equal(1, _primary.CallCount);
+    }
+
+    [Fact]
+    public async Task EnsureLocated_WhenPrimaryThrows_UsesFallback()
+    {
+        _mainlandLookup.Result = null;
+        _primary.Exception = new HttpRequestException("模拟解析失败。");
+        _fallback.Result = BerlinPlace();
+        AutoLocationService service = CreateService();
+
+        LocationPlace place = Assert.IsType<LocationPlace>(await service.EnsureLocatedAsync(cancellationToken: TestRuntime.Token));
+
+        Assert.Equal("柏林", place.ShortName);
+        Assert.Equal(1, _fallback.CallCount);
+    }
+
+    [Fact]
+    public async Task EnsureLocated_WhenRefineThrows_KeepsPrimaryPlace()
+    {
+        _locale.RegionFormat = "US";
+        _primary.Result = MainlandCoordinatePlace();
+        _mainlandLookup.Exception = new InvalidOperationException("模拟字典读取失败。");
+        AutoLocationService service = CreateService();
+
+        LocationPlace place = Assert.IsType<LocationPlace>(await service.EnsureLocatedAsync(cancellationToken: TestRuntime.Token));
+
+        Assert.True(place.IsMainlandChina);
+        Assert.Empty(place.RegionCode);
+        Assert.Equal("浙江省 杭州市", place.FullName);
+        Assert.Equal(LocationProbeState.Resolved, service.State);
+    }
+
+    [Fact]
     public async Task EnsureLocated_WhenAllSourcesFail_ReportsFailed()
     {
         _mainlandLookup.Result = null;

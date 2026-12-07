@@ -37,7 +37,6 @@ public sealed class SystemLocaleProvider : ISystemLocaleProvider
     /// <param name="uiCulture">显示语言，默认 <see cref="CultureInfo.CurrentUICulture"/>。</param>
     public SystemLocaleProvider(CultureInfo? culture = null, CultureInfo? uiCulture = null)
     {
-        CultureInfo resolvedCulture = culture ?? CultureInfo.CurrentCulture;
         CultureInfo resolvedUiCulture = uiCulture ?? CultureInfo.CurrentUICulture;
 
         RegionFormat = ResolveRegionFormat(culture);

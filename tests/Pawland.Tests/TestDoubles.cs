@@ -272,11 +272,19 @@ internal sealed class StubIpCityLookup : IIpCityLookup
     /// <summary>被调用次数。</summary>
     public int CallCount { get; private set; }
 
+    /// <summary>设置后 <see cref="LookupAsync"/> 直接抛出该异常，用于验证单源异常降级。</summary>
+    public Exception? Exception { get; set; }
+
     /// <inheritdoc />
     public async Task<IpCityResult?> LookupAsync(CancellationToken cancellationToken = default)
     {
         CallCount++;
         OnLookup?.Invoke();
+
+        if (Exception is Exception exception)
+        {
+            throw exception;
+        }
 
         if (Gate is TaskCompletionSource gate)
         {
@@ -523,6 +531,9 @@ internal sealed class StubGlobalIpLocationLookup : IGlobalIpLocationLookup
     /// <summary>设置后 <see cref="LookupAsync"/> 会等它完成才返回，用于构造并发与重置场景。</summary>
     public TaskCompletionSource? Gate { get; set; }
 
+    /// <summary>设置后 <see cref="LookupAsync"/> 直接抛出该异常，用于验证单源异常降级。</summary>
+    public Exception? Exception { get; set; }
+
     /// <inheritdoc />
     public async Task<LocationPlace?> LookupAsync(CancellationToken cancellationToken = default)
     {
@@ -531,6 +542,11 @@ internal sealed class StubGlobalIpLocationLookup : IGlobalIpLocationLookup
         if (Gate is TaskCompletionSource gate)
         {
             await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (Exception is Exception exception)
+        {
+            throw exception;
         }
 
         return Result;

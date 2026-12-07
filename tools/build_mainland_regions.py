@@ -75,7 +75,7 @@ def parse_args() -> argparse.Namespace:
         "--cache-dir",
         type=Path,
         default=root / "tools" / ".cache" / "areacity",
-        help="下载与解压缓存的目录，默认 tools/.cache/areacity。",
+        help="下载与解压缓存的根目录，默认 tools/.cache/areacity，其下按 Release 建子目录。",
     )
     parser.add_argument(
         "--output",
@@ -236,23 +236,28 @@ def gcj02_to_wgs84(longitude: float, latitude: float) -> tuple[float, float]:
     return target_longitude, target_latitude
 
 
-def join_pinyin(levels: list[tuple[str, str, str]]) -> tuple[str, str]:
-    """把各级（名称、全拼、首字母）拼成整条路径的全拼与简拼。
+def join_pinyin(levels: list[tuple[str, str]]) -> tuple[str, str]:
+    """把各级（名称、全拼）拼成整条路径的全拼与简拼。
 
-    层级之间用竖线分隔，检索时既能按单级拼音精确命中，也能按整串做包含匹配；
+    全拼按音节直接相连，简拼取每一级内逐字首字母（「hang zhou」得到「hz」），
+    层级之间用竖线分隔，检索时按单级边界匹配，不做跨级子串包含。
     相邻同名层级只保留一次，避免直辖市出现「beijing|beijing」。
     """
     full: list[str] = []
     short: list[str] = []
     previous_name = ""
 
-    for name, pinyin, prefix in levels:
+    for name, pinyin in levels:
         if name == previous_name:
             continue
 
         previous_name = name
-        full.append(pinyin.replace(" ", "").lower())
-        short.append(prefix.lower())
+        syllables = [syllable for syllable in pinyin.split() if syllable]
+        if not syllables:
+            continue
+
+        full.append("".join(syllables).lower())
+        short.append("".join(syllable[0] for syllable in syllables).lower())
 
     return "|".join(full), "|".join(short)
 
@@ -268,7 +273,6 @@ class Node:
         self.full_name = row["ext_name"]
         self.code = row["ext_id"][:6]
         self.pinyin = row["pinyin"]
-        self.prefix = row["pinyin_prefix"]
 
 
 def build_entries(rows: list[dict[str, str]]) -> list[dict[str, object]]:
@@ -313,18 +317,22 @@ def build_entries(rows: list[dict[str, str]]) -> list[dict[str, object]]:
 
 
 def _is_fill_row(child: Node, city: Node) -> bool:
-    """判断是否为补齐层级的重复行：代码与名称都与上级完全相同。"""
-    return child.code == city.code and child.name == city.name
+    """判断是否为补齐层级的重复行：与上级市共用同一个六位区划代码。
+
+    上游数据对不设区的地级市与省直辖县级行政区补了一行同码记录，个别记录的
+    名称与市级写法不同（如「神农架」与「神农架林区」），因此只按代码判定。
+    """
+    return child.code == city.code
 
 
 def _entry(province: Node, city: Node | None, district: Node | None) -> dict[str, object]:
     levels = [
-        (province.name, province.pinyin, province.prefix),
+        (province.name, province.pinyin),
     ]
     if city is not None:
-        levels.append((city.name, city.pinyin, city.prefix))
+        levels.append((city.name, city.pinyin))
     if district is not None:
-        levels.append((district.name, district.pinyin, district.prefix))
+        levels.append((district.name, district.pinyin))
 
     pinyin, pinyin_short = join_pinyin(levels)
     leaf = district or city or province
@@ -392,12 +400,15 @@ def write_tsv(entries: list[dict[str, object]], output: Path) -> None:
 
 def main() -> None:
     args = parse_args()
-    cache_dir: Path = args.cache_dir
+
+    # 缓存按 Release 分开存放，切换版本时不会读到上一版解压出来的 CSV。
+    cache_dir: Path = args.cache_dir / args.release
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     ensure_archives(cache_dir, args.release, args.refresh)
 
-    if not (cache_dir / LEVEL3_CSV).exists() or not (cache_dir / GEO_CSV).exists():
+    extracted = (cache_dir / LEVEL3_CSV, cache_dir / GEO_CSV)
+    if args.refresh or not all(path.exists() for path in extracted):
         for name in ARCHIVES:
             extract_archive(cache_dir / name, cache_dir)
 

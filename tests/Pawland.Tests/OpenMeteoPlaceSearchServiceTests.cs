@@ -87,13 +87,53 @@ public sealed class OpenMeteoPlaceSearchServiceTests
         using var client = new HttpClient(handler);
         var service = new OpenMeteoPlaceSearchService(client, new StubLocaleProvider { OpenMeteoLanguage = "ja" });
 
-        await service.SearchAsync("東京", 5, TestRuntime.Token);
+        await service.SearchAsync("東京", 20, TestRuntime.Token);
 
         RecordedRequest request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Contains("name=%E6%9D%B1%E4%BA%AC", request.Uri.Query, StringComparison.Ordinal);
-        Assert.Contains("count=5", request.Uri.Query, StringComparison.Ordinal);
         Assert.Contains("language=ja", request.Uri.Query, StringComparison.Ordinal);
+
+        // 过滤发生在拿到响应之后，请求端按余量多取一批。
+        Assert.Contains("count=40", request.Uri.Query, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Search_WithSmallResultLimit_StillRequestsFilteringMargin()
+    {
+        using var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(ResultsPayload));
+        using var client = new HttpClient(handler);
+        var service = new OpenMeteoPlaceSearchService(client, new StubLocaleProvider());
+
+        await service.SearchAsync("东京", 1, TestRuntime.Token);
+
+        RecordedRequest request = Assert.Single(handler.Requests);
+        Assert.Contains("count=10", request.Uri.Query, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Search_WhenMainlandEntriesRankFirst_StillFillsRequestedCount()
+    {
+        const string payload =
+            """
+            {
+              "results": [
+                { "name": "杭州", "latitude": 30.29, "longitude": 120.16, "country_code": "CN", "timezone": "Asia/Shanghai", "admin1": "浙江省" },
+                { "name": "上海", "latitude": 31.23, "longitude": 121.47, "country_code": "CN", "timezone": "Asia/Shanghai", "admin1": "上海市" },
+                { "name": "东京", "latitude": 35.6895, "longitude": 139.69171, "country_code": "JP", "timezone": "Asia/Tokyo", "admin1": "东京都" },
+                { "name": "大阪", "latitude": 34.6937, "longitude": 135.5023, "country_code": "JP", "timezone": "Asia/Tokyo", "admin1": "大阪府" }
+              ]
+            }
+            """;
+
+        using var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(payload));
+        using var client = new HttpClient(handler);
+        var service = new OpenMeteoPlaceSearchService(client, new StubLocaleProvider());
+
+        IReadOnlyList<LocationPlace> places = await service.SearchAsync("东京", 2, TestRuntime.Token);
+
+        Assert.Equal(2, places.Count);
+        Assert.All(places, place => Assert.False(place.IsMainlandChina));
     }
 
     [Fact]

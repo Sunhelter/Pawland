@@ -9,7 +9,7 @@ namespace Pawland.Core.Location;
 /// </summary>
 /// <remarks>
 /// <para>展示名由 <c>admin1</c>、<c>admin2</c> 与地点名依次拼接，相邻同名层级只保留一次，
-/// 因此「日本 东京都 东京」「香港」这类写法不会出现重复段。</para>
+/// 因此「东京都 东京」「香港」这类写法不会出现重复段。</para>
 /// <para>请求失败、响应结构异常与字段缺失一律降级为空集合，不抛异常。</para>
 /// </remarks>
 public sealed class OpenMeteoPlaceSearchService : IGlobalPlaceSearchService
@@ -19,6 +19,9 @@ public sealed class OpenMeteoPlaceSearchService : IGlobalPlaceSearchService
 
     /// <summary>接口允许的最大候选数量。</summary>
     private const int MaxCount = 100;
+
+    /// <summary>单次请求的最小候选数量，为过滤前的余量留出空间。</summary>
+    private const int MinCount = 10;
 
     private readonly HttpClient _httpClient;
     private readonly ISystemLocaleProvider _locale;
@@ -55,7 +58,9 @@ public sealed class OpenMeteoPlaceSearchService : IGlobalPlaceSearchService
             return [];
         }
 
-        int count = Math.Clamp(maxResults, 1, MaxCount);
+        // 请求端多取一批：响应中可能包含被过滤掉的中国大陆条目与缺字段条目，
+        // 按目标条数请求会在过滤后不足数量，极端情况下返回空集。
+        int count = Math.Clamp(maxResults * 2, MinCount, MaxCount);
         string url = string.Create(
             CultureInfo.InvariantCulture,
             $"{_endpoint}?name={Uri.EscapeDataString(query.Trim())}&count={count}"

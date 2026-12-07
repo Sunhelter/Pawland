@@ -119,33 +119,26 @@ public sealed class AutoLocationService : IAutoLocationService
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        bool changed;
         Task<LocationPlace?> pending;
 
         lock (_gate)
         {
-            bool loaded = LoadCacheLocked();
+            LoadCacheLocked();
 
             if (!force && IsFreshLocked())
             {
-                changed = loaded;
                 pending = Task.FromResult(_current);
             }
             else if (_pending is { } existing)
             {
-                changed = loaded;
                 pending = existing.Probe;
             }
             else
             {
-                changed = SetStateLocked(LocationProbeState.Locating) || loaded;
+                // 先迁移状态再启动探测：探测任务让出执行后才可能回写，事件顺序因此不会倒置。
+                TransitionLocked(LocationProbeState.Locating);
                 pending = StartProbeLocked(_generation);
             }
-        }
-
-        if (changed)
-        {
-            OnStateChanged();
         }
 
         return await AwaitAsync(pending, cancellationToken).ConfigureAwait(false);
@@ -154,8 +147,6 @@ public sealed class AutoLocationService : IAutoLocationService
     /// <inheritdoc />
     public void Reset()
     {
-        bool changed;
-
         lock (_gate)
         {
             // 递增代际，使在途探测返回时无法回写状态与缓存。
@@ -164,14 +155,9 @@ public sealed class AutoLocationService : IAutoLocationService
             _current = null;
             _resolvedAt = null;
             _cacheLoaded = true;
-            changed = SetStateLocked(LocationProbeState.Idle);
-
             _cache?.Delete();
-        }
 
-        if (changed)
-        {
-            OnStateChanged();
+            TransitionLocked(LocationProbeState.Idle);
         }
     }
 
@@ -194,8 +180,6 @@ public sealed class AutoLocationService : IAutoLocationService
             resolved = null;
         }
 
-        bool changed;
-
         lock (_gate)
         {
             if (_pending is { } pending && pending.Generation == generation)
@@ -211,24 +195,18 @@ public sealed class AutoLocationService : IAutoLocationService
 
             if (resolved is null)
             {
-                changed = SetStateLocked(LocationProbeState.Failed);
+                TransitionLocked(LocationProbeState.Failed);
+                return null;
             }
-            else
-            {
-                DateTimeOffset resolvedAt = _clock();
-                _current = resolved;
-                _resolvedAt = resolvedAt;
-                changed = SetStateLocked(LocationProbeState.Resolved);
-                TrySaveCacheLocked(resolved, resolvedAt);
-            }
-        }
 
-        if (changed)
-        {
-            OnStateChanged();
-        }
+            DateTimeOffset resolvedAt = _clock();
+            _current = resolved;
+            _resolvedAt = resolvedAt;
+            TrySaveCacheLocked(resolved, resolvedAt);
+            TransitionLocked(LocationProbeState.Resolved);
 
-        return resolved;
+            return resolved;
+        }
     }
 
     /// <summary>按系统区域格式选择探测方向，并在识别出中国大陆出口时纠偏。</summary>
@@ -262,36 +240,51 @@ public sealed class AutoLocationService : IAutoLocationService
     }
 
     /// <summary>查询中国大陆出口归属地并匹配内置对照表。</summary>
-    /// <returns>带区划代码的位置；未匹配或查询失败时为 <see langword="null"/>。</returns>
+    /// <returns>带区划代码的位置；未匹配、查询失败或依赖抛异常时为 <see langword="null"/>。</returns>
     private async Task<LocationPlace?> LookupMainlandAsync()
     {
-        IpCityResult? ipCity = await _mainlandIpLookup
-            .LookupAsync(CancellationToken.None)
-            .ConfigureAwait(false);
-
-        if (ipCity is null || string.IsNullOrWhiteSpace(ipCity.City))
+        try
         {
+            IpCityResult? ipCity = await _mainlandIpLookup
+                .LookupAsync(CancellationToken.None)
+                .ConfigureAwait(false);
+
+            if (ipCity is null || string.IsNullOrWhiteSpace(ipCity.City))
+            {
+                return null;
+            }
+
+            MainlandRegion? region = _catalog.MatchCity(ipCity.City, ipCity.Region);
+            return region?.ToPlace();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // 单源异常按未命中处理，调用方仍能进入下一级回退。
             return null;
         }
-
-        MainlandRegion? region = _catalog.MatchCity(ipCity.City, ipCity.Region);
-        return region?.ToPlace();
     }
 
     /// <summary>查询其他地区出口归属地，主源失败时使用热备源。</summary>
     /// <returns>取得的位置；两个来源都失败时为 <see langword="null"/>。</returns>
     private async Task<LocationPlace?> LookupOtherRegionAsync()
     {
-        LocationPlace? place = await _primaryIpLookup
-            .LookupAsync(CancellationToken.None)
-            .ConfigureAwait(false);
+        LocationPlace? place = await TryLookupOtherRegionAsync(_primaryIpLookup).ConfigureAwait(false);
+        return place ?? await TryLookupOtherRegionAsync(_fallbackIpLookup).ConfigureAwait(false);
+    }
 
-        if (place is not null)
+    /// <summary>调用单个其他地区归属查询，异常按未命中处理。</summary>
+    /// <param name="lookup">归属查询实现。</param>
+    /// <returns>取得的位置；失败或抛异常时为 <see langword="null"/>。</returns>
+    private static async Task<LocationPlace?> TryLookupOtherRegionAsync(IGlobalIpLocationLookup lookup)
+    {
+        try
         {
-            return place;
+            return await lookup.LookupAsync(CancellationToken.None).ConfigureAwait(false);
         }
-
-        return await _fallbackIpLookup.LookupAsync(CancellationToken.None).ConfigureAwait(false);
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return null;
+        }
     }
 
     /// <summary>等待共享探测任务，仅按当前调用方的令牌取消等待。</summary>
@@ -314,31 +307,24 @@ public sealed class AutoLocationService : IAutoLocationService
     }
 
     /// <summary>首次访问时载入磁盘缓存；无效或过期条目直接丢弃。</summary>
-    /// <returns>载入了仍在有效期内的缓存时为 <see langword="true"/>。</returns>
-    private bool LoadCacheLocked()
+    private void LoadCacheLocked()
     {
         if (_cacheLoaded)
         {
-            return false;
+            return;
         }
 
         _cacheLoaded = true;
 
         LocationCacheState? state = _cache?.Load();
-        if (state?.Place is not { } place || !place.IsValid)
+        if (state?.Place is not { } place || !place.IsValid || !IsWithinLifetime(state.ResolvedAt))
         {
-            return false;
-        }
-
-        if (!IsWithinLifetime(state.ResolvedAt))
-        {
-            return false;
+            return;
         }
 
         _current = place;
         _resolvedAt = state.ResolvedAt;
-        _state = LocationProbeState.Resolved;
-        return true;
+        TransitionLocked(LocationProbeState.Resolved);
     }
 
     /// <summary>判断内存中的结果是否仍在有效期内。</summary>
@@ -377,22 +363,22 @@ public sealed class AutoLocationService : IAutoLocationService
         }
     }
 
-    /// <summary>更新状态。</summary>
+    /// <summary>迁移状态并在锁内同步通知订阅方。</summary>
     /// <param name="state">新状态。</param>
-    /// <returns>状态确实发生变化时为 <see langword="true"/>。</returns>
-    private bool SetStateLocked(LocationProbeState state)
+    /// <remarks>
+    /// 通知与迁移在同一把锁内完成，订阅方读到的状态与本次通知一致，也不会出现后一次通知
+    /// 先于前一次到达的情形。订阅方只应更新界面或转发到 UI 线程，不得在回调里同步等待本服务的调用。
+    /// </remarks>
+    private void TransitionLocked(LocationProbeState state)
     {
         if (_state == state)
         {
-            return false;
+            return;
         }
 
         _state = state;
-        return true;
+        StateChanged?.Invoke(this, EventArgs.Empty);
     }
-
-    /// <summary>在锁外通知状态变化，避免订阅方在回调里再次访问服务时与状态锁纠缠。</summary>
-    private void OnStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
 
     /// <summary>在途探测任务与其代际版本号。</summary>
     /// <param name="Generation">发起探测时的代际版本号。</param>

@@ -14,8 +14,9 @@ namespace Pawland.Core.Location;
 /// <para>数据由 <c>tools/build_mainland_regions.py</c> 离线生成，列为
 /// <c>code / province / city / district / pinyin / pinyin_short / latitude / longitude</c>，
 /// 首行为 <c>#</c> 开头的说明行；拼音列按层级用竖线分隔。</para>
-/// <para>检索同时覆盖中文层级名、六位代码、全拼与简拼。拼音先按单级精确匹配，再回退整串包含匹配，
-/// 因此「hangzhou」优先命中杭州市的区县而不是拼音恰好包含该串的其他城市。</para>
+/// <para>检索同时覆盖中文层级名、六位代码、全拼与简拼。拼音只按层级边界比较：与某一级完全相等
+/// 或以某一级开头，因此「hangzhou」「hz」都能命中杭州市的区县，而「us」不会命中「xushui」
+/// 这类音节内部片段。</para>
 /// <para>同分结果保持区划代码顺序，保证同一关键词的结果稳定。</para>
 /// <para>自动定位匹配沿用与天气模块相同的行政区名归一化（<see cref="RegionName"/>），
 /// 使「浙江」与「浙江省」、「杭州」与「杭州市」指向同一地区。</para>
@@ -103,7 +104,7 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
         }
 
         IReadOnlyList<CatalogEntry> entries = _index.Value.Entries;
-        var matches = new List<RegionMatch>(entries.Count);
+        var matches = new List<RegionMatch>(Math.Min(maxResults * 2, 64));
 
         for (int index = 0; index < entries.Count; index++)
         {
@@ -260,15 +261,10 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
     /// <returns>带拼音分段的检索条目。</returns>
     private static CatalogEntry CreateEntry(MainlandRegion region)
     {
-        string[] pinyinLevels = SplitPinyin(region.Pinyin);
-        string[] pinyinShortLevels = SplitPinyin(region.PinyinShort);
-
         return new CatalogEntry(
             region,
-            pinyinLevels,
-            string.Concat(pinyinLevels),
-            pinyinShortLevels,
-            string.Concat(pinyinShortLevels));
+            SplitPinyin(region.Pinyin),
+            SplitPinyin(region.PinyinShort));
     }
 
     /// <summary>按竖线拆分拼音列。</summary>
@@ -397,8 +393,11 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
     /// <summary>计算拼音匹配档次。</summary>
     /// <param name="entry">检索条目。</param>
     /// <param name="token">查询关键词。</param>
-    /// <returns>2 至 5 为相关度档次；关键词不是纯拼音或未命中时为 -1。</returns>
-    /// <remarks>单级拼音精确命中优先于整串包含，避免「hangzhou」被「changzhou」的拼音抢先命中。</remarks>
+    /// <returns>2 为单级完全相等，4 为单级前缀；关键词不是纯拼音或未命中时为 -1。</returns>
+    /// <remarks>
+    /// 只在层级边界上比较：关键词必须与某一级拼音完全相等，或是某一级拼音的前缀。
+    /// 不做整串任意子串匹配，避免「us」命中「xushui」、「ny」命中「shunyi」这类音节内部片段。
+    /// </remarks>
     private static int ScorePinyin(CatalogEntry entry, string token)
     {
         string pinyin = token.ToLowerInvariant();
@@ -408,32 +407,18 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
         }
 
         if (ContainsLevel(entry.PinyinLevels, pinyin, exact: true)
-            || ContainsLevel(entry.PinyinShortLevels, pinyin, exact: true)
-            || string.Equals(entry.PinyinText, pinyin, StringComparison.Ordinal)
-            || string.Equals(entry.PinyinShortText, pinyin, StringComparison.Ordinal))
+            || ContainsLevel(entry.PinyinShortLevels, pinyin, exact: true))
         {
             return 2;
         }
 
-        if (ContainsLevel(entry.PinyinLevels, pinyin, exact: false)
+        return ContainsLevel(entry.PinyinLevels, pinyin, exact: false)
             || ContainsLevel(entry.PinyinShortLevels, pinyin, exact: false)
-            || entry.PinyinText.StartsWith(pinyin, StringComparison.Ordinal)
-            || entry.PinyinText.EndsWith(pinyin, StringComparison.Ordinal)
-            || entry.PinyinShortText.StartsWith(pinyin, StringComparison.Ordinal))
-        {
-            return 4;
-        }
-
-        if (entry.PinyinText.Contains(pinyin, StringComparison.Ordinal)
-            || entry.PinyinShortText.Contains(pinyin, StringComparison.Ordinal))
-        {
-            return 5;
-        }
-
-        return NoMatch;
+            ? 4
+            : NoMatch;
     }
 
-    /// <summary>判断拼音分段中是否存在以关键词开头（或完全相等）的层级。</summary>
+    /// <summary>判断拼音分段中是否存在等于关键词或以关键词开头的层级。</summary>
     /// <param name="levels">各层级拼音。</param>
     /// <param name="token">小写关键词。</param>
     /// <param name="exact">为 <see langword="true"/> 时要求完全相等，否则允许前缀匹配。</param>
@@ -525,15 +510,11 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
     /// <summary>检索用的条目：区划条目与其拼音分段。</summary>
     /// <param name="Region">区划条目。</param>
     /// <param name="PinyinLevels">逐级全拼。</param>
-    /// <param name="PinyinText">整条路径全拼，层级之间不带分隔符。</param>
     /// <param name="PinyinShortLevels">逐级简拼。</param>
-    /// <param name="PinyinShortText">整条路径简拼，层级之间不带分隔符。</param>
     private sealed record CatalogEntry(
         MainlandRegion Region,
         string[] PinyinLevels,
-        string PinyinText,
-        string[] PinyinShortLevels,
-        string PinyinShortText);
+        string[] PinyinShortLevels);
 
     /// <summary>目录条目、展示列表与代码索引。</summary>
     /// <param name="Entries">按区划代码升序排列的检索条目。</param>

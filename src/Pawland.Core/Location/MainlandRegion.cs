@@ -27,7 +27,7 @@ public sealed class MainlandRegion
     /// <summary>整条路径的全拼，逐级小写并去除音节内空格，层级之间用竖线分隔，如 <c>zhejiang|hangzhou|xihu</c>。</summary>
     public string Pinyin { get; set; } = string.Empty;
 
-    /// <summary>整条路径的简拼，逐级取首字母，层级之间用竖线分隔，如 <c>z|h|x</c>。</summary>
+    /// <summary>整条路径的简拼，逐级取每字首字母，层级之间用竖线分隔，如 <c>zj|hz|xh</c>。</summary>
     public string PinyinShort { get; set; } = string.Empty;
 
     /// <summary>中心点纬度（<c>WGS-84</c>）。</summary>

@@ -43,6 +43,11 @@ public sealed class MainlandRegionCatalogTests
         Assert.DoesNotContain(_catalog.Regions, region => region.District is "市辖区" or "县");
         Assert.DoesNotContain(_catalog.Regions, region => region.City is "市辖区" or "县");
 
+        // 市级与区县级不得重复：省直辖县级行政区与不设区的地级市只保留市级段。
+        Assert.DoesNotContain(
+            _catalog.Regions,
+            region => region.City.Length > 0 && string.Equals(region.City, region.District, StringComparison.Ordinal));
+
         // 直辖市没有市级段，区县直接挂在省级下。
         Assert.All(
             _catalog.Regions.Where(region => region.Province is "北京市" or "天津市" or "上海市" or "重庆市"),
@@ -54,6 +59,7 @@ public sealed class MainlandRegionCatalogTests
     [InlineData("110105", "北京市", "", "朝阳区", "北京市 朝阳区", "朝阳区")]
     [InlineData("441900", "广东省", "东莞市", "", "广东省 东莞市", "东莞市")]
     [InlineData("429004", "湖北省", "仙桃市", "", "湖北省 仙桃市", "仙桃市")]
+    [InlineData("429021", "湖北省", "神农架林区", "", "湖北省 神农架林区", "神农架林区")]
     public void Regions_TypicalSamplesAreNormalized(
         string code,
         string province,
@@ -122,17 +128,38 @@ public sealed class MainlandRegionCatalogTests
 
         Assert.NotEmpty(results);
 
-        // 单级拼音精确命中排在整串包含之前，因此默认结果全部来自杭州市，
-        // 而不是拼音恰好包含 hangzhou 的其他城市。
+        // 单级拼音命中排在前面，默认结果全部来自杭州市，而不是拼音以 zh 开头的其他城市。
         Assert.All(results, region => Assert.Equal("杭州市", region.City));
     }
 
     [Fact]
-    public void Search_ByPinyinInitials_FindsDistrict()
+    public void Search_BySyllableInitials_FindsHangzhouDistricts()
     {
-        IReadOnlyList<MainlandRegion> results = _catalog.Search("zhx", maxResults: 20);
+        // 简拼为逐字首字母：杭州市写作 hz，西湖区写作 xh。
+        IReadOnlyList<MainlandRegion> results = _catalog.Search("hz", maxResults: 20);
 
         Assert.Contains(results, region => region.Code == "330106");
+
+        // 郑州写作 zz，不会被 hz 命中。
+        Assert.DoesNotContain(results, region => string.Equals(region.City, "郑州市", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Search_BySyllableInitials_FindsDistrict()
+    {
+        IReadOnlyList<MainlandRegion> results = _catalog.Search("xh", maxResults: 20);
+
+        Assert.Contains(results, region => region.Code == "330106");
+    }
+
+    [Theory]
+    [InlineData("ushui")]
+    [InlineData("unyi")]
+    [InlineData("angzho")]
+    public void Search_BySyllableInteriorFragment_DoesNotMatch(string query)
+    {
+        // 只在层级边界比较，不命中「xushui」「shunyi」这类音节内部或跨级的片段。
+        Assert.Empty(_catalog.Search(query, maxResults: 20));
     }
 
     [Fact]
