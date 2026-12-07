@@ -6,4 +6,12 @@
     <RootNamespace>Pawland.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- 中国大陆区县级对照表：由 tools/build_mainland_regions.py 离线生成并 gzip 压缩，随程序集嵌入。 -->
+    <None Remove="Location\Data\mainland-regions.tsv.gz" />
+    <EmbeddedResource Include="Location\Data\mainland-regions.tsv.gz">
+      <LogicalName>Pawland.Core.Location.Data.mainland-regions.tsv.gz</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
 </Project>

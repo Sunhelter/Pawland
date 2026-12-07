@@ -33,11 +33,12 @@ Pawland/
 │   ├── Pawland.Tests/         # xunit.v3 单元测试（Pawland.Core：弹簧积分、配置序列化、状态切换），AnyCPU
 │   └── Pawland.Native.Tests/  # xunit.v3 单元测试（Pawland.Native：托盘回调编码、菜单命令分配），x64
 ├── script/                    # 篡改猴用户脚本（AI 额度本地桥接，面向 GreasyFork 发布，见 ADR-0008）
+├── tools/                     # 离线数据生成脚本（如内置区划对照表，仅供维护者本机运行）
 ├── website/                   # 官网（Vue 3 + Vite + TypeScript，独立前端工程）
 └── docs/                      # 设计文档与架构决策记录（ADR）
 ```
 
-`website/` 与 `script/` 均独立于 .NET 解决方案：不加入 `Pawland.sln`，不受 `Directory.Build.props` 影响，CI 的 `dotnet build` 也不会碰到它们。改动官网时用 `pnpm`（不混用 npm/yarn），提交前至少跑通 `pnpm build`；部署由 Cloudflare Workers 的 Git 集成完成，配置见 `website/wrangler.jsonc`。篡改猴脚本规范见 `docs/adr/0008-userscript-quota-bridge.md`。
+`website/`、`script/` 与 `tools/` 均独立于 .NET 解决方案：不加入 `Pawland.sln`，不受 `Directory.Build.props` 影响，CI 的 `dotnet build` 也不会碰到它们。改动官网时用 `pnpm`（不混用 npm/yarn），提交前至少跑通 `pnpm build`；部署由 Cloudflare Workers 的 Git 集成完成，配置见 `website/wrangler.jsonc`。篡改猴脚本规范见 `docs/adr/0008-userscript-quota-bridge.md`。`tools/` 中的脚本只在需要更新内置数据时运行，产物（如 `src/Pawland.Core/Location/Data/mainland-regions.tsv.gz`）随源码提交，运行缓存写在 `tools/.cache/` 且不入库。
 
 ## 4. 工程红线与性能规范
 

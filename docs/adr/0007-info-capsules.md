@@ -281,3 +281,11 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
     - `WeatherLocation` 与 `WeatherLocationMapping`（`weather-location-map.json`）保留 **`Provider`** 与 **`ProviderRemark`** 字段：
       - **Open-Meteo**：直接复用基础位置自带的 `WGS-84` 经纬度与时区，不再额外发起地理编码请求；
       - **和风天气（`QWeather`）**：按 `(LocationKey, QWeather)` 查持久化缓存，未命中时以精确 `WGS-84` 坐标调用 `/geo/v2/city/lookup?location={lon:F2},{lat:F2}&lang={lang}&number=1` 反查官方 `LocationID`，将 `Provider = QWeather` 与 `ProviderRemark = <LocationID>` 写入位置信息并持久化缓存（请求计入月度配额）；天气实况与 3 日预报优先使用 `LocationID`，反查无匹配时可回退至经纬度参数，鉴权被拒、限流与配额耗尽则直接失败不回退。
+
+- 2026-12-07：`Pawland.Core` 落地双路径独立定位基础设施与内置中国大陆对照表：
+  - `tools/build_mainland_regions.py` 从 `AreaCity-JsSpider-StatsGov` Release `2025.251231.260403` 提取中国大陆 31 个省级行政区的区县级条目，剔除第 4 级乡镇与多边形边界，直辖市去掉「市辖区」「县」归集层，不设区地级市与省直辖县级行政区按两段保留，最终得到 2,849 条；高德 `GCJ-02` 中心坐标经迭代反解为 `WGS-84` 并保留 5 位小数，与逐级拼音一起写成 TSV 后 gzip 压缩为 `src/Pawland.Core/Location/Data/mainland-regions.tsv.gz`，作为嵌入资源随 `Pawland.Core` 分发，MIT 许可正文保留在同目录。
+  - 拼音列按层级用竖线分隔：检索时单级精确命中排在整串包含之前，`hangzhou` 因此先命中杭州市的区县，而不是拼音恰好包含该串的其他城市。
+  - `Location/` 只复用天气模块的 `IIpCityLookup` 与 `RegionName`（出口 IP 归属查询与行政区名归一化），HTTP 发送、JSON 取值与展示名拼接为模块自有实现；`MainlandRegionCatalog` 懒加载嵌入数据，`MatchCity` 仅到地级市时取该市代码序首项区县。
+  - `AutoLocationService` 的探测任务不绑定调用方令牌，取消只中止本次等待；`Reset()` 递增代际版本号，在途结果不回写状态与缓存；缓存写盘与删除都在状态锁内完成，避免重置后被在途写盘重新写回。
+  - `LocationPlace.LocationKey` 由区划代码或坐标键重建校验：其他地区 IP 接口识别出出口属于中国大陆、但补查内置对照表未命中时，位置保留为坐标键且 `RegionCode` 为空。
+  - 测试覆盖区划表完整性（条数、代码、坐标范围、不含港澳台与虚拟归集层、四类典型样本）、检索与 `MatchCity`、区域与语言映射、地点检索分流、两个 IP 接口的解析容错，以及自动定位的状态流转、双向纠偏、6 小时缓存与时钟回拨、单飞去重、调用方取消隔离与重置代际拦截，全部离线运行。

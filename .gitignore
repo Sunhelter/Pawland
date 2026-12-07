@@ -38,6 +38,9 @@ packages/
 *.log
 logs/
 
+# 离线数据生成缓存（tools/build_mainland_regions.py 下载与解压的原始数据）
+tools/.cache/
+
 # 系统
 Thumbs.db
 ehthumbs.db
