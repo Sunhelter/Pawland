@@ -246,7 +246,6 @@ public sealed class QWeatherGeocodingService : IPlaceWeatherLocationResolver
 
                 places.Add(new QWeatherPlace(
                     WeatherJson.ReadString(item, "id"),
-                    WeatherJson.ReadString(item, "name"),
                     latitude,
                     longitude,
                     WeatherJson.ReadString(item, "tz")));
@@ -262,13 +261,11 @@ public sealed class QWeatherGeocodingService : IPlaceWeatherLocationResolver
 
     /// <summary>和风地理编码返回的单个地点。</summary>
     /// <param name="Id">官方 <c>LocationID</c>；接口未返回时为空串。</param>
-    /// <param name="Name">地点名称。</param>
     /// <param name="Latitude">纬度。</param>
     /// <param name="Longitude">经度。</param>
     /// <param name="TimeZone">时区标识。</param>
     private sealed record QWeatherPlace(
         string Id,
-        string Name,
         double Latitude,
         double Longitude,
         string TimeZone)

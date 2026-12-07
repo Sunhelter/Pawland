@@ -177,10 +177,7 @@ public sealed class WeatherCapsuleService
             _generation++;
         }
 
-        if (clearAutoLocation)
-        {
-            _autoLocationService.Reset();
-        }
+        _autoLocationService.Reset();
     }
 
     /// <summary>判断此刻是否应发起刷新。</summary>
@@ -392,15 +389,15 @@ public sealed class WeatherCapsuleService
 
     /// <summary>调用数据源并把成功快照写入内存与磁盘缓存。</summary>
     /// <param name="location">已完成位置转换的目标位置。</param>
-    /// <param name="cityName">成功快照固定展示的城市名；为 <see langword="null"/> 时仅在数据源未给出城市名时回填位置名。</param>
-    /// <param name="generation">发起刷新时代际版本号；为 <see langword="null"/> 时不做重置拦截。</param>
+    /// <param name="cityName">成功快照固定展示的城市名，取位置的简短展示名。</param>
+    /// <param name="generation">发起刷新时代际版本号，与当前值不一致说明期间已重置。</param>
     /// <param name="now">本次尝试的时刻。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>成功时返回新快照，失败时返回带原因的过期或错误快照。</returns>
     private async Task<WeatherSnapshot> FetchAndStoreAsync(
         WeatherLocation location,
-        string? cityName,
-        int? generation,
+        string cityName,
+        int generation,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -423,13 +420,12 @@ public sealed class WeatherCapsuleService
         snapshot.IsStale = false;
         snapshot.ErrorMessage = null;
         snapshot.FetchedAt = now;
-        snapshot.CityName = cityName
-            ?? (string.IsNullOrWhiteSpace(snapshot.CityName) ? location.Name : snapshot.CityName);
+        snapshot.CityName = cityName;
 
         lock (_gate)
         {
             // 请求期间若发生重置，本次结果属于重置前的配置，不回写状态与缓存。
-            if (generation is int expected && expected != _generation)
+            if (generation != _generation)
             {
                 return snapshot;
             }
