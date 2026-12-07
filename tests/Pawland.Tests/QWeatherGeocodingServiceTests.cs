@@ -160,7 +160,7 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
 
         WeatherLocationResolution result = await service.ResolveAsync(WestLakePlace(), TestRuntime.Token);
 
-        // 正文无法解析时拿不到状态码，按硬失败处理，不冒充「没有匹配」。
+        // 正文无法解析时无法获取状态码，按硬失败处理，不冒充「没有匹配」。
         Assert.False(result.Succeeded);
         Assert.Null(result.Location);
         Assert.False(string.IsNullOrWhiteSpace(result.ErrorMessage));

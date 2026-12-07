@@ -214,7 +214,7 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>
     /// 自动定位的空实现：状态恒为未定位，始终没有可用位置，也不发起任何网络探测。
     /// </summary>
-    /// <remarks>自动模式的天气刷新据此直接给出「无法确定当前位置」的提示，不会误用其它来源的位置。</remarks>
+    /// <remarks>自动模式的天气刷新据此直接给出「无法确定当前位置」的提示，不会误用其他来源的位置。</remarks>
     private sealed class IdleAutoLocationService : IAutoLocationService
     {
         /// <inheritdoc />
