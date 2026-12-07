@@ -13,7 +13,7 @@ namespace Pawland.Core.Weather;
 /// 不会写入其他数据源的缓存。</para>
 /// <para>Open-Meteo 直接使用统一位置模型自带的坐标与时区，既不查缓存也不发起网络请求；
 /// 和风天气按坐标反查官方 <c>LocationID</c>，只有真正反查成功的结果才会落盘。命中和风缓存时
-/// 同样校验 <c>LocationID</c>，旧入口留下的无 ID 条目按未命中处理并重新反查。</para>
+/// 同样校验 <c>LocationID</c>，缺少位置参数的条目按未命中处理并重新反查。</para>
 /// <para>缓存只保存坐标、时区与数据源位置参数，不含任何凭据；写盘失败仅影响下次启动能否复用。</para>
 /// </remarks>
 public sealed class WeatherLocationResolver
@@ -22,8 +22,7 @@ public sealed class WeatherLocationResolver
     public const string CacheFileName = "weather-location-map.json";
 
     private readonly Lock _gate = new();
-    private readonly Dictionary<WeatherProviderKind, IWeatherLocationResolver> _resolvers = [];
-    private readonly Dictionary<WeatherProviderKind, IPlaceWeatherLocationResolver> _placeResolvers = [];
+    private readonly Dictionary<WeatherProviderKind, IPlaceWeatherLocationResolver> _resolvers = [];
     private readonly JsonFileCache<WeatherLocationMapState>? _cache;
     private readonly Func<DateTimeOffset> _clock;
 
@@ -36,22 +35,16 @@ public sealed class WeatherLocationResolver
     /// <param name="cache">转换结果磁盘缓存；不传时只使用内存缓存。</param>
     /// <param name="clock">取当前时间的委托，便于测试。</param>
     public WeatherLocationResolver(
-        IEnumerable<IWeatherLocationResolver> resolvers,
+        IEnumerable<IPlaceWeatherLocationResolver> resolvers,
         JsonFileCache<WeatherLocationMapState>? cache = null,
         Func<DateTimeOffset>? clock = null)
     {
         ArgumentNullException.ThrowIfNull(resolvers);
 
-        foreach (IWeatherLocationResolver resolver in resolvers)
+        foreach (IPlaceWeatherLocationResolver resolver in resolvers)
         {
             ArgumentNullException.ThrowIfNull(resolver);
             _resolvers[resolver.Kind] = resolver;
-
-            // 同时实现统一位置模型转换的实现按同一数据源登记，供反查路径使用。
-            if (resolver is IPlaceWeatherLocationResolver placeResolver)
-            {
-                _placeResolvers[placeResolver.Kind] = placeResolver;
-            }
         }
 
         _cache = cache;
@@ -98,7 +91,7 @@ public sealed class WeatherLocationResolver
             return WeatherLocationResolution.Resolved(cached);
         }
 
-        if (!_placeResolvers.TryGetValue(provider, out IPlaceWeatherLocationResolver? resolver))
+        if (!_resolvers.TryGetValue(provider, out IPlaceWeatherLocationResolver? resolver))
         {
             return WeatherLocationResolution.Failed("当前天气数据来源不支持该位置，请在设置中更换数据来源。");
         }
@@ -127,49 +120,6 @@ public sealed class WeatherLocationResolver
         return resolution;
     }
 
-    /// <summary>把区划条目转换为指定数据源的位置。</summary>
-    /// <param name="region">第一层的区划条目。</param>
-    /// <param name="provider">目标天气数据源。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>转换得到的位置；区划不可用、缺少对应数据源的实现或转换失败时为 <see langword="null"/>。</returns>
-    public async Task<WeatherLocation?> ResolveAsync(
-        AdministrativeRegion region,
-        WeatherProviderKind provider,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(region);
-
-        if (!region.IsValid)
-        {
-            return null;
-        }
-
-        if (FindCached(region.Code, provider) is WeatherLocation cached)
-        {
-            return cached;
-        }
-
-        if (!_resolvers.TryGetValue(provider, out IWeatherLocationResolver? resolver))
-        {
-            return null;
-        }
-
-        int generation;
-        lock (_gate)
-        {
-            generation = _generation;
-        }
-
-        WeatherLocation? resolved = await resolver.ResolveAsync(region, cancellationToken).ConfigureAwait(false);
-        if (resolved is null)
-        {
-            return null;
-        }
-
-        Store(WeatherLocationMapping.FromLocation(region, provider, resolved, _clock()), generation);
-        return resolved;
-    }
-
     /// <summary>丢弃内存与磁盘中的转换缓存，使下一次转换重新查询数据源。</summary>
     public void ClearCache()
     {
@@ -180,19 +130,17 @@ public sealed class WeatherLocationResolver
 
             // 代际加一：让仍在途的转换结果在返回时识别到清除，不再回写缓存。
             _generation++;
-        }
 
-        _cache?.Delete();
+            // 删盘与内存状态在同一次加锁内完成，避免在途写盘把刚删除的缓存重新写回。
+            _cache?.Delete();
+        }
     }
 
-    /// <summary>判断缓存条目能否直接在统一位置模型路径上复用。</summary>
+    /// <summary>判断缓存条目能否在统一位置模型路径上直接复用。</summary>
     /// <param name="cached">缓存中读出的位置。</param>
     /// <param name="provider">目标天气数据源。</param>
     /// <returns>和风条目必须带合法 <c>LocationID</c>，其他数据源一律复用。</returns>
-    /// <remarks>
-    /// 旧行政层级入口会把没有 <c>LocationID</c> 的和风结果也写入缓存；这类条目在新路径上等同未命中，
-    /// 否则永远不会再尝试反查官方位置参数。
-    /// </remarks>
+    /// <remarks>缺少 <c>LocationID</c> 的和风条目等同未命中，否则永远不会再尝试反查官方位置参数。</remarks>
     private static bool IsReusable(WeatherLocation cached, WeatherProviderKind provider)
         => provider != WeatherProviderKind.QWeather
             || QWeatherApi.TryReadLocationId(cached.ProviderRemark, out _);

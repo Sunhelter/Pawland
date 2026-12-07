@@ -6,7 +6,7 @@ using Pawland.Core.Weather;
 namespace Pawland.Tests;
 
 /// <summary>
-/// Open-Meteo 实况/预报与地理编码的离线解析测试：自定义 <see cref="HttpMessageHandler"/>
+/// Open-Meteo 实况/预报与通用解析工具的离线测试：自定义 <see cref="HttpMessageHandler"/>
 /// 拦截所有请求，不发起真实外网访问。
 /// </summary>
 public sealed class OpenMeteoTests
@@ -161,133 +161,6 @@ public sealed class OpenMeteoTests
         WeatherFetchResult result = await provider.FetchAsync(Shenzhen, TestRuntime.Token);
 
         Assert.Equal(WeatherFailureKind.InvalidResponse, result.FailureKind);
-    }
-
-    [Fact]
-    public async Task ResolveAsync_ParsesDistrictAndRemembersProvince()
-    {
-        const string body =
-            """
-            {
-              "results": [
-                { "name": "西湖区", "latitude": 30.25961, "longitude": 120.13031, "admin1": "浙江省", "timezone": "Asia/Shanghai" }
-              ]
-            }
-            """;
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
-        using var client = new HttpClient(handler);
-        var service = new OpenMeteoGeocodingService(client);
-        var region = Assert.IsType<AdministrativeRegion>(
-            AdministrativeRegion.TryCreate("330106", "浙江省", "杭州市", "西湖区"));
-
-        WeatherLocation? location = await service.ResolveAsync(region, TestRuntime.Token);
-
-        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
-        Assert.Equal("西湖区", resolved.Name);
-        Assert.Equal(30.25961, resolved.Latitude, 6);
-        Assert.Equal(120.13031, resolved.Longitude, 6);
-        Assert.Equal("Asia/Shanghai", resolved.TimeZone);
-        Assert.Equal(WeatherProviderKind.OpenMeteo, resolved.Provider);
-        Assert.Equal("浙江省", resolved.ProviderRemark);
-        Assert.Contains("name=", handler.Requests[0].Uri.Query, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task ResolveAsync_WhenSameNameInOtherProvince_PicksMatchingProvince()
-    {
-        const string body =
-            """
-            {
-              "results": [
-                { "name": "朝阳区", "latitude": 43.833, "longitude": 125.288, "admin1": "吉林省", "timezone": "Asia/Shanghai" },
-                { "name": "朝阳区", "latitude": 39.921, "longitude": 116.443, "admin1": "北京市", "timezone": "Asia/Shanghai" }
-              ]
-            }
-            """;
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
-        using var client = new HttpClient(handler);
-        var service = new OpenMeteoGeocodingService(client);
-        var region = Assert.IsType<AdministrativeRegion>(
-            AdministrativeRegion.TryCreate("110105", "北京市", string.Empty, "朝阳区"));
-
-        WeatherLocation? location = await service.ResolveAsync(region, TestRuntime.Token);
-
-        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
-        Assert.Equal(39.921, resolved.Latitude, 6);
-        Assert.Equal("北京市", resolved.ProviderRemark);
-    }
-
-    [Fact]
-    public async Task ResolveAsync_WhenDistrictIsNotFound_FallsBackToCity()
-    {
-        var handler = new RecordingHttpMessageHandler(request =>
-        {
-            string query = Uri.UnescapeDataString(request.Uri.Query);
-            return query.Contains("name=西湖区", StringComparison.Ordinal)
-                ? HttpResponses.Json("""{ "results": [] }""")
-                : HttpResponses.Json(
-                    """
-                    { "results": [ { "name": "杭州", "latitude": 30.27410, "longitude": 120.15510, "admin1": "浙江省", "timezone": "Asia/Shanghai" } ] }
-                    """);
-        });
-        using var client = new HttpClient(handler);
-        var service = new OpenMeteoGeocodingService(client);
-        var region = Assert.IsType<AdministrativeRegion>(
-            AdministrativeRegion.TryCreate("330106", "浙江省", "杭州市", "西湖区"));
-
-        WeatherLocation? location = await service.ResolveAsync(region, TestRuntime.Token);
-
-        // 区县未命中时回退上级地级市，展示名仍取第一层的简短展示名。
-        WeatherLocation resolved = Assert.IsType<WeatherLocation>(location);
-        Assert.Equal("西湖区", resolved.Name);
-        Assert.Equal(30.27410, resolved.Latitude, 6);
-        Assert.Equal(2, handler.CallCount);
-    }
-
-    [Fact]
-    public async Task ResolveAsync_WhenNoCandidateSharesProvince_ReturnsNull()
-    {
-        const string body =
-            """
-            {
-              "results": [
-                { "name": "朝阳区", "latitude": 43.833, "longitude": 125.288, "admin1": "吉林省", "timezone": "Asia/Shanghai" }
-              ]
-            }
-            """;
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
-        using var client = new HttpClient(handler);
-        var service = new OpenMeteoGeocodingService(client);
-        var region = Assert.IsType<AdministrativeRegion>(
-            AdministrativeRegion.TryCreate("110105", "北京市", string.Empty, "朝阳区"));
-
-        Assert.Null(await service.ResolveAsync(region, TestRuntime.Token));
-        Assert.Null(await service.ResolveAsync(region, TestRuntime.Token));
-    }
-
-    [Fact]
-    public async Task ResolveAsync_WhenPayloadIsBroken_ReturnsNull()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("{ not json"));
-        using var client = new HttpClient(handler);
-        var service = new OpenMeteoGeocodingService(client);
-        var region = Assert.IsType<AdministrativeRegion>(
-            AdministrativeRegion.TryCreate("330106", "浙江省", "杭州市", "西湖区"));
-
-        Assert.Null(await service.ResolveAsync(region, TestRuntime.Token));
-    }
-
-    [Fact]
-    public async Task ResolveAsync_WhenRegionIsInvalid_ReturnsNullWithoutRequest()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("""{ "results": [] }"""));
-        using var client = new HttpClient(handler);
-        var service = new OpenMeteoGeocodingService(client);
-
-        Assert.Null(await service.ResolveAsync(
-            new AdministrativeRegion("bad", "浙江省", "杭州市", "西湖区"),
-            TestRuntime.Token));
-        Assert.Equal(0, handler.CallCount);
     }
 
     [Theory]

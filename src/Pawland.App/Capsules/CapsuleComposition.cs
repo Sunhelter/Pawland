@@ -5,6 +5,7 @@ using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
+using Pawland.Core.Location;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
@@ -25,9 +26,6 @@ namespace Pawland.App.Capsules;
 internal sealed class CapsuleComposition : IDisposable
 {
     private const string WeatherCacheFileName = "weather.json";
-
-    /// <summary>自动定位结果的缓存文件名。</summary>
-    private const string AutoLocationCacheFileName = "autolocation.json";
 
     private const string AiQuotaCacheFileName = "ai-quota.json";
 
@@ -61,15 +59,6 @@ internal sealed class CapsuleComposition : IDisposable
             Timeout = NetworkTimeout,
         };
 
-        // 第一层：自有行政区划目录（1 天缓存）；自动定位只把 IP 归属城市匹配到该目录。
-        RegionCatalog = new McaRegionCatalogService(
-            _httpClient,
-            new JsonFileCache<RegionCatalogCacheState>(
-                Path.Combine(PawlandPaths.CacheDirectory, McaRegionCatalogService.CacheFileName),
-                CapsulesJsonContext.Default.RegionCatalogCacheState));
-
-        IpCity = new ItdogIpCityLookup(_httpClient);
-
         // 桥接配对状态与脚本分发器与胶囊服务共用同一份加密安全存储（ADR-0008）。
         BridgeAuth = new QuotaBridgeAuth(Secrets);
         BridgeIngestor = new UserscriptQuotaIngestor();
@@ -77,12 +66,6 @@ internal sealed class CapsuleComposition : IDisposable
 
     /// <summary>本地加密安全存储，用于保存和风天气与模型用量 API Key。</summary>
     public ISecretStore Secrets { get; }
-
-    /// <summary>第一层自有行政区划目录，供设置页检索与自动定位匹配。</summary>
-    public McaRegionCatalogService RegionCatalog { get; }
-
-    /// <summary>按公网 IP 解析当前城市名称；仅返回城市名，不直接请求天气数据。</summary>
-    public IIpCityLookup IpCity { get; }
 
     /// <summary>篡改猴桥接配对认证管理器。</summary>
     public QuotaBridgeAuth BridgeAuth { get; }
@@ -111,16 +94,13 @@ internal sealed class CapsuleComposition : IDisposable
         }
     }
 
-    /// <summary>按当前配置创建天气服务（含快照、自动定位与位置转换缓存）。</summary>
+    /// <summary>按当前配置创建天气服务（含快照与位置转换缓存）。</summary>
     /// <returns>新的天气服务实例；切换数据源后旧实例应整体丢弃。</returns>
     public WeatherCapsuleService CreateWeatherService()
     {
         var cache = new JsonFileCache<WeatherSnapshot>(
             Path.Combine(PawlandPaths.CacheDirectory, WeatherCacheFileName),
             CapsulesJsonContext.Default.WeatherSnapshot);
-        var autoLocationCache = new JsonFileCache<AutoLocationCacheState>(
-            Path.Combine(PawlandPaths.CacheDirectory, AutoLocationCacheFileName),
-            CapsulesJsonContext.Default.AutoLocationCacheState);
 
         // 天气请求与位置转换共用同一月度配额计数，避免两条路径各自记账。
         MonthlyQuotaTracker? quotaTracker = CreateQWeatherQuotaTracker();
@@ -129,10 +109,8 @@ internal sealed class CapsuleComposition : IDisposable
             _settings.Island.Weather,
             CreateWeatherProvider(quotaTracker),
             cache,
-            RegionCatalog,
-            CreateWeatherLocationResolver(quotaTracker),
-            IpCity,
-            autoLocationCache);
+            new IdleAutoLocationService(),
+            CreateWeatherLocationResolver(quotaTracker));
     }
 
     /// <summary>按当前配置创建模型用量服务（含磁盘缓存）。</summary>
@@ -200,15 +178,13 @@ internal sealed class CapsuleComposition : IDisposable
 
     /// <summary>创建第二层位置转换器，按数据源分派并复用 <c>weather-location-map.json</c> 缓存。</summary>
     /// <param name="quotaTracker">和风天气月度请求计数；未启用和风天气时不注册和风转换器。</param>
-    /// <returns>可同时服务两个数据源的位置转换器。</returns>
+    /// <returns>按需服务各数据源的位置转换器。</returns>
     private WeatherLocationResolver CreateWeatherLocationResolver(MonthlyQuotaTracker? quotaTracker)
     {
         WeatherSettings weather = _settings.Island.Weather;
-        var resolvers = new List<IWeatherLocationResolver>
-        {
-            new OpenMeteoGeocodingService(_httpClient),
-        };
+        var resolvers = new List<IPlaceWeatherLocationResolver>();
 
+        // Open-Meteo 直接使用位置自带的坐标与时区，不需要位置转换实现。
         if (quotaTracker is not null
             && weather.Provider == WeatherProviderKind.QWeather
             && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out string host))
@@ -233,5 +209,38 @@ internal sealed class CapsuleComposition : IDisposable
             && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out _)
             ? new MonthlyQuotaTracker(Path.Combine(PawlandPaths.CacheDirectory, QWeatherQuotaFileName))
             : null;
+    }
+
+    /// <summary>
+    /// 自动定位的空实现：状态恒为未定位，始终没有可用位置，也不发起任何网络探测。
+    /// </summary>
+    /// <remarks>自动模式的天气刷新据此直接给出「无法确定当前位置」的提示，不会误用其它来源的位置。</remarks>
+    private sealed class IdleAutoLocationService : IAutoLocationService
+    {
+        /// <inheritdoc />
+        public LocationProbeState State => LocationProbeState.Idle;
+
+        /// <inheritdoc />
+        public LocationPlace? Current => null;
+
+        /// <inheritdoc />
+        public DateTimeOffset? ResolvedAt => null;
+
+        /// <inheritdoc />
+        public event EventHandler? StateChanged
+        {
+            add { }
+            remove { }
+        }
+
+        /// <inheritdoc />
+        /// <returns>始终为 <see langword="null"/>，即没有可用位置。</returns>
+        public Task<LocationPlace?> EnsureLocatedAsync(bool force = false, CancellationToken cancellationToken = default)
+            => Task.FromResult<LocationPlace?>(null);
+
+        /// <inheritdoc />
+        public void Reset()
+        {
+        }
     }
 }
