@@ -766,6 +766,54 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Refresh_WhenResetDuringReverseLookup_DoesNotWriteBackState()
+    {
+        _provider.Kind = WeatherProviderKind.QWeather;
+        _resolver.Kind = WeatherProviderKind.QWeather;
+        LocationPlace place = WestLakePlace();
+        _settings.LocationMode = WeatherLocationMode.Manual;
+        _settings.ApplyManualPlace(place);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _resolver.Gate = gate;
+        _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
+        WeatherCapsuleService service = CreatePlaceService();
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+
+        Task<WeatherSnapshot> refresh = service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        service.ResetSchedule(clearAutoLocation: true);
+        gate.SetResult();
+        WeatherSnapshot snapshot = await refresh;
+
+        // 重置发生在位置转换途中：本轮结果可用，但不得回写位置、快照与磁盘缓存。
+        Assert.False(snapshot.IsStale);
+        Assert.Null(service.CurrentPlace);
+        Assert.Null(service.Current);
+        Assert.False(File.Exists(_cachePath));
+    }
+
+    [Fact]
+    public async Task Refresh_WhenResetDuringWeatherRequest_DoesNotWriteBackState()
+    {
+        LocationPlace place = WestLakePlace();
+        _settings.LocationMode = WeatherLocationMode.Manual;
+        _settings.ApplyManualPlace(place);
+        _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _provider.Gate = gate;
+        _provider.Result = WeatherFetchResult.Success(Snapshot());
+        WeatherCapsuleService service = CreatePlaceService();
+
+        Task<WeatherSnapshot> refresh = service.RefreshAsync(cancellationToken: TestRuntime.Token);
+        service.ResetSchedule(clearAutoLocation: true);
+        gate.SetResult();
+        await refresh;
+
+        Assert.Null(service.CurrentPlace);
+        Assert.Null(service.Current);
+        Assert.False(File.Exists(_cachePath));
+    }
+
+    [Fact]
     public async Task Refresh_WhenWeatherRequestFails_UsesPlaceShortNameInErrorSnapshot()
     {
         LocationPlace place = WestLakePlace();

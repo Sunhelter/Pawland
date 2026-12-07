@@ -469,7 +469,8 @@ public sealed class WeatherCapsuleService
             return HandleFailure(now, "无法把当前地区转换为天气数据来源可用的位置，请检查网络与凭据，或在设置中更换数据来源。");
         }
 
-        return await FetchAndStoreAsync(location, cityName: null, now, cancellationToken).ConfigureAwait(false);
+        return await FetchAndStoreAsync(location, cityName: null, generation: null, now, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -485,6 +486,12 @@ public sealed class WeatherCapsuleService
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        int generation;
+        lock (_gate)
+        {
+            generation = _generation;
+        }
+
         LocationPlace? place = _settings.LocationMode == WeatherLocationMode.Manual
             ? _settings.ToPlace()
             : await autoLocation
@@ -509,21 +516,28 @@ public sealed class WeatherCapsuleService
 
         lock (_gate)
         {
-            _currentPlace = place;
+            // 定位或转换期间若发生重置，本轮位置已不属于当前配置，不回写状态。
+            if (generation == _generation)
+            {
+                _currentPlace = place;
+            }
         }
 
-        return await FetchAndStoreAsync(location, place.ShortName, now, cancellationToken).ConfigureAwait(false);
+        return await FetchAndStoreAsync(location, place.ShortName, generation, now, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>调用数据源并把成功快照写入内存与磁盘缓存。</summary>
     /// <param name="location">已完成位置转换的目标位置。</param>
     /// <param name="cityName">成功快照固定展示的城市名；为 <see langword="null"/> 时仅在数据源未给出城市名时回填位置名。</param>
+    /// <param name="generation">发起刷新时代际版本号；为 <see langword="null"/> 时不做重置拦截。</param>
     /// <param name="now">本次尝试的时刻。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>成功时返回新快照，失败时返回带原因的过期或错误快照。</returns>
     private async Task<WeatherSnapshot> FetchAndStoreAsync(
         WeatherLocation location,
         string? cityName,
+        int? generation,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -551,6 +565,12 @@ public sealed class WeatherCapsuleService
 
         lock (_gate)
         {
+            // 请求期间若发生重置，本次结果属于重置前的配置，不回写状态与缓存。
+            if (generation is int expected && expected != _generation)
+            {
+                return snapshot;
+            }
+
             _current = snapshot;
             _lastValid = snapshot;
             _location = location;

@@ -42,7 +42,16 @@ public sealed class WeatherLocationMapping
     public DateTimeOffset ResolvedAt { get; set; }
 
     /// <summary>该条目参与匹配时使用的位置键。</summary>
-    internal string MatchKey => LocationKey.Length > 0 ? LocationKey : RegionCode;
+    /// <remarks>缓存文件可被人工编辑，两个字段都可能缺失或为 <see langword="null"/>，匹配前统一清洗。</remarks>
+    internal string MatchKey
+    {
+        get
+        {
+            string locationKey = LocationKey?.Trim() ?? string.Empty;
+
+            return locationKey.Length > 0 ? locationKey : RegionCode?.Trim() ?? string.Empty;
+        }
+    }
 
     /// <summary>把缓存内容转换为可用的位置对象。</summary>
     /// <returns>坐标合法的位置；缓存被篡改或坐标越界时为 <see langword="null"/>。</returns>

@@ -199,7 +199,33 @@ public sealed class QWeatherProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task Fetch_RejectsNonNumericLocationIdAndUsesCoordinates()
+    public async Task Fetch_UsesAlphanumericLocationIdForOverseasPlace()
+    {
+        var handler = new RecordingHttpMessageHandler(RespondByPath);
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+        var location = new WeatherLocation(
+            "东京",
+            35.6895,
+            139.6917,
+            "Asia/Tokyo",
+            WeatherProviderKind.QWeather,
+            "1012AB34");
+
+        await provider.FetchAsync(location, TestRuntime.Token);
+
+        // 海外城市与 POI 的官方 LocationID 允许含字母，不能按纯数字拦截。
+        Assert.All(
+            handler.Requests,
+            request => Assert.Contains("location=1012AB34", request.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("浙江省")]
+    [InlineData("ABCDEFG")]
+    [InlineData("1012AB34-1")]
+    [InlineData("12")]
+    public async Task Fetch_WhenLocationIdIsMalformed_UsesCoordinates(string remark)
     {
         var handler = new RecordingHttpMessageHandler(RespondByPath);
         using var client = new HttpClient(handler);
@@ -210,10 +236,11 @@ public sealed class QWeatherProviderTests : IDisposable
             120.13031,
             "Asia/Shanghai",
             WeatherProviderKind.QWeather,
-            "浙江省");
+            remark);
 
         await provider.FetchAsync(location, TestRuntime.Token);
 
+        // 中文地名、纯字母、含符号与过短的备注都不当作官方 ID，退回经纬度。
         Assert.All(
             handler.Requests,
             request => Assert.Contains("location=120.13,30.26", request.Uri.Query, StringComparison.Ordinal));

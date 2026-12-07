@@ -408,32 +408,13 @@ public sealed class QWeatherProvider : IWeatherProvider
     /// <summary>读取位置携带的和风官方 <c>LocationID</c>。</summary>
     /// <param name="location">目标位置。</param>
     /// <param name="locationId">读到的官方 ID；不可用时为空串。</param>
-    /// <returns>位置属于和风且附带纯数字 ID 时为 <see langword="true"/>。</returns>
+    /// <returns>位置属于和风且附带合法 ID 时为 <see langword="true"/>。</returns>
     private static bool TryReadOfficialLocationId(WeatherLocation location, out string locationId)
     {
         locationId = string.Empty;
 
-        if (location.Provider != WeatherProviderKind.QWeather)
-        {
-            return false;
-        }
-
-        string remark = location.ProviderRemark;
-        if (remark.Length is < 3 or > 12)
-        {
-            return false;
-        }
-
-        foreach (char ch in remark)
-        {
-            if (!char.IsAsciiDigit(ch))
-            {
-                return false;
-            }
-        }
-
-        locationId = remark;
-        return true;
+        return location.Provider == WeatherProviderKind.QWeather
+            && QWeatherApi.TryReadLocationId(location.ProviderRemark, out locationId);
     }
 
     /// <summary>逐日预报缓存键：同一位置参数在同一自然日内复用，位置参数区分官方 ID 与坐标。</summary>

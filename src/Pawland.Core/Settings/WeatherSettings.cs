@@ -91,17 +91,19 @@ public sealed class WeatherSettings
     /// <returns>可用的位置；位置键、展示名、时区或坐标不完整时为 <see langword="null"/>。</returns>
     public LocationPlace? ToPlace()
     {
-        if (LocationKey.Length == 0)
+        // 位置键可能来自人工编辑的配置文件，判空与校验都基于清洗后的文本。
+        string key = Clean(LocationKey);
+        if (key.Length == 0)
         {
             return null;
         }
 
-        string? regionCode = IsMainlandChina && LocationPlace.IsValidRegionCode(LocationKey)
-            ? LocationKey
+        string? regionCode = IsMainlandChina && LocationPlace.IsValidRegionCode(key)
+            ? key
             : null;
 
         var place = new LocationPlace(
-            LocationKey,
+            key,
             IsMainlandChina,
             regionCode,
             FullName,
@@ -186,6 +188,7 @@ public sealed class WeatherSettings
         // 坐标越界时整组位置字段视为无效，避免残留的展示名让手动模式看起来仍然可用。
         if (!LocationPlace.IsValidCoordinate(Latitude, Longitude))
         {
+            IsMainlandChina = false;
             Latitude = 0;
             Longitude = 0;
             LocationKey = string.Empty;

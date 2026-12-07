@@ -12,7 +12,8 @@ namespace Pawland.Core.Weather;
 /// <para>缓存命中不发起任何第三方请求；不同数据源使用各自的槽位，某个数据源的转换失败
 /// 不会写入其他数据源的缓存。</para>
 /// <para>Open-Meteo 直接使用统一位置模型自带的坐标与时区，既不查缓存也不发起网络请求；
-/// 和风天气按坐标反查官方 <c>LocationID</c>，只有真正反查成功的结果才会落盘。</para>
+/// 和风天气按坐标反查官方 <c>LocationID</c>，只有真正反查成功的结果才会落盘。命中和风缓存时
+/// 同样校验 <c>LocationID</c>，旧入口留下的无 ID 条目按未命中处理并重新反查。</para>
 /// <para>缓存只保存坐标、时区与数据源位置参数，不含任何凭据；写盘失败仅影响下次启动能否复用。</para>
 /// </remarks>
 public sealed class WeatherLocationResolver
@@ -92,7 +93,7 @@ public sealed class WeatherLocationResolver
                 : WeatherLocationResolution.Resolved(direct);
         }
 
-        if (FindCached(place.LocationKey, provider) is WeatherLocation cached)
+        if (FindCached(place.LocationKey, provider) is WeatherLocation cached && IsReusable(cached, provider))
         {
             return WeatherLocationResolution.Resolved(cached);
         }
@@ -183,6 +184,18 @@ public sealed class WeatherLocationResolver
 
         _cache?.Delete();
     }
+
+    /// <summary>判断缓存条目能否直接在统一位置模型路径上复用。</summary>
+    /// <param name="cached">缓存中读出的位置。</param>
+    /// <param name="provider">目标天气数据源。</param>
+    /// <returns>和风条目必须带合法 <c>LocationID</c>，其他数据源一律复用。</returns>
+    /// <remarks>
+    /// 旧行政层级入口会把没有 <c>LocationID</c> 的和风结果也写入缓存；这类条目在新路径上等同未命中，
+    /// 否则永远不会再尝试反查官方位置参数。
+    /// </remarks>
+    private static bool IsReusable(WeatherLocation cached, WeatherProviderKind provider)
+        => provider != WeatherProviderKind.QWeather
+            || QWeatherApi.TryReadLocationId(cached.ProviderRemark, out _);
 
     /// <summary>按位置键与数据源查找可复用的位置。</summary>
     /// <param name="locationKey">位置键：区划代码或规范化坐标键。</param>

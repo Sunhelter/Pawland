@@ -228,10 +228,32 @@ public sealed class WeatherSettingsTests : IDisposable
         WeatherSettings weather = LoadWeather();
 
         Assert.Equal(WeatherLocationMode.Auto, weather.LocationMode);
+        Assert.False(weather.IsMainlandChina);
         Assert.Equal(string.Empty, weather.LocationKey);
         Assert.Equal(string.Empty, weather.ShortName);
         Assert.Equal(0, weather.Latitude);
         Assert.Equal(0, weather.Longitude);
+    }
+
+    [Fact]
+    public void ToPlace_TrimsLocationKeyBeforeValidation()
+    {
+        // 未经 Normalize 的对象也可能带首尾空白，位置键要先清洗再参与校验。
+        var weather = new WeatherSettings
+        {
+            IsMainlandChina = true,
+            LocationKey = "  330106  ",
+            FullName = "浙江省 杭州市 西湖区",
+            ShortName = "西湖区",
+            Latitude = 30.25961,
+            Longitude = 120.13031,
+            TimeZone = "Asia/Shanghai",
+        };
+
+        LocationPlace place = Assert.IsType<LocationPlace>(weather.ToPlace());
+
+        Assert.Equal("330106", place.LocationKey);
+        Assert.Equal("330106", place.RegionCode);
     }
 
     [Fact]

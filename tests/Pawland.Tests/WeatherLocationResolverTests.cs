@@ -283,6 +283,31 @@ public sealed class WeatherLocationResolverTests : IDisposable
     }
 
     [Fact]
+    public async Task ResolveAsync_Place_IgnoresCachedQWeatherEntryWithoutLocationId()
+    {
+        var legacyStub = new StubWeatherLocationResolver
+        {
+            Kind = WeatherProviderKind.QWeather,
+            Location = CreateLocation("西湖区", string.Empty, WeatherProviderKind.QWeather),
+        };
+        await CreateResolver(legacyStub).ResolveAsync(WestLake, WeatherProviderKind.QWeather, TestRuntime.Token);
+
+        var placeStub = new StubWeatherLocationResolver
+        {
+            Kind = WeatherProviderKind.QWeather,
+            PlaceResult = WeatherLocationResolution.Resolved(
+                CreateLocation("西湖区", "101210106", WeatherProviderKind.QWeather)),
+        };
+        WeatherLocationResolution result = await CreateResolver(placeStub)
+            .ResolveAsync(WestLakePlace(), WeatherProviderKind.QWeather, TestRuntime.Token);
+
+        // 旧入口缓存里没有 LocationID 的条目在新路径上等同未命中，必须重新反查并覆盖该槽位。
+        Assert.Equal(1, placeStub.CallCount);
+        Assert.Equal("101210106", Assert.IsType<WeatherLocation>(result.Location).ProviderRemark);
+        Assert.Equal("101210106", Assert.Single(ReadState().Mappings).ProviderRemark);
+    }
+
+    [Fact]
     public async Task ResolveAsync_Place_WhenFallback_DoesNotPersist()
     {
         var stub = new StubWeatherLocationResolver

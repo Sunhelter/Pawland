@@ -456,6 +456,55 @@ public sealed class QWeatherGeocodingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ResolveAsync_Place_KeepsAlphanumericLocationId()
+    {
+        const string body =
+            """
+            {
+              "code": "200",
+              "location": [
+                { "name": "东京", "id": "1012AB34", "lat": "35.6895", "lon": "139.6917", "adm1": "东京都", "tz": "Asia/Tokyo" }
+              ]
+            }
+            """;
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
+        QWeatherGeocodingService service = CreateService(handler);
+        LocationPlace place = Assert.IsType<LocationPlace>(
+            LocationPlace.TryCreateForOtherRegion("日本 东京都 东京", "东京", 35.6895, 139.6917, "Asia/Tokyo"));
+
+        WeatherLocationResolution result = await service.ResolveAsync(place, TestRuntime.Token);
+
+        // 海外城市的官方 LocationID 允许含字母，必须原样写入可被请求链路采纳的备注。
+        WeatherLocation location = Assert.IsType<WeatherLocation>(result.Location);
+        Assert.False(result.IsFallback);
+        Assert.Equal("1012AB34", location.ProviderRemark);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("浙江省")]
+    [InlineData("12")]
+    public async Task ResolveAsync_Place_WhenLocationIdIsMalformed_FallsBackToCoordinates(string id)
+    {
+        string body = $$"""
+            {
+              "code": "200",
+              "location": [
+                { "name": "西湖区", "id": "{{id}}", "lat": "30.25961", "lon": "120.13031", "adm1": "浙江省", "tz": "Asia/Shanghai" }
+              ]
+            }
+            """;
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body));
+        QWeatherGeocodingService service = CreateService(handler);
+
+        WeatherLocationResolution result = await service.ResolveAsync(WestLakePlace(), TestRuntime.Token);
+
+        // 不合法的 ID 等同于没有匹配，结果不缓存，下一次刷新仍会反查。
+        Assert.True(result.IsFallback);
+        Assert.Equal(string.Empty, Assert.IsType<WeatherLocation>(result.Location).ProviderRemark);
+    }
+
+    [Fact]
     public async Task ResolveAsync_Place_WhenLocationIdIsMissing_FallsBackToCoordinates()
     {
         const string body =

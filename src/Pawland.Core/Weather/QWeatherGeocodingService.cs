@@ -128,7 +128,7 @@ public sealed class QWeatherGeocodingService : IWeatherLocationResolver, IPlaceW
     /// <inheritdoc />
     /// <remarks>
     /// 以精确 <c>WGS-84</c> 坐标反查一个候选，官方 <c>LocationID</c> 记入
-    /// <see cref="WeatherLocation.ProviderRemark"/>。只有业务码 <c>404</c>、空结果集或候选缺少
+    /// <see cref="WeatherLocation.ProviderRemark"/>。只有业务码 <c>404</c>、空结果集或候选缺少合法
     /// <c>LocationID</c> 时才回退经纬度，其余失败直接给出中文原因，避免把鉴权或配额问题
     /// 误当成「这个地点没有官方 ID」。
     /// </remarks>
@@ -188,8 +188,9 @@ public sealed class QWeatherGeocodingService : IWeatherLocationResolver, IPlaceW
             return WeatherLocationResolution.Failed(DescribeApiCodeFailure(code));
         }
 
-        WeatherLocation? resolved = ParsePlaces(outcome.Body) is [QWeatherPlace candidate, ..] && candidate.Id.Length > 0
-            ? candidate.ToLocation(place)
+        WeatherLocation? resolved = ParsePlaces(outcome.Body) is [QWeatherPlace candidate, ..]
+            && QWeatherApi.TryReadLocationId(candidate.Id, out string locationId)
+            ? candidate.ToLocation(place, locationId)
             : null;
 
         return resolved is null ? Fallback(place) : WeatherLocationResolution.Resolved(resolved);
@@ -487,15 +488,16 @@ public sealed class QWeatherGeocodingService : IWeatherLocationResolver, IPlaceW
 
         /// <summary>转换为目标位置，展示名取统一位置模型的简短展示名。</summary>
         /// <param name="place">统一位置模型给出的位置。</param>
+        /// <param name="locationId">已校验的官方 <c>LocationID</c>。</param>
         /// <returns>带官方 <c>LocationID</c> 的位置。</returns>
         /// <remarks>接口未给出时区时沿用位置自身的时区，避免把已知时区替换为数据源自动判定。</remarks>
-        public WeatherLocation ToLocation(LocationPlace place)
+        public WeatherLocation ToLocation(LocationPlace place, string locationId)
             => new(
                 place.ShortName,
                 Latitude,
                 Longitude,
                 TimeZone.Length > 0 ? TimeZone : place.TimeZone,
                 WeatherProviderKind.QWeather,
-                Id);
+                locationId);
     }
 }
