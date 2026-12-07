@@ -289,3 +289,12 @@ Phase 1 已落成 Windows 11 Fluent 2 风格的灵动岛收起态胶囊与展开
   - `AutoLocationService` 的探测任务不绑定调用方令牌，取消只中止本次等待；`Reset()` 递增代际版本号，在途结果不回写状态与缓存；缓存写盘与删除都在状态锁内完成，避免重置后被在途写盘重新写回。
   - `LocationPlace.LocationKey` 由区划代码或坐标键重建校验：其他地区 IP 接口识别出出口属于中国大陆、但补查内置对照表未命中时，位置保留为坐标键且 `RegionCode` 为空。
   - 测试覆盖区划表完整性（条数、代码、坐标范围、不含港澳台与虚拟归集层、四类典型样本）、检索与 `MatchCity`、区域与语言映射、地点检索分流、两个 IP 接口的解析容错，以及自动定位的状态流转、双向纠偏、6 小时缓存与时钟回拨、单飞去重、调用方取消隔离与重置代际拦截，全部离线运行。
+
+- 2026-12-07：`Pawland.Core` 天气层切换至统一位置模型、独立自动定位与和风坐标反查：
+  - `WeatherSettings` 的手动位置改为统一位置字段（`LocationKey`、`IsMainlandChina`、`FullName`、`ShortName`、`Latitude`、`Longitude`、`TimeZone`），提供 `HasManualPlace`、`ToPlace()` 与 `ApplyManualPlace(LocationPlace)`；`Normalize()` 清洗空白、坐标越界时清空整组位置字段，并在手动模式既无可用位置也无旧行政层级信息时回退 `Auto`，不做旧字段向新字段迁移。旧 `RegionCode` / `Province` / `City` / `District` 与 `ToRegion()` 暂时保留，供过渡期的旧定位入口使用。
+  - `WeatherLocationMapping` 新增 `LocationKey` 作为缓存主键，保留 `Provider` 与 `ProviderRemark`，并新增按 `LocationPlace` 构造的入口；只写 `RegionCode` 的旧缓存条目在匹配时按区划代码回退，使同一区划代码在新旧两种写入方式下共用同一个槽位。
+  - `WeatherLocationResolver` 增加接收 `LocationPlace` 的解析入口，返回带状态的结果类型（命中或成功 / 无匹配回退经纬度 / 硬失败及中文原因）。Open-Meteo 直接由位置自带的 `WGS-84` 坐标与时区构造结果，既不查缓存也不发起网络请求；和风天气按 `(LocationKey, QWeather)` 查持久化缓存，未命中时交给 `IPlaceWeatherLocationResolver` 反查，只有真正拿到官方 `LocationID` 的结果才落盘。
+  - `QWeatherGeocodingService` 新增坐标反查：`GET https://{host}/geo/v2/city/lookup?location={lon:F2},{lat:F2}&lang={lang}&number=1`，`lang` 取自可选 `ISystemLocaleProvider`，未传时用 `zh`，每次请求计入 `MonthlyQuotaTracker`；仅业务码 `404` 或空结果集回退为不带 `LocationID` 的经纬度且不写入缓存，缺 Key、HTTP 401/403、业务码 401/402/403、HTTP 或业务码 429、本地配额耗尽与网络类失败直接硬失败，不回退经纬度。
+  - `QWeatherProvider` 增加可选 `ISystemLocaleProvider`，实况与逐日预报请求都按系统显示语言透传 `lang`；远端状态码清洗逻辑上移到 `QWeatherApi`，与反查共用同一口径。
+  - `WeatherCapsuleService` 新增消费 `IAutoLocationService` 的构造函数：手动模式取 `WeatherSettings.ToPlace()`，自动模式调用 `EnsureLocatedAsync(force: false)`，`ResetSchedule(clearAutoLocation: true)` 同步调用 `Reset()`；位置转换硬失败时直接透出原因且不请求天气接口，成功快照的城市名固定取位置的简短展示名，并对外暴露只读 `CurrentPlace`。旧构造函数与 `McaRegionCatalogService`、`OpenMeteoGeocodingService` 等过渡类型暂时保留，待 `Pawland.App` 切换后统一删除。
+  - `AutoLocationService` 修正两处注释：探测失败或结果因重置被丢弃时返回 `null`；`Task.Yield()` 的作用是防止探测在调用方赋值 `_pending` 之前同步完成而留下已完成的在途标记。

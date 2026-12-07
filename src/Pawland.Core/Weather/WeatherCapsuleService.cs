@@ -1,10 +1,11 @@
 using Pawland.Core.Capsules;
+using Pawland.Core.Location;
 using Pawland.Core.Settings;
 
 namespace Pawland.Core.Weather;
 
 /// <summary>
-/// 天气胶囊的统一调度服务（ADR-0007）：先按配置确定第一层的区划条目，再交给第二层转换为
+/// 天气胶囊的统一调度服务（ADR-0007）：先按配置确定当前位置，再交给第二层转换为
 /// 当前数据源可用的位置，最后调用数据源、控制刷新节奏，并在失败时回退到磁盘缓存。
 /// </summary>
 /// <remarks>
@@ -14,6 +15,9 @@ namespace Pawland.Core.Weather;
 /// 避免重复出站请求或旧快照覆盖新快照。</para>
 /// <para>失败不会覆盖缓存：连续失败按指数退避拉长下次尝试间隔，最长 60 分钟；
 /// 数据源处于冷却期时直接采用其恢复时刻。</para>
+/// <para>位置来源有两种装配方式：消费独立自动定位服务时，手动模式取配置中的位置、自动模式取
+/// <see cref="IAutoLocationService"/> 的结果；使用旧行政层级入口时，按出口 IP 归属城市匹配
+/// 行政区划目录。两种方式共用同一套刷新、退避与缓存逻辑。</para>
 /// </remarks>
 public sealed class WeatherCapsuleService
 {
@@ -27,16 +31,18 @@ public sealed class WeatherCapsuleService
     private readonly WeatherSettings _settings;
     private readonly IWeatherProvider _provider;
     private readonly JsonFileCache<WeatherSnapshot> _cache;
-    private readonly IRegionCatalogService _regionCatalog;
+    private readonly IRegionCatalogService? _regionCatalog;
     private readonly WeatherLocationResolver _locationResolver;
     private readonly IIpCityLookup? _ipCityLookup;
     private readonly JsonFileCache<AutoLocationCacheState>? _autoLocationCache;
+    private readonly IAutoLocationService? _autoLocationService;
     private readonly Func<DateTimeOffset> _clock;
 
     private PendingRefresh? _pending;
     private WeatherSnapshot? _current;
     private WeatherSnapshot? _lastValid;
     private WeatherLocation? _location;
+    private LocationPlace? _currentPlace;
     private AdministrativeRegion? _autoRegion;
     private DateTimeOffset? _autoRegionAt;
     private DateTimeOffset? _lastAttemptAt;
@@ -44,7 +50,7 @@ public sealed class WeatherCapsuleService
     private int _consecutiveFailures;
     private int _generation;
 
-    /// <summary>构造天气胶囊调度服务。</summary>
+    /// <summary>构造天气胶囊调度服务，使用旧行政层级定位入口。</summary>
     /// <param name="settings">天气配置，读取时实时取值。</param>
     /// <param name="provider">已按配置创建的数据源实现。</param>
     /// <param name="cache">快照缓存，路径由组合根决定。</param>
@@ -79,6 +85,35 @@ public sealed class WeatherCapsuleService
         _clock = clock ?? (() => DateTimeOffset.Now);
     }
 
+    /// <summary>构造天气胶囊调度服务，消费独立自动定位服务。</summary>
+    /// <param name="settings">天气配置，读取时实时取值。</param>
+    /// <param name="provider">已按配置创建的数据源实现。</param>
+    /// <param name="cache">快照缓存，路径由组合根决定。</param>
+    /// <param name="autoLocation">独立自动定位服务，自动模式下提供当前位置。</param>
+    /// <param name="locationResolver">第二层的位置转换与缓存。</param>
+    /// <param name="clock">取当前时间的委托，便于测试。</param>
+    public WeatherCapsuleService(
+        WeatherSettings settings,
+        IWeatherProvider provider,
+        JsonFileCache<WeatherSnapshot> cache,
+        IAutoLocationService autoLocation,
+        WeatherLocationResolver locationResolver,
+        Func<DateTimeOffset>? clock = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(provider);
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(autoLocation);
+        ArgumentNullException.ThrowIfNull(locationResolver);
+
+        _settings = settings;
+        _provider = provider;
+        _cache = cache;
+        _autoLocationService = autoLocation;
+        _locationResolver = locationResolver;
+        _clock = clock ?? (() => DateTimeOffset.Now);
+    }
+
     /// <summary>当前快照；从未拉取过且没有缓存时为 <see langword="null"/>。</summary>
     public WeatherSnapshot? Current
     {
@@ -99,6 +134,18 @@ public sealed class WeatherCapsuleService
             lock (_gate)
             {
                 return _location;
+            }
+        }
+    }
+
+    /// <summary>最近一次确定的位置；消费独立自动定位服务且从未成功定位时为 <see langword="null"/>。</summary>
+    public LocationPlace? CurrentPlace
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _currentPlace;
             }
         }
     }
@@ -209,6 +256,7 @@ public sealed class WeatherCapsuleService
     /// 为 <see langword="true"/> 时同时丢弃内存与磁盘中的自动定位结果，供切换地区、定位方式、
     /// 数据源或凭据后重新定位。
     /// </param>
+    /// <remarks>消费独立自动定位服务时，清除动作经 <see cref="IAutoLocationService.Reset"/> 执行。</remarks>
     public void ResetSchedule(bool clearAutoLocation = false)
     {
         lock (_gate)
@@ -224,12 +272,18 @@ public sealed class WeatherCapsuleService
             _autoRegion = null;
             _autoRegionAt = null;
             _lastAutoLocationFailed = false;
+            _currentPlace = null;
 
             // 代际加一：让仍在途的定位结果在返回时识别到重置，不再回写状态。
             _generation++;
         }
 
         _autoLocationCache?.Delete();
+
+        if (clearAutoLocation)
+        {
+            _autoLocationService?.Reset();
+        }
     }
 
     /// <summary>判断此刻是否应发起刷新。</summary>
@@ -390,10 +444,15 @@ public sealed class WeatherCapsuleService
         public int WaiterCount { get; set; } = 1;
     }
 
-    /// <summary>刷新主体：确定区划、转换位置、拉取数据、更新状态并写入缓存。</summary>
+    /// <summary>刷新主体：确定位置、转换位置、拉取数据、更新状态并写入缓存。</summary>
     private async Task<WeatherSnapshot> RefreshCoreAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = _clock();
+
+        if (_autoLocationService is IAutoLocationService autoLocation)
+        {
+            return await RefreshByPlaceAsync(autoLocation, now, cancellationToken).ConfigureAwait(false);
+        }
 
         AdministrativeRegion? region = await ResolveRegionAsync(cancellationToken).ConfigureAwait(false);
         if (region is null)
@@ -410,6 +469,64 @@ public sealed class WeatherCapsuleService
             return HandleFailure(now, "无法把当前地区转换为天气数据来源可用的位置，请检查网络与凭据，或在设置中更换数据来源。");
         }
 
+        return await FetchAndStoreAsync(location, cityName: null, now, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 按统一位置模型刷新：手动模式取配置中的位置，自动模式向独立定位服务索取位置，
+    /// 再经第二层转换为当前数据源可用的位置。
+    /// </summary>
+    /// <param name="autoLocation">独立自动定位服务。</param>
+    /// <param name="now">本次尝试的时刻。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>成功时返回新快照；未取得位置或转换硬失败时返回带原因的快照，且不请求天气接口。</returns>
+    private async Task<WeatherSnapshot> RefreshByPlaceAsync(
+        IAutoLocationService autoLocation,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        LocationPlace? place = _settings.LocationMode == WeatherLocationMode.Manual
+            ? _settings.ToPlace()
+            : await autoLocation
+                .EnsureLocatedAsync(force: false, cancellationToken)
+                .ConfigureAwait(false);
+
+        if (place is null)
+        {
+            return HandleFailure(now, "无法确定当前位置，请在设置中选择所在地区。");
+        }
+
+        WeatherLocationResolution resolution = await _locationResolver
+            .ResolveAsync(place, _provider.Kind, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (resolution.Location is not WeatherLocation location)
+        {
+            return HandleFailure(
+                now,
+                resolution.ErrorMessage ?? "无法把当前位置转换为天气数据来源可用的位置，请检查网络与凭据，或在设置中更换数据来源。");
+        }
+
+        lock (_gate)
+        {
+            _currentPlace = place;
+        }
+
+        return await FetchAndStoreAsync(location, place.ShortName, now, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>调用数据源并把成功快照写入内存与磁盘缓存。</summary>
+    /// <param name="location">已完成位置转换的目标位置。</param>
+    /// <param name="cityName">成功快照固定展示的城市名；为 <see langword="null"/> 时仅在数据源未给出城市名时回填位置名。</param>
+    /// <param name="now">本次尝试的时刻。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>成功时返回新快照，失败时返回带原因的过期或错误快照。</returns>
+    private async Task<WeatherSnapshot> FetchAndStoreAsync(
+        WeatherLocation location,
+        string? cityName,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         WeatherFetchResult result;
         try
         {
@@ -429,10 +546,8 @@ public sealed class WeatherCapsuleService
         snapshot.IsStale = false;
         snapshot.ErrorMessage = null;
         snapshot.FetchedAt = now;
-        if (string.IsNullOrWhiteSpace(snapshot.CityName))
-        {
-            snapshot.CityName = location.Name;
-        }
+        snapshot.CityName = cityName
+            ?? (string.IsNullOrWhiteSpace(snapshot.CityName) ? location.Name : snapshot.CityName);
 
         lock (_gate)
         {
@@ -483,7 +598,7 @@ public sealed class WeatherCapsuleService
             }
         }
 
-        if (_ipCityLookup is null)
+        if (_ipCityLookup is null || _regionCatalog is null)
         {
             lock (_gate)
             {
@@ -595,7 +710,7 @@ public sealed class WeatherCapsuleService
             var empty = new WeatherSnapshot
             {
                 Provider = _provider.Kind,
-                CityName = _location?.Name ?? _settings.ToRegion()?.ShortName ?? string.Empty,
+                CityName = _location?.Name ?? ResolveFallbackCityName(),
                 FetchedAt = now,
                 ErrorMessage = message,
             };
@@ -604,6 +719,14 @@ public sealed class WeatherCapsuleService
             return empty;
         }
     }
+
+    /// <summary>在没有任何成功快照时给出可展示的城市名，优先取已确定的位置。</summary>
+    /// <returns>简短展示名；未选定任何位置时为空串。</returns>
+    private string ResolveFallbackCityName()
+        => _currentPlace?.ShortName
+            ?? _settings.ToPlace()?.ShortName
+            ?? _settings.ToRegion()?.ShortName
+            ?? string.Empty;
 
     /// <summary>写缓存，磁盘错误仅影响下次启动的缓存回退，不影响本次刷新结果。</summary>
     /// <param name="snapshot">最新获取成功的快照。</param>

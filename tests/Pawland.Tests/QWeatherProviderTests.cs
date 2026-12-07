@@ -115,6 +115,43 @@ public sealed class QWeatherProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task Fetch_PassesLocaleLanguageToLiveAndForecastRequests()
+    {
+        var handler = new RecordingHttpMessageHandler(RespondByPath);
+        using var client = new HttpClient(handler);
+        _secrets.WriteString(SecretSlots.QWeatherKey, ApiKey);
+        var provider = new QWeatherProvider(
+            client,
+            _secrets,
+            CreateTracker(),
+            Host,
+            _clock.Read,
+            new StubLocaleProvider { QWeatherLanguage = "en" });
+
+        await provider.FetchAsync(new WeatherLocation("深圳", 22.5455, 114.0683), TestRuntime.Token);
+
+        // 实况与逐日预报都要带上系统显示语言映射后的 lang 参数。
+        Assert.Equal(2, handler.CallCount);
+        Assert.All(
+            handler.Requests,
+            request => Assert.Contains("lang=en", request.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Fetch_WithoutLocale_UsesChineseLanguage()
+    {
+        var handler = new RecordingHttpMessageHandler(RespondByPath);
+        using var client = new HttpClient(handler);
+        QWeatherProvider provider = CreateProvider(client);
+
+        await provider.FetchAsync(new WeatherLocation("深圳", 22.5455, 114.0683), TestRuntime.Token);
+
+        Assert.All(
+            handler.Requests,
+            request => Assert.Contains("lang=zh", request.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Fetch_UsesOfficialLocationIdWhenAvailable()
     {
         var handler = new RecordingHttpMessageHandler(RespondByPath);

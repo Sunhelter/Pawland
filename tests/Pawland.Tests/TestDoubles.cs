@@ -348,7 +348,7 @@ internal sealed class StubRegionCatalog : IRegionCatalogService
 }
 
 /// <summary>可控的第二层位置转换桩，用于验证调度层而不访问第三方接口。</summary>
-internal sealed class StubWeatherLocationResolver : IWeatherLocationResolver
+internal sealed class StubWeatherLocationResolver : IWeatherLocationResolver, IPlaceWeatherLocationResolver
 {
     /// <inheritdoc />
     public WeatherProviderKind Kind { get; set; } = WeatherProviderKind.OpenMeteo;
@@ -356,13 +356,19 @@ internal sealed class StubWeatherLocationResolver : IWeatherLocationResolver
     /// <summary>转换结果；为 <see langword="null"/> 时模拟转换失败。</summary>
     public WeatherLocation? Location { get; set; }
 
-    /// <summary>被调用次数。</summary>
+    /// <summary>按统一位置模型转换的结果；未预设时按硬失败处理。</summary>
+    public WeatherLocationResolution? PlaceResult { get; set; }
+
+    /// <summary>被调用次数，旧区划入口与统一位置入口共用。</summary>
     public int CallCount { get; private set; }
 
     /// <summary>最近一次转换的区划条目。</summary>
     public AdministrativeRegion? LastRegion { get; private set; }
 
-    /// <summary>设置后 <see cref="ResolveAsync"/> 会等它完成才返回，用于构造转换途中清除缓存的场景。</summary>
+    /// <summary>最近一次转换的统一位置。</summary>
+    public LocationPlace? LastPlace { get; private set; }
+
+    /// <summary>设置后转换会等它完成才返回，用于构造转换途中清除缓存的场景。</summary>
     public TaskCompletionSource? Gate { get; set; }
 
     /// <inheritdoc />
@@ -372,13 +378,93 @@ internal sealed class StubWeatherLocationResolver : IWeatherLocationResolver
     {
         CallCount++;
         LastRegion = region;
+        await WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        return Location;
+    }
+
+    /// <inheritdoc />
+    public async Task<WeatherLocationResolution> ResolveAsync(
+        LocationPlace place,
+        CancellationToken cancellationToken = default)
+    {
+        CallCount++;
+        LastPlace = place;
+        await WaitAsync(cancellationToken).ConfigureAwait(false);
+
+        return PlaceResult ?? WeatherLocationResolution.Failed("未预设位置转换结果。");
+    }
+
+    /// <summary>等待外部放行，用于构造并发场景。</summary>
+    /// <param name="cancellationToken">取消令牌。</param>
+    private async Task WaitAsync(CancellationToken cancellationToken)
+    {
+        if (Gate is TaskCompletionSource gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+}
+
+/// <summary>可控的独立自动定位桩，用于验证天气调度对定位服务的依赖而不访问网络。</summary>
+internal sealed class StubAutoLocationService : IAutoLocationService
+{
+    /// <inheritdoc />
+    public LocationProbeState State { get; set; } = LocationProbeState.Idle;
+
+    /// <inheritdoc />
+    public LocationPlace? Current { get; set; }
+
+    /// <inheritdoc />
+    public DateTimeOffset? ResolvedAt { get; set; }
+
+    /// <summary>下一次 <see cref="EnsureLocatedAsync"/> 返回的位置；为 <see langword="null"/> 时模拟定位失败。</summary>
+    public LocationPlace? Result { get; set; }
+
+    /// <summary><see cref="EnsureLocatedAsync"/> 被调用次数。</summary>
+    public int EnsureCallCount { get; private set; }
+
+    /// <summary><see cref="Reset"/> 被调用次数。</summary>
+    public int ResetCount { get; private set; }
+
+    /// <summary>最近一次调用是否要求强制重新定位。</summary>
+    public bool? LastForce { get; private set; }
+
+    /// <summary>设置后定位会等它完成才返回，用于构造并发场景。</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
+    /// <inheritdoc />
+    public event EventHandler? StateChanged
+    {
+        add { }
+        remove { }
+    }
+
+    /// <inheritdoc />
+    public async Task<LocationPlace?> EnsureLocatedAsync(
+        bool force = false,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureCallCount++;
+        LastForce = force;
+        cancellationToken.ThrowIfCancellationRequested();
 
         if (Gate is TaskCompletionSource gate)
         {
             await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return Location;
+        Current = Result;
+        return Result;
+    }
+
+    /// <inheritdoc />
+    public void Reset()
+    {
+        ResetCount++;
+        Current = null;
+        ResolvedAt = null;
+        State = LocationProbeState.Idle;
     }
 }
 

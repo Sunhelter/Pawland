@@ -1,15 +1,18 @@
 using Pawland.Core.Capsules;
+using Pawland.Core.Location;
 using Pawland.Core.Settings;
 
 namespace Pawland.Core.Weather;
 
 /// <summary>
-/// 第二层位置转换的调度与持久化缓存（ADR-0007）：按 <c>(区划代码, 数据源)</c> 复用转换结果，
-/// 未命中时交给对应数据源的 <see cref="IWeatherLocationResolver"/> 转换并落盘。
+/// 第二层位置转换的调度与持久化缓存（ADR-0007）：按 <c>(位置键, 数据源)</c> 复用转换结果，
+/// 未命中时交给对应数据源的转换实现处理并落盘。
 /// </summary>
 /// <remarks>
 /// <para>缓存命中不发起任何第三方请求；不同数据源使用各自的槽位，某个数据源的转换失败
 /// 不会写入其他数据源的缓存。</para>
+/// <para>Open-Meteo 直接使用统一位置模型自带的坐标与时区，既不查缓存也不发起网络请求；
+/// 和风天气按坐标反查官方 <c>LocationID</c>，只有真正反查成功的结果才会落盘。</para>
 /// <para>缓存只保存坐标、时区与数据源位置参数，不含任何凭据；写盘失败仅影响下次启动能否复用。</para>
 /// </remarks>
 public sealed class WeatherLocationResolver
@@ -19,6 +22,7 @@ public sealed class WeatherLocationResolver
 
     private readonly Lock _gate = new();
     private readonly Dictionary<WeatherProviderKind, IWeatherLocationResolver> _resolvers = [];
+    private readonly Dictionary<WeatherProviderKind, IPlaceWeatherLocationResolver> _placeResolvers = [];
     private readonly JsonFileCache<WeatherLocationMapState>? _cache;
     private readonly Func<DateTimeOffset> _clock;
 
@@ -41,10 +45,85 @@ public sealed class WeatherLocationResolver
         {
             ArgumentNullException.ThrowIfNull(resolver);
             _resolvers[resolver.Kind] = resolver;
+
+            // 同时实现统一位置模型转换的实现按同一数据源登记，供反查路径使用。
+            if (resolver is IPlaceWeatherLocationResolver placeResolver)
+            {
+                _placeResolvers[placeResolver.Kind] = placeResolver;
+            }
         }
 
         _cache = cache;
         _clock = clock ?? (() => DateTimeOffset.Now);
+    }
+
+    /// <summary>把统一位置模型转换为指定数据源的位置。</summary>
+    /// <param name="place">统一位置模型给出的位置。</param>
+    /// <param name="provider">目标天气数据源。</param>
+    /// <param name="cancellationToken">取消令牌。</param>
+    /// <returns>
+    /// 带状态的结果：命中缓存或转换成功时给出位置；数据源没有匹配时给出不带专用位置参数的经纬度；
+    /// 鉴权、限流、配额等硬失败时给出中文原因且不带位置。
+    /// </returns>
+    public async Task<WeatherLocationResolution> ResolveAsync(
+        LocationPlace place,
+        WeatherProviderKind provider,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+
+        if (!place.IsValid)
+        {
+            return WeatherLocationResolution.Failed("位置信息不完整，请重新选择所在地区。");
+        }
+
+        // Open-Meteo 直接使用统一位置模型自带的坐标与时区，无需反查也无需缓存。
+        if (provider == WeatherProviderKind.OpenMeteo)
+        {
+            WeatherLocation? direct = WeatherLocation.TryCreate(
+                place.ShortName,
+                place.Latitude,
+                place.Longitude,
+                place.TimeZone,
+                provider);
+
+            return direct is null
+                ? WeatherLocationResolution.Failed("位置坐标不可用，请重新选择所在地区。")
+                : WeatherLocationResolution.Resolved(direct);
+        }
+
+        if (FindCached(place.LocationKey, provider) is WeatherLocation cached)
+        {
+            return WeatherLocationResolution.Resolved(cached);
+        }
+
+        if (!_placeResolvers.TryGetValue(provider, out IPlaceWeatherLocationResolver? resolver))
+        {
+            return WeatherLocationResolution.Failed("当前天气数据来源不支持该位置，请在设置中更换数据来源。");
+        }
+
+        int generation;
+        lock (_gate)
+        {
+            generation = _generation;
+        }
+
+        WeatherLocationResolution resolution = await resolver
+            .ResolveAsync(place, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (resolution.Location is not WeatherLocation resolved)
+        {
+            return resolution;
+        }
+
+        // 回退经纬度的结果不落盘：下一次刷新仍应尝试反查官方位置参数。
+        if (!resolution.IsFallback)
+        {
+            Store(WeatherLocationMapping.FromLocation(place, provider, resolved, _clock()), generation);
+        }
+
+        return resolution;
     }
 
     /// <summary>把区划条目转换为指定数据源的位置。</summary>
@@ -105,11 +184,11 @@ public sealed class WeatherLocationResolver
         _cache?.Delete();
     }
 
-    /// <summary>按区划代码与数据源查找可复用的位置。</summary>
-    /// <param name="regionCode">行政区划代码。</param>
+    /// <summary>按位置键与数据源查找可复用的位置。</summary>
+    /// <param name="locationKey">位置键：区划代码或规范化坐标键。</param>
     /// <param name="provider">目标天气数据源。</param>
     /// <returns>缓存中的位置；未命中或坐标不可用时为 <see langword="null"/>。</returns>
-    private WeatherLocation? FindCached(string regionCode, WeatherProviderKind provider)
+    private WeatherLocation? FindCached(string locationKey, WeatherProviderKind provider)
     {
         lock (_gate)
         {
@@ -118,7 +197,7 @@ public sealed class WeatherLocationResolver
             foreach (WeatherLocationMapping mapping in _state.Mappings)
             {
                 if (mapping is null
-                    || !string.Equals(mapping.RegionCode, regionCode, StringComparison.Ordinal)
+                    || !string.Equals(mapping.MatchKey, locationKey, StringComparison.Ordinal)
                     || mapping.Provider != provider)
                 {
                     continue;
@@ -149,7 +228,7 @@ public sealed class WeatherLocationResolver
             EnsureLoaded();
 
             _state.Mappings.RemoveAll(existing => existing is null
-                || (string.Equals(existing.RegionCode, mapping.RegionCode, StringComparison.Ordinal)
+                || (string.Equals(existing.MatchKey, mapping.MatchKey, StringComparison.Ordinal)
                     && existing.Provider == mapping.Provider));
 
             _state.Mappings.Add(mapping);

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Pawland.Core.Capsules;
+using Pawland.Core.Location;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 
@@ -39,6 +40,7 @@ public sealed class QWeatherProvider : IWeatherProvider
     private readonly MonthlyQuotaTracker _quotaTracker;
     private readonly Func<DateTimeOffset> _clock;
     private readonly string _host;
+    private readonly string _language;
 
     private DateTimeOffset? _pausedUntil;
     private string? _dailyCacheKey;
@@ -50,13 +52,15 @@ public sealed class QWeatherProvider : IWeatherProvider
     /// <param name="quotaTracker">月度请求计数保护器。</param>
     /// <param name="host">官方专属 Host，可带 <c>https://</c> 前缀，构造时会被标准化。</param>
     /// <param name="clock">取当前时间的委托，便于测试熔断与冷却。</param>
+    /// <param name="locale">系统区域与语言读取器；不传时请求使用 <c>zh</c>。</param>
     /// <exception cref="ArgumentException"><paramref name="host"/> 不是官方 <c>*.qweatherapi.com</c> 主机。</exception>
     public QWeatherProvider(
         HttpClient httpClient,
         ISecretStore secretStore,
         MonthlyQuotaTracker quotaTracker,
         string host,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        ISystemLocaleProvider? locale = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(secretStore);
@@ -74,6 +78,7 @@ public sealed class QWeatherProvider : IWeatherProvider
         _quotaTracker = quotaTracker;
         _host = normalizedHost;
         _clock = clock ?? (() => DateTimeOffset.Now);
+        _language = locale?.QWeatherLanguage is { Length: > 0 } language ? language : QWeatherApi.DefaultLanguage;
     }
 
     /// <inheritdoc />
@@ -285,36 +290,12 @@ public sealed class QWeatherProvider : IWeatherProvider
                 return WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "和风天气返回的数据缺少状态码。");
 
             default:
-                string safeCode = SanitizeCode(code);
+                string safeCode = QWeatherApi.SanitizeCode(code);
                 string message = safeCode.Length > 0
                     ? string.Create(CultureInfo.InvariantCulture, $"和风天气服务返回异常（状态码 {safeCode}），请稍后重试。")
                     : "和风天气服务返回异常，请稍后重试。";
                 return WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, message);
         }
-    }
-
-    /// <summary>过滤远端状态码中的控制字符并限制长度，避免异常字符污染界面。</summary>
-    private static string SanitizeCode(string code)
-    {
-        const int maxLength = 32;
-        Span<char> buffer = stackalloc char[Math.Min(code.Length, maxLength)];
-        int written = 0;
-
-        foreach (char ch in code.Trim())
-        {
-            if (char.IsControl(ch))
-            {
-                continue;
-            }
-
-            buffer[written++] = ch;
-            if (written == maxLength)
-            {
-                break;
-            }
-        }
-
-        return new string(buffer[..written]);
     }
 
     /// <summary>
@@ -408,7 +389,7 @@ public sealed class QWeatherProvider : IWeatherProvider
     {
         string url = string.Create(
             CultureInfo.InvariantCulture,
-            $"https://{_host}/v7/weather/{segment}?location={BuildLocationParameter(location)}&lang=zh");
+            $"https://{_host}/v7/weather/{segment}?location={BuildLocationParameter(location)}&lang={_language}");
 
         return new Uri(url);
     }
