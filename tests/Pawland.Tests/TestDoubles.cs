@@ -4,6 +4,7 @@ using System.Runtime.ExceptionServices;
 using System.Text;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
+using Pawland.Core.Location;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
@@ -271,11 +272,19 @@ internal sealed class StubIpCityLookup : IIpCityLookup
     /// <summary>被调用次数。</summary>
     public int CallCount { get; private set; }
 
+    /// <summary>设置后 <see cref="LookupAsync"/> 直接抛出该异常，用于验证单源异常降级。</summary>
+    public Exception? Exception { get; set; }
+
     /// <inheritdoc />
     public async Task<IpCityResult?> LookupAsync(CancellationToken cancellationToken = default)
     {
         CallCount++;
         OnLookup?.Invoke();
+
+        if (Exception is Exception exception)
+        {
+            throw exception;
+        }
 
         if (Gate is TaskCompletionSource gate)
         {
@@ -449,6 +458,95 @@ internal sealed class FakeAiQuotaProvider : IAiQuotaProvider
         if (Throw)
         {
             throw Exception;
+        }
+
+        return Result;
+    }
+}
+
+/// <summary>可控的系统区域与语言桩，用于验证定位路径的分流与语言映射而不依赖本机设置。</summary>
+internal sealed class StubLocaleProvider : ISystemLocaleProvider
+{
+    /// <summary>区域格式，默认中国大陆。</summary>
+    public string RegionFormat { get; set; } = SystemLocaleProvider.MainlandRegionFormat;
+
+    /// <inheritdoc />
+    public bool IsMainlandChinaRegion => string.Equals(
+        RegionFormat,
+        SystemLocaleProvider.MainlandRegionFormat,
+        StringComparison.OrdinalIgnoreCase);
+
+    /// <inheritdoc />
+    public string DisplayLanguage { get; set; } = "zh-CN";
+
+    /// <inheritdoc />
+    public string IpWhoisLanguage { get; set; } = "zh-CN";
+
+    /// <inheritdoc />
+    public string OpenMeteoLanguage { get; set; } = "zh";
+
+    /// <inheritdoc />
+    public string QWeatherLanguage { get; set; } = "zh";
+}
+
+/// <summary>可控的其他地区地点检索桩，用于验证手动检索的分流而不访问网络。</summary>
+internal sealed class StubGlobalPlaceSearch : IGlobalPlaceSearchService
+{
+    /// <summary>下一次检索返回的候选。</summary>
+    public List<LocationPlace> Results { get; } = [];
+
+    /// <summary>被调用次数。</summary>
+    public int CallCount { get; private set; }
+
+    /// <summary>最近一次检索的关键词。</summary>
+    public string? LastQuery { get; private set; }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<LocationPlace>> SearchAsync(
+        string query,
+        int maxResults = IGlobalPlaceSearchService.DefaultSearchResults,
+        CancellationToken cancellationToken = default)
+    {
+        CallCount++;
+        LastQuery = query;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        IReadOnlyList<LocationPlace> results = maxResults >= Results.Count
+            ? Results
+            : [.. Results.Take(maxResults)];
+
+        return Task.FromResult(results);
+    }
+}
+
+/// <summary>可控的出口 IP 归属查询桩，用于验证主备回退而不访问网络。</summary>
+internal sealed class StubGlobalIpLocationLookup : IGlobalIpLocationLookup
+{
+    /// <summary>下一次查询返回的位置；为 <see langword="null"/> 时模拟查询失败。</summary>
+    public LocationPlace? Result { get; set; }
+
+    /// <summary>被调用次数。</summary>
+    public int CallCount { get; private set; }
+
+    /// <summary>设置后 <see cref="LookupAsync"/> 会等它完成才返回，用于构造并发与重置场景。</summary>
+    public TaskCompletionSource? Gate { get; set; }
+
+    /// <summary>设置后 <see cref="LookupAsync"/> 直接抛出该异常，用于验证单源异常降级。</summary>
+    public Exception? Exception { get; set; }
+
+    /// <inheritdoc />
+    public async Task<LocationPlace?> LookupAsync(CancellationToken cancellationToken = default)
+    {
+        CallCount++;
+
+        if (Gate is TaskCompletionSource gate)
+        {
+            await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (Exception is Exception exception)
+        {
+            throw exception;
         }
 
         return Result;
