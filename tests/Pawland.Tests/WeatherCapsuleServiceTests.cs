@@ -6,21 +6,15 @@ using Pawland.Core.Weather;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 天气调度服务的测试：刷新节奏、两层位置解析、成功写缓存、失败降级与退避（ADR-0007）。
+/// 天气调度服务的测试：刷新节奏、位置解析、成功写缓存、失败降级与退避（ADR-0007）。
 /// </summary>
 public sealed class WeatherCapsuleServiceTests : IDisposable
 {
-    private static readonly AdministrativeRegion WestLake =
-        Assert.IsType<AdministrativeRegion>(AdministrativeRegion.TryCreate("330106", "浙江省", "杭州市", "西湖区"));
-
     private readonly string _directory;
     private readonly string _cachePath;
-    private readonly string _autoLocationCachePath;
     private readonly FakeClock _clock = new();
     private readonly StubWeatherProvider _provider = new();
-    private readonly StubRegionCatalog _catalog = new();
     private readonly StubWeatherLocationResolver _resolver = new();
-    private readonly StubIpCityLookup _ipCity = new();
     private readonly StubAutoLocationService _autoLocation = new();
     private readonly WeatherSettings _settings = new() { RefreshIntervalMinutes = 30 };
 
@@ -28,11 +22,10 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     {
         _directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
         _cachePath = Path.Combine(_directory, "weather.json");
-        _autoLocationCachePath = Path.Combine(_directory, "autolocation.json");
 
-        _catalog.MatchResult = WestLake;
-        _ipCity.Result = new IpCityResult("203.0.113.10", "杭州", "浙江");
-        _resolver.Location = CreateLocation(WestLake);
+        LocationPlace place = WestLakePlace();
+        _autoLocation.Result = place;
+        _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
     }
 
     public void Dispose()
@@ -178,81 +171,6 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Refresh_WithManualRegion_UsesConfiguredRegionWithoutIpLookup()
-    {
-        _settings.LocationMode = WeatherLocationMode.Manual;
-        _settings.RegionCode = "310104";
-        _settings.Province = "上海市";
-        _settings.District = "徐汇区";
-        WeatherCapsuleService service = CreateService();
-        _provider.Result = WeatherFetchResult.Success(Snapshot("西湖区"));
-
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        AdministrativeRegion region = Assert.IsType<AdministrativeRegion>(_resolver.LastRegion);
-        Assert.Equal("310104", region.Code);
-        Assert.Equal(0, _ipCity.CallCount);
-        Assert.Equal(0, _catalog.LoadCount);
-
-        WeatherLocation location = Assert.IsType<WeatherLocation>(service.Location);
-        Assert.Equal("西湖区", location.Name);
-    }
-
-    [Fact]
-    public async Task Refresh_WithAutoLocation_MatchesIpCityAgainstCatalog()
-    {
-        WeatherCapsuleService service = CreateService();
-        _provider.Result = WeatherFetchResult.Success(Snapshot());
-
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        Assert.Equal(1, _ipCity.CallCount);
-        Assert.Equal("杭州", _catalog.LastMatchCity);
-        Assert.Equal("330106", Assert.IsType<AdministrativeRegion>(service.AutoLocation).Code);
-        Assert.Equal("330106", Assert.IsType<AdministrativeRegion>(_resolver.LastRegion).Code);
-        Assert.False(service.LastAutoLocationFailed);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenAutoLocationSucceeds_PersistsRegionForRestart()
-    {
-        WeatherCapsuleService service = CreateService();
-        _provider.Result = WeatherFetchResult.Success(Snapshot());
-
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        AutoLocationCacheState saved = Assert.IsType<AutoLocationCacheState>(CreateAutoLocationCache().Load());
-        Assert.Equal("330106", saved.RegionCode);
-        Assert.Equal("浙江省", saved.Province);
-        Assert.Equal("杭州市", saved.City);
-        Assert.Equal("西湖区", saved.District);
-        Assert.Equal("203.0.113.10", saved.Ip);
-        Assert.Equal(_clock.Now, saved.ResolvedAt);
-
-        // 重启后先由缓存预填区划，即使 IP 查询尚未完成也能按上次地区刷新。
-        WeatherCapsuleService restarted = CreateService();
-        restarted.RestoreFromCache();
-
-        Assert.Equal("330106", Assert.IsType<AdministrativeRegion>(restarted.AutoLocation).Code);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenResetDuringLocate_DoesNotPersistRegion()
-    {
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _ipCity.Gate = gate;
-        WeatherCapsuleService service = CreateService();
-        _provider.Result = WeatherFetchResult.Success(Snapshot());
-
-        Task<WeatherSnapshot> refresh = service.RefreshAsync(cancellationToken: TestRuntime.Token);
-        service.ResetSchedule(clearAutoLocation: true);
-        gate.SetResult();
-        await refresh;
-
-        Assert.False(File.Exists(_autoLocationCachePath));
-    }
-
-    [Fact]
     public async Task Refresh_FillsSnapshotCityNameWithShortName()
     {
         WeatherCapsuleService service = CreateService();
@@ -260,35 +178,8 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
 
         WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
 
-        // 灵动岛与悬停提示只展示第一层的末级简短展示名。
+        // 灵动岛与悬停提示只展示位置的末级简短展示名。
         Assert.Equal("西湖区", snapshot.CityName);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenLocationUnknown_ReturnsErrorWithoutCallingProvider()
-    {
-        _catalog.MatchResult = null;
-        WeatherCapsuleService service = CreateService();
-
-        WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        Assert.Contains("地区", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Equal(0, _provider.CallCount);
-        Assert.Equal(0, _resolver.CallCount);
-        Assert.Equal(1, service.ConsecutiveFailures);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenConversionFails_ReturnsErrorWithoutCallingProvider()
-    {
-        _resolver.Location = null;
-        WeatherCapsuleService service = CreateService();
-
-        WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        Assert.Contains("位置", snapshot.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Equal(0, _provider.CallCount);
-        Assert.Equal(1, service.ConsecutiveFailures);
     }
 
     [Fact]
@@ -414,25 +305,6 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Refresh_WithAutoLocation_ReusesRegionWithinLifetime()
-    {
-        WeatherCapsuleService service = CreateService();
-        _provider.Result = WeatherFetchResult.Success(Snapshot());
-
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-        _clock.Advance(TimeSpan.FromMinutes(31));
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        // 有效期内复用匹配结果，不必每次刷新都打 IP 定位接口。
-        Assert.Equal(1, _ipCity.CallCount);
-
-        _clock.Advance(WeatherCapsuleService.LocationLifetime);
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        Assert.Equal(2, _ipCity.CallCount);
-    }
-
-    [Fact]
     public void RestoreFromCache_MarksSnapshotStaleAndKeepsRefreshDue()
     {
         CreateCache().Save(new WeatherSnapshot
@@ -465,101 +337,6 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     }
 
     [Fact]
-    public void RestoreFromCache_LoadsAutoLocationAsFallbackCandidate()
-    {
-        CreateAutoLocationCache().Save(CreateAutoLocationState(WestLake, _clock.Now.AddHours(-1)));
-        WeatherCapsuleService service = CreateService();
-
-        service.RestoreFromCache();
-
-        AdministrativeRegion region = Assert.IsType<AdministrativeRegion>(service.AutoLocation);
-        Assert.Equal("330106", region.Code);
-        Assert.Equal("浙江省 杭州市 西湖区", region.FullName);
-        Assert.False(service.LastAutoLocationFailed);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenAutoLocationFails_FallsBackToCachedRegion()
-    {
-        // 定位时刻早于有效期，本次刷新会重新定位；匹配失败后回退到这份缓存区划。
-        CreateAutoLocationCache().Save(CreateAutoLocationState(WestLake, _clock.Now.AddHours(-7)));
-        _catalog.MatchResult = null;
-        WeatherCapsuleService service = CreateService();
-        _provider.Result = WeatherFetchResult.Success(Snapshot());
-
-        service.RestoreFromCache();
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        AdministrativeRegion region = Assert.IsType<AdministrativeRegion>(_resolver.LastRegion);
-        Assert.Equal("330106", region.Code);
-        Assert.True(service.LastAutoLocationFailed);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenAutoLocationTimestampIsInFuture_Relocates()
-    {
-        // 定位时刻晚于当前时间说明系统时钟回拨或缓存被改写，必须重新定位而不是长期复用。
-        CreateAutoLocationCache().Save(CreateAutoLocationState(WestLake, _clock.Now.AddHours(1)));
-        WeatherCapsuleService service = CreateService();
-        _provider.Result = WeatherFetchResult.Success(Snapshot());
-
-        service.RestoreFromCache();
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        Assert.Equal(1, _ipCity.CallCount);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenResetDuringLocate_DoesNotWriteBackAutoLocation()
-    {
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _ipCity.Gate = gate;
-        WeatherCapsuleService service = CreateService();
-        _provider.Result = WeatherFetchResult.Success(Snapshot());
-
-        Task<WeatherSnapshot> refresh = service.RefreshAsync(cancellationToken: TestRuntime.Token);
-        Assert.Equal(1, _ipCity.CallCount);
-
-        service.ResetSchedule(clearAutoLocation: true);
-        gate.SetResult();
-        await refresh;
-
-        // 重置发生在定位途中：本轮结果不回写自动定位状态，下一次刷新会重新定位。
-        Assert.Null(service.AutoLocation);
-        Assert.False(service.LastAutoLocationFailed);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenLocationUnknown_MarksAutoLocationFailed()
-    {
-        _catalog.MatchResult = null;
-        WeatherCapsuleService service = CreateService();
-
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        Assert.True(service.LastAutoLocationFailed);
-        Assert.Null(service.AutoLocation);
-        Assert.Equal(0, _provider.CallCount);
-    }
-
-    [Fact]
-    public async Task Refresh_WhenAutoLocationSucceeds_ClearsFailureFlag()
-    {
-        _catalog.MatchResult = null;
-        WeatherCapsuleService service = CreateService();
-        _provider.Result = WeatherFetchResult.Success(Snapshot());
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-        Assert.True(service.LastAutoLocationFailed);
-
-        _catalog.MatchResult = WestLake;
-        _clock.Advance(TimeSpan.FromMinutes(61));
-        await service.RefreshAsync(cancellationToken: TestRuntime.Token);
-
-        Assert.False(service.LastAutoLocationFailed);
-        Assert.Equal("西湖区", Assert.IsType<AdministrativeRegion>(service.AutoLocation).ShortName);
-    }
-
-    [Fact]
     public async Task ResetSchedule_MakesNextRefreshDueImmediately()
     {
         WeatherCapsuleService service = CreateService();
@@ -576,41 +353,12 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     }
 
     [Fact]
-    public void ResetSchedule_WithClearAutoLocation_DropsCachedRegion()
-    {
-        CreateAutoLocationCache().Save(CreateAutoLocationState(WestLake, _clock.Now.AddHours(-1)));
-        WeatherCapsuleService service = CreateService();
-        service.RestoreFromCache();
-        Assert.NotNull(service.AutoLocation);
-
-        service.ResetSchedule(clearAutoLocation: true);
-
-        Assert.Null(service.AutoLocation);
-        Assert.False(service.LastAutoLocationFailed);
-        Assert.False(File.Exists(_autoLocationCachePath));
-    }
-
-    [Fact]
-    public void ResetSchedule_WithoutClearingAutoLocation_KeepsCachedRegion()
-    {
-        CreateAutoLocationCache().Save(CreateAutoLocationState(WestLake, _clock.Now.AddHours(-1)));
-        WeatherCapsuleService service = CreateService();
-        service.RestoreFromCache();
-
-        service.ResetSchedule();
-
-        Assert.NotNull(service.AutoLocation);
-        Assert.True(File.Exists(_autoLocationCachePath));
-    }
-
-    [Fact]
     public async Task Refresh_WithManualPlace_UsesConfiguredCoordinatesWithoutAutoLocation()
     {
         LocationPlace place = WestLakePlace();
         _settings.LocationMode = WeatherLocationMode.Manual;
         _settings.ApplyManualPlace(place);
-        _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
         _provider.Result = WeatherFetchResult.Success(Snapshot("临时名称"));
 
         WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
@@ -632,7 +380,7 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
         _settings.LocationMode = WeatherLocationMode.Manual;
         _settings.ApplyManualPlace(place);
         _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
         _provider.Result = WeatherFetchResult.Success(Snapshot(string.Empty));
 
         WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
@@ -647,17 +395,14 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     {
         LocationPlace place = WestLakePlace();
         _autoLocation.Result = place;
-        _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
         _provider.Result = WeatherFetchResult.Success(Snapshot());
 
         await service.RefreshAsync(cancellationToken: TestRuntime.Token);
 
-        // 自动模式不再走出口 IP 归属查询与行政区划目录，位置只来自独立定位服务。
+        // 自动模式的位置只来自独立定位服务。
         Assert.Equal(1, _autoLocation.EnsureCallCount);
         Assert.False(_autoLocation.LastForce);
-        Assert.Equal(0, _ipCity.CallCount);
-        Assert.Equal(0, _catalog.LoadCount);
         Assert.Equal(place.LocationKey, Assert.IsType<LocationPlace>(service.CurrentPlace).LocationKey);
     }
 
@@ -666,8 +411,7 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     {
         LocationPlace place = WestLakePlace();
         _autoLocation.Result = place;
-        _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
         _provider.Result = WeatherFetchResult.Success(Snapshot());
         await service.RefreshAsync(cancellationToken: TestRuntime.Token);
         Assert.NotNull(service.CurrentPlace);
@@ -692,7 +436,7 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
         _settings.LocationMode = WeatherLocationMode.Manual;
         _settings.ApplyManualPlace(place);
         _resolver.PlaceResult = WeatherLocationResolution.CoordinateFallback(CreatePlaceLocation(place));
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
         _provider.Result = WeatherFetchResult.Success(Snapshot());
 
         WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
@@ -713,7 +457,7 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
         _settings.ApplyManualPlace(WestLakePlace());
         _resolver.PlaceResult = WeatherLocationResolution.Failed(
             "和风天气访问被拒绝，请检查 API Key 是否有效且与专属 Host 匹配。");
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
 
         WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
 
@@ -739,7 +483,7 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
         _settings.ApplyManualPlace(WestLakePlace());
         _resolver.PlaceResult = WeatherLocationResolution.Failed(
             "和风天气本月请求次数已达上限，已停止自动刷新；可下月恢复，或改用 Open-Meteo。");
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
         service.RestoreFromCache();
 
         WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
@@ -756,7 +500,7 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     public async Task Refresh_WhenAutoLocationUnavailable_ReturnsErrorWithoutProvider()
     {
         _autoLocation.Result = null;
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
 
         WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
 
@@ -776,7 +520,7 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _resolver.Gate = gate;
         _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
         _provider.Result = WeatherFetchResult.Success(Snapshot());
 
         Task<WeatherSnapshot> refresh = service.RefreshAsync(cancellationToken: TestRuntime.Token);
@@ -797,11 +541,10 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
         LocationPlace place = WestLakePlace();
         _settings.LocationMode = WeatherLocationMode.Manual;
         _settings.ApplyManualPlace(place);
-        _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _provider.Gate = gate;
         _provider.Result = WeatherFetchResult.Success(Snapshot());
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
 
         Task<WeatherSnapshot> refresh = service.RefreshAsync(cancellationToken: TestRuntime.Token);
         service.ResetSchedule(clearAutoLocation: true);
@@ -819,8 +562,7 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
         LocationPlace place = WestLakePlace();
         _settings.LocationMode = WeatherLocationMode.Manual;
         _settings.ApplyManualPlace(place);
-        _resolver.PlaceResult = WeatherLocationResolution.Resolved(CreatePlaceLocation(place));
-        WeatherCapsuleService service = CreatePlaceService();
+        WeatherCapsuleService service = CreateService();
         _provider.Result = WeatherFetchResult.Failure(WeatherFailureKind.Network, "网络不可用。");
 
         WeatherSnapshot snapshot = await service.RefreshAsync(cancellationToken: TestRuntime.Token);
@@ -836,29 +578,13 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
         WeatherLocationResolver resolver = CreateLocationResolver();
 
         Assert.Throws<ArgumentNullException>(
-            () => new WeatherCapsuleService(null!, _provider, cache, (IRegionCatalogService)null!, resolver));
+            () => new WeatherCapsuleService(null!, _provider, cache, _autoLocation, resolver));
         Assert.Throws<ArgumentNullException>(
-            () => new WeatherCapsuleService(_settings, null!, cache, _catalog, resolver));
+            () => new WeatherCapsuleService(_settings, null!, cache, _autoLocation, resolver));
         Assert.Throws<ArgumentNullException>(
-            () => new WeatherCapsuleService(_settings, _provider, null!, _catalog, resolver));
+            () => new WeatherCapsuleService(_settings, _provider, null!, _autoLocation, resolver));
         Assert.Throws<ArgumentNullException>(
-            () => new WeatherCapsuleService(_settings, _provider, cache, (IRegionCatalogService)null!, resolver));
-        Assert.Throws<ArgumentNullException>(
-            () => new WeatherCapsuleService(_settings, _provider, cache, _catalog, null!));
-    }
-
-    [Fact]
-    public void Constructor_WithPlaceResolver_RejectsMissingDependencies()
-    {
-        JsonFileCache<WeatherSnapshot> cache = CreateCache();
-        WeatherLocationResolver resolver = CreateLocationResolver();
-
-        Assert.Throws<ArgumentNullException>(
-            () => new WeatherCapsuleService(null!, _provider, cache, (IAutoLocationService)null!, resolver));
-        Assert.Throws<ArgumentNullException>(
-            () => new WeatherCapsuleService(_settings, null!, cache, (IAutoLocationService)null!, resolver));
-        Assert.Throws<ArgumentNullException>(
-            () => new WeatherCapsuleService(_settings, _provider, null!, (IAutoLocationService)null!, resolver));
+            () => new WeatherCapsuleService(_settings, _provider, cache, (IAutoLocationService)null!, resolver));
         Assert.Throws<ArgumentNullException>(
             () => new WeatherCapsuleService(_settings, _provider, cache, _autoLocation, null!));
     }
@@ -889,46 +615,15 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     private static WeatherLocation CreatePlaceLocation(LocationPlace place)
         => new(place.ShortName, place.Latitude, place.Longitude, place.TimeZone, WeatherProviderKind.OpenMeteo, place.ShortName);
 
-    /// <summary>为指定区划生成转换结果。</summary>
-    private static WeatherLocation CreateLocation(AdministrativeRegion region)
-        => new(region.ShortName, 30.25961, 120.13031, "Asia/Shanghai", WeatherProviderKind.OpenMeteo, region.Province);
-
-    /// <summary>构造一份自动定位缓存内容。</summary>
-    private static AutoLocationCacheState CreateAutoLocationState(AdministrativeRegion region, DateTimeOffset resolvedAt)
-        => new()
-        {
-            Ip = "203.0.113.10",
-            RegionCode = region.Code,
-            Province = region.Province,
-            City = region.City,
-            District = region.District,
-            ResolvedAt = resolvedAt,
-        };
-
     private JsonFileCache<WeatherSnapshot> CreateCache()
         => new(_cachePath, CapsulesJsonContext.Default.WeatherSnapshot);
-
-    private JsonFileCache<AutoLocationCacheState> CreateAutoLocationCache()
-        => new(_autoLocationCachePath, CapsulesJsonContext.Default.AutoLocationCacheState);
 
     /// <summary>构造第二层转换器，只使用内存缓存。</summary>
     private WeatherLocationResolver CreateLocationResolver()
         => new([_resolver], clock: _clock.Read);
 
-    /// <summary>构造服务，装配两层定位所需的全部桩。</summary>
+    /// <summary>构造天气服务，装配定位、位置转换与数据源桩。</summary>
     private WeatherCapsuleService CreateService()
-        => new(
-            _settings,
-            _provider,
-            CreateCache(),
-            _catalog,
-            CreateLocationResolver(),
-            _ipCity,
-            CreateAutoLocationCache(),
-            _clock.Read);
-
-    /// <summary>构造消费独立自动定位服务的天气服务。</summary>
-    private WeatherCapsuleService CreatePlaceService()
         => new(
             _settings,
             _provider,

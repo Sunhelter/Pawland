@@ -178,33 +178,6 @@ public sealed class WeatherSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Load_WhenManualHasOnlyLegacyRegion_KeepsManualWithoutMigration()
-    {
-        WriteJson(
-            """
-            {
-              "island": {
-                "weather": {
-                  "locationMode": "manual",
-                  "regionCode": "330106",
-                  "province": "浙江省",
-                  "city": "杭州市",
-                  "district": "西湖区"
-                }
-              }
-            }
-            """);
-
-        WeatherSettings weather = LoadWeather();
-
-        // 旧行政层级字段仍可用于旧定位入口，不向新位置字段迁移。
-        Assert.Equal(WeatherLocationMode.Manual, weather.LocationMode);
-        Assert.True(weather.HasManualRegion);
-        Assert.False(weather.HasManualPlace);
-        Assert.Null(weather.ToPlace());
-    }
-
-    [Fact]
     public void Load_WhenPlaceCoordinateIsOutOfRange_ClearsPlaceAndFallsBackToAuto()
     {
         WriteJson(

@@ -21,7 +21,7 @@
 
 - [x] **① Core 定位层与内置中国大陆区划坐标表**：离线生成并嵌入 2,849 条中国大陆区县级 `WGS-84` 坐标与拼音对照表，落地 `SystemLocaleProvider`、`MainlandRegionCatalog`、`OpenMeteoPlaceSearchService`、`IpWhoisLocationLookup` / `GeoJsLocationLookup`、`LocationSearchService` 与独立 `AutoLocationService`（状态机、6 小时缓存、单飞去重与双向纠偏）。
 - [x] **② Core 天气层改造**：和风天气改为按 `WGS-84` 坐标反查官方 `LocationID`（`Provider` / `ProviderRemark` 缓存与硬失败不回退），Open-Meteo 直接复用基础位置坐标，`WeatherSettings` 与 `WeatherCapsuleService` 切换至统一 `LocationPlace` 与 `IAutoLocationService`。
-- [ ] **③ 彻底清理弃用旧代码与旧天气 UI**：先完整移除已废弃的在线行政区划目录（`McaRegionCatalogService`、`AdministrativeRegion`、`OpenMeteoGeocodingService`、`AutoLocationCacheState` 等）、`WeatherSettings` 旧区划字段、`WeatherCapsuleService` / `WeatherLocationResolver` 旧过渡重载，以及 `WeatherPage` 旧城市搜索框与底部 `StatusText`，将天气定位接入处收口为干净的未实现最小骨架，避免旧逻辑误导重写。
+- [x] **③ 彻底清理弃用旧代码与旧天气 UI**：先完整移除已废弃的在线行政区划目录（`McaRegionCatalogService`、`AdministrativeRegion`、`OpenMeteoGeocodingService`、`AutoLocationCacheState` 等）、`WeatherSettings` 旧区划字段、`WeatherCapsuleService` / `WeatherLocationResolver` 旧过渡重载，以及 `WeatherPage` 旧城市搜索框与底部 `StatusText`，将天气定位接入处收口为干净的未实现最小骨架，避免旧逻辑误导重写。
 - [ ] **④ App 层全新接入双路径定位与重写天气设置页**：在干净基线上接入 `CapsuleComposition` / `CapsuleCoordinator`（有消费方时按需探测，天气关闭时网络静默），重写 `WeatherPage` 单行可编辑 `CityBox`（大陆内置表优先 + 无命中防抖查其他地区）、`AutoCityRow` 订阅 `AutoLocationService` 状态与顶部浮层 `SettingsWindow.ShowHint`，并核对灵动岛末级短地名展示。
 
 ## Phase 3：灵动岛 UI 优化与 v1.0.0 上架前收口（v0.9.0）

@@ -43,13 +43,12 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.Equal(WeatherProviderKind.OpenMeteo, weather.Provider);
         Assert.Equal(WeatherLocationMode.Auto, weather.LocationMode);
         Assert.Equal(WeatherSettings.DefaultRefreshIntervalMinutes, weather.RefreshIntervalMinutes);
-        Assert.Equal(string.Empty, weather.RegionCode);
-        Assert.Equal(string.Empty, weather.Province);
-        Assert.Equal(string.Empty, weather.City);
-        Assert.Equal(string.Empty, weather.District);
+        Assert.Equal(string.Empty, weather.LocationKey);
+        Assert.Equal(string.Empty, weather.FullName);
+        Assert.Equal(string.Empty, weather.TimeZone);
         Assert.Equal(string.Empty, weather.QWeatherHost);
-        Assert.False(weather.HasManualRegion);
-        Assert.Null(weather.ToRegion());
+        Assert.False(weather.HasManualPlace);
+        Assert.Null(weather.ToPlace());
     }
 
     [Fact]
@@ -83,10 +82,13 @@ public sealed class CapsuleSettingsTests : IDisposable
                 {
                     Provider = WeatherProviderKind.QWeather,
                     LocationMode = WeatherLocationMode.Manual,
-                    RegionCode = "330106",
-                    Province = "浙江省",
-                    City = "杭州市",
-                    District = "西湖区",
+                    LocationKey = "330106",
+                    IsMainlandChina = true,
+                    FullName = "浙江省 杭州市 西湖区",
+                    ShortName = "西湖区",
+                    Latitude = 30.25961,
+                    Longitude = 120.13031,
+                    TimeZone = "Asia/Shanghai",
                     QWeatherHost = "abc123.qweatherapi.com",
                     RefreshIntervalMinutes = 30,
                 },
@@ -108,11 +110,11 @@ public sealed class CapsuleSettingsTests : IDisposable
 
         Assert.Equal(WeatherProviderKind.QWeather, actual.Island.Weather.Provider);
         Assert.Equal(WeatherLocationMode.Manual, actual.Island.Weather.LocationMode);
-        Assert.Equal("330106", actual.Island.Weather.RegionCode);
-        Assert.Equal("浙江省", actual.Island.Weather.Province);
-        Assert.Equal("杭州市", actual.Island.Weather.City);
-        Assert.Equal("西湖区", actual.Island.Weather.District);
-        Assert.Equal("浙江省 杭州市 西湖区", actual.Island.Weather.ToRegion()!.FullName);
+        Assert.Equal("330106", actual.Island.Weather.LocationKey);
+        Assert.Equal("浙江省 杭州市 西湖区", actual.Island.Weather.FullName);
+        Assert.Equal("西湖区", actual.Island.Weather.ShortName);
+        Assert.Equal("Asia/Shanghai", actual.Island.Weather.TimeZone);
+        Assert.Equal("浙江省 杭州市 西湖区", actual.Island.Weather.ToPlace()!.FullName);
         Assert.Equal("abc123.qweatherapi.com", actual.Island.Weather.QWeatherHost);
         Assert.Equal(30, actual.Island.Weather.RefreshIntervalMinutes);
 
@@ -143,7 +145,7 @@ public sealed class CapsuleSettingsTests : IDisposable
         // 手改配置时不必记枚举序号，计算属性不写入配置文件。
         Assert.Contains("\"qWeather\"", json, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\"timed\"", json, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("hasManualRegion", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("hasManualPlace", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -426,7 +428,7 @@ public sealed class CapsuleSettingsTests : IDisposable
     [Fact]
     public void Load_LegacyManualCoordinates_AreIgnoredAndFallBackToAuto()
     {
-        // 旧配置只有地名与经纬度：未知字段必须被忽略、不触发损坏隔离，手动模式因缺区划退回自动定位。
+        // 旧配置只有地名与经纬度：未知字段必须被忽略、不触发损坏隔离，手动模式因缺位置键退回自动定位。
         Directory.CreateDirectory(_directory);
         File.WriteAllText(
             _settingsPath,
@@ -448,68 +450,9 @@ public sealed class CapsuleSettingsTests : IDisposable
         PawlandSettings settings = store.Load();
 
         Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
-        Assert.False(settings.Island.Weather.HasManualRegion);
-        Assert.Null(settings.Island.Weather.ToRegion());
+        Assert.False(settings.Island.Weather.HasManualPlace);
+        Assert.Null(settings.Island.Weather.ToPlace());
         Assert.False(File.Exists(store.CorruptFilePath));
-    }
-
-    [Fact]
-    public void Load_KeepsCompleteManualRegionAndTrimsFields()
-    {
-        Directory.CreateDirectory(_directory);
-        File.WriteAllText(
-            _settingsPath,
-            """
-            {
-              "island": {
-                "weather": {
-                  "locationMode": "manual",
-                  "regionCode": " 330106 ",
-                  "province": " 浙江省 ",
-                  "city": " 杭州市 ",
-                  "district": " 西湖区 "
-                }
-              }
-            }
-            """);
-        var store = new JsonSettingsStore(_settingsPath);
-
-        PawlandSettings settings = store.Load();
-
-        WeatherSettings weather = settings.Island.Weather;
-        Assert.Equal(WeatherLocationMode.Manual, weather.LocationMode);
-        Assert.Equal("330106", weather.RegionCode);
-        Assert.Equal("浙江省", weather.Province);
-        Assert.Equal("杭州市", weather.City);
-        Assert.Equal("西湖区", weather.District);
-        Assert.Equal("浙江省 杭州市 西湖区", weather.ToRegion()!.FullName);
-    }
-
-    [Fact]
-    public void Load_WhenManualRegionIsIncomplete_FallsBackToAuto()
-    {
-        Directory.CreateDirectory(_directory);
-        File.WriteAllText(
-            _settingsPath,
-            """
-            {
-              "island": {
-                "weather": {
-                  "locationMode": "manual",
-                  "regionCode": "330106",
-                  "province": "",
-                  "city": "",
-                  "district": ""
-                }
-              }
-            }
-            """);
-        var store = new JsonSettingsStore(_settingsPath);
-
-        PawlandSettings settings = store.Load();
-
-        Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
-        Assert.False(settings.Island.Weather.HasManualRegion);
     }
 
     [Fact]

@@ -61,18 +61,6 @@ public sealed class WeatherSettings
     /// <summary>手动位置的 IANA 时区标识，如 <c>Asia/Shanghai</c>；未选择时为空串。</summary>
     public string TimeZone { get; set; } = string.Empty;
 
-    /// <summary>手动选定的标准行政区划代码，供旧行政层级字段使用；未选择时为空串。</summary>
-    public string RegionCode { get; set; } = string.Empty;
-
-    /// <summary>旧行政层级定位的省级名称；未选择时为空串。</summary>
-    public string Province { get; set; } = string.Empty;
-
-    /// <summary>旧行政层级定位的地级市名称；直辖市与省直辖县级行政区为空串。</summary>
-    public string City { get; set; } = string.Empty;
-
-    /// <summary>旧行政层级定位的区县名称；不设区的地级市为空串。</summary>
-    public string District { get; set; } = string.Empty;
-
     /// <summary>和风天气控制台分配的专属 Host（形如 <c>abcd.qweatherapi.com</c>），不含协议与路径。</summary>
     public string QWeatherHost { get; set; } = string.Empty;
 
@@ -82,10 +70,6 @@ public sealed class WeatherSettings
     /// <summary>是否已配置完整可用的手动位置。</summary>
     [JsonIgnore]
     public bool HasManualPlace => ToPlace() is not null;
-
-    /// <summary>是否已配置完整可用的旧行政层级定位。</summary>
-    [JsonIgnore]
-    public bool HasManualRegion => ToRegion() is not null;
 
     /// <summary>把配置中的手动位置字段转换为统一位置模型。</summary>
     /// <returns>可用的位置；位置键、展示名、时区或坐标不完整时为 <see langword="null"/>。</returns>
@@ -131,11 +115,6 @@ public sealed class WeatherSettings
         TimeZone = place.TimeZone;
     }
 
-    /// <summary>把配置中的旧行政层级字段转换为区划条目。</summary>
-    /// <returns>可用的区划条目；区划代码或各级名称不完整时为 <see langword="null"/>。</returns>
-    public AdministrativeRegion? ToRegion()
-        => AdministrativeRegion.TryCreate(RegionCode, Province, City, District);
-
     /// <summary>
     /// 把任意分钟数收敛到最近的合法档位：越界值落到首档或末档，中间值取最近一档。
     /// </summary>
@@ -160,7 +139,7 @@ public sealed class WeatherSettings
     }
 
     /// <summary>
-    /// 修正反序列化后的非法取值：未定义的枚举退回默认值，位置与旧区划字段清洗空白，
+    /// 修正反序列化后的非法取值：未定义的枚举退回默认值，位置字段清洗空白，
     /// 坐标越界时清空位置字段，刷新间隔收敛到最近档位，手动模式缺位置时退回自动定位。
     /// </summary>
     internal void Normalize()
@@ -179,10 +158,6 @@ public sealed class WeatherSettings
         FullName = Clean(FullName);
         ShortName = Clean(ShortName);
         TimeZone = Clean(TimeZone);
-        RegionCode = Clean(RegionCode);
-        Province = Clean(Province);
-        City = Clean(City);
-        District = Clean(District);
         QWeatherHost = Clean(QWeatherHost);
 
         // 坐标越界时整组位置字段视为无效，避免残留的展示名让手动模式看起来仍然可用。
@@ -199,7 +174,7 @@ public sealed class WeatherSettings
 
         RefreshIntervalMinutes = SnapRefreshIntervalMinutes(RefreshIntervalMinutes);
 
-        if (LocationMode == WeatherLocationMode.Manual && !HasManualPlace && !HasManualRegion)
+        if (LocationMode == WeatherLocationMode.Manual && !HasManualPlace)
         {
             LocationMode = WeatherLocationMode.Auto;
         }

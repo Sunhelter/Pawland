@@ -295,75 +295,17 @@ internal sealed class StubIpCityLookup : IIpCityLookup
     }
 }
 
-/// <summary>可控的行政区划目录桩，用于验证调度层的第一层定位分支而不访问网络。</summary>
-internal sealed class StubRegionCatalog : IRegionCatalogService
-{
-    /// <summary>目录内容。</summary>
-    public IReadOnlyList<AdministrativeRegion> Regions { get; } = [];
-
-    /// <summary>自动定位给出的匹配结果；为 <see langword="null"/> 时模拟无匹配。</summary>
-    public AdministrativeRegion? MatchResult { get; set; }
-
-    /// <summary>目录载入被调用次数。</summary>
-    public int LoadCount { get; private set; }
-
-    /// <summary>最近一次匹配请求的城市名。</summary>
-    public string? LastMatchCity { get; private set; }
-
-    /// <inheritdoc />
-    public Task<IReadOnlyList<AdministrativeRegion>> GetRegionsAsync(CancellationToken cancellationToken = default)
-    {
-        LoadCount++;
-        return Task.FromResult<IReadOnlyList<AdministrativeRegion>>(Regions);
-    }
-
-    /// <inheritdoc />
-    public IReadOnlyList<AdministrativeRegion> Search(
-        string query,
-        int maxResults = IRegionCatalogService.DefaultSearchResults)
-    {
-        List<AdministrativeRegion> results = [];
-        foreach (AdministrativeRegion region in Regions)
-        {
-            if (results.Count >= maxResults)
-            {
-                break;
-            }
-
-            if (region.FullName.Contains(query, StringComparison.Ordinal))
-            {
-                results.Add(region);
-            }
-        }
-
-        return results;
-    }
-
-    /// <inheritdoc />
-    public AdministrativeRegion? MatchCity(string city, string? province)
-    {
-        LastMatchCity = city;
-        return MatchResult;
-    }
-}
-
 /// <summary>可控的第二层位置转换桩，用于验证调度层而不访问第三方接口。</summary>
-internal sealed class StubWeatherLocationResolver : IWeatherLocationResolver, IPlaceWeatherLocationResolver
+internal sealed class StubWeatherLocationResolver : IPlaceWeatherLocationResolver
 {
     /// <inheritdoc />
     public WeatherProviderKind Kind { get; set; } = WeatherProviderKind.OpenMeteo;
 
-    /// <summary>转换结果；为 <see langword="null"/> 时模拟转换失败。</summary>
-    public WeatherLocation? Location { get; set; }
-
     /// <summary>按统一位置模型转换的结果；未预设时按硬失败处理。</summary>
     public WeatherLocationResolution? PlaceResult { get; set; }
 
-    /// <summary>被调用次数，旧区划入口与统一位置入口共用。</summary>
+    /// <summary>被调用次数。</summary>
     public int CallCount { get; private set; }
-
-    /// <summary>最近一次转换的区划条目。</summary>
-    public AdministrativeRegion? LastRegion { get; private set; }
 
     /// <summary>最近一次转换的统一位置。</summary>
     public LocationPlace? LastPlace { get; private set; }
@@ -372,37 +314,19 @@ internal sealed class StubWeatherLocationResolver : IWeatherLocationResolver, IP
     public TaskCompletionSource? Gate { get; set; }
 
     /// <inheritdoc />
-    public async Task<WeatherLocation?> ResolveAsync(
-        AdministrativeRegion region,
-        CancellationToken cancellationToken = default)
-    {
-        CallCount++;
-        LastRegion = region;
-        await WaitAsync(cancellationToken).ConfigureAwait(false);
-
-        return Location;
-    }
-
-    /// <inheritdoc />
     public async Task<WeatherLocationResolution> ResolveAsync(
         LocationPlace place,
         CancellationToken cancellationToken = default)
     {
         CallCount++;
         LastPlace = place;
-        await WaitAsync(cancellationToken).ConfigureAwait(false);
 
-        return PlaceResult ?? WeatherLocationResolution.Failed("未预设位置转换结果。");
-    }
-
-    /// <summary>等待外部放行，用于构造并发场景。</summary>
-    /// <param name="cancellationToken">取消令牌。</param>
-    private async Task WaitAsync(CancellationToken cancellationToken)
-    {
         if (Gate is TaskCompletionSource gate)
         {
             await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
+
+        return PlaceResult ?? WeatherLocationResolution.Failed("未预设位置转换结果。");
     }
 }
 
