@@ -2,8 +2,10 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Pawland.Core.Capsules;
+using Pawland.Core.Location;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
@@ -17,24 +19,45 @@ namespace Pawland.App.SettingsUi;
 /// <para>数据源、定位方式、刷新间隔改动后立即写盘；和风天气的专属 Host 由
 /// <see cref="QWeatherHostValidator"/> 即时校验，API Key 只写 <see cref="ISecretStore"/>，
 /// 界面上永远只显示「已配置 / 未配置」。</para>
-/// <para>城市只在自动定位与手动选择两种方式之间切换，两种方式的内容行当前留空；
-/// 切换为手动选择时若没有可用位置，配置保持自动定位，避免写入无法使用的位置。</para>
+/// <para>城市按定位方式互斥显示两行：自动定位订阅 <see cref="IAutoLocationService"/> 的状态并展示完整地名，
+/// 手动选择优先检索内置大陆目录，本地无命中时才防抖查询其他地区接口。未选定有效地点前不写入手动模式。</para>
+/// <para>非模态反馈统一走 <see cref="SettingsWindow.ShowHint"/>，页面内不再保留底部状态行。</para>
 /// </remarks>
 internal sealed partial class WeatherPage : UserControl, ISettingsPage
 {
     /// <summary>手动刷新后的冷却时长（秒）：冷却期内按钮置灰并显示剩余时间。</summary>
     private const int RefreshCooldownSeconds = 60;
 
+    /// <summary>其他地区检索的防抖时长（毫秒）：本地无命中后才开始计时。</summary>
+    private const int CitySearchDebounceMilliseconds = 350;
+
+    /// <summary>地点检索的候选项数量上限。</summary>
+    private const int MaxCityCandidates = 8;
+
+    /// <summary>检索框的默认说明行。</summary>
+    private const string CitySearchHint = "支持中文、拼音、简拼与六位区划代码";
+
+    /// <summary>检索无结果时的说明行。</summary>
+    private const string CitySearchEmptyHint = "未找到匹配的地区，请尝试其他关键词";
+
     private readonly SettingsSession _session;
+    private readonly IAutoLocationService? _autoLocation;
     private readonly DispatcherTimer _applyTimer;
     private readonly DispatcherTimer _refreshCooldownTimer;
+    private readonly DispatcherTimer _citySearchTimer;
 
     private bool _loading = true;
     private bool _refreshing;
+    private bool _relocating;
+    private bool _manualSelected;
+    private bool _suppressCityTextChange;
+    private bool _detached;
     private int _refreshCooldownRemaining;
+    private int _citySearchSequence;
+    private CancellationTokenSource? _citySearchCancellation;
 
     /// <summary>初始化「天气服务」设置页。</summary>
-    /// <param name="session">设置会话，提供配置、凭据与天气服务。</param>
+    /// <param name="session">设置会话，提供配置、凭据、定位与天气服务。</param>
     public WeatherPage(SettingsSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -44,6 +67,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         BuildIntervalOptions();
 
         _session = session;
+        _autoLocation = session.AutoLocation;
+
         _applyTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromMilliseconds(320),
@@ -56,7 +81,24 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         };
         _refreshCooldownTimer.Tick += OnRefreshCooldownTick;
 
+        _citySearchTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(CitySearchDebounceMilliseconds),
+        };
+        _citySearchTimer.Tick += OnCitySearchTick;
+
+        // 可编辑下拉的输入框是模板内的 TextBox，路由事件在这里统一接收，不直接依赖模板部件。
+        CityBox.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(OnCityTextChanged));
+
         _session.RefreshStateChanged += OnRefreshStateChanged;
+        _session.Updated += OnSessionUpdated;
+
+        if (_autoLocation is not null)
+        {
+            _autoLocation.StateChanged += OnAutoLocationStateChanged;
+        }
+
+        IsVisibleChanged += OnPageVisibilityChanged;
 
         Refresh();
         _loading = false;
@@ -66,6 +108,11 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     /// <inheritdoc />
     public void Refresh()
     {
+        if (_detached)
+        {
+            return;
+        }
+
         bool wasLoading = _loading;
         _loading = true;
 
@@ -74,8 +121,9 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         OpenMeteoOption.IsChecked = weather.Provider == WeatherProviderKind.OpenMeteo;
         QWeatherOption.IsChecked = weather.Provider == WeatherProviderKind.QWeather;
 
-        AutoLocationOption.IsChecked = weather.LocationMode == WeatherLocationMode.Auto;
-        ManualLocationOption.IsChecked = weather.LocationMode == WeatherLocationMode.Manual;
+        _manualSelected = weather.LocationMode == WeatherLocationMode.Manual;
+        AutoLocationOption.IsChecked = !_manualSelected;
+        ManualLocationOption.IsChecked = _manualSelected;
 
         if (HostBox.Text != weather.QWeatherHost)
         {
@@ -87,6 +135,12 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         QWeatherKeyBox.Clear();
         WeatherCapsuleSwitch.IsChecked = _session.Settings.Island.WeatherCapsuleEnabled;
 
+        // 回填已保存的手动地点，用户切换分组后仍能看到当前选中的城市。
+        CityBox.ItemsSource = null;
+        CityBox.IsDropDownOpen = false;
+        SetCityText(weather.HasManualPlace ? weather.FullName : string.Empty);
+        ManualCityHintText.Text = CitySearchHint;
+
         _loading = wasLoading;
         UpdateDependentState();
     }
@@ -94,14 +148,37 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     /// <inheritdoc />
     public void Detach()
     {
+        if (_detached)
+        {
+            return;
+        }
+
+        _detached = true;
+
         _applyTimer.Stop();
         _applyTimer.Tick -= OnApplyTimerTick;
         _refreshCooldownTimer.Stop();
         _refreshCooldownTimer.Tick -= OnRefreshCooldownTick;
+        _citySearchTimer.Stop();
+        _citySearchTimer.Tick -= OnCitySearchTick;
+
+        // 放弃在途检索：晚到的响应由序号与令牌双重拦截，不会回到已关闭的界面。
+        _citySearchSequence++;
+        CancelCitySearch();
+
         _session.RefreshStateChanged -= OnRefreshStateChanged;
+        _session.Updated -= OnSessionUpdated;
+
+        if (_autoLocation is not null)
+        {
+            _autoLocation.StateChanged -= OnAutoLocationStateChanged;
+        }
+
+        IsVisibleChanged -= OnPageVisibilityChanged;
 
         // 关闭窗口时清空输入：Key 不允许停留在任何控件或后续代码路径里。
         QWeatherKeyBox.Clear();
+        CityBox.ItemsSource = null;
     }
 
     private void OnProviderChecked(object sender, RoutedEventArgs e)
@@ -124,18 +201,25 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         WeatherSettings weather = _session.Settings.Island.Weather;
+        _manualSelected = mode == WeatherLocationMode.Manual;
 
-        // 手动选择尚无可选位置的入口：缺少位置时维持自动定位，避免写入无法使用的位置。
-        if (mode == WeatherLocationMode.Manual && !weather.HasManualPlace)
+        if (mode == WeatherLocationMode.Auto)
         {
-            SetLocationModeOption(WeatherLocationMode.Auto);
+            weather.LocationMode = WeatherLocationMode.Auto;
             UpdateDependentState();
+            Apply();
             return;
         }
 
-        weather.LocationMode = mode;
+        // 手动选择先展开检索行：未选定有效地点前保持配置中的自动定位，避免写入不可用的位置。
         UpdateDependentState();
-        Apply();
+        CityBox.Focus();
+
+        if (weather.HasManualPlace)
+        {
+            weather.LocationMode = WeatherLocationMode.Manual;
+            Apply();
+        }
     }
 
     private void OnHostTextChanged(object sender, TextChangedEventArgs e)
@@ -183,14 +267,14 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     {
         if (_session.Composition is not { } composition)
         {
-            KeyStatusText.Text = "当前无法访问安全存储，无法保存 API Key。";
+            ShowHint("当前无法访问安全存储，无法保存 API Key");
             return;
         }
 
         string key = QWeatherKeyBox.Password.Trim();
         if (key.Length == 0)
         {
-            KeyStatusText.Text = "请先输入 API Key。";
+            ShowHint("请先输入 API Key");
             return;
         }
 
@@ -200,7 +284,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            KeyStatusText.Text = $"保存失败：{ex.Message}";
+            ShowHint($"保存失败：{ex.Message}");
             return;
         }
         finally
@@ -210,13 +294,15 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         UpdateKeyStatus();
+        ShowHint("已保存 API Key，正在刷新天气数据");
+        _ = RefreshWeatherAfterCredentialChangeAsync();
     }
 
     private void OnClearKeyClick(object sender, RoutedEventArgs e)
     {
         if (_session.Composition is not { } composition)
         {
-            KeyStatusText.Text = "当前无法访问安全存储，无法清除 API Key。";
+            ShowHint("当前无法访问安全存储，无法清除 API Key");
             return;
         }
 
@@ -226,17 +312,19 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            KeyStatusText.Text = $"清除失败：{ex.Message}";
+            ShowHint($"清除失败：{ex.Message}");
             return;
         }
 
         QWeatherKeyBox.Clear();
         UpdateKeyStatus();
+        ShowHint("已清除 API Key，正在刷新天气数据");
+        _ = RefreshWeatherAfterCredentialChangeAsync();
     }
 
     private async void OnRefreshNowClick(object sender, RoutedEventArgs e)
     {
-        if (_session.Coordinator is not { } coordinator || _refreshing)
+        if (_session.Coordinator is not { } coordinator || _refreshing || _detached)
         {
             return;
         }
@@ -260,8 +348,43 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         {
             _refreshing = false;
 
-            if (!_session.IsClosed)
+            if (!_detached)
             {
+                UpdateCacheStatus();
+            }
+        }
+    }
+
+    /// <summary>丢弃现有定位结果并重新探测，天气开启时联动刷新天气。</summary>
+    private async void OnRelocateClick(object sender, RoutedEventArgs e)
+    {
+        if (_detached || _relocating || _session.Coordinator is not { } coordinator)
+        {
+            return;
+        }
+
+        _relocating = true;
+        RelocateButton.IsEnabled = false;
+
+        try
+        {
+            await coordinator.ForceRelocateAndRefreshWeatherAsync(_session.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // 窗口关闭或应用退出时的正常取消。
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowHint("重新定位失败，请稍后重试");
+        }
+        finally
+        {
+            _relocating = false;
+
+            if (!_detached)
+            {
+                UpdateAutoCityStatus();
                 UpdateCacheStatus();
             }
         }
@@ -275,7 +398,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
     private void OnRefreshStateChanged(object? sender, EventArgs e)
     {
-        if (_session.IsClosed || _refreshing)
+        if (_detached || _refreshing)
         {
             return;
         }
@@ -283,12 +406,124 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         UpdateCacheStatus();
     }
 
+    private void OnSessionUpdated(object? sender, EventArgs e)
+    {
+        if (!_detached)
+        {
+            UpdateCacheStatus();
+        }
+    }
+
+    /// <summary>定位状态在后台线程变化，这里切回 UI 线程刷新文案与按钮。</summary>
+    private void OnAutoLocationStateChanged(object? sender, EventArgs e)
+    {
+        if (_detached || Dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(UpdateAutoCityStatus, DispatcherPriority.Background);
+    }
+
+    /// <summary>页面显示后按需触发一次自动定位探测，天气关闭或已有结果时不触发。</summary>
+    private void OnPageVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_detached || !IsVisible)
+        {
+            return;
+        }
+
+        EnsureAutoLocationProbe();
+    }
+
+    /// <summary>检索框输入变化：内置大陆目录优先，本地无命中时才启动防抖查询。</summary>
+    private void OnCityTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_loading || _suppressCityTextChange || _detached)
+        {
+            return;
+        }
+
+        string query = CityBox.Text.Trim();
+        if (query.Length == 0)
+        {
+            _citySearchTimer.Stop();
+            _citySearchSequence++;
+            CancelCitySearch();
+            ClearCityCandidates();
+            return;
+        }
+
+        List<LocationPlace> local = SearchMainlandPlaces(query);
+        if (local.Count > 0)
+        {
+            // 本地命中即为最终结果：不发起任何外部请求。
+            _citySearchTimer.Stop();
+            _citySearchSequence++;
+            CancelCitySearch();
+            ShowCityCandidates(local);
+            return;
+        }
+
+        _citySearchTimer.Stop();
+        _citySearchTimer.Start();
+
+        // 等待远程结果期间先收起旧候选，避免下拉里残留上一次关键词的条目。
+        CityBox.IsDropDownOpen = false;
+    }
+
+    private void OnCitySearchTick(object? sender, EventArgs e)
+    {
+        _citySearchTimer.Stop();
+        _ = SearchOtherRegionsAsync();
+    }
+
+    private void OnCitySelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || _suppressCityTextChange || _detached)
+        {
+            return;
+        }
+
+        if (CityBox.SelectedItem is not LocationPlace place || !place.IsValid)
+        {
+            return;
+        }
+
+        WeatherSettings weather = _session.Settings.Island.Weather;
+        weather.ApplyManualPlace(place);
+        weather.LocationMode = WeatherLocationMode.Manual;
+        _manualSelected = true;
+
+        // 回填选中项的完整地名并收起候选，回填本身不再触发远程检索。
+        _suppressCityTextChange = true;
+        try
+        {
+            CityBox.SelectedItem = null;
+            CityBox.ItemsSource = null;
+            CityBox.Text = place.FullName;
+            CityBox.IsDropDownOpen = false;
+        }
+        finally
+        {
+            _suppressCityTextChange = false;
+        }
+
+        ManualCityHintText.Text = CitySearchHint;
+        SetLocationModeOption(WeatherLocationMode.Manual);
+        Apply();
+    }
+
     /// <summary>同步依赖数据源与定位方式的可见性：和风天气子区、城市两种模式互斥显示。</summary>
     private void UpdateDependentState()
     {
+        if (_detached)
+        {
+            return;
+        }
+
         WeatherSettings weather = _session.Settings.Island.Weather;
         bool qweather = weather.Provider == WeatherProviderKind.QWeather;
-        bool manual = weather.LocationMode == WeatherLocationMode.Manual;
 
         WeatherConfigGroup.Visibility = _session.Settings.Island.WeatherCapsuleEnabled
             ? Visibility.Visible
@@ -297,14 +532,32 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         // Host 与 Key 只在和风天气下出现：Open-Meteo 不需要任何凭据。
         QWeatherConfigRows.Visibility = qweather ? Visibility.Visible : Visibility.Collapsed;
 
-        AutoCityRow.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
-        ManualCityRow.Visibility = manual ? Visibility.Visible : Visibility.Collapsed;
+        AutoCityRow.Visibility = _manualSelected ? Visibility.Collapsed : Visibility.Visible;
+        ManualCityRow.Visibility = _manualSelected ? Visibility.Visible : Visibility.Collapsed;
 
         FallbackRow.Visibility = qweather && IsFallingBack() ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateHostStatus();
         UpdateKeyStatus();
         UpdateCacheStatus();
+        UpdateAutoCityStatus();
+    }
+
+    /// <summary>按定位状态刷新自动定位子区的文案与按钮可用性。</summary>
+    private void UpdateAutoCityStatus()
+    {
+        if (_detached)
+        {
+            return;
+        }
+
+        IAutoLocationService? autoLocation = _autoLocation;
+        LocationProbeState state = autoLocation?.State ?? LocationProbeState.Idle;
+
+        AutoCityStatusText.Text = LocationProbeText.Describe(state, autoLocation?.Current);
+        RelocateButton.IsEnabled = !_relocating
+            && autoLocation is not null
+            && state != LocationProbeState.Locating;
     }
 
     private bool IsFallingBack()
@@ -396,10 +649,245 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     /// <param name="mode">要回显的定位方式。</param>
     private void SetLocationModeOption(WeatherLocationMode mode)
     {
+        bool wasLoading = _loading;
         _loading = true;
-        AutoLocationOption.IsChecked = mode == WeatherLocationMode.Auto;
-        ManualLocationOption.IsChecked = mode == WeatherLocationMode.Manual;
-        _loading = false;
+        _manualSelected = mode == WeatherLocationMode.Manual;
+        AutoLocationOption.IsChecked = !_manualSelected;
+        ManualLocationOption.IsChecked = _manualSelected;
+        _loading = wasLoading;
+    }
+
+    /// <summary>在本地内置目录中检索，返回可直接展示的候选位置。</summary>
+    /// <param name="query">检索关键词。</param>
+    /// <returns>候选位置；未配置组合根或目录无命中时为空集合。</returns>
+    private List<LocationPlace> SearchMainlandPlaces(string query)
+    {
+        if (_session.Composition is not { } composition)
+        {
+            return [];
+        }
+
+        IReadOnlyList<MainlandRegion> regions = composition.RegionCatalog.Search(query, MaxCityCandidates);
+        if (regions.Count == 0)
+        {
+            return [];
+        }
+
+        var places = new List<LocationPlace>(regions.Count);
+        foreach (MainlandRegion region in regions)
+        {
+            if (region.ToPlace() is { } place)
+            {
+                places.Add(place);
+            }
+        }
+
+        return places;
+    }
+
+    /// <summary>防抖到期后查询其他地区接口，结果按请求序号与取消令牌双重校验。</summary>
+    private async Task SearchOtherRegionsAsync()
+    {
+        if (_detached || _session.Composition is not { } composition)
+        {
+            return;
+        }
+
+        string query = CityBox.Text.Trim();
+        if (query.Length == 0)
+        {
+            return;
+        }
+
+        CancelCitySearch();
+
+        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_session.Token);
+        _citySearchCancellation = cancellation;
+        int sequence = ++_citySearchSequence;
+
+        try
+        {
+            IReadOnlyList<LocationPlace> places = await composition.LocationSearch
+                .SearchAsync(query, MaxCityCandidates, cancellation.Token);
+
+            if (_detached || cancellation.IsCancellationRequested || sequence != _citySearchSequence)
+            {
+                return;
+            }
+
+            ShowCityCandidates(places);
+        }
+        catch (OperationCanceledException)
+        {
+            // 输入已变化或窗口关闭：丢弃本次结果。
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!_detached && sequence == _citySearchSequence)
+            {
+                ShowHint("其他地区检索失败，请检查网络后重试");
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_citySearchCancellation, cancellation))
+            {
+                _citySearchCancellation = null;
+            }
+
+            cancellation.Dispose();
+        }
+    }
+
+    /// <summary>更新检索框候选并保留用户当前输入。</summary>
+    /// <param name="places">候选位置；空集合表示没有匹配结果。</param>
+    private void ShowCityCandidates(IReadOnlyList<LocationPlace> places)
+    {
+        if (_detached)
+        {
+            return;
+        }
+
+        string text = CityBox.Text;
+
+        // 换候选会重置选中项并可能清空可编辑文本，回填过程不得再触发检索。
+        _suppressCityTextChange = true;
+        try
+        {
+            CityBox.ItemsSource = places.Count == 0 ? null : places;
+            CityBox.Text = text;
+            CityBox.IsDropDownOpen = places.Count > 0;
+        }
+        finally
+        {
+            _suppressCityTextChange = false;
+        }
+
+        ManualCityHintText.Text = places.Count == 0 ? CitySearchEmptyHint : CitySearchHint;
+    }
+
+    /// <summary>清空检索框候选，恢复默认说明行（输入被清空时使用）。</summary>
+    private void ClearCityCandidates()
+    {
+        if (_detached)
+        {
+            return;
+        }
+
+        _suppressCityTextChange = true;
+        try
+        {
+            CityBox.ItemsSource = null;
+            CityBox.IsDropDownOpen = false;
+        }
+        finally
+        {
+            _suppressCityTextChange = false;
+        }
+
+        ManualCityHintText.Text = CitySearchHint;
+    }
+
+    /// <summary>回填检索框文本，不触发输入处理。</summary>
+    /// <param name="text">要回填的文本。</param>
+    private void SetCityText(string text)
+    {
+        _suppressCityTextChange = true;
+        try
+        {
+            CityBox.Text = text;
+        }
+        finally
+        {
+            _suppressCityTextChange = false;
+        }
+    }
+
+    /// <summary>作废在途检索；令牌由检索方法自身释放。</summary>
+    private void CancelCitySearch()
+    {
+        CancellationTokenSource? cancellation = _citySearchCancellation;
+        _citySearchCancellation = null;
+
+        if (cancellation is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cancellation.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 检索已结束并释放令牌，无需再次取消。
+        }
+    }
+
+    /// <summary>页面显示后按需探测一次：天气关闭、已有结果或非自动定位时均不触发。</summary>
+    private void EnsureAutoLocationProbe()
+    {
+        if (_autoLocation is not { } autoLocation)
+        {
+            return;
+        }
+
+        // 天气关闭时保持网络静默（ADR-0007）：设置页同样不发起定位请求。
+        if (!_session.Settings.Island.WeatherCapsuleEnabled
+            || _session.Settings.Island.Weather.LocationMode != WeatherLocationMode.Auto
+            || autoLocation.State != LocationProbeState.Idle)
+        {
+            return;
+        }
+
+        _ = ProbeAutoLocationAsync(autoLocation);
+    }
+
+    /// <summary>执行一次自动定位探测；结果由状态事件驱动界面更新。</summary>
+    /// <param name="autoLocation">共享的自动定位服务。</param>
+    private async Task ProbeAutoLocationAsync(IAutoLocationService autoLocation)
+    {
+        try
+        {
+            await autoLocation.EnsureLocatedAsync(force: false, _session.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // 窗口关闭时的正常取消。
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // 失败状态由定位服务通知界面，这里不重复提示。
+        }
+    }
+
+    /// <summary>凭据变化后作废天气节拍并立即刷新一次，让新的 API Key 生效。</summary>
+    private async Task RefreshWeatherAfterCredentialChangeAsync()
+    {
+        if (_detached || _session.Coordinator is not { } coordinator)
+        {
+            return;
+        }
+
+        try
+        {
+            await coordinator.RefreshWeatherAfterCredentialChangeAsync(_session.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // 窗口关闭时的正常取消。
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ShowHint("刷新天气数据失败，请稍后重试");
+        }
+        finally
+        {
+            if (!_detached)
+            {
+                UpdateCacheStatus();
+            }
+        }
     }
 
     /// <summary>手动刷新的冷却：按钮立即置灰并逐秒显示剩余时间，到点自动恢复。</summary>
@@ -425,7 +913,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         _refreshCooldownTimer.Stop();
 
-        if (_session.IsClosed)
+        if (_detached)
         {
             return;
         }
@@ -448,7 +936,13 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     private void Apply()
     {
         _applyTimer.Stop();
-        _session.SaveAndApply();
+
+        string? error = _session.SaveAndApply();
+        if (!string.IsNullOrEmpty(error))
+        {
+            ShowHint(error);
+        }
+
         UpdateDependentState();
     }
 
@@ -462,6 +956,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         _session.Settings.Island.WeatherCapsuleEnabled = WeatherCapsuleSwitch.IsChecked == true;
         Apply();
+        EnsureAutoLocationProbe();
     }
 
     private void OnOpenMeteoAttributionClick(object sender, RoutedEventArgs e)
@@ -469,6 +964,21 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
     private void OnLicenseAttributionClick(object sender, RoutedEventArgs e)
         => _ = SettingsSession.TryOpenUrl("https://creativecommons.org/licenses/by/4.0/");
+
+    /// <summary>在设置窗口顶部浮层展示一条非模态反馈。</summary>
+    /// <param name="text">提示文本；浮层文案按规范不加句末句号。</param>
+    private void ShowHint(string? text)
+    {
+        if (_detached || string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        if (Window.GetWindow(this) is SettingsWindow window)
+        {
+            window.ShowHint(text.TrimEnd('。'));
+        }
+    }
 
     private static bool TryReadTag(object sender, out string tag)
     {

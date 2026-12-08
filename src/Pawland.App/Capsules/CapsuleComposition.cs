@@ -15,11 +15,12 @@ namespace Pawland.App.Capsules;
 
 /// <summary>
 /// 信息胶囊的组合根（ADR-0001、ADR-0007、ADR-0008）：装配凭据存储、共享 <see cref="HttpClient"/>、
-/// 篡改猴桥接状态与协议分发器，以及天气与模型用量两个服务。
+/// 篡改猴桥接状态与协议分发器，以及双路径定位、天气与模型用量三个服务。
 /// </summary>
 /// <remarks>
 /// <para>凭据只经 <see cref="DpapiSecretStore"/> 落在 <see cref="PawlandPaths.CredentialsDirectory"/>，
 /// 本类不接触明文配置文件；缓存统一落在 <see cref="PawlandPaths.CacheDirectory"/>。</para>
+/// <para>定位服务在组合根创建一次并共享：设置页读取定位状态、天气胶囊按需索取位置，两者看到的状态一致。</para>
 /// <para>天气数据源可以在运行期切换，因此服务按需重建；模型用量来源只受各自开关控制。</para>
 /// <para>本类由 <see cref="App"/> 持有，设置窗口复用同一组服务实例与桥接状态。</para>
 /// </remarks>
@@ -37,6 +38,10 @@ internal sealed class CapsuleComposition : IDisposable
 
     private readonly PawlandSettings _settings;
     private readonly HttpClient _httpClient;
+    private readonly ISystemLocaleProvider _locale;
+    private readonly IMainlandRegionCatalog _regionCatalog;
+    private readonly ILocationSearchService _locationSearch;
+    private readonly IAutoLocationService _autoLocation;
 
     /// <summary>初始化胶囊服务组合根并创建共享安全存储、日志与 HTTP 客户端。</summary>
     /// <param name="settings">已加载的配置，运行期修改后按最新值装配服务。</param>
@@ -59,6 +64,24 @@ internal sealed class CapsuleComposition : IDisposable
             Timeout = NetworkTimeout,
         };
 
+        // 系统区域与显示语言只读一次，天气、地理编码与自动定位共用同一份信号（ADR-0007）。
+        _locale = new SystemLocaleProvider();
+        _regionCatalog = new MainlandRegionCatalog();
+        _locationSearch = new LocationSearchService(_regionCatalog, new OpenMeteoPlaceSearchService(_httpClient, _locale));
+
+        var locationCache = new JsonFileCache<LocationCacheState>(
+            Path.Combine(PawlandPaths.CacheDirectory, AutoLocationService.DefaultCacheFileName),
+            LocationJsonContext.Default.LocationCacheState);
+
+        // 自动定位独立于天气模块，天气关闭时由调度器负责不调用它，服务本身不做开关判断。
+        _autoLocation = new AutoLocationService(
+            _locale,
+            new ItdogIpCityLookup(_httpClient),
+            _regionCatalog,
+            new IpWhoisLocationLookup(_httpClient, _locale),
+            new GeoJsLocationLookup(_httpClient),
+            locationCache);
+
         // 桥接配对状态与脚本分发器与胶囊服务共用同一份加密安全存储（ADR-0008）。
         BridgeAuth = new QuotaBridgeAuth(Secrets);
         BridgeIngestor = new UserscriptQuotaIngestor();
@@ -78,6 +101,18 @@ internal sealed class CapsuleComposition : IDisposable
 
     /// <summary>共享的 HTTP 客户端，随应用退出统一释放。</summary>
     public HttpClient HttpClient => _httpClient;
+
+    /// <summary>系统区域与显示语言信号，天气数据源、地理编码与自动定位共用同一份。</summary>
+    public ISystemLocaleProvider Locale => _locale;
+
+    /// <summary>内置中国大陆区划目录，手动检索与自动定位匹配共用同一份内存索引。</summary>
+    public IMainlandRegionCatalog RegionCatalog => _regionCatalog;
+
+    /// <summary>手动地点检索服务：内置目录优先，本地无命中时才查询其他地区接口。</summary>
+    public ILocationSearchService LocationSearch => _locationSearch;
+
+    /// <summary>应用级共享的自动定位服务，设置页与天气胶囊读取同一份定位状态。</summary>
+    public IAutoLocationService AutoLocation => _autoLocation;
 
     /// <summary>
     /// 用户选了和风天气但没有可用的专属 Host 时，服务会退回 Open-Meteo。
@@ -109,7 +144,7 @@ internal sealed class CapsuleComposition : IDisposable
             _settings.Island.Weather,
             CreateWeatherProvider(quotaTracker),
             cache,
-            new IdleAutoLocationService(),
+            _autoLocation,
             CreateWeatherLocationResolver(quotaTracker));
     }
 
@@ -170,7 +205,7 @@ internal sealed class CapsuleComposition : IDisposable
             && weather.Provider == WeatherProviderKind.QWeather
             && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out string host))
         {
-            return new QWeatherProvider(_httpClient, Secrets, quotaTracker, host);
+            return new QWeatherProvider(_httpClient, Secrets, quotaTracker, host, locale: _locale);
         }
 
         return new OpenMeteoWeatherProvider(_httpClient);
@@ -189,7 +224,7 @@ internal sealed class CapsuleComposition : IDisposable
             && weather.Provider == WeatherProviderKind.QWeather
             && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out string host))
         {
-            resolvers.Add(new QWeatherGeocodingService(_httpClient, Secrets, quotaTracker, host));
+            resolvers.Add(new QWeatherGeocodingService(_httpClient, Secrets, quotaTracker, host, _locale));
         }
 
         var cache = new JsonFileCache<WeatherLocationMapState>(
@@ -209,38 +244,5 @@ internal sealed class CapsuleComposition : IDisposable
             && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out _)
             ? new MonthlyQuotaTracker(Path.Combine(PawlandPaths.CacheDirectory, QWeatherQuotaFileName))
             : null;
-    }
-
-    /// <summary>
-    /// 自动定位的空实现：状态恒为未定位，始终没有可用位置，也不发起任何网络探测。
-    /// </summary>
-    /// <remarks>自动模式的天气刷新据此直接给出「无法确定当前位置」的提示，不会误用其他来源的位置。</remarks>
-    private sealed class IdleAutoLocationService : IAutoLocationService
-    {
-        /// <inheritdoc />
-        public LocationProbeState State => LocationProbeState.Idle;
-
-        /// <inheritdoc />
-        public LocationPlace? Current => null;
-
-        /// <inheritdoc />
-        public DateTimeOffset? ResolvedAt => null;
-
-        /// <inheritdoc />
-        public event EventHandler? StateChanged
-        {
-            add { }
-            remove { }
-        }
-
-        /// <inheritdoc />
-        /// <returns>始终为 <see langword="null"/>，即没有可用位置。</returns>
-        public Task<LocationPlace?> EnsureLocatedAsync(bool force = false, CancellationToken cancellationToken = default)
-            => Task.FromResult<LocationPlace?>(null);
-
-        /// <inheritdoc />
-        public void Reset()
-        {
-        }
     }
 }

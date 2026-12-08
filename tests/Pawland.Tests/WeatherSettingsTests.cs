@@ -257,6 +257,31 @@ public sealed class WeatherSettingsTests : IDisposable
         Assert.Equal(WeatherLocationMode.Auto, weather.LocationMode);
     }
 
+    [Fact]
+    public void LocationSignature_ChangesWithModeAndManualPlace()
+    {
+        // 签名是天气调度判定「是否需要重置节拍」的唯一依据，必须随定位方式与位置键变化。
+        var weather = new WeatherSettings();
+        string autoSignature = weather.LocationSignature;
+
+        Assert.Equal("Auto|", autoSignature);
+
+        weather.ApplyManualPlace(WestLakePlace());
+        weather.LocationMode = WeatherLocationMode.Manual;
+        string manualSignature = weather.LocationSignature;
+
+        Assert.NotEqual(autoSignature, manualSignature);
+        Assert.Contains("330106", manualSignature, StringComparison.Ordinal);
+
+        // 换成另一处地点：定位方式未变，签名仍应变化。
+        weather.ApplyManualPlace(OtherRegionPlace());
+        Assert.NotEqual(manualSignature, weather.LocationSignature);
+
+        // 切回自动定位：手动位置键残留不再参与定位目标，签名回到仅有定位方式。
+        weather.LocationMode = WeatherLocationMode.Auto;
+        Assert.StartsWith("Auto|", weather.LocationSignature, StringComparison.Ordinal);
+    }
+
     /// <summary>写入一份原始配置文件，由加载流程触发归一化。</summary>
     /// <param name="json">配置文件内容。</param>
     private void WriteJson(string json)

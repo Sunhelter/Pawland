@@ -4,6 +4,7 @@ using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
+using Pawland.Core.Location;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
 
@@ -46,6 +47,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     private AiQuotaCapsuleService _quota;
     private QuotaBridgeServer? _bridge;
     private string _weatherSignature;
+    private string _locationSignature;
     private int _bridgePort;
 
     private CancellationTokenSource? _session;
@@ -69,6 +71,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         _dispatcher = dispatcher;
 
         _weatherSignature = BuildWeatherSignature();
+        _locationSignature = _settings.Island.Weather.LocationSignature;
         _weather = composition.CreateWeatherService();
         _quota = composition.CreateAiQuotaService();
         _carousel = new AiQuotaCarouselState(settings.Island.AiQuota);
@@ -100,6 +103,12 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     /// <summary>当前模型用量胶囊服务实例。</summary>
     public AiQuotaCapsuleService Quota => _quota;
+
+    /// <summary>
+    /// 共享的自动定位服务（ADR-0007）：设置页读取定位状态并触发重新定位，天气胶囊在自动模式下索取位置。
+    /// </summary>
+    /// <remarks><see cref="IAutoLocationService.StateChanged"/> 在后台线程触发，订阅方需自行切回 UI 线程。</remarks>
+    public IAutoLocationService AutoLocation => _composition.AutoLocation;
 
     /// <summary>桥接配对认证管理器，供设置页展示配对状态与吊销令牌（ADR-0008）。</summary>
     public QuotaBridgeAuth BridgeAuth => _composition.BridgeAuth;
@@ -326,6 +335,18 @@ internal sealed class CapsuleCoordinator : IDisposable
             _weather.RestoreFromCache();
         }
 
+        // 定位方式或手动位置变化后作废刷新节拍，让下一个周期不再沿用旧间隔与退避。
+        bool locationChanged = !string.Equals(
+            _settings.Island.Weather.LocationSignature,
+            _locationSignature,
+            StringComparison.Ordinal);
+
+        if (locationChanged)
+        {
+            _locationSignature = _settings.Island.Weather.LocationSignature;
+            _weather.ResetSchedule(clearAutoLocation: false);
+        }
+
         // 桥接端口变化要重建监听：旧端口的监听必须先停，否则新服务会因独占绑定失败。
         if (_settings.Island.AiQuota.BridgePort != _bridgePort)
         {
@@ -349,6 +370,12 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
 
         UpdateCarouselTimer();
+
+        if (locationChanged)
+        {
+            OnLocationChanged();
+        }
+
         PublishUpdated();
     }
 
@@ -401,6 +428,22 @@ internal sealed class CapsuleCoordinator : IDisposable
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         await RefreshWeatherAsync(force: true, linked.Token).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 丢弃现有定位结果并重新探测，随后立即刷新一次天气。供设置页「重新定位」入口使用。
+    /// </summary>
+    /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
+    /// <remarks>天气胶囊关闭时直接返回，保持网络静默（ADR-0007）。</remarks>
+    public Task ForceRelocateAndRefreshWeatherAsync(CancellationToken cancellationToken = default)
+        => ResetWeatherAndRefreshAsync(clearAutoLocation: true, cancellationToken);
+
+    /// <summary>
+    /// 凭据变化后作废刷新节拍并立即刷新一次天气，让新保存或已清除的 API Key 立刻生效。
+    /// </summary>
+    /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
+    /// <remarks>不清除定位结果：凭据变更不影响当前位置。天气胶囊关闭时直接返回。</remarks>
+    public Task RefreshWeatherAfterCredentialChangeAsync(CancellationToken cancellationToken = default)
+        => ResetWeatherAndRefreshAsync(clearAutoLocation: false, cancellationToken);
 
     /// <summary>
     /// 手动刷新单个模型用量来源，供设置页卡片上的「立即刷新」使用。
@@ -646,6 +689,71 @@ internal sealed class CapsuleCoordinator : IDisposable
         {
             EndRefresh();
             PublishUpdated();
+        }
+    }
+
+    /// <summary>作废刷新节拍后立即刷新一次天气，供定位变化与凭据变化共用。</summary>
+    /// <param name="clearAutoLocation">是否同时丢弃现有定位结果并触发重新探测。</param>
+    /// <param name="cancellationToken">调用方取消令牌。</param>
+    /// <remarks>天气胶囊关闭时直接返回，不发起任何定位或天气请求（ADR-0007）。</remarks>
+    private async Task ResetWeatherAndRefreshAsync(bool clearAutoLocation, CancellationToken cancellationToken)
+    {
+        if (_disposed || cancellationToken.IsCancellationRequested || !_settings.Island.WeatherCapsuleEnabled)
+        {
+            return;
+        }
+
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+
+        // 先作废节拍再刷新：即使本轮失败，「当前数据」也会立即反映新位置的结果。
+        _weather.ResetSchedule(clearAutoLocation);
+        await RefreshWeatherAsync(force: true, linked.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>定位配置变化后按需探测与刷新：天气关闭时不发起任何网络请求。</summary>
+    private void OnLocationChanged()
+    {
+        if (_disposed || !_settings.Island.WeatherCapsuleEnabled)
+        {
+            return;
+        }
+
+        CancellationToken token;
+        lock (_gate)
+        {
+            token = _session is { } session ? session.Token : _lifetime.Token;
+        }
+
+        // 切回自动定位且没有有效结果（未定位或上次失败）时先探测：
+        // 设置页的定位状态与随后的天气刷新都依赖它，已定位则沿用 6 小时内的缓存。
+        if (_settings.Island.Weather.LocationMode == WeatherLocationMode.Auto
+            && _composition.AutoLocation.State is not LocationProbeState.Resolved)
+        {
+            _ = EnsureAutoLocationAsync(token);
+        }
+
+        // 岛体活跃时立即刷新，不等待下一轮 15 分钟周期。
+        if (IsActive)
+        {
+            _ = RefreshWeatherAsync(force: true, token);
+        }
+    }
+
+    /// <summary>按需触发一次自动定位探测；失败由定位服务自身记录状态，这里只收敛异常。</summary>
+    /// <param name="token">本会话取消令牌。</param>
+    private async Task EnsureAutoLocationAsync(CancellationToken token)
+    {
+        try
+        {
+            await _composition.AutoLocation.EnsureLocatedAsync(force: false, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 隐藏或退出时的正常取消。
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "location/probe", ex);
         }
     }
 

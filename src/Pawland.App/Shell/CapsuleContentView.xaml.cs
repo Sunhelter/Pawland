@@ -81,7 +81,7 @@ internal sealed partial class CapsuleContentView : UserControl
         SlotPanel.Opacity = isGhost ? 0.72 : 1.0;
     }
 
-    /// <summary>生成天气槽位的悬停提示：城市、描述与数据时间。</summary>
+    /// <summary>生成天气槽位的悬停提示：城市、描述与数据时间。城市只取末级简短地名（ADR-0007）。</summary>
     private static string BuildWeatherTooltip(WeatherSnapshot? weather)
     {
         if (weather is null)

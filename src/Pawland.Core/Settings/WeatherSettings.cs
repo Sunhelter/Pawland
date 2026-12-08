@@ -71,6 +71,13 @@ public sealed class WeatherSettings
     [JsonIgnore]
     public bool HasManualPlace => ToPlace() is not null;
 
+    /// <summary>
+    /// 定位配置的变更签名：定位方式与手动位置键共同决定是否需要重置天气调度。
+    /// </summary>
+    /// <value>形如 <c>Auto|</c> 或 <c>Manual|330106</c>；签名变化即代表定位目标已改变。</value>
+    [JsonIgnore]
+    public string LocationSignature => string.Concat(LocationMode.ToString(), "|", LocationKey);
+
     /// <summary>把配置中的手动位置字段转换为统一位置模型。</summary>
     /// <returns>可用的位置；位置键、展示名、时区或坐标不完整时为 <see langword="null"/>。</returns>
     public LocationPlace? ToPlace()
