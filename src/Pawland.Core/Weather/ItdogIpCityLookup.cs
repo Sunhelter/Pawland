@@ -71,7 +71,7 @@ public sealed class ItdogIpCityLookup : IIpCityLookup
                 '/',
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-            // 分段格式为「国家/省/市[/运营商]」，至少需要包含国家与省两段。
+            // 分段格式为「地区/省/市[/运营商]」，至少包含前两段。
             if (segments.Length < 2)
             {
                 return null;
