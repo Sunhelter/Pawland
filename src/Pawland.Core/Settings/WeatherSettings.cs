@@ -9,10 +9,11 @@ namespace Pawland.Core.Settings;
 /// 和风天气的 API Key 经由 <see cref="Pawland.Core.Security.ISecretStore"/>。
 /// </summary>
 /// <remarks>
-/// <para>手动定位保存统一位置模型（<see cref="LocationPlace"/>）的字段：位置键、坐标、时区与展示名；
-/// 数据源专用位置参数（和风官方 <c>LocationID</c>）由第二层按当前数据源转换并单独缓存。</para>
-/// <para>手动模式下位置信息不完整时，<see cref="Normalize"/> 会将定位方式回退至
-/// <see cref="WeatherLocationMode.Auto"/>，避免出现「已选手动但没有任何可用位置」的状态。</para>
+/// <para>当前城市保存统一位置模型（<see cref="LocationPlace"/>）的字段：位置键、坐标、时区与展示名，
+/// 以及确定来源与确定时刻；数据源专用位置参数（和风官方 <c>LocationID</c>）由第二层按当前数据源转换并单独缓存。</para>
+/// <para>城市只有一份，自动定位与手动选择都写入同一组字段；<see cref="LocationMode"/> 只表示
+/// 由谁继续维护它。位置信息不完整时 <see cref="Normalize"/> 会清除来源，并把定位方式回退至
+/// <see cref="WeatherLocationMode.Auto"/>，避免出现「已选手动但没有任何可用城市」的状态。</para>
 /// </remarks>
 public sealed class WeatherSettings
 {
@@ -67,16 +68,15 @@ public sealed class WeatherSettings
     /// <summary>刷新间隔（分钟），始终为 <see cref="RefreshIntervalOptions"/> 中的一档。</summary>
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
 
-    /// <summary>是否已配置完整可用的手动位置。</summary>
+    /// <summary>是否已确定可用的当前城市。</summary>
     [JsonIgnore]
-    public bool HasManualPlace => ToPlace() is not null;
+    public bool HasPlace => ToPlace() is not null;
 
-    /// <summary>
-    /// 定位配置的变更签名：定位方式与手动位置键共同决定是否需要重置天气调度。
-    /// </summary>
-    /// <value>形如 <c>Auto|</c> 或 <c>Manual|330106</c>；签名变化即代表定位目标已改变。</value>
-    [JsonIgnore]
-    public string LocationSignature => string.Concat(LocationMode.ToString(), "|", LocationKey);
+    /// <summary>当前城市的确定来源，说明这次城市是自动探测还是用户手动选择得到的。</summary>
+    public PlaceOrigin PlaceOrigin { get; set; } = PlaceOrigin.None;
+
+    /// <summary>当前城市的确定时刻；自动定位据此判断是否已超过有效期。</summary>
+    public DateTimeOffset? PlaceResolvedAt { get; set; }
 
     /// <summary>把配置中的手动位置字段转换为统一位置模型。</summary>
     /// <returns>可用的位置；位置键、展示名、时区或坐标不完整时为 <see langword="null"/>。</returns>
@@ -106,10 +106,12 @@ public sealed class WeatherSettings
         return place.IsValid ? place : null;
     }
 
-    /// <summary>把统一位置模型写入手动位置字段，不改动定位方式与数据源。</summary>
-    /// <param name="place">用户选定的位置。</param>
+    /// <summary>把统一位置模型写入当前城市字段，不改动定位方式与数据源。</summary>
+    /// <param name="place">已确定的城市位置。</param>
+    /// <param name="origin">本次确定的来源。</param>
+    /// <param name="resolvedAt">确定时刻；自动定位的失效判定与写盘回读都依赖它，传 <see langword="null"/> 表示已失效。</param>
     /// <exception cref="ArgumentNullException"><paramref name="place"/> 为 <see langword="null"/>。</exception>
-    public void ApplyManualPlace(LocationPlace place)
+    public void ApplyPlace(LocationPlace place, PlaceOrigin origin, DateTimeOffset? resolvedAt)
     {
         ArgumentNullException.ThrowIfNull(place);
 
@@ -120,6 +122,8 @@ public sealed class WeatherSettings
         Latitude = place.Latitude;
         Longitude = place.Longitude;
         TimeZone = place.TimeZone;
+        PlaceOrigin = origin;
+        PlaceResolvedAt = resolvedAt;
     }
 
     /// <summary>
@@ -167,7 +171,7 @@ public sealed class WeatherSettings
         TimeZone = Clean(TimeZone);
         QWeatherHost = Clean(QWeatherHost);
 
-        // 坐标越界时整组位置字段视为无效，避免残留的展示名让手动模式看起来仍然可用。
+        // 坐标越界时整组位置字段视为无效，避免残留的展示名让定位方式看起来仍然可用。
         if (!LocationPlace.IsValidCoordinate(Latitude, Longitude))
         {
             IsMainlandChina = false;
@@ -181,9 +185,20 @@ public sealed class WeatherSettings
 
         RefreshIntervalMinutes = SnapRefreshIntervalMinutes(RefreshIntervalMinutes);
 
-        if (LocationMode == WeatherLocationMode.Manual && !HasManualPlace)
+        if (!HasPlace)
         {
-            LocationMode = WeatherLocationMode.Auto;
+            PlaceOrigin = PlaceOrigin.None;
+            PlaceResolvedAt = null;
+
+            if (LocationMode == WeatherLocationMode.Manual)
+            {
+                LocationMode = WeatherLocationMode.Auto;
+            }
+        }
+        else if (PlaceOrigin == PlaceOrigin.None)
+        {
+            // 旧配置里没有来源字段，存在可用城市即视为用户手动选择。
+            PlaceOrigin = PlaceOrigin.Manual;
         }
     }
 

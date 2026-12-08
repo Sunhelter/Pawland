@@ -38,6 +38,42 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
     /// <summary>表示不匹配的档次。</summary>
     private const int NoMatch = -1;
 
+    /// <summary>区划代码完全相等的档次。</summary>
+    private const int ScoreCodeExact = 0;
+
+    /// <summary>区划代码前缀命中的档次。</summary>
+    private const int ScoreCodePrefix = 5;
+
+    /// <summary>省名、市名或区县名完全相等的起始档次，逐级加一。</summary>
+    private const int ScoreNameExactBase = 10;
+
+    /// <summary>省名、市名或区县名前缀命中的起始档次，逐级加一。</summary>
+    private const int ScoreNamePrefixBase = 20;
+
+    /// <summary>单级拼音完全相等的档次。</summary>
+    private const int ScorePinyinExact = 15;
+
+    /// <summary>单级拼音前缀命中的档次。</summary>
+    private const int ScorePinyinPrefix = 25;
+
+    /// <summary>展示名包含关键词的档次。</summary>
+    private const int ScoreFullNameContains = 40;
+
+    /// <summary>省市区拼接文本包含关键词的档次。</summary>
+    private const int ScoreConcatContains = 50;
+
+    /// <summary>归一化文本包含关键词的档次。</summary>
+    private const int ScoreNormalizedContains = 60;
+
+    /// <summary>省级层级序号。</summary>
+    private const int ProvinceLevel = 0;
+
+    /// <summary>市级层级序号。</summary>
+    private const int CityLevel = 1;
+
+    /// <summary>区县级层级序号。</summary>
+    private const int DistrictLevel = 2;
+
     private readonly Lazy<CatalogIndex> _index;
 
     /// <summary>用程序集内置的中国大陆区划数据构造目录。</summary>
@@ -339,46 +375,42 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
     /// <summary>计算条目对单个关键词的匹配档次。</summary>
     /// <param name="entry">检索条目。</param>
     /// <param name="token">查询关键词。</param>
-    /// <returns>0 至 5 为相关度档次，-1 表示不匹配。</returns>
+    /// <returns>相关度档次，越小越靠前；<c>-1</c> 表示不匹配。</returns>
+    /// <remarks>
+    /// 档次由「匹配强度 × 行政层级」共同决定：完全相等强于前缀，前缀强于包含；
+    /// 同一强度下层级越粗越靠前。这样「西安」先给出西安市，「西安区」这类同名市辖区排在后面，
+    /// 而不是依赖区划代码顺序。
+    /// </remarks>
     private static int ScoreToken(CatalogEntry entry, string token)
     {
         MainlandRegion region = entry.Region;
 
-        if (string.Equals(region.Code, token, StringComparison.Ordinal)
-            || string.Equals(region.ShortName, token, StringComparison.Ordinal))
+        if (string.Equals(region.Code, token, StringComparison.Ordinal))
         {
-            return 0;
-        }
-
-        if (string.Equals(region.Province, token, StringComparison.Ordinal)
-            || string.Equals(region.City, token, StringComparison.Ordinal)
-            || string.Equals(region.District, token, StringComparison.Ordinal))
-        {
-            return 1;
+            return ScoreCodeExact;
         }
 
         if (IsAllDigits(token) && region.Code.StartsWith(token, StringComparison.Ordinal))
         {
-            return 1;
+            return ScoreCodePrefix;
         }
 
-        if (region.Province.StartsWith(token, StringComparison.Ordinal)
-            || region.City.StartsWith(token, StringComparison.Ordinal)
-            || region.District.StartsWith(token, StringComparison.Ordinal))
+        int nameScore = ScoreNameLevel(region, token);
+        if (nameScore != NoMatch)
         {
-            return 2;
+            return nameScore;
         }
 
         if (region.FullName.Contains(token, StringComparison.Ordinal))
         {
-            return 3;
+            return ScoreFullNameContains;
         }
 
         // 不带空格的完整名（如「浙江省杭州市西湖区」）同样可以命中。
         if (string.Concat(region.Province, region.City, region.District)
             .Contains(token, StringComparison.Ordinal))
         {
-            return 4;
+            return ScoreConcatContains;
         }
 
         int pinyinScore = ScorePinyin(entry, token);
@@ -387,13 +419,60 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
             return pinyinScore;
         }
 
-        return ContainsNormalized(region, token) ? 5 : NoMatch;
+        return ContainsNormalized(region, token) ? ScoreNormalizedContains : NoMatch;
+    }
+
+    /// <summary>按省、市、区县三级给出名称匹配档次。</summary>
+    /// <param name="region">待匹配的区划。</param>
+    /// <param name="token">查询关键词。</param>
+    /// <returns>相关度档次；三级都不匹配时为 <see cref="NoMatch"/>。</returns>
+    private static int ScoreNameLevel(MainlandRegion region, string token)
+    {
+        int best = MatchLevel(region.Province, token, ProvinceLevel);
+        best = Better(best, MatchLevel(region.City, token, CityLevel));
+        best = Better(best, MatchLevel(region.District, token, DistrictLevel));
+
+        return best;
+    }
+
+    /// <summary>在两条档次里取更靠前的一条。</summary>
+    /// <param name="current">当前档次。</param>
+    /// <param name="candidate">候选档次。</param>
+    /// <returns>更小且有效的档次；两者都无效时为 <see cref="NoMatch"/>。</returns>
+    private static int Better(int current, int candidate)
+    {
+        if (candidate == NoMatch)
+        {
+            return current;
+        }
+
+        return current == NoMatch || candidate < current ? candidate : current;
+    }
+
+    /// <summary>计算单个层级名称的匹配档次。</summary>
+    /// <param name="text">该层级的名称，如「西安市」「西湖区」。</param>
+    /// <param name="token">查询关键词。</param>
+    /// <param name="level">层级序号：省 <c>0</c>、市 <c>1</c>、区县 <c>2</c>。</param>
+    /// <returns>相关度档次；不匹配时为 <see cref="NoMatch"/>。</returns>
+    private static int MatchLevel(string text, string token, int level)
+    {
+        if (text.Length == 0)
+        {
+            return NoMatch;
+        }
+
+        if (string.Equals(text, token, StringComparison.Ordinal))
+        {
+            return ScoreNameExactBase + level;
+        }
+
+        return text.StartsWith(token, StringComparison.Ordinal) ? ScoreNamePrefixBase + level : NoMatch;
     }
 
     /// <summary>计算拼音匹配档次。</summary>
     /// <param name="entry">检索条目。</param>
     /// <param name="token">查询关键词。</param>
-    /// <returns>2 为单级完全相等，4 为单级前缀；关键词不是纯拼音或未命中时为 -1。</returns>
+    /// <returns><see cref="ScorePinyinExact"/> 为单级完全相等，<see cref="ScorePinyinPrefix"/> 为单级前缀；关键词不是纯拼音或未命中时为 <see cref="NoMatch"/>。</returns>
     /// <remarks>
     /// 只在层级边界上比较：关键词必须与某一级拼音完全相等，或是某一级拼音的前缀。
     /// 不做整串任意子串匹配，避免「us」命中「xushui」、「ny」命中「shunyi」这类音节内部片段。
@@ -409,12 +488,12 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
         if (ContainsLevel(entry.PinyinLevels, pinyin, exact: true)
             || ContainsLevel(entry.PinyinShortLevels, pinyin, exact: true))
         {
-            return 2;
+            return ScorePinyinExact;
         }
 
         return ContainsLevel(entry.PinyinLevels, pinyin, exact: false)
             || ContainsLevel(entry.PinyinShortLevels, pinyin, exact: false)
-            ? 4
+            ? ScorePinyinPrefix
             : NoMatch;
     }
 

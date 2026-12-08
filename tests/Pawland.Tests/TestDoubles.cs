@@ -330,17 +330,14 @@ internal sealed class StubWeatherLocationResolver : IPlaceWeatherLocationResolve
     }
 }
 
-/// <summary>可控的独立自动定位桩，用于验证天气调度对定位服务的依赖而不访问网络。</summary>
+/// <summary>可控的自动定位桩，用于验证探测时机与结果回写而不访问网络。</summary>
 internal sealed class StubAutoLocationService : IAutoLocationService
 {
     /// <inheritdoc />
     public LocationProbeState State { get; set; } = LocationProbeState.Idle;
 
-    /// <inheritdoc />
-    public LocationPlace? Current { get; set; }
-
-    /// <inheritdoc />
-    public DateTimeOffset? ResolvedAt { get; set; }
+    /// <summary>探测成功时写入的当前城市真源；为 <see langword="null"/> 时只返回结果。</summary>
+    public ICurrentPlaceService? CurrentPlace { get; set; }
 
     /// <summary>下一次 <see cref="EnsureLocatedAsync"/> 返回的位置；为 <see langword="null"/> 时模拟定位失败。</summary>
     public LocationPlace? Result { get; set; }
@@ -378,7 +375,11 @@ internal sealed class StubAutoLocationService : IAutoLocationService
             await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        Current = Result;
+        if (Result is { } place)
+        {
+            CurrentPlace?.ApplyAutoLocation(place);
+        }
+
         return Result;
     }
 
@@ -386,9 +387,8 @@ internal sealed class StubAutoLocationService : IAutoLocationService
     public void Reset()
     {
         ResetCount++;
-        Current = null;
-        ResolvedAt = null;
         State = LocationProbeState.Idle;
+        CurrentPlace?.InvalidateAutoLocation();
     }
 }
 

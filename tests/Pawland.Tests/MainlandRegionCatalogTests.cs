@@ -106,6 +106,33 @@ public sealed class MainlandRegionCatalogTests
     }
 
     [Fact]
+    public void Search_ByCityName_PutsThatCityBeforeSameNamedDistrict()
+    {
+        // 「西安」既是陕西省西安市的名字，也撞上吉林、黑龙江的两个同名市辖区：
+        // 市级命中必须排在区县级命中之前，不能退化成区划代码顺序。
+        List<MainlandRegion> results = [.. _catalog.Search("西安", maxResults: 20)];
+
+        int cityIndex = results.FindIndex(region => string.Equals(region.City, "西安市", StringComparison.Ordinal));
+        int districtIndex = results.FindIndex(region => string.Equals(region.ShortName, "西安区", StringComparison.Ordinal));
+
+        Assert.True(cityIndex >= 0);
+        Assert.True(districtIndex < 0 || cityIndex < districtIndex);
+    }
+
+    [Fact]
+    public void Search_ByCityPrefix_PutsThatCityBeforeSameNamedDistrict()
+    {
+        // 市级前缀命中同样优先于区县级前缀命中。
+        List<MainlandRegion> results = [.. _catalog.Search("杭州", maxResults: 20)];
+
+        int cityIndex = results.FindIndex(region => string.Equals(region.City, "杭州市", StringComparison.Ordinal));
+
+        // 杭州市整批排在最前，前面不应出现其他城市或同名区县。
+        Assert.Equal(0, cityIndex);
+        Assert.All(results, region => Assert.Equal("杭州市", region.City));
+    }
+
+    [Fact]
     public void Search_ByRegionCode_ReturnsTarget()
     {
         IReadOnlyList<MainlandRegion> results = _catalog.Search("330106");

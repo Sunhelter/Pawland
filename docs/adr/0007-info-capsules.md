@@ -13,7 +13,8 @@
 ## 2. 双路径定位与独立自动定位服务（`Pawland.Core/Location/`）
 
 - **术语与政治中性口径**：代码、注释、文档与界面统一使用「中国大陆」与「其他地区」作为分流口径，不使用「国家」「国别」「国内外」等限定词；行政层级展示名仅做相邻同名去重拼接，不附加主权类前缀标签。
-- **系统区域与语言信号（`ISystemLocaleProvider`）**：通过 `.NET` 读取系统区域格式（`RegionInfo.CurrentRegion`）与显示语言（`CultureInfo.CurrentUICulture`），不读取 Windows GeoID。区域格式仅决定首次自动定位的起始接口（`CN` 优先探测 `ipv4.itdog.cn`，非 `CN` 优先探测 `ipwho.is`），拿到基础位置后全部逻辑以位置对象本身为准；显示语言按各公共接口支持集安全映射后透传（`ipwho.is`、Open-Meteo、和风天气）。
+- **系统区域与语言信号（`ISystemLocaleProvider`）**：通过 `.NET` 读取系统区域格式（`RegionInfo.CurrentRegion`）与显示语言（`CultureInfo.CurrentUICulture`），不读取 Windows GeoID。区域格式只在首次安装、还没有任何城市时决定自动定位的起始接口（`CN` 优先探测 `ipv4.itdog.cn`，非 `CN` 优先探测 `ipwho.is`）；一旦确定过城市，后续方向一律以当前城市所在地区为准，不再读取区域格式。显示语言按各公共接口支持集安全映射后透传（`ipwho.is`、Open-Meteo、和风天气）。
+- **当前城市单一真源（`ICurrentPlaceService`）**：城市是天气与定位共同的主体对象，自动探测与手动检索都只是确定它的手段。真源持有位置（`LocationPlace`）、来源（`PlaceOrigin`：`None` / `Auto` / `Manual`）与确定时刻，并对外提供 `Changed` 事件；`WeatherSettings` 以单份位置字段持久化这三项（`settings.json`），不再有第二个存储位置的文件。只有来源为 `Auto` 的城市按 6 小时有效期失效，`Manual` 确定的城市不会过期；`WeatherSettings.LocationMode` 退化为维护策略（由探测还是由用户继续更新城市），不再参与取值分支。
 - **路径一：中国大陆（内置离线对照表）**：
   - 由 `tools/build_mainland_regions.py` 基于开源项目 `xiangyuecn/AreaCity-JsSpider-StatsGov`（MIT）离线生成，提取中国大陆 31 个省级行政区的区县级封顶条目 2,849 条（剔除乡镇与边界多边形，直辖市去除虚拟「市辖区」「县」归集层，不设区地级市与省直辖县按两段保留），将高德 `GCJ-02` 中心坐标反解为 `WGS-84` 并附逐级全拼与简拼，gzip 压缩为 `src/Pawland.Core/Location/Data/mainland-regions.tsv.gz` 随程序集嵌入，时区固定为 `Asia/Shanghai`。
   - `MainlandRegionCatalog` 懒加载嵌入资源，全程离线检索（中文、六位代码、层级边界全拼与简拼）；`MatchCity` 仅精确到地级市时取该市代码序首项区县。
@@ -22,8 +23,9 @@
   - 手动检索使用 Open-Meteo Geocoding（`https://geocoding-api.open-meteo.com/v1/search`，透传 `language`，过滤 `country_code == "CN"`），直接获得 `WGS-84` 坐标与 IANA 时区。
 - **统一模型与独立调度**：
   - `LocationPlace` 统一承载 `LocationKey`（中国大陆为六位区划代码，其他地区或未匹配区划代码时为 `coord:{lon:F2},{lat:F2}`）、`IsMainlandChina`、`RegionCode`、`FullName`、`ShortName`、`Latitude`、`Longitude`（`WGS-84`）与 `TimeZone`。
-  - `LocationSearchService` 执行「内置中国大陆目录优先，本地命中数为 0 时再查其他地区」分流。
-  - `AutoLocationService` 独立于天气模块，暴露 `LocationProbeState`（`Idle / Locating / Resolved / Failed`）、`Current`、`ResolvedAt` 与 `StateChanged` 事件；具备双向探测纠偏、6 小时 `autolocation.json` 磁盘缓存（时钟回拨按过期处理）、单飞去重（调用方取消不影响共享探测）与代际防重置回写。仅在存在已启用消费方时按需探测（天气关闭时保持网络静默）。
+  - `LocationSearchService` 执行「内置中国大陆目录优先，本地命中数为 0 时再查其他地区」分流，手动选中的结果写入 `ICurrentPlaceService.ApplyManual`。
+  - `AutoLocationService` 按当前城市所在地区选择探测方向（大陆城市先查 `ipv4.itdog.cn` 并用内置对照表匹配，其他地区城市先查 `ipwho.is`，识别出大陆出口时再补查对照表取区县级精度），探测成功后写回 `ICurrentPlaceService.ApplyAutoLocation`，自身不另存城市；暴露 `LocationProbeState`（`Idle / Locating / Resolved / Failed`）与 `StateChanged`，单飞去重（调用方取消不影响共享探测），`Reset` 只让自动定位结果失效并保留城市作为方向依据。仅在存在已启用消费方时按需探测（天气关闭时保持网络静默）。
+  - `WeatherCapsuleService` 只读当前城市，不区分定位方式：刷新、退避与缓存逻辑因此只有一套。
 
 ## 3. 天气胶囊（`Pawland.Core/Weather/`）
 
@@ -31,11 +33,11 @@
   - **Open-Meteo（默认免 Key）**：直接复用 `LocationPlace` 的 `WGS-84` 坐标与时区，零地理编码请求、零额外缓存。
   - **和风天气（`QWeather`，自备 Key）**：专属 `*.qweatherapi.com` Host 严格校验，API Key 经 `X-QW-Api-Key` 请求头传递，全接口共享月度配额计数 `MonthlyQuotaTracker`（默认上限 5,000 次/月）。按 `(LocationKey, QWeather)` 查持久化缓存 `weather-location-map.json`（保留 `Provider` 与 `ProviderRemark`）；未命中时调用 `/geo/v2/city/lookup?location={lon:F2},{lat:F2}&lang={lang}&number=1` 反查官方 `LocationID`（`QWeatherApi.TryReadLocationId` 校验 3–12 位 ASCII 字母数字且至少含 1 位数字），成功则写入 `ProviderRemark` 并落盘。仅业务码 `404`、空结果集或候选缺合法 ID 时回退经纬度且不写缓存；缺 Key、401/402/403/429 与配额耗尽直接硬失败，不回退经纬度。实况与 3 日预报分层缓存，优先使用 `LocationID` 并透传 `lang`。
 - **配置与调度**：
-  - `WeatherSettings` 保存数据源、定位方式、和风 Host、刷新间隔（10 / 15 / 30 / 60 分钟，默认 15 分钟）以及手动 `LocationPlace` 7 个非敏感字段；手动模式位置不完整时 `Normalize()` 回退 `WeatherLocationMode.Auto`。
-  - `WeatherCapsuleService` 消费 `IAutoLocationService`，支持单飞去重、指数退避（上限 60 分钟）与熔断冷却，`snapshot.CityName` 固定展示末级 `ShortName`。
+  - `WeatherSettings` 保存数据源、定位方式、和风 Host、刷新间隔（10 / 15 / 30 / 60 分钟，默认 15 分钟），以及当前城市的 7 个非敏感位置字段与来源、确定时刻；城市信息不完整时 `Normalize()` 清除来源与确定时刻，并把定位方式回退至 `WeatherLocationMode.Auto`。
+  - `WeatherCapsuleService` 消费 `ICurrentPlaceService`，支持单飞去重、指数退避（上限 60 分钟）与熔断冷却，`snapshot.CityName` 固定展示末级 `ShortName`。
 - **设置页与灵动岛展示约束**：
   - 手动选择采用单行可编辑 `ComboBox`（`CityBox`，`Width="320"`、`Height="34"`、`IsEditable="True"`、`IsTextSearchEnabled="False"`、`StaysOpenOnEdit="True"`），优先本地过滤内置大陆表，本地无命中时防抖查询其他地区接口；
-  - `AutoCityRow` 直接订阅 `AutoLocationService` 状态展示完整地名；非模态提示统一走设置窗口顶部浮层 `SettingsWindow.ShowHint(...)`（无页面底部 `StatusText`）；
+  - `AutoCityRow` 直接订阅 `AutoLocationService` 状态，并展示 `ICurrentPlaceService` 的当前城市完整地名；非模态提示统一走设置窗口顶部浮层 `SettingsWindow.ShowHint(...)`（无页面底部 `StatusText`）；
   - 灵动岛展开卡片与收起态悬停提示仅展示 `ShortName`。
 
 ## 4. 模型用量胶囊（`Pawland.Core/AiQuota/`）

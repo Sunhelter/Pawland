@@ -256,6 +256,7 @@
                                       DisplayMemberPath="FullName"
                                       IsEditable="True"
                                       IsTextSearchEnabled="False"
+                                      MaxDropDownHeight="320"
                                       SelectionChanged="OnCitySelectionChanged"
                                       StaysOpenOnEdit="True" />
                         </Grid>

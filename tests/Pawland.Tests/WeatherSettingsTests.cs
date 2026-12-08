@@ -49,7 +49,7 @@ public sealed class WeatherSettingsTests : IDisposable
                 },
             },
         };
-        expected.Island.Weather.ApplyManualPlace(place);
+        expected.Island.Weather.ApplyPlace(place, PlaceOrigin.Manual, DateTimeOffset.UnixEpoch);
 
         store.Save(expected);
         PawlandSettings actual = store.Load();
@@ -63,7 +63,7 @@ public sealed class WeatherSettingsTests : IDisposable
         Assert.Equal(place.Latitude, weather.Latitude, 6);
         Assert.Equal(place.Longitude, weather.Longitude, 6);
         Assert.Equal(place.TimeZone, weather.TimeZone);
-        Assert.True(weather.HasManualPlace);
+        Assert.True(weather.HasPlace);
 
         LocationPlace reloaded = Assert.IsType<LocationPlace>(weather.ToPlace());
         Assert.Equal(place.LocationKey, reloaded.LocationKey);
@@ -72,12 +72,12 @@ public sealed class WeatherSettingsTests : IDisposable
     }
 
     [Fact]
-    public void ApplyManualPlace_CopiesEveryPlaceField()
+    public void ApplyPlace_CopiesEveryPlaceField()
     {
         LocationPlace place = OtherRegionPlace();
         var weather = new WeatherSettings();
 
-        weather.ApplyManualPlace(place);
+        weather.ApplyPlace(place, PlaceOrigin.Manual, DateTimeOffset.UnixEpoch);
 
         Assert.Equal(place.LocationKey, weather.LocationKey);
         Assert.False(weather.IsMainlandChina);
@@ -86,7 +86,7 @@ public sealed class WeatherSettingsTests : IDisposable
         Assert.Equal(place.Latitude, weather.Latitude, 6);
         Assert.Equal(place.Longitude, weather.Longitude, 6);
         Assert.Equal(place.TimeZone, weather.TimeZone);
-        Assert.True(weather.HasManualPlace);
+        Assert.True(weather.HasPlace);
         Assert.Equal(WeatherLocationMode.Auto, weather.LocationMode);
     }
 
@@ -104,7 +104,7 @@ public sealed class WeatherSettingsTests : IDisposable
         };
 
         Assert.Null(weather.ToPlace());
-        Assert.False(weather.HasManualPlace);
+        Assert.False(weather.HasPlace);
     }
 
     [Fact]
@@ -114,7 +114,7 @@ public sealed class WeatherSettingsTests : IDisposable
         LocationPlace place = Assert.IsType<LocationPlace>(
             LocationPlace.TryCreateForUnresolvedMainland("中国大陆 未知地区", "未知地区", 30.5, 120.5));
         var weather = new WeatherSettings();
-        weather.ApplyManualPlace(place);
+        weather.ApplyPlace(place, PlaceOrigin.Manual, DateTimeOffset.UnixEpoch);
 
         LocationPlace reloaded = Assert.IsType<LocationPlace>(weather.ToPlace());
 
@@ -174,7 +174,7 @@ public sealed class WeatherSettingsTests : IDisposable
         WeatherSettings weather = LoadWeather();
 
         Assert.Equal(WeatherLocationMode.Auto, weather.LocationMode);
-        Assert.False(weather.HasManualPlace);
+        Assert.False(weather.HasPlace);
     }
 
     [Fact]
@@ -253,33 +253,56 @@ public sealed class WeatherSettingsTests : IDisposable
 
         WeatherSettings weather = LoadWeather();
 
-        Assert.False(weather.HasManualPlace);
+        Assert.False(weather.HasPlace);
         Assert.Equal(WeatherLocationMode.Auto, weather.LocationMode);
     }
 
     [Fact]
-    public void LocationSignature_ChangesWithModeAndManualPlace()
+    public void ApplyPlace_RecordsOriginAndResolvedAt()
     {
-        // 签名是天气调度判定「是否需要重置节拍」的唯一依据，必须随定位方式与位置键变化。
         var weather = new WeatherSettings();
-        string autoSignature = weather.LocationSignature;
+        DateTimeOffset resolvedAt = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
-        Assert.Equal("Auto|", autoSignature);
+        weather.ApplyPlace(WestLakePlace(), PlaceOrigin.Auto, resolvedAt);
 
-        weather.ApplyManualPlace(WestLakePlace());
-        weather.LocationMode = WeatherLocationMode.Manual;
-        string manualSignature = weather.LocationSignature;
+        Assert.Equal(PlaceOrigin.Auto, weather.PlaceOrigin);
+        Assert.Equal(resolvedAt, weather.PlaceResolvedAt);
+        Assert.True(weather.HasPlace);
 
-        Assert.NotEqual(autoSignature, manualSignature);
-        Assert.Contains("330106", manualSignature, StringComparison.Ordinal);
+        // 手动选择会覆盖来源与时刻：城市只有一份，最后确定者说了算。
+        weather.ApplyPlace(OtherRegionPlace(), PlaceOrigin.Manual, null);
 
-        // 换成另一处地点：定位方式未变，签名仍应变化。
-        weather.ApplyManualPlace(OtherRegionPlace());
-        Assert.NotEqual(manualSignature, weather.LocationSignature);
+        Assert.Equal(PlaceOrigin.Manual, weather.PlaceOrigin);
+        Assert.Null(weather.PlaceResolvedAt);
+        Assert.Equal("东京", weather.ShortName);
+    }
 
-        // 切回自动定位：手动位置键残留不再参与定位目标，签名回到仅有定位方式。
-        weather.LocationMode = WeatherLocationMode.Auto;
-        Assert.StartsWith("Auto|", weather.LocationSignature, StringComparison.Ordinal);
+    [Fact]
+    public void Load_WithoutOrigin_TreatsExistingPlaceAsManual()
+    {
+        WriteJson(
+            """
+            {
+              "island": {
+                "weather": {
+                  "locationMode": "manual",
+                  "locationKey": "330106",
+                  "isMainlandChina": true,
+                  "fullName": "浙江省 杭州市 西湖区",
+                  "shortName": "西湖区",
+                  "latitude": 30.25961,
+                  "longitude": 120.13031,
+                  "timeZone": "Asia/Shanghai"
+                }
+              }
+            }
+            """);
+
+        WeatherSettings weather = LoadWeather();
+
+        // 旧配置没有来源字段，存在可用城市即视为用户手动选择。
+        Assert.Equal(PlaceOrigin.Manual, weather.PlaceOrigin);
+        Assert.Equal(WeatherLocationMode.Manual, weather.LocationMode);
     }
 
     /// <summary>写入一份原始配置文件，由加载流程触发归一化。</summary>

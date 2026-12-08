@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Location;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
@@ -31,8 +32,11 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     /// <summary>其他地区检索的防抖时长（毫秒）：本地无命中后才开始计时。</summary>
     private const int CitySearchDebounceMilliseconds = 350;
 
-    /// <summary>地点检索的候选项数量上限。</summary>
-    private const int MaxCityCandidates = 8;
+    /// <summary>内置大陆目录的候选项上限：中文关键词常命中同城多个区县，需要足够多以支持滚动浏览。</summary>
+    private const int MaxLocalCityCandidates = 60;
+
+    /// <summary>其他地区接口的候选项上限：结果按相关度排序，取前若干条即可。</summary>
+    private const int MaxRemoteCityCandidates = 15;
 
     /// <summary>检索框的默认说明行。</summary>
     private const string CitySearchHint = "支持中文、拼音、简拼与六位区划代码";
@@ -42,6 +46,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
     private readonly SettingsSession _session;
     private readonly IAutoLocationService? _autoLocation;
+    private readonly ICurrentPlaceService? _currentPlace;
     private readonly DispatcherTimer _applyTimer;
     private readonly DispatcherTimer _refreshCooldownTimer;
     private readonly DispatcherTimer _citySearchTimer;
@@ -56,6 +61,13 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     private int _citySearchSequence;
     private CancellationTokenSource? _citySearchCancellation;
 
+    /// <summary>已回填到检索框的地名。文本等于它时说明是回填而非用户输入，不应触发检索。</summary>
+    /// <remarks>
+    /// 可编辑 <c>ComboBox</c> 在替换候选或回填文本后，会在选择事件栈之外再同步一次文本；
+    /// 若不拦住这次变化，页面一打开就会按地名命中自身候选并把下拉弹开。
+    /// </remarks>
+    private string _cityTextFromFill = string.Empty;
+
     /// <summary>初始化「天气服务」设置页。</summary>
     /// <param name="session">设置会话，提供配置、凭据、定位与天气服务。</param>
     public WeatherPage(SettingsSession session)
@@ -68,6 +80,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         _session = session;
         _autoLocation = session.AutoLocation;
+        _currentPlace = session.CurrentPlace;
 
         _applyTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
@@ -135,10 +148,10 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         QWeatherKeyBox.Clear();
         WeatherCapsuleSwitch.IsChecked = _session.Settings.Island.WeatherCapsuleEnabled;
 
-        // 回填已保存的手动地点，用户切换分组后仍能看到当前选中的城市。
+        // 回填当前城市，用户切换分组后仍能看到当前使用的城市。
         CityBox.ItemsSource = null;
         CityBox.IsDropDownOpen = false;
-        SetCityText(weather.HasManualPlace ? weather.FullName : string.Empty);
+        SetCityText(weather.HasPlace ? weather.FullName : string.Empty);
         ManualCityHintText.Text = CitySearchHint;
 
         _loading = wasLoading;
@@ -207,15 +220,21 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         {
             weather.LocationMode = WeatherLocationMode.Auto;
             UpdateDependentState();
+
+            // 没有可用的自动定位结果时就地探测一次，不等下一轮刷新，也不停留在「等待定位」。
+            EnsureAutoLocationProbe();
             Apply();
             return;
         }
 
-        // 手动选择先展开检索行：未选定有效地点前保持配置中的自动定位，避免写入不可用的位置。
+        // 手动选择先展开检索行：未选定有效城市前保持现有城市，避免写入不可用的位置。
         UpdateDependentState();
+
+        // 当前城市来自自动定位时，这里把它带进检索框，切回手动不必重新输入。
+        SetCityText(weather.HasPlace ? weather.FullName : string.Empty);
         CityBox.Focus();
 
-        if (weather.HasManualPlace)
+        if (weather.HasPlace)
         {
             weather.LocationMode = WeatherLocationMode.Manual;
             Apply();
@@ -454,6 +473,14 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             return;
         }
 
+        // 回填已确定的地名不算检索意图：保持下拉收起，也不发起任何查询。
+        if (string.Equals(query, _cityTextFromFill, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _cityTextFromFill = string.Empty;
+
         List<LocationPlace> local = SearchMainlandPlaces(query);
         if (local.Count > 0)
         {
@@ -491,16 +518,27 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         WeatherSettings weather = _session.Settings.Island.Weather;
-        weather.ApplyManualPlace(place);
         weather.LocationMode = WeatherLocationMode.Manual;
+
+        // 城市只写进唯一真源：自动定位的方向判定与天气刷新都读它，不再另存一份。
+        if (_currentPlace is { } currentPlace)
+        {
+            currentPlace.ApplyManual(place);
+        }
+        else
+        {
+            weather.ApplyPlace(place, PlaceOrigin.Manual, DateTimeOffset.Now);
+        }
+
         _manualSelected = true;
 
         // 回填选中项的完整地名并收起候选，回填本身不再触发远程检索。
+        // 不能在这里清空 ItemsSource：可编辑 ComboBox 会在选择事件返回后按新的选中项
+        // 再同步一次文本，把刚写入的地名覆写成空串，界面看上去就是「点了没反应」。
+        _cityTextFromFill = place.FullName;
         _suppressCityTextChange = true;
         try
         {
-            CityBox.SelectedItem = null;
-            CityBox.ItemsSource = null;
             CityBox.Text = place.FullName;
             CityBox.IsDropDownOpen = false;
         }
@@ -554,7 +592,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         IAutoLocationService? autoLocation = _autoLocation;
         LocationProbeState state = autoLocation?.State ?? LocationProbeState.Idle;
 
-        AutoCityStatusText.Text = LocationProbeText.Describe(state, autoLocation?.Current);
+        AutoCityStatusText.Text = LocationProbeText.Describe(state, _currentPlace?.Current);
         RelocateButton.IsEnabled = !_relocating
             && autoLocation is not null
             && state != LocationProbeState.Locating;
@@ -667,7 +705,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             return [];
         }
 
-        IReadOnlyList<MainlandRegion> regions = composition.RegionCatalog.Search(query, MaxCityCandidates);
+        IReadOnlyList<MainlandRegion> regions = composition.RegionCatalog.Search(query, MaxLocalCityCandidates);
         if (regions.Count == 0)
         {
             return [];
@@ -708,7 +746,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         try
         {
             IReadOnlyList<LocationPlace> places = await composition.LocationSearch
-                .SearchAsync(query, MaxCityCandidates, cancellation.Token);
+                .SearchAsync(query, MaxRemoteCityCandidates, cancellation.Token);
 
             if (_detached || cancellation.IsCancellationRequested || sequence != _citySearchSequence)
             {
@@ -774,6 +812,9 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             return;
         }
 
+        // 输入已被清空，之后重新输入同名地区属于新的检索意图。
+        _cityTextFromFill = string.Empty;
+
         _suppressCityTextChange = true;
         try
         {
@@ -792,6 +833,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     /// <param name="text">要回填的文本。</param>
     private void SetCityText(string text)
     {
+        _cityTextFromFill = text;
         _suppressCityTextChange = true;
         try
         {
@@ -824,24 +866,46 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
     }
 
-    /// <summary>页面显示后按需探测一次：天气关闭、已有结果或非自动定位时均不触发。</summary>
+    /// <summary>按需探测一次：天气关闭、已有可用的自动定位结果或非自动定位时均不触发。</summary>
     private void EnsureAutoLocationProbe()
     {
-        if (_autoLocation is not { } autoLocation)
+        if (_autoLocation is not { } autoLocation || _detached)
         {
             return;
         }
 
         // 天气关闭时保持网络静默（ADR-0007）：设置页同样不发起定位请求。
         if (!_session.Settings.Island.WeatherCapsuleEnabled
-            || _session.Settings.Island.Weather.LocationMode != WeatherLocationMode.Auto
-            || autoLocation.State != LocationProbeState.Idle)
+            || _session.Settings.Island.Weather.LocationMode != WeatherLocationMode.Auto)
+        {
+            return;
+        }
+
+        // 没有城市、结果过期或城市来自手动选择时都需要探测一次。
+        if (!NeedsAutoLocationProbe())
+        {
+            return;
+        }
+
+        // 已有探测在途时直接复用，不重复发起。
+        if (autoLocation.State == LocationProbeState.Locating)
         {
             return;
         }
 
         _ = ProbeAutoLocationAsync(autoLocation);
+
+        // 探测会在首个 await 前切到「正在定位」，这里立即刷新文案，避免先闪一下「等待定位」。
+        UpdateAutoCityStatus();
     }
+
+    /// <summary>判断当前是否缺少可用的自动定位结果。</summary>
+    /// <returns>没有城市、城市已过期，或城市由手动选择确定时为 <see langword="true"/>。</returns>
+    private bool NeedsAutoLocationProbe()
+        => _currentPlace is null
+            || _currentPlace.Current is null
+            || _currentPlace.IsStale
+            || _currentPlace.Origin != PlaceOrigin.Auto;
 
     /// <summary>执行一次自动定位探测；结果由状态事件驱动界面更新。</summary>
     /// <param name="autoLocation">共享的自动定位服务。</param>
@@ -849,7 +913,15 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     {
         try
         {
-            await autoLocation.EnsureLocatedAsync(force: false, _session.Token);
+            LocationPlace? place = await autoLocation.EnsureLocatedAsync(force: false, _session.Token);
+
+            _session.Composition?.Diagnostics.Write(
+                DateTimeOffset.Now,
+                place is null ? LogLevel.Warning : LogLevel.Information,
+                "location/probe",
+                place is null
+                    ? "设置页触发探测失败"
+                    : string.Concat("设置页触发探测完成：", place.FullName, "（", place.LocationKey, "）"));
         }
         catch (OperationCanceledException)
         {
@@ -857,7 +929,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // 失败状态由定位服务通知界面，这里不重复提示。
+            // 失败状态由定位服务通知界面，这里只记录原因。
+            _session.Composition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "location/probe", ex);
         }
     }
 
