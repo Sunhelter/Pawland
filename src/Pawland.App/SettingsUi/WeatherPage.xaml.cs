@@ -258,7 +258,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         // 校验通过时存标准化后的裸域名，避免把协议前缀或大小写带进配置。
-        string normalized = QWeatherHostText.TryDescribe(HostBox.Text, out string host, out _)
+        string normalized = QWeatherProvider.TryDescribeHost(HostBox.Text, out string host, out _)
             ? host
             : HostBox.Text.Trim();
 
@@ -637,12 +637,12 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         WeatherSettings weather = _session.Settings.Island.Weather;
         return weather.Provider == WeatherProviderKind.QWeather
-            && !QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out _);
+            && !QWeatherProvider.TryNormalizeHost(weather.QWeatherHost, out _);
     }
 
     private void UpdateHostStatus()
     {
-        QWeatherHostText.TryDescribe(HostBox.Text, out _, out string message);
+        QWeatherProvider.TryDescribeHost(HostBox.Text, out _, out string message);
         HostStatusText.Text = message;
     }
 

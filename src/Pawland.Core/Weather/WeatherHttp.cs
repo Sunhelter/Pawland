@@ -23,12 +23,12 @@ internal static class WeatherHttp
                 .SendAsync(request, cancellationToken)
                 .ConfigureAwait(false);
 
+            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return FromStatus(response);
+                return FromStatus(response, body);
             }
 
-            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return new HttpOutcome(true, (int)response.StatusCode, body, WeatherFailureKind.None, null, null, null);
         }
         catch (HttpRequestException)
@@ -57,7 +57,7 @@ internal static class WeatherHttp
     }
 
     /// <summary>将非成功状态码映射为失败归类。</summary>
-    private static HttpOutcome FromStatus(HttpResponseMessage response)
+    private static HttpOutcome FromStatus(HttpResponseMessage response, string? body)
     {
         int status = (int)response.StatusCode;
 
@@ -66,7 +66,7 @@ internal static class WeatherHttp
             return new HttpOutcome(
                 false,
                 status,
-                null,
+                body,
                 WeatherFailureKind.Unauthorized,
                 "天气服务拒绝了访问，请检查凭据后重试。",
                 null,
@@ -81,7 +81,7 @@ internal static class WeatherHttp
             return new HttpOutcome(
                 false,
                 status,
-                null,
+                body,
                 WeatherFailureKind.RateLimited,
                 "天气服务请求过于频繁，已暂停自动刷新。",
                 retryAfter?.Delta,
@@ -91,7 +91,7 @@ internal static class WeatherHttp
         return new HttpOutcome(
             false,
             status,
-            null,
+            body,
             WeatherFailureKind.Network,
             string.Create(CultureInfo.InvariantCulture, $"天气服务返回 HTTP {status}，请稍后重试。"),
             null,

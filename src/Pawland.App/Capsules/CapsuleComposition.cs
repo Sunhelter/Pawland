@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Bridge;
@@ -31,9 +32,6 @@ internal sealed class CapsuleComposition : IDisposable
 
     private const string AiQuotaCacheFileName = "ai-quota.json";
 
-    /// <summary>和风天气月度请求计数文件名。</summary>
-    private const string QWeatherQuotaFileName = "qweather-quota.json";
-
     /// <summary>出站请求超时。天气与额度接口均为轻量请求，弱网下不长时间阻塞。</summary>
     private static readonly TimeSpan NetworkTimeout = TimeSpan.FromSeconds(30);
 
@@ -64,7 +62,11 @@ internal sealed class CapsuleComposition : IDisposable
             settings.Diagnostics.ToRetentionPolicy());
 
         // 客户端套一层调试日志：Debug 级别下每次请求记一条，凭据与查询串不落盘。
-        _httpClient = new HttpClient(new LoggingHttpMessageHandler(Diagnostics, new HttpClientHandler()))
+        // 和风天气的正文按 gzip 返回，必须在处理器层解压，否则读出来是二进制乱码。
+        _httpClient = new HttpClient(
+            new LoggingHttpMessageHandler(
+                Diagnostics,
+                new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All }))
         {
             Timeout = NetworkTimeout,
         };
@@ -126,10 +128,6 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>应用级共享的自动定位服务，设置页据此展示探测状态并触发重新定位。</summary>
     public IAutoLocationService AutoLocation => _autoLocation;
 
-    /// <summary>
-    /// 用户选了和风天气但没有可用的专属 Host 时，服务会退回 Open-Meteo。
-    /// 设置页据此提示「当前实际使用的是 Open-Meteo」，避免界面与实际数据源不一致。
-    /// </summary>
     public bool WeatherFallsBackToOpenMeteo
     {
         get
@@ -137,27 +135,37 @@ internal sealed class CapsuleComposition : IDisposable
             WeatherSettings weather = _settings.Island.Weather;
 
             return weather.Provider == WeatherProviderKind.QWeather
-                && !QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out _);
+                && !QWeatherProvider.TryNormalizeHost(weather.QWeatherHost, out _);
         }
     }
 
-    /// <summary>按当前配置创建天气服务（含快照与位置转换缓存）。</summary>
-    /// <returns>新的天气服务实例；切换数据源后旧实例应整体丢弃。</returns>
     public WeatherCapsuleService CreateWeatherService()
     {
-        var cache = new JsonFileCache<WeatherSnapshot>(
+        WeatherSettings weather = _settings.Island.Weather;
+
+        QWeatherProvider? qweather = weather.Provider == WeatherProviderKind.QWeather
+            && QWeatherProvider.TryNormalizeHost(weather.QWeatherHost, out string host)
+                ? new QWeatherProvider(_httpClient, Secrets, host, locale: _locale)
+                : null;
+
+        IWeatherProvider provider = (IWeatherProvider?)qweather ?? new OpenMeteoWeatherProvider(_httpClient);
+
+        IPlaceWeatherLocationResolver[] resolvers = qweather is not null ? [qweather] : [];
+
+        var locationCache = new JsonFileCache<WeatherLocationMapState>(
+            Path.Combine(PawlandPaths.CacheDirectory, WeatherLocationResolver.CacheFileName),
+            CapsulesJsonContext.Default.WeatherLocationMapState);
+
+        var weatherCache = new JsonFileCache<WeatherSnapshot>(
             Path.Combine(PawlandPaths.CacheDirectory, WeatherCacheFileName),
             CapsulesJsonContext.Default.WeatherSnapshot);
 
-        // 天气请求与位置转换共用同一月度配额计数，避免两条路径各自记账。
-        MonthlyQuotaTracker? quotaTracker = CreateQWeatherQuotaTracker();
-
         return new WeatherCapsuleService(
-            _settings.Island.Weather,
-            CreateWeatherProvider(quotaTracker),
-            cache,
+            weather,
+            provider,
+            weatherCache,
             _currentPlace,
-            CreateWeatherLocationResolver(quotaTracker));
+            new WeatherLocationResolver(resolvers, locationCache));
     }
 
     /// <summary>按当前配置创建模型用量服务（含磁盘缓存）。</summary>
@@ -203,58 +211,4 @@ internal sealed class CapsuleComposition : IDisposable
 
     /// <inheritdoc />
     public void Dispose() => _httpClient.Dispose();
-
-    /// <summary>
-    /// 按当前配置选择天气数据源。和风天气缺少合法 Host 时退回 Open-Meteo：
-    /// <see cref="QWeatherProvider"/> 构造即校验 Host，退回比抛异常更适合「运行期改配置」这条路径。
-    /// </summary>
-    /// <param name="quotaTracker">和风天气月度请求计数；未启用和风天气时为 <see langword="null"/>。</param>
-    private IWeatherProvider CreateWeatherProvider(MonthlyQuotaTracker? quotaTracker)
-    {
-        WeatherSettings weather = _settings.Island.Weather;
-
-        if (quotaTracker is not null
-            && weather.Provider == WeatherProviderKind.QWeather
-            && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out string host))
-        {
-            return new QWeatherProvider(_httpClient, Secrets, quotaTracker, host, locale: _locale);
-        }
-
-        return new OpenMeteoWeatherProvider(_httpClient);
-    }
-
-    /// <summary>创建第二层位置转换器，按数据源分派并复用 <c>weather-location-map.json</c> 缓存。</summary>
-    /// <param name="quotaTracker">和风天气月度请求计数；未启用和风天气时不注册和风转换器。</param>
-    /// <returns>按需服务各数据源的位置转换器。</returns>
-    private WeatherLocationResolver CreateWeatherLocationResolver(MonthlyQuotaTracker? quotaTracker)
-    {
-        WeatherSettings weather = _settings.Island.Weather;
-        var resolvers = new List<IPlaceWeatherLocationResolver>();
-
-        // Open-Meteo 直接使用位置自带的坐标与时区，不需要位置转换实现。
-        if (quotaTracker is not null
-            && weather.Provider == WeatherProviderKind.QWeather
-            && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out string host))
-        {
-            resolvers.Add(new QWeatherGeocodingService(_httpClient, Secrets, quotaTracker, host, _locale));
-        }
-
-        var cache = new JsonFileCache<WeatherLocationMapState>(
-            Path.Combine(PawlandPaths.CacheDirectory, WeatherLocationResolver.CacheFileName),
-            CapsulesJsonContext.Default.WeatherLocationMapState);
-
-        return new WeatherLocationResolver(resolvers, cache);
-    }
-
-    /// <summary>按当前配置创建和风天气的月度请求计数，配置不完整时返回 <see langword="null"/>。</summary>
-    /// <returns>共用的计数实例；未选择和风天气或专属 Host 不合法时为 <see langword="null"/>。</returns>
-    private MonthlyQuotaTracker? CreateQWeatherQuotaTracker()
-    {
-        WeatherSettings weather = _settings.Island.Weather;
-
-        return weather.Provider == WeatherProviderKind.QWeather
-            && QWeatherHostValidator.TryNormalize(weather.QWeatherHost, out _)
-            ? new MonthlyQuotaTracker(Path.Combine(PawlandPaths.CacheDirectory, QWeatherQuotaFileName))
-            : null;
-    }
 }
