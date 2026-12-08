@@ -18,7 +18,7 @@ namespace Pawland.App.SettingsUi;
 /// </summary>
 /// <remarks>
 /// <para>数据源、定位方式、刷新间隔改动后立即写盘；和风天气的专属 Host 由
-/// <see cref="QWeatherHostValidator"/> 即时校验，API Key 只写 <see cref="ISecretStore"/>，
+/// <see cref="QWeatherProvider.TryNormalizeHost"/> 即时校验，API Key 只写 <see cref="ISecretStore"/>，
 /// 界面上永远只显示「已配置 / 未配置」。</para>
 /// <para>城市按定位方式互斥显示两行：自动定位订阅 <see cref="IAutoLocationService"/> 的状态并展示完整地名，
 /// 手动选择优先检索内置大陆目录，本地无命中时才防抖查询其他地区接口。未选定有效地点前不写入手动模式。</para>

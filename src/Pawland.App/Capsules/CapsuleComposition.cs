@@ -128,6 +128,10 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>应用级共享的自动定位服务，设置页据此展示探测状态并触发重新定位。</summary>
     public IAutoLocationService AutoLocation => _autoLocation;
 
+    /// <summary>
+    /// 用户选择了和风天气但尚未配置合法专属 Host 时，服务会退回 Open-Meteo。
+    /// 设置页据此提示当前实际使用的数据来源，避免界面与实际行为不一致。
+    /// </summary>
     public bool WeatherFallsBackToOpenMeteo
     {
         get
@@ -139,6 +143,8 @@ internal sealed class CapsuleComposition : IDisposable
         }
     }
 
+    /// <summary>按当前配置创建天气服务（含快照与位置转换缓存）。</summary>
+    /// <returns>新的天气服务实例；切换数据源后旧实例应整体丢弃。</returns>
     public WeatherCapsuleService CreateWeatherService()
     {
         WeatherSettings weather = _settings.Island.Weather;

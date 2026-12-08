@@ -165,6 +165,11 @@ public sealed class WeatherSettings
             LocationMode = WeatherLocationMode.Auto;
         }
 
+        if (!Enum.IsDefined(PlaceOrigin))
+        {
+            PlaceOrigin = PlaceOrigin.None;
+        }
+
         LocationKey = Clean(LocationKey);
         FullName = Clean(FullName);
         ShortName = Clean(ShortName);

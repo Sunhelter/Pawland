@@ -102,7 +102,7 @@ internal static class WeatherHttp
 /// <summary>一次 HTTP 往返的结果。</summary>
 /// <param name="IsSuccess">HTTP 状态码是否在 2xx。</param>
 /// <param name="StatusCode">HTTP 状态码，未拿到响应时为 0。</param>
-/// <param name="Body">响应正文，失败时为 <see langword="null"/>。</param>
+/// <param name="Body">响应正文；网络失败或超时未收到响应时为 <see langword="null"/>。</param>
 /// <param name="FailureKind">失败归类，成功时为 <see cref="WeatherFailureKind.None"/>。</param>
 /// <param name="ErrorMessage">中文失败原因，成功时为 <see langword="null"/>。</param>
 /// <param name="RetryAfter">服务端以秒数形式给出的重试间隔。</param>

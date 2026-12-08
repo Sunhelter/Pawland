@@ -1,4 +1,3 @@
-using Pawland.Core.Capsules;
 using Pawland.Core.Weather;
 
 namespace Pawland.Core.Location;
@@ -10,7 +9,7 @@ namespace Pawland.Core.Location;
 /// <remarks>
 /// <para>方向判定以当前城市为准：已确定中国大陆的城市时先查 <c>ipv4.itdog.cn</c> 并用内置对照表匹配区划代码，
 /// 未命中或失败时回退其他地区 IP 接口；当前城市属于其他地区时先查 <c>ipwho.is</c>，若识别出出口位于中国大陆，
-/// 再补查一次内置对照表以获得区县级精度。只有在还没有任何城市时（首次安装）才用系统区域格式决定起点。</para>
+/// 再补查一次内置对照表以获得区县级精度。只有在尚未确定任何城市时（首次安装）才用系统区域格式决定起点。</para>
 /// <para>同一时刻只允许一次探测在途：并发调用复用同一个任务，且探测本身不绑定任何调用方的
 /// 取消令牌，单个调用方取消只中止它自己的等待。</para>
 /// <para>结果的有效期由 <see cref="ICurrentPlaceService.IsStale"/> 判定，只有自动定位确定的城市会过期。</para>
@@ -131,7 +130,7 @@ public sealed class AutoLocationService : IAutoLocationService
     /// <returns>本次取得的位置；探测失败或结果因重置被丢弃时为 <see langword="null"/>。</returns>
     private async Task<LocationPlace?> ProbeAsync(int generation)
     {
-        // 先让出执行：若探测在调用方赋值 _pending 之前同步完成，回写时就清不掉在途标记，
+        // 先让出执行：若探测在调用方赋值 _pending 之前同步完成，回写时将无法清除在途标记，
         // 之后每次调用都会复用一个已完成的任务而不再重新探测。
         await Task.Yield();
 
@@ -219,7 +218,7 @@ public sealed class AutoLocationService : IAutoLocationService
             return place.IsMainlandChina;
         }
 
-        // 首次安装还没有任何城市，只有这一处会参考系统区域格式。
+        // 首次安装尚未确定任何城市，只有这一处会参考系统区域格式。
         return _locale.IsMainlandChinaRegion;
     }
 

@@ -13,7 +13,7 @@
 ## 2. 双路径定位与独立自动定位服务（`Pawland.Core/Location/`）
 
 - **术语与政治中性口径**：代码、注释、文档与界面统一使用「中国大陆」与「其他地区」作为分流口径，不使用「国家」「国别」「国内外」等限定词；行政层级展示名仅做相邻同名去重拼接，不附加主权类前缀标签。
-- **系统区域与语言信号（`ISystemLocaleProvider`）**：通过 `.NET` 读取系统区域格式（`RegionInfo.CurrentRegion`）与显示语言（`CultureInfo.CurrentUICulture`），不读取 Windows GeoID。区域格式只在首次安装、还没有任何城市时决定自动定位的起始接口（`CN` 优先探测 `ipv4.itdog.cn`，非 `CN` 优先探测 `ipwho.is`）；一旦确定过城市，后续方向一律以当前城市所在地区为准，不再读取区域格式。显示语言按各公共接口支持集安全映射后透传（`ipwho.is`、Open-Meteo、和风天气）。
+- **系统区域与语言信号（`ISystemLocaleProvider`）**：通过 `.NET` 读取系统区域格式（`RegionInfo.CurrentRegion`）与显示语言（`CultureInfo.CurrentUICulture`），不读取 Windows GeoID。区域格式只在首次安装、尚未确定任何城市时决定自动定位的起始接口（`CN` 优先探测 `ipv4.itdog.cn`，非 `CN` 优先探测 `ipwho.is`）；一旦确定过城市，后续方向一律以当前城市所在地区为准，不再读取区域格式。显示语言按各公共接口支持集安全映射后透传（`ipwho.is`、Open-Meteo、和风天气）。
 - **当前城市单一真源（`ICurrentPlaceService`）**：城市是天气与定位共同的主体对象，自动探测与手动检索都只是确定它的手段。真源持有位置（`LocationPlace`）、来源（`PlaceOrigin`：`None` / `Auto` / `Manual`）与确定时刻，并对外提供 `Changed` 事件；`WeatherSettings` 以单份位置字段持久化这三项（`settings.json`），不再有第二个存储位置的文件。只有来源为 `Auto` 的城市按 6 小时有效期失效，`Manual` 确定的城市不会过期；`WeatherSettings.LocationMode` 退化为维护策略（由探测还是由用户继续更新城市），不再参与取值分支。
 - **路径一：中国大陆（内置离线对照表）**：
   - 由 `tools/build_mainland_regions.py` 基于开源项目 `xiangyuecn/AreaCity-JsSpider-StatsGov`（MIT）离线生成，提取中国大陆 31 个省级行政区的区县级封顶条目 2,849 条（剔除乡镇与边界多边形，直辖市去除虚拟「市辖区」「县」归集层，不设区地级市与省直辖县按两段保留），将高德 `GCJ-02` 中心坐标反解为 `WGS-84` 并附逐级全拼与简拼，gzip 压缩为 `src/Pawland.Core/Location/Data/mainland-regions.tsv.gz` 随程序集嵌入，时区固定为 `Asia/Shanghai`。

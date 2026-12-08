@@ -158,7 +158,9 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
         return false;
     }
 
-    public async Task<WeatherFetchResult> FetchAsync(        WeatherLocation location,        CancellationToken cancellationToken = default)
+    public async Task<WeatherFetchResult> FetchAsync(
+        WeatherLocation location,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(location);
 
@@ -215,7 +217,9 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
         return WeatherFetchResult.Success(snapshot);
     }
 
-    public async Task<WeatherLocationResolution> ResolveAsync(        LocationPlace place,        CancellationToken cancellationToken = default)
+    public async Task<WeatherLocationResolution> ResolveAsync(
+        LocationPlace place,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(place);
 
@@ -278,7 +282,10 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
         return CoordinateFallback(place);
     }
 
-    private async Task<(JsonObject? Root, WeatherFetchResult? Failure)> SendWeatherRequestAsync(        Uri uri,        string apiKey,        CancellationToken cancellationToken)
+    private async Task<(JsonObject? Root, WeatherFetchResult? Failure)> SendWeatherRequestAsync(
+        Uri uri,
+        string apiKey,
+        CancellationToken cancellationToken)
     {
         HttpOutcome outcome = await SendHttpAsync(uri, apiKey, cancellationToken).ConfigureAwait(false);
         if (!outcome.IsSuccess)
@@ -296,7 +303,11 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
         string code = ReadString(root, "code");
         if (code.Length > 0 && code != "200")
         {
-            return (null, WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, $"和风天气返回异常（状态码 {code}），请稍后重试。"));
+            string safeCode = SanitizeCode(code);
+            string message = safeCode.Length > 0
+                ? $"和风天气返回异常（状态码 {safeCode}），请稍后重试。"
+                : "和风天气返回异常，请稍后重试。";
+            return (null, WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, message));
         }
 
         return (root, null);
@@ -310,7 +321,7 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
     }
 
     /// <summary>
-    /// 按和风官方 HTTP 状态码与 RFC 7807 error.type 映射失败原因，并按需置位冷却
+    /// 按和风官方 HTTP 状态码与 RFC 7807 error.type 映射失败原因，并按需置位冷却。
     /// </summary>
     private WeatherFetchResult MapError(HttpOutcome outcome, bool pauseOnFailure)
     {
@@ -342,7 +353,7 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
                 "overdue" => FailWithPause(pauseOnFailure, StartOfNextMonth(), WeatherFailureKind.QuotaExceeded,
                     "和风天气账号存在逾期未支付账单，已暂停自动刷新，请处理账单或改用 Open-Meteo。"),
                 "invalid-host" => FailWithPause(pauseOnFailure, _clock() + UnauthorizedPause, WeatherFailureKind.Unauthorized,
-                    "和风天气专属 Host 不正确，请在设置中核对控制台分配的 API Host。"),
+                    "和风天气专属 Host 不正确，请在设置中核对控制台分配的专属 Host。"),
                 "account-suspension" => FailWithPause(pauseOnFailure, _clock() + UnauthorizedPause, WeatherFailureKind.Unauthorized,
                     "和风天气账号已被冻结，已暂停自动刷新，请前往控制台查看。"),
                 "security-restriction" => FailWithPause(pauseOnFailure, _clock() + UnauthorizedPause, WeatherFailureKind.Unauthorized,
@@ -589,6 +600,31 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
 
     private static bool CanDegrade(WeatherFailureKind kind)
         => kind is WeatherFailureKind.Network or WeatherFailureKind.Timeout or WeatherFailureKind.InvalidResponse;
+
+    /// <summary>清洗远端返回的业务状态码：剔除控制字符并限制最大长度，避免异常响应破坏界面布局。</summary>
+    private static string SanitizeCode(string code)
+    {
+        const int maxLength = 16;
+        Span<char> buffer = stackalloc char[maxLength];
+        int count = 0;
+
+        foreach (char ch in code)
+        {
+            if (char.IsControl(ch))
+            {
+                continue;
+            }
+
+            if (count >= maxLength)
+            {
+                break;
+            }
+
+            buffer[count++] = ch;
+        }
+
+        return new string(buffer[..count]).Trim();
+    }
 
     private readonly record struct DailySummary(double? High, double? Low, double? Precip);
 }

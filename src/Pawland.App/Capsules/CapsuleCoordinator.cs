@@ -55,7 +55,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     private int _inFlight;
 
     /// <summary>最近一次实际拉取天气所用的城市位置键，用于避免城市变化与自身刷新重复出站。</summary>
-    private string _refreshingPlaceKey = string.Empty;
+    private volatile string _refreshingPlaceKey = string.Empty;
 
     private bool _disposed;
 

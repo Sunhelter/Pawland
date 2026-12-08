@@ -549,6 +549,24 @@ public sealed class QWeatherProviderTests : IDisposable
             StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task FetchAsync_WhenApiCodeContainsControlCharsOrIsTooLong_SanitizesMessage()
+    {
+        using var client = new HttpClient(new RecordingHttpMessageHandler(_ =>
+            HttpResponses.Json("""{ "code": "500\r\n12345678901234567890" }""")));
+        QWeatherProvider provider = CreateProvider(client);
+        var location = new WeatherLocation("北京", 39.9042, 116.4074);
+
+        WeatherFetchResult result = await provider.FetchAsync(location, TestRuntime.Token);
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(WeatherFailureKind.InvalidResponse, result.FailureKind);
+        Assert.DoesNotContain("\r", result.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", result.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("5001234567890123", result.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("50012345678901234", result.ErrorMessage!, StringComparison.Ordinal);
+    }
+
     /// <summary>按路径返回实况或逐日预报。</summary>
     private static HttpResponseMessage RespondByPath(RecordedRequest request)
         => request.Uri.AbsolutePath.EndsWith("/v7/weather/now", StringComparison.Ordinal)

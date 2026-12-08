@@ -305,6 +305,33 @@ public sealed class WeatherSettingsTests : IDisposable
         Assert.Equal(WeatherLocationMode.Manual, weather.LocationMode);
     }
 
+    [Fact]
+    public void Load_WhenPlaceOriginIsUndefined_NormalizesToValidOrigin()
+    {
+        WriteJson(
+            """
+            {
+              "island": {
+                "weather": {
+                  "locationMode": "manual",
+                  "locationKey": "330106",
+                  "isMainlandChina": true,
+                  "fullName": "浙江省 杭州市 西湖区",
+                  "shortName": "西湖区",
+                  "latitude": 30.25961,
+                  "longitude": 120.13031,
+                  "timeZone": "Asia/Shanghai",
+                  "placeOrigin": 99
+                }
+              }
+            }
+            """);
+
+        WeatherSettings weather = LoadWeather();
+
+        Assert.Equal(PlaceOrigin.Manual, weather.PlaceOrigin);
+    }
+
     /// <summary>写入一份原始配置文件，由加载流程触发归一化。</summary>
     /// <param name="json">配置文件内容。</param>
     private void WriteJson(string json)
