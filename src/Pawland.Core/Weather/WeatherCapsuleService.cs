@@ -177,6 +177,7 @@ public sealed class WeatherCapsuleService
 
         PendingRefresh pending;
         bool isStarter;
+        string placeKey = _currentPlace.Current?.LocationKey ?? string.Empty;
 
         lock (_gate)
         {
@@ -185,16 +186,17 @@ public sealed class WeatherCapsuleService
                 return Task.FromResult(_current);
             }
 
-            // 已有刷新在途时直接复用，避免定时与手动刷新同时出站。
-            if (_pending is not null)
+            // 只有同一座城市的在途刷新才能复用；城市变化后单独发起一轮，不并入旧城市的请求。
+            if (_pending is { } existing
+                && string.Equals(existing.PlaceKey, placeKey, StringComparison.Ordinal))
             {
-                pending = _pending;
+                pending = existing;
                 pending.WaiterCount++;
                 isStarter = false;
             }
             else
             {
-                pending = new PendingRefresh();
+                pending = new PendingRefresh { PlaceKey = placeKey };
                 _pending = pending;
                 isStarter = true;
             }
@@ -309,6 +311,9 @@ public sealed class WeatherCapsuleService
         public CancellationTokenSource Cancellation { get; } = new();
 
         public int WaiterCount { get; set; } = 1;
+
+        /// <summary>本轮刷新对应的城市位置键，用于判断新的请求能否复用它。</summary>
+        public string PlaceKey { get; init; } = string.Empty;
     }
 
     /// <summary>
@@ -336,18 +341,21 @@ public sealed class WeatherCapsuleService
                 resolution.ErrorMessage ?? "无法把当前位置转换为天气数据来源可用的位置，请检查网络与凭据，或在设置中更换数据来源。");
         }
 
-        return await FetchAndStoreAsync(location, place.ShortName, now, cancellationToken).ConfigureAwait(false);
+        return await FetchAndStoreAsync(location, place.ShortName, place.LocationKey, now, cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>调用数据源并把成功快照写入内存与磁盘缓存。</summary>
     /// <param name="location">已完成位置转换的目标位置。</param>
     /// <param name="cityName">成功快照固定展示的城市名，取位置的简短展示名。</param>
+    /// <param name="placeKey">本轮请求对应的城市位置键，写回前校验城市未变。</param>
     /// <param name="now">本次尝试的时刻。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>成功时返回新快照，失败时返回带原因的过期或错误快照。</returns>
     private async Task<WeatherSnapshot> FetchAndStoreAsync(
         WeatherLocation location,
         string cityName,
+        string placeKey,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -374,6 +382,12 @@ public sealed class WeatherCapsuleService
 
         lock (_gate)
         {
+            // 城市在请求期间被换掉：本轮结果属于旧城市，不回写快照、节拍与缓存。
+            if (!string.Equals(_currentPlace.Current?.LocationKey, placeKey, StringComparison.Ordinal))
+            {
+                return snapshot;
+            }
+
             _current = snapshot;
             _lastValid = snapshot;
             _location = location;

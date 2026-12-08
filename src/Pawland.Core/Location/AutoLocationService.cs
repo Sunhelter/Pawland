@@ -59,6 +59,9 @@ public sealed class AutoLocationService : IAutoLocationService
         _catalog = catalog;
         _primaryIpLookup = primaryIpLookup;
         _fallbackIpLookup = fallbackIpLookup;
+
+        // 配置里已有未过期的自动定位结果时直接进入已定位状态。
+        _state = CanReuseCurrentLocked() ? LocationProbeState.Resolved : LocationProbeState.Idle;
     }
 
     /// <inheritdoc />
@@ -89,6 +92,8 @@ public sealed class AutoLocationService : IAutoLocationService
         {
             if (!force && CanReuseCurrentLocked())
             {
+                // 复用结果时同样进入已定位状态。
+                TransitionLocked(LocationProbeState.Resolved);
                 pending = Task.FromResult(_currentPlace.Current);
             }
             else if (_pending is { } existing)
@@ -117,7 +122,7 @@ public sealed class AutoLocationService : IAutoLocationService
             TransitionLocked(LocationProbeState.Idle);
         }
 
-        // 城市保留（重新探测仍以它为方向依据），只让自动定位结果失效。
+        // 城市保留，只让自动定位结果失效。
         _currentPlace.InvalidateAutoLocation();
     }
 
@@ -141,8 +146,6 @@ public sealed class AutoLocationService : IAutoLocationService
             resolved = null;
         }
 
-        bool applied = false;
-
         lock (_gate)
         {
             if (_pending is { } pending && pending.Generation == generation)
@@ -161,15 +164,17 @@ public sealed class AutoLocationService : IAutoLocationService
                 TransitionLocked(LocationProbeState.Failed);
                 return null;
             }
-
-            TransitionLocked(LocationProbeState.Resolved);
-            applied = true;
         }
 
-        // 写回城市放在锁外：订阅方可能同步读回当前城市，锁内回调容易自锁。
-        if (applied)
+        // 先写回城市再通知「已定位」，订阅方在事件里读到的就是新城市。
+        _currentPlace.ApplyAutoLocation(resolved);
+
+        lock (_gate)
         {
-            _currentPlace.ApplyAutoLocation(resolved);
+            if (generation == _generation)
+            {
+                TransitionLocked(LocationProbeState.Resolved);
+            }
         }
 
         return resolved;

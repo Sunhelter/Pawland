@@ -53,6 +53,10 @@ internal sealed class CapsuleCoordinator : IDisposable
     private Task? _weatherTask;
     private Task? _quotaTask;
     private int _inFlight;
+
+    /// <summary>最近一次实际拉取天气所用的城市位置键，用于避免城市变化与自身刷新重复出站。</summary>
+    private string _refreshingPlaceKey = string.Empty;
+
     private bool _disposed;
 
     /// <summary>初始化信息胶囊调度器并启动本地回环桥接监听。</summary>
@@ -678,6 +682,9 @@ internal sealed class CapsuleCoordinator : IDisposable
         try
         {
             await EnsureAutoLocationAsync(token).ConfigureAwait(false);
+
+            // 记录本轮按哪座城市拉取，供城市变化回调判断是否需要再来一轮。
+            _refreshingPlaceKey = _composition.CurrentPlace.Current?.LocationKey ?? string.Empty;
             WeatherSnapshot snapshot = await service.RefreshAsync(force, token).ConfigureAwait(false);
 
             Diagnostics.Write(
@@ -724,16 +731,13 @@ internal sealed class CapsuleCoordinator : IDisposable
             _composition.AutoLocation.Reset();
         }
 
-        // 先作废节拍再刷新：即使本轮失败，「当前数据」也会立即反映新城市的结果。
+        // 先作废节拍再刷新，使「当前数据」立即反映新城市。
         _weather.ResetSchedule();
         await RefreshWeatherAsync(force: true, linked.Token).ConfigureAwait(false);
     }
 
     /// <summary>城市变化后刷新天气：天气关闭或调度器已释放时不发起任何请求。</summary>
-    /// <remarks>
-    /// 城市可能由自动探测在后台线程写入，这里切回界面线程再更新快照与提示，
-    /// 已定位与手动选择两条来源共用这一条刷新路径。
-    /// </remarks>
+    /// <remarks>城市可能由后台探测写入，这里切回界面线程再刷新。</remarks>
     private void OnCurrentPlaceChanged(object? sender, EventArgs e)
     {
         if (_disposed || _dispatcher.HasShutdownStarted)
@@ -755,12 +759,22 @@ internal sealed class CapsuleCoordinator : IDisposable
                     token = _session is { } session ? session.Token : _lifetime.Token;
                 }
 
-                // 岛体活跃时立即刷新，不等待下一轮周期；未激活时由启动后的首轮刷新接手。
-                if (IsActive)
+                // 未激活时同样作废节拍，避免重新激活后仍按旧城市展示。
+                _weather.ResetSchedule();
+
+                if (!IsActive)
                 {
-                    _weather.ResetSchedule();
-                    _ = RefreshWeatherAsync(force: true, token);
+                    return;
                 }
+
+                // 本轮刷新已经用上了这座城市（例如刚由自动探测写回）时不重复拉取。
+                string placeKey = _composition.CurrentPlace.Current?.LocationKey ?? string.Empty;
+                if (_inFlight > 0 && string.Equals(_refreshingPlaceKey, placeKey, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _ = RefreshWeatherAsync(force: true, token);
             }),
             DispatcherPriority.Background);
     }

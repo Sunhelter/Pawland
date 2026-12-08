@@ -499,14 +499,43 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
 
         Task<WeatherSnapshot> refresh = service.RefreshAsync(cancellationToken: TestRuntime.Token);
 
-        // 转换途中用户换了城市：本轮快照照常可用，下一轮会按新城市重新拉取。
+        // 转换途中用户换了城市：本轮结果属于旧城市，照常返回但不再回写快照。
         _places.ApplyManual(tokyo);
         gate.SetResult();
         WeatherSnapshot snapshot = await refresh;
 
         Assert.False(snapshot.IsStale);
         Assert.Equal(tokyo.LocationKey, Assert.IsType<LocationPlace>(service.CurrentPlace).LocationKey);
-        Assert.NotNull(service.Current);
+        Assert.Null(service.Current);
+    }
+
+    [Fact]
+    public async Task Refresh_WhenCityChangesDuringRequest_RunsSeparateRequestAndDropsOldResult()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _resolver.ResolveFromInput = true;
+        _provider.Gate = gate;
+        _provider.ResultFactory = location => WeatherFetchResult.Success(Snapshot(location.Name));
+        WeatherCapsuleService service = CreateService();
+
+        // 第一轮按西湖区发出请求，尚未返回。
+        Task<WeatherSnapshot> first = service.RefreshAsync(cancellationToken: TestRuntime.Token);
+
+        // 请求在途时换城市：新一轮单独发起，不并入旧城市的在途任务。
+        LocationPlace tokyo = OtherRegionPlace();
+        _places.ApplyManual(tokyo);
+        Task<WeatherSnapshot> second = service.RefreshAsync(force: true, cancellationToken: TestRuntime.Token);
+
+        gate.SetResult();
+        await first;
+        WeatherSnapshot snapshot = await second;
+
+        Assert.Equal(2, _provider.CallCount);
+        Assert.Equal("东京", snapshot.CityName);
+
+        // 旧城市的结果不回写：当前快照必须属于新城市。
+        Assert.Equal("东京", Assert.IsType<WeatherSnapshot>(service.Current).CityName);
+        Assert.Equal(tokyo.LocationKey, Assert.IsType<LocationPlace>(service.CurrentPlace).LocationKey);
     }
 
     [Fact]

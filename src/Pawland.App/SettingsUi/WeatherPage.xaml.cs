@@ -61,11 +61,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     private int _citySearchSequence;
     private CancellationTokenSource? _citySearchCancellation;
 
-    /// <summary>已回填到检索框的地名。文本等于它时说明是回填而非用户输入，不应触发检索。</summary>
-    /// <remarks>
-    /// 可编辑 <c>ComboBox</c> 在替换候选或回填文本后，会在选择事件栈之外再同步一次文本；
-    /// 若不拦住这次变化，页面一打开就会按地名命中自身候选并把下拉弹开。
-    /// </remarks>
+    /// <summary>已回填到检索框的地名；文本等于它说明是回填而非用户输入，不触发检索。</summary>
     private string _cityTextFromFill = string.Empty;
 
     /// <summary>初始化「天气服务」设置页。</summary>
@@ -221,16 +217,16 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             weather.LocationMode = WeatherLocationMode.Auto;
             UpdateDependentState();
 
-            // 没有可用的自动定位结果时就地探测一次，不等下一轮刷新，也不停留在「等待定位」。
+            // 没有可用的自动定位结果时就地探测一次。
             EnsureAutoLocationProbe();
             Apply();
             return;
         }
 
-        // 手动选择先展开检索行：未选定有效城市前保持现有城市，避免写入不可用的位置。
+        // 手动选择先展开检索行，未选定城市前不改动配置。
         UpdateDependentState();
 
-        // 当前城市来自自动定位时，这里把它带进检索框，切回手动不必重新输入。
+        // 把当前城市带进检索框，切回手动不必重新输入。
         SetCityText(weather.HasPlace ? weather.FullName : string.Empty);
         CityBox.Focus();
 
@@ -473,7 +469,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             return;
         }
 
-        // 回填已确定的地名不算检索意图：保持下拉收起，也不发起任何查询。
+        // 回填的地名不算检索意图，保持下拉收起。
         if (string.Equals(query, _cityTextFromFill, StringComparison.Ordinal))
         {
             return;
@@ -507,12 +503,37 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
     private void OnCitySelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        // 下拉展开时用方向键浏览会连续触发本事件：此时不提交，等下拉关闭后再提交最终结果。
+        if (_loading || _suppressCityTextChange || _detached || CityBox.IsDropDownOpen)
+        {
+            return;
+        }
+
+        if (CityBox.SelectedItem is LocationPlace place)
+        {
+            CommitCitySelection(place);
+        }
+    }
+
+    /// <summary>下拉关闭时提交最终选中的城市：鼠标点击、回车与方向键浏览后关闭都走这里。</summary>
+    private void OnCityDropDownClosed(object? sender, EventArgs e)
+    {
         if (_loading || _suppressCityTextChange || _detached)
         {
             return;
         }
 
-        if (CityBox.SelectedItem is not LocationPlace place || !place.IsValid)
+        if (CityBox.SelectedItem is LocationPlace place)
+        {
+            CommitCitySelection(place);
+        }
+    }
+
+    /// <summary>把选中的城市写入唯一真源并切到手动定位。</summary>
+    /// <param name="place">选中的位置。</param>
+    private void CommitCitySelection(LocationPlace place)
+    {
+        if (!place.IsValid)
         {
             return;
         }
@@ -520,7 +541,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         WeatherSettings weather = _session.Settings.Island.Weather;
         weather.LocationMode = WeatherLocationMode.Manual;
 
-        // 城市只写进唯一真源：自动定位的方向判定与天气刷新都读它，不再另存一份。
+        // 城市只写进唯一真源，天气与方向判定都读它。
         if (_currentPlace is { } currentPlace)
         {
             currentPlace.ApplyManual(place);
@@ -530,11 +551,11 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             weather.ApplyPlace(place, PlaceOrigin.Manual, DateTimeOffset.Now);
         }
 
+        // 手动确定城市后，在途的自动探测结果不能再覆盖它。
+        _autoLocation?.Reset();
         _manualSelected = true;
 
-        // 回填选中项的完整地名并收起候选，回填本身不再触发远程检索。
-        // 不能在这里清空 ItemsSource：可编辑 ComboBox 会在选择事件返回后按新的选中项
-        // 再同步一次文本，把刚写入的地名覆写成空串，界面看上去就是「点了没反应」。
+        // 不能清空 ItemsSource：可编辑下拉会在事件返回后按新选中项再同步文本，覆写回填的地名。
         _cityTextFromFill = place.FullName;
         _suppressCityTextChange = true;
         try
@@ -549,7 +570,16 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         ManualCityHintText.Text = CitySearchHint;
         SetLocationModeOption(WeatherLocationMode.Manual);
-        Apply();
+
+        // 城市与定位方式已随 ApplyManual 一并落盘，这里只刷新界面，避免同一改动写两次文件。
+        if (_currentPlace is not null)
+        {
+            UpdateDependentState();
+        }
+        else
+        {
+            Apply();
+        }
     }
 
     /// <summary>同步依赖数据源与定位方式的可见性：和风天气子区、城市两种模式互斥显示。</summary>
@@ -895,7 +925,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         _ = ProbeAutoLocationAsync(autoLocation);
 
-        // 探测会在首个 await 前切到「正在定位」，这里立即刷新文案，避免先闪一下「等待定位」。
+        // 探测会在首个 await 前切到「正在定位」，这里立即刷新文案，避免界面短暂显示「等待定位」。
         UpdateAutoCityStatus();
     }
 

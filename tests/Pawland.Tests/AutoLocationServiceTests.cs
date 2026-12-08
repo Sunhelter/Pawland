@@ -261,6 +261,47 @@ public sealed class AutoLocationServiceTests
         Assert.Equal("西湖区", place.ShortName);
         Assert.Equal(0, _mainlandLookup.CallCount);
         Assert.Equal(0, _primary.CallCount);
+
+        // 复用结果时状态同样是已定位。
+        Assert.Equal(LocationProbeState.Resolved, service.State);
+    }
+
+    [Fact]
+    public void NewService_WithFreshAutoResult_StartsResolved()
+    {
+        // 有未过期结果时状态直接是已定位。
+        AutoLocationService service = CreateService(CreatePlaces(WestLakePlace(), PlaceOrigin.Auto));
+
+        Assert.Equal(LocationProbeState.Resolved, service.State);
+    }
+
+    [Fact]
+    public void NewService_WithExpiredAutoResult_StartsIdle()
+    {
+        CurrentPlaceService places = CreatePlaces(WestLakePlace(), PlaceOrigin.Auto, _clock.Now.AddHours(-7));
+        AutoLocationService service = CreateService(places);
+
+        Assert.Equal(LocationProbeState.Idle, service.State);
+    }
+
+    [Fact]
+    public async Task EnsureLocated_WritesCityBeforeRaisingResolved()
+    {
+        CurrentPlaceService places = CreatePlaces();
+        AutoLocationService service = CreateService(places);
+        LocationPlace? seen = null;
+        service.StateChanged += (_, _) =>
+        {
+            if (service.State == LocationProbeState.Resolved)
+            {
+                seen = places.Current;
+            }
+        };
+
+        await service.EnsureLocatedAsync(cancellationToken: TestRuntime.Token);
+
+        // 事件里读到的必须已经是新城市。
+        Assert.Equal("330102", Assert.IsType<LocationPlace>(seen).RegionCode);
     }
 
     [Fact]

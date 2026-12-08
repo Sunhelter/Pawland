@@ -254,6 +254,7 @@
                                       VerticalAlignment="Center"
                                       VerticalContentAlignment="Center"
                                       DisplayMemberPath="FullName"
+                                      DropDownClosed="OnCityDropDownClosed"
                                       IsEditable="True"
                                       IsTextSearchEnabled="False"
                                       MaxDropDownHeight="320"
