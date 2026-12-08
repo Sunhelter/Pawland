@@ -3,13 +3,13 @@ using System.Text.Json;
 
 namespace Pawland.Core.Location;
 
-/// <summary>「其他地区」出口 IP 归属查询契约（ADR-0007）：只读查询，不携带任何凭据。</summary>
+/// <summary>「其他地区」出口 IP 归属查询契约：只读查询，不携带任何凭据。</summary>
 public interface IGlobalIpLocationLookup
 {
     Task<LocationPlace?> LookupAsync(CancellationToken cancellationToken = default);
 }
 
-/// <summary>基于 <c>ipwho.is</c> 的出口 IP 归属查询（ADR-0007），作为「其他地区」自动定位主源。</summary>
+/// <summary>基于 <c>ipwho.is</c> 的出口 IP 归属查询，作为「其他地区」自动定位主源。</summary>
 public sealed class IpWhoisLocationLookup : IGlobalIpLocationLookup
 {
     public const string DefaultEndpoint = "https://ipwho.is/";
@@ -105,7 +105,7 @@ public sealed class IpWhoisLocationLookup : IGlobalIpLocationLookup
     }
 }
 
-/// <summary>基于 <c>get.geojs.io</c> 的出口 IP 归属查询（ADR-0007），作为「其他地区」自动定位热备源。</summary>
+/// <summary>基于 <c>get.geojs.io</c> 的出口 IP 归属查询，作为「其他地区」自动定位热备源。</summary>
 public sealed class GeoJsLocationLookup : IGlobalIpLocationLookup
 {
     public const string DefaultEndpoint = "https://get.geojs.io/v1/ip/geo.json";

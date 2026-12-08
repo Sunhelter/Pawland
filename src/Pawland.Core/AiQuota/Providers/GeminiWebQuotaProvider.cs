@@ -4,39 +4,24 @@ using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota.Providers;
 
-/// <summary>Gemini 会话在本次解析后的处置结论（ADR-0008）。</summary>
+/// <summary>Gemini 会话在本次解析后的处置结论。</summary>
 public enum GeminiSessionState
 {
-    /// <summary>会话可用，额度已解析或只是本次数据为空。</summary>
     Valid = 0,
 
-    /// <summary>会话已失效（401/403、登录页 HTML 或 GraphQL 状态码 16），需要回浏览器重新登录。</summary>
     Expired = 1,
 
-    /// <summary>账号没有访问用量接口的权限（GraphQL 状态码 7），账号本身仍然有效。</summary>
     Forbidden = 2,
 
-    /// <summary>被限流（HTTP 429），稍后重试即可。</summary>
     RateLimited = 3,
 
-    /// <summary>其他无法归类的失败（网络、结构变更等）。</summary>
     Unknown = 4,
 }
 
-/// <summary>Gemini GraphQL 响应的一次解析结果：快照与需要上游处理的会话状态。</summary>
-/// <param name="Snapshot">本次解析出的快照。</param>
-/// <param name="State">会话状态，<see cref="GeminiSessionState.Expired"/> 表示需要回浏览器重新登录。</param>
+/// <summary>GraphQL 响应的一次解析结果：快照与会话状态。</summary>
 public readonly record struct GeminiGraphQlResult(AiQuotaSnapshot Snapshot, GeminiSessionState State);
 
-/// <summary>
-/// Gemini Web 额度源（ADR-0008）：提供 GraphQL 响应的纯函数解析与协议常量。
-/// </summary>
-/// <remarks>
-/// <para>数据由篡改猴脚本在浏览器内请求 <c>GEMINI_WEB_GRAPHQL</c> 的 <c>executeQuery</c> 后推送，
-/// 应用不持有凭据也不发起外部请求。</para>
-/// <para>接口协议与字段路径参考 <c>xiaotang-daozai</c>（MIT），出处见
-/// <c>THIRD_PARTY_NOTICES.md</c>；本仓库不包含对方源代码。</para>
-/// </remarks>
+/// <summary>Gemini Web 额度源：解析 <c>executeQuery</c> 响应。</summary>
 public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
 {
     // 协议常量：用量页地址、额度池标识与展示标签。
@@ -46,25 +31,18 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     public const string FiveHourLabel = "5 小时";
     public const string WeeklyLabel = "本周";
 
-    /// <summary>登录失效时的统一引导文案。</summary>
     public const string ExpiredHint = "请在浏览器中重新登录 gemini.google.com 后重新同步。";
 
-    /// <summary>GraphQL 状态码：需要重新登录。</summary>
     private const int StatusCodeUnauthenticated = 16;
 
-    /// <summary>GraphQL 状态码：无访问权限。</summary>
     private const int StatusCodePermissionDenied = 7;
 
-    /// <summary>订阅档位 <c>TIER1</c> 对应的套餐名。</summary>
     private const string TierOnePlanName = "AI Pro";
 
-    /// <inheritdoc />
     public AiQuotaProviderKind Kind => AiQuotaProviderKind.GeminiWeb;
 
-    /// <inheritdoc />
     public string DisplayName => "Gemini";
 
-    /// <summary>剥离响应前缀 <c>)]}'</c> 并移除首尾空白，返回可直接解析的文本。</summary>
     public static string StripAntiHijackPrefix(string? body)
     {
         if (string.IsNullOrWhiteSpace(body))
@@ -79,11 +57,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             : text;
     }
 
-    /// <summary>解析 Gemini 用量接口响应正文并判定会话状态。</summary>
-    /// <param name="body">响应正文（可带 <c>)]}'</c> 前缀）。</param>
-    /// <param name="statusCode">HTTP 状态码。</param>
-    /// <param name="email">会话登录邮箱，用于生成脱敏账号标识。</param>
-    /// <param name="fetchedAt">快照时刻。</param>
     public static GeminiGraphQlResult ParseGraphQlResponse(
         string? body,
         HttpStatusCode statusCode,
@@ -197,7 +170,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>把 <c>getUsageInfo.pools</c> 里的两个额度池转成窗口，同一池只取首个有效项。</summary>
     private static void AppendPools(JsonElement usageInfo, List<QuotaWindow> windows, DateTimeOffset fetchedAt)
     {
         if (!AiQuotaText.TryGetProperty(usageInfo, "pools", out JsonElement pools)
@@ -251,7 +223,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>把单个额度池转成窗口；缺 <c>percentageUsed</c> 时返回 <see langword="null"/>。</summary>
     private static QuotaWindow? BuildWindow(JsonElement pool, string label, DateTimeOffset fetchedAt)
     {
         // 具体数值在 gxu 子对象里；结构变化时退回池对象本身。
@@ -296,7 +267,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         return window;
     }
 
-    /// <summary>在额度池对象中查找池标识；未识别时为空串。</summary>
     private static string FindPoolId(JsonElement pool)
     {
         foreach (string candidate in EnumerateStrings(pool, 0))
@@ -310,7 +280,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         return string.Empty;
     }
 
-    /// <summary>递归枚举对象里的字符串值（限深 3 层），用于兼容字段名的细微差异。</summary>
     private static IEnumerable<string> EnumerateStrings(JsonElement element, int depth)
     {
         if (depth > 3)
@@ -348,7 +317,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>读取响应项里的 <c>errors[].extensions.status.code</c>；没有错误时为 <see langword="null"/>。</summary>
     private static int? ReadGraphQlStatus(JsonElement item)
     {
         if (!AiQuotaText.TryGetProperty(item, "errors", out JsonElement errors)
@@ -375,7 +343,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         return null;
     }
 
-    /// <summary>取出响应项里的 <c>data.viewer.rpcs.getUsageInfo</c> 对象。</summary>
     private static bool TryFindUsageInfo(JsonElement item, out JsonElement usageInfo)
     {
         usageInfo = default;
@@ -394,7 +361,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             && usageInfo.ValueKind == JsonValueKind.Object;
     }
 
-    /// <summary>按订阅档位给出套餐名；档位未知时为空串（不猜测）。</summary>
     private static string ResolvePlanName(JsonElement usageInfo)
     {
         if (!AiQuotaText.TryGetProperty(usageInfo, "subscriptionTier", out JsonElement tier)
@@ -406,7 +372,6 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         return string.Equals(tier.GetString(), "TIER1", StringComparison.Ordinal) ? TierOnePlanName : string.Empty;
     }
 
-    /// <summary>把响应根元素展开成可遍历的项：数组逐项返回，对象当作唯一一项。</summary>
     private static IEnumerable<JsonElement> EnumerateItems(JsonElement root)
     {
         if (root.ValueKind == JsonValueKind.Array)

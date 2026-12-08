@@ -5,7 +5,7 @@ using Pawland.Core.AiQuota.Bridge;
 namespace Pawland.Core.Capsules;
 
 /// <summary>
-/// 设置窗口「模型用量」页的文案与状态判定（ADR-0006、ADR-0007、ADR-0008）。
+/// 设置窗口「模型用量」页的文案与状态判定。
 /// </summary>
 /// <remarks>
 /// 这里只产出纯文本与布尔结果，不引用任何 WPF 类型，便于单元测试直接覆盖：凭据只有
@@ -57,7 +57,7 @@ public static class AiQuotaSettingsText
     ];
 
     /// <summary>
-    /// Google 家族的子产品（ADR-0008）：三者共享 <c>.google.com</c> 登录态，
+    /// Google 家族的子产品：三者共享 <c>.google.com</c> 登录态，
     /// 设置页据此合并为一张聚合卡片与一个统一入口；顺序即聚合卡片内的展示顺序。
     /// </summary>
     public static IReadOnlyList<AiQuotaProviderKind> GoogleProviders { get; } =
@@ -212,7 +212,7 @@ public static class AiQuotaSettingsText
             : QueueButtonWaiting;
 
     /// <summary>
-    /// 格式化「浏览器同步脚本」卡片首行的状态行（ADR-0008）：端口绑定失败等启动错误优先于配对状态展示，
+    /// 格式化「浏览器同步脚本」卡片首行的状态行：端口绑定失败等启动错误优先于配对状态展示，
     /// 已配对且脚本已上报轮询间隔时附带显示轮询频率，
     /// 形如 <c>已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒轮询 · 最近同步 15:42（Gemini · v0.3.0）</c>。
     /// </summary>
@@ -494,7 +494,7 @@ public static class AiQuotaSettingsText
     }
 
     /// <summary>
-    /// 格式化网页源的状态行（ADR-0008）：新鲜数据返回 <c>更新于 15:42</c>（同步方式由卡片底部统一说明），
+    /// 格式化网页源的状态行：新鲜数据返回 <c>更新于 15:42</c>（同步方式由卡片底部统一说明），
     /// 尚未同步返回 <c>等待篡改猴脚本同步…</c>，失效时引导返回浏览器重新登录。
     /// </summary>
     public static string FormatBridgeSnapshotStatus(AiQuotaSnapshot? snapshot)

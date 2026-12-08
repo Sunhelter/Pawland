@@ -5,21 +5,11 @@ using Pawland.Core.Security;
 
 namespace Pawland.Core.AiQuota.Providers;
 
-/// <summary>
-/// OpenCode Go 额度源（ADR-0007、ADR-0008）：通过 Console 官方只读接口
-/// <c>GET https://opencode.ai/inference/go/v1/usage</c>，使用个人 API Key 进行 Bearer 认证。
-/// </summary>
-/// <remarks>
-/// <para>接口返回每个限制项的<b>已用</b>百分比（<c>percent</c>）与重置时刻（<c>resetsAt</c>）；
-/// 快照统一以剩余比例表达，写入前换算为 <c>100 - percent</c>。</para>
-/// <para>接口不提供独立的订阅续期时间、套餐档位或账户余额；月度重置时刻记录于
-/// <c>monthly</c> 窗口，其余缺失字段保持为空，不做推断。</para>
-/// </remarks>
+/// <summary>OpenCode Go 额度源：用个人 API Key 直接请求官方只读用量接口。</summary>
 public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
 {
     public const string UsageApiUrl = "https://opencode.ai/inference/go/v1/usage";
 
-    /// <summary>接口返回的限制项字段名，顺序即展示顺序。</summary>
     private static readonly string[] MeterNames = ["rolling", "weekly", "monthly"];
 
     private const int MaxRemoteErrorLength = 160;
@@ -27,9 +17,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
     private readonly ISecretStore _secretStore;
     private readonly HttpClient _httpClient;
 
-    /// <summary>构造 OpenCode Go 额度源。</summary>
-    /// <param name="secretStore">凭据存储，API Key 取自 <see cref="SecretSlots.OpenCodeGoApiKey"/>。</param>
-    /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
     public OpenCodeGoQuotaProvider(ISecretStore secretStore, HttpClient httpClient)
     {
         ArgumentNullException.ThrowIfNull(secretStore);
@@ -39,16 +26,12 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         _httpClient = httpClient;
     }
 
-    /// <inheritdoc />
     public AiQuotaProviderKind Kind => AiQuotaProviderKind.OpenCodeGo;
 
-    /// <inheritdoc />
     public string DisplayName => "OpenCode Go";
 
-    /// <summary>由应用主动发起 HTTP 请求的来源：使用个人 API Key 直连，无需浏览器（ADR-0008）。</summary>
     public AiQuotaProviderTransport Transport => AiQuotaProviderTransport.HttpPull;
 
-    /// <summary>解析用量接口 JSON 响应；无任何限制项时返回失败快照，不抛出异常。</summary>
     public static AiQuotaSnapshot ParseUsage(string? json, DateTimeOffset fetchedAt)
     {
         AiQuotaSnapshot snapshot = AiQuotaText.CreateSnapshot(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go", fetchedAt);
@@ -134,7 +117,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <inheritdoc />
     public async Task<AiQuotaSnapshot> FetchAsync(
         AiQuotaFetchContext context,
         CancellationToken cancellationToken)
@@ -209,7 +191,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>将 403 响应翻译为中文原因，优先附带清洗后的服务端说明。</summary>
     private static async Task<string> DescribeForbiddenAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken)
@@ -222,7 +203,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
             : "该 API Key 无法读取 OpenCode Go 额度，请确认其对应有效的 Go 订阅且具备 Usage 读取权限。";
     }
 
-    /// <summary>从错误响应中提取并清洗服务端说明（移除控制字符并限长）；无法解析时为空串。</summary>
     private static string ReadErrorMessage(string? body)
     {
         if (string.IsNullOrWhiteSpace(body))
@@ -261,7 +241,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>过滤远端错误消息中的控制字符并截断超长文本。</summary>
     private static string SanitizeRemoteMessage(string message)
     {
         if (string.IsNullOrWhiteSpace(message))
@@ -289,7 +268,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         return new string(buffer[..written]);
     }
 
-    /// <summary>将接口限制项标识映射为中文标签。</summary>
     private static string MapMeterLabel(string meter) => meter switch
     {
         "rolling" => "滚动 5 小时",
@@ -298,7 +276,6 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         _ => meter,
     };
 
-    /// <summary>构造失败快照。</summary>
     private static AiQuotaSnapshot Failure(DateTimeOffset now, string message)
         => AiQuotaSnapshot.CreateFailure(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go", now, message);
 }

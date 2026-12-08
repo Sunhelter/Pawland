@@ -4,24 +4,11 @@ using Pawland.Core.Settings;
 
 namespace Pawland.Core.AiQuota;
 
-/// <summary>
-/// 模型用量胶囊的统一调度服务（ADR-0007）：按配置并发刷新已启用来源、隔离单源故障、
-/// 将成功快照原子写入磁盘缓存，失败时回退该来源上次成功的快照。
-/// </summary>
-/// <remarks>
-/// <para>刷新节奏与天气胶囊一致：只暴露 <see cref="IsRefreshDue"/> 与 <see cref="NextRefreshAt"/>，
-/// 定时器由宿主层用 <c>PeriodicTimer</c> 推动，便于单元测试直接推进时间。</para>
-/// <para>同一时刻仅允许一次刷新在途：定时刷新与手动刷新重叠时复用同一个任务，
-/// 各调用方按各自的取消令牌等待，互不影响。</para>
-/// <para>刷新路径只对 <see cref="AiQuotaProviderTransport.HttpPull"/> 来源发起请求（ADR-0008），
-/// 网页源数据由篡改猴脚本经本地回环桥接推送，不使用空采集覆盖脚本刚推送的快照。</para>
-/// </remarks>
+/// <summary>模型用量胶囊的调度服务：并发刷新已启用来源、隔离单源故障、成功快照落盘、失败回退上次成功快照。</summary>
 public sealed class AiQuotaCapsuleService
 {
-    /// <summary>全部来源均失败时，退避间隔的上限。</summary>
     public static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(60);
 
-    /// <summary>单个主动拉取源的默认请求超时时长。</summary>
     public static readonly TimeSpan DefaultSourceTimeout = TimeSpan.FromSeconds(30);
 
     private readonly Lock _gate = new();
@@ -35,7 +22,6 @@ public sealed class AiQuotaCapsuleService
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _snapshots = [];
     private readonly Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> _lastSuccess = [];
 
-    /// <summary>每个来源「已应用结果轮次」的计数：成功、失败与外部摄入都会加一，设置页据此收尾「刷新中」状态。</summary>
     private readonly Dictionary<AiQuotaProviderKind, long> _syncRevisions = [];
 
     private readonly Dictionary<RefreshScope, PendingRefresh> _pending = [];
@@ -44,13 +30,6 @@ public sealed class AiQuotaCapsuleService
     private int _consecutiveFailures;
     private int _staggeredCursor;
 
-    /// <summary>初始化模型用量胶囊调度服务。</summary>
-    /// <param name="settings">模型用量配置，读取时实时取值。</param>
-    /// <param name="providers">已注册的来源实现；同一来源重复注册时仅保留第一个。</param>
-    /// <param name="cache">快照缓存，路径由组合根决定。</param>
-    /// <param name="clock">取当前时间的委托，便于测试。</param>
-    /// <param name="sourceTimeout">单源超时时长，默认 30 秒。</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="sourceTimeout"/> 不是正数。</exception>
     public AiQuotaCapsuleService(
         AiQuotaSettings settings,
         IEnumerable<IAiQuotaProvider> providers,
@@ -75,13 +54,8 @@ public sealed class AiQuotaCapsuleService
         _sourceTimeout = timeout;
     }
 
-    /// <summary>
-    /// 外部通道（篡改猴脚本桥接）送来的快照生效后触发（ADR-0008），宿主据此即时重绘灵动岛与设置页。
-    /// </summary>
-    /// <remarks>在锁外触发，处理器里读 <see cref="CurrentSnapshots"/> 不会死锁；处理器抛异常只影响自己。</remarks>
     public event EventHandler<AiQuotaSnapshotIngestedEventArgs>? SnapshotIngested;
 
-    /// <summary>已启用来源的当前快照，按注册顺序排列；从未采集过的来源不会出现在列表里。</summary>
     public IReadOnlyList<AiQuotaSnapshot> CurrentSnapshots
     {
         get
@@ -93,22 +67,18 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>已启用来源的聚合结果，收起态胶囊据此显示最紧剩余比例。</summary>
     public AiQuotaAggregate CurrentAggregate => AiQuotaAggregate.Create(CurrentSnapshots);
 
-    /// <summary>当前配置对应的刷新间隔。</summary>
     public TimeSpan RefreshInterval => TimeSpan.FromMinutes(Math.Clamp(
         _settings.RefreshIntervalMinutes,
         AiQuotaSettings.MinRefreshIntervalMinutes,
         AiQuotaSettings.MaxRefreshIntervalMinutes));
 
-    /// <summary>错峰轮询间隔：每次调度只刷新队列中的下一个已启用来源。</summary>
     public TimeSpan StaggeredInterval => TimeSpan.FromMinutes(Math.Clamp(
         _settings.StaggeredPollIntervalMinutes,
         AiQuotaSettings.MinStaggeredPollIntervalMinutes,
         AiQuotaSettings.MaxStaggeredPollIntervalMinutes));
 
-    /// <summary>连续「所有来源都失败」的次数，任一次刷新有来源成功即归零。</summary>
     public int ConsecutiveFailures
     {
         get
@@ -120,7 +90,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>下一次允许刷新的时刻；从未尝试过时为 <see langword="null"/>。</summary>
     public DateTimeOffset? NextRefreshAt
     {
         get
@@ -132,7 +101,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>下一次错峰轮询的时刻；从未推进过时为 <see langword="null"/>。</summary>
     public DateTimeOffset? NextStaggeredAt
     {
         get
@@ -144,30 +112,18 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>判断某个来源在当前配置下是否启用。</summary>
     public bool IsEnabled(AiQuotaProviderKind kind) => _settings.IsProviderEnabled(kind);
 
-    /// <summary>
-    /// 判断某个来源是否已添加账号；关闭开关仅表示暂停更新，不影响此结论。
-    /// 网页源的账号清单（<c>GET /v1/bridge/accounts</c>）据此决定卡片保留与否。
-    /// </summary>
     public bool IsAttached(AiQuotaProviderKind kind) => _settings.IsProviderAttached(kind);
 
-    /// <summary>读取来源的备注别名，供账号清单与脚本设置页区分同名账号。</summary>
-    /// <remarks>三个 Google 子产品共享同一套登录态与备注，确保三端显示一致。</remarks>
     public string GetAccountLabel(AiQuotaProviderKind kind)
         => AiQuotaSettingsText.IsGoogleProvider(kind)
             ? _settings.GetGoogleAccountLabel()
             : _settings.GetAccountLabel(kind);
 
-    /// <summary>
-    /// 判断来源是否由应用主动发起 HTTP 请求；为 <see langword="false"/> 时数据须由篡改猴脚本推送。
-    /// </summary>
     public bool UsesHttpPull(AiQuotaProviderKind kind)
         => FindProvider(kind)?.Transport == AiQuotaProviderTransport.HttpPull;
 
-    /// <summary>获取来源「已应用结果」的版本号，每应用一轮结果加一；从未应用过为 0。</summary>
-    /// <remarks>设置页在点击「立即刷新」时记录当前版本，版本号变化即代表本轮已有结果返回。</remarks>
     public long GetSyncRevision(AiQuotaProviderKind kind)
     {
         lock (_gate)
@@ -176,10 +132,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>
-    /// 获取来源的当前快照，不区分开关状态：关闭开关的来源不再参与刷新，
-    /// 但设置页仍将其上次数据按过期样式展示。
-    /// </summary>
     public AiQuotaSnapshot? FindSnapshot(AiQuotaProviderKind kind)
     {
         lock (_gate)
@@ -188,15 +140,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>
-    /// 摄入外部通道采集到的快照（ADR-0008）。线程安全，可从网络请求线程调用。
-    /// </summary>
-    /// <remarks>
-    /// <para>合并语义与刷新路径一致：成功则替换内存快照并清除错误，失败且已有历史成功快照则保留
-    /// 历史窗口与原始 <see cref="AiQuotaSnapshot.FetchedAt"/> 并标记过期，仅成功快照写入缓存。</para>
-    /// <para>只接收已注册且已启用的来源，未启用时拒绝，避免未接入的账号静默出现在胶囊列表中。</para>
-    /// <para>不推进刷新与退避节奏：脚本同步为独立通道，不应改变错峰轮询的计时。</para>
-    /// </remarks>
     public AiQuotaIngestResult IngestSnapshot(AiQuotaSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -230,12 +173,9 @@ public sealed class AiQuotaCapsuleService
         return AiQuotaIngestResult.Accepted(effective);
     }
 
-    /// <summary>按来源查找已注册的实现，用于外部摄入时补全展示名并确认来源已接入。</summary>
     private IAiQuotaProvider? FindProvider(AiQuotaProviderKind kind)
         => _providers.Find(provider => provider.Kind == kind);
 
-    /// <summary>删除来源在本进程与磁盘缓存中的额度数据，用于「移除账号」时清理残留。</summary>
-    /// <returns>确实删除内存中快照时为 <see langword="true"/>。</returns>
     public bool Forget(AiQuotaProviderKind kind)
     {
         lock (_cacheGate)
@@ -263,10 +203,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>
-    /// 使用磁盘缓存预填当前快照，供启动时先展示上次数据。缓存内容标记为过期，
-    /// 直到该来源刷新成功；缓存文件缺失或损坏时不执行任何操作。
-    /// </summary>
     public void RestoreFromCache()
     {
         if (_cache.Load() is not AiQuotaCacheState state)
@@ -290,7 +226,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>判断此刻是否已达到全量自动刷新时机：从未尝试、已过刷新间隔或已过退避时刻时为真。</summary>
     public bool IsRefreshDue(DateTimeOffset now)
     {
         lock (_gate)
@@ -299,7 +234,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>判断此刻是否应推进一次错峰轮询：从未推进或已过错峰间隔时为真。</summary>
     public bool IsStaggeredDue(DateTimeOffset now)
     {
         lock (_gate)
@@ -308,9 +242,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>刷新所有可主动拉取的已启用来源；网页源由桥接推送，不在此处刷新。</summary>
-    /// <param name="force">为 <see langword="true"/> 时忽略刷新间隔，供手动刷新使用。</param>
-    /// <param name="cancellationToken">取消令牌；调用方主动取消时仅影响自身，不打断其余等待方。</param>
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshAsync(
         bool force = false,
         CancellationToken cancellationToken = default)
@@ -320,13 +251,6 @@ public sealed class AiQuotaCapsuleService
             respectDue: true,
             cancellationToken);
 
-    /// <summary>
-    /// 后台错峰轮询：每次调度仅刷新队列中的下一个已启用来源，并发下轮转游标也仅推进一次。
-    /// </summary>
-    /// <remarks>
-    /// 队列仅编排 <see cref="AiQuotaProviderTransport.HttpPull"/> 的已启用来源：网页源由篡改猴脚本的
-    /// 推送计划调度，不进入该队列，避免无意义的请求并防止覆盖刚推送的快照。
-    /// </remarks>
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshNextAsync(CancellationToken cancellationToken = default)
         => RequestRefreshAsync(
             new RefreshScope(RefreshScopeKind.Next, default),
@@ -334,10 +258,6 @@ public sealed class AiQuotaCapsuleService
             respectDue: false,
             cancellationToken);
 
-    /// <summary>单源手动刷新，不影响其他来源的缓存与错误状态；只对主动拉取源发请求。</summary>
-    /// <param name="kind">要刷新的来源。</param>
-    /// <param name="force">保留参数以兼容手动刷新入口；单源刷新始终执行。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshProviderAsync(
         AiQuotaProviderKind kind,
         bool force = true,
@@ -350,7 +270,6 @@ public sealed class AiQuotaCapsuleService
                 cancellationToken)
             : Task.FromResult<IReadOnlyList<AiQuotaSnapshot>>([]);
 
-    /// <summary>统一的在途刷新入口：相同范围去重，不同范围各自独立。</summary>
     private Task<IReadOnlyList<AiQuotaSnapshot>> RequestRefreshAsync(
         RefreshScope scope,
         bool force,
@@ -394,7 +313,6 @@ public sealed class AiQuotaCapsuleService
         return AwaitPendingAsync(pending, cancellationToken);
     }
 
-    /// <summary>按调用方自身的取消令牌等待在途刷新；仅当全部等待方都退出时才取消底层共享请求。</summary>
     private async Task<IReadOnlyList<AiQuotaSnapshot>> AwaitPendingAsync(
         PendingRefresh pending,
         CancellationToken cancellationToken)
@@ -434,7 +352,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>执行一次刷新，并把结果（或异常、取消）交给在途任务的所有等待方。</summary>
     private async Task CompleteRefreshAsync(PendingRefresh pending)
     {
         IReadOnlyList<AiQuotaSnapshot>? snapshots = null;
@@ -480,7 +397,6 @@ public sealed class AiQuotaCapsuleService
         pending.Cancellation.Dispose();
     }
 
-    /// <summary>刷新主体：按范围选来源、并发采集、合并结果并写缓存。</summary>
     private async Task<IReadOnlyList<AiQuotaSnapshot>> RefreshCoreAsync(
         RefreshScope scope,
         CancellationToken cancellationToken)
@@ -528,7 +444,6 @@ public sealed class AiQuotaCapsuleService
         return ApplyResults(enabled, results, now, trackBackoff);
     }
 
-    /// <summary>采集单个来源，把超时与异常都转换成失败快照，保证不影响其他来源。</summary>
     private async Task<AiQuotaSnapshot> FetchProviderAsync(
         IAiQuotaProvider provider,
         AiQuotaFetchContext context,
@@ -568,8 +483,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>将本轮结果合并到状态：仅成功快照写入缓存，失败时回退该来源上次成功的快照。</summary>
-    /// <param name="trackBackoff">是否计入全量刷新的退避统计；错峰与单源刷新不改变退避节奏。</param>
     private List<AiQuotaSnapshot> ApplyResults(
         List<IAiQuotaProvider> enabled,
         AiQuotaSnapshot[] results,
@@ -606,11 +519,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>
-    /// 将单个来源的采集结果合并到状态：成功则替换并清除错误，失败时回退该来源上次成功的快照。
-    /// </summary>
-    /// <param name="cacheCandidates">成功快照的收集列表，由调用方交给 <see cref="TrySaveCache"/>。</param>
-    /// <remarks>调用方必须已持有 <see cref="_gate"/>。</remarks>
     private AiQuotaSnapshot MergeSnapshotCore(
         IAiQuotaProvider provider,
         AiQuotaSnapshot result,
@@ -665,7 +573,6 @@ public sealed class AiQuotaCapsuleService
         return result;
     }
 
-    /// <summary>把各来源最近一次成功的快照写入缓存；磁盘错误只影响下次启动的回退数据。</summary>
     private void TrySaveCache(List<AiQuotaSnapshot> fresh, DateTimeOffset now)
     {
         if (fresh.Count == 0)
@@ -688,8 +595,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>按注册顺序复制各来源最近一次成功的快照，并清除过期标记。</summary>
-    /// <remarks>调用方必须已持有 <see cref="_gate"/>。</remarks>
     private List<AiQuotaSnapshot> CollectLastSuccess()
     {
         var snapshots = new List<AiQuotaSnapshot>(_lastSuccess.Count);
@@ -705,7 +610,6 @@ public sealed class AiQuotaCapsuleService
         return snapshots;
     }
 
-    /// <summary>落盘缓存；写盘失败仅影响下次启动的回退数据，本次运行继续。</summary>
     private void SaveCache(AiQuotaCacheState state)
     {
         try
@@ -718,7 +622,6 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>按给定顺序取出这些来源的当前快照。</summary>
     private List<AiQuotaSnapshot> BuildCurrentSnapshotList(List<IAiQuotaProvider> providers)
     {
         var list = new List<AiQuotaSnapshot>(providers.Count);
@@ -734,19 +637,15 @@ public sealed class AiQuotaCapsuleService
         return list;
     }
 
-    /// <summary>取出当前配置下已启用的来源，保持注册顺序（含只展示缓存、本轮不刷新的来源）。</summary>
     private List<IAiQuotaProvider> SelectEnabledProviders()
         => _providers.Where(provider => IsEnabled(provider.Kind)).ToList();
 
-    /// <summary>取出本轮可以刷新的来源：只保留主动 HTTP 拉取源，网页源一律跳过。</summary>
     private List<IAiQuotaProvider> SelectRefreshableProviders()
         => _providers.Where(IsSelectable).ToList();
 
-    /// <summary>判断来源在这一轮里是否参与刷新：已启用且通道是主动 HTTP 拉取。</summary>
     private bool IsSelectable(IAiQuotaProvider provider)
         => IsEnabled(provider.Kind) && provider.Transport == AiQuotaProviderTransport.HttpPull;
 
-    /// <summary>取错峰队列中的下一个已启用来源，并把游标推进一位；来源集合变化时游标自动取模。</summary>
     private List<IAiQuotaProvider> SelectNextProviderCore()
     {
         lock (_gate)
@@ -763,15 +662,9 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    /// <summary>判断每个可静默刷新的已启用来源是否都已有快照；新启用的来源需要先采集一次。</summary>
-    /// <remarks>
-    /// 调用方必须已持有 <see cref="_gate"/>。只有页面数据的来源本来就不会在后台自动刷新，
-    /// 不能因为它没有快照就让全量刷新一直判为「未采集完」。
-    /// </remarks>
     private bool HasAllEnabledSnapshotsCore()
         => _providers.All(provider => !IsSelectable(provider) || _snapshots.ContainsKey(provider.Kind));
 
-    /// <summary>不加锁的到期判定，供已持锁的调用方使用。</summary>
     private bool IsRefreshDueCore(DateTimeOffset now)
     {
         if (_lastAttemptAt is null)
@@ -783,13 +676,11 @@ public sealed class AiQuotaCapsuleService
         return next is null || now >= next;
     }
 
-    /// <summary>不加锁地计算下次刷新时刻。</summary>
     private DateTimeOffset? ComputeNextCore()
         => _lastAttemptAt is DateTimeOffset last
             ? BackoffCalculator.ComputeNextAttempt(last, RefreshInterval, _consecutiveFailures, MaxBackoff)
             : null;
 
-    /// <summary>复制快照并改写过期标记，避免修改缓存中的原始实例。</summary>
     private static AiQuotaSnapshot CloneSnapshot(AiQuotaSnapshot source, bool isStale, string? errorMessage) => new()
     {
         Provider = source.Provider,
@@ -803,7 +694,6 @@ public sealed class AiQuotaCapsuleService
         ErrorMessage = errorMessage,
     };
 
-    /// <summary>将来源抛出的异常转换为面向用户的中文失败原因。</summary>
     private static string BuildFailureMessage(IAiQuotaProvider provider, Exception exception) => exception switch
     {
         TimeoutException => $"{provider.DisplayName} 采集超时，请稍后重试。",
@@ -811,14 +701,12 @@ public sealed class AiQuotaCapsuleService
         _ => $"{provider.DisplayName} 采集失败，请稍后重试。",
     };
 
-    /// <summary>按来源去重，保留第一次注册的实现。</summary>
     private static List<IAiQuotaProvider> Deduplicate(IEnumerable<IAiQuotaProvider> providers)
     {
         var seen = new HashSet<AiQuotaProviderKind>();
         return [.. providers.Where(provider => provider is not null && seen.Add(provider.Kind))];
     }
 
-    /// <summary>刷新范围的类型：全量、错峰下一个、单源手动。</summary>
     private enum RefreshScopeKind
     {
         All = 0,
@@ -826,30 +714,22 @@ public sealed class AiQuotaCapsuleService
         Single = 2,
     }
 
-    /// <summary>在途刷新的范围；相同范围的请求共用同一个任务。</summary>
     private readonly record struct RefreshScope(RefreshScopeKind Kind, AiQuotaProviderKind Provider);
 
-    /// <summary>一次在途刷新的共享状态：解耦单个调用方的取消令牌与底层共享请求。</summary>
     private sealed class PendingRefresh(RefreshScope scope)
     {
         public RefreshScope Scope { get; } = scope;
 
-        /// <summary>所有等待方共享的完成信号。</summary>
         public TaskCompletionSource<IReadOnlyList<AiQuotaSnapshot>> Completion { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>底层共享请求的取消源。</summary>
         public CancellationTokenSource Cancellation { get; } = new();
 
-        /// <summary>仍在等待的调用方数量。</summary>
         public int WaiterCount { get; set; } = 1;
     }
 }
 
-/// <summary>一次外部快照摄入的结论（ADR-0008）：是否真的生效，以及生效后的快照。</summary>
-/// <param name="Applied">是否已写入胶囊列表；来源未启用或未注册时为 <see langword="false"/>。</param>
-/// <param name="Snapshot">生效后的快照；未生效时为调用方传入的原件。</param>
-/// <param name="Message">未生效时的中文原因；生效时为 <see langword="null"/>。</param>
+/// <summary>一次外部快照摄入的结论：是否生效，以及生效后的快照。</summary>
 public readonly record struct AiQuotaIngestResult(bool Applied, AiQuotaSnapshot Snapshot, string? Message)
 {
     internal static AiQuotaIngestResult Accepted(AiQuotaSnapshot snapshot) => new(true, snapshot, null);
@@ -857,9 +737,7 @@ public readonly record struct AiQuotaIngestResult(bool Applied, AiQuotaSnapshot 
     internal static AiQuotaIngestResult Ignored(AiQuotaSnapshot snapshot, string message) => new(false, snapshot, message);
 }
 
-/// <summary>
-/// 外部通道（篡改猴脚本桥接）送入快照并生效后的事件参数，供宿主驱动灵动岛与设置页即时重绘。
-/// </summary>
+/// <summary>外部通道送入快照并生效后的事件参数，供宿主即时重绘界面。</summary>
 public sealed class AiQuotaSnapshotIngestedEventArgs : EventArgs
 {
     public AiQuotaSnapshotIngestedEventArgs(AiQuotaSnapshot snapshot)
@@ -869,6 +747,5 @@ public sealed class AiQuotaSnapshotIngestedEventArgs : EventArgs
         Snapshot = snapshot;
     }
 
-    /// <summary>本次生效后的快照，可能是失败快照（此时 <see cref="AiQuotaSnapshot.IsStale"/> 为真）。</summary>
     public AiQuotaSnapshot Snapshot { get; }
 }
