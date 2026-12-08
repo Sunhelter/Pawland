@@ -660,21 +660,6 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
-    public void QWeatherHostText_RejectsEmptyAndInvalidAndNormalizesValid()
-    {
-        Assert.False(QWeatherHostText.TryDescribe(null, out string emptyHost, out string emptyMessage));
-        Assert.Equal(string.Empty, emptyHost);
-        Assert.Equal(QWeatherHostText.MissingMessage, emptyMessage);
-
-        Assert.False(QWeatherHostText.TryDescribe("https://example.com/weather", out _, out string invalidMessage));
-        Assert.Equal(QWeatherHostText.InvalidMessage, invalidMessage);
-
-        Assert.True(QWeatherHostText.TryDescribe("https://ABCD.QWeatherAPI.com", out string host, out string okMessage));
-        Assert.Equal("abcd.qweatherapi.com", host);
-        Assert.Contains(host, okMessage, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void SetProviderEnabled_TogglesEachKnownKind()
     {
         var settings = new AiQuotaSettings

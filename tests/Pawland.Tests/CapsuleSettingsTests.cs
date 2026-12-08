@@ -47,7 +47,7 @@ public sealed class CapsuleSettingsTests : IDisposable
         Assert.Equal(string.Empty, weather.FullName);
         Assert.Equal(string.Empty, weather.TimeZone);
         Assert.Equal(string.Empty, weather.QWeatherHost);
-        Assert.False(weather.HasManualPlace);
+        Assert.False(weather.HasPlace);
         Assert.Null(weather.ToPlace());
     }
 
@@ -450,7 +450,7 @@ public sealed class CapsuleSettingsTests : IDisposable
         PawlandSettings settings = store.Load();
 
         Assert.Equal(WeatherLocationMode.Auto, settings.Island.Weather.LocationMode);
-        Assert.False(settings.Island.Weather.HasManualPlace);
+        Assert.False(settings.Island.Weather.HasPlace);
         Assert.Null(settings.Island.Weather.ToPlace());
         Assert.False(File.Exists(store.CorruptFilePath));
     }

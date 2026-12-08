@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using Pawland.App.Capsules;
+using Pawland.Core.Location;
 using Pawland.Core.Settings;
 
 namespace Pawland.App.SettingsUi;
@@ -84,6 +85,14 @@ internal sealed class SettingsSession : IDisposable
 
     /// <summary>胶囊调度器；宿主未提供时为 <see langword="null"/>。</summary>
     public CapsuleCoordinator? Coordinator { get; }
+
+    /// <summary>当前城市的唯一真源；调度器未提供时为 <see langword="null"/>。</summary>
+    /// <remarks><see cref="ICurrentPlaceService.Changed"/> 在后台线程触发，订阅方需自行切回 UI 线程。</remarks>
+    public ICurrentPlaceService? CurrentPlace => Coordinator?.CurrentPlace;
+
+    /// <summary>共享的自动定位服务；调度器未提供时为 <see langword="null"/>。</summary>
+    /// <remarks><see cref="IAutoLocationService.StateChanged"/> 在后台线程触发，订阅方需自行切回 UI 线程。</remarks>
+    public IAutoLocationService? AutoLocation => Coordinator?.AutoLocation;
 
     /// <summary>窗口级取消令牌，关闭窗口时取消。</summary>
     public CancellationToken Token => _lifetime.Token;

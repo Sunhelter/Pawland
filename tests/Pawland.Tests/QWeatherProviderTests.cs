@@ -7,7 +7,7 @@ using Pawland.Core.Weather;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 和风天气提供者的离线测试：解析、鉴权头、熔断与月度配额熔断（ADR-0007）。
+/// 和风天气提供者的离线测试：解析、鉴权头、熔断与错误码（ADR-0007）。
 /// </summary>
 public sealed class QWeatherProviderTests : IDisposable
 {
@@ -53,14 +53,12 @@ public sealed class QWeatherProviderTests : IDisposable
         """;
 
     private readonly string _directory;
-    private readonly string _quotaPath;
     private readonly FakeClock _clock = new();
     private readonly InMemorySecretStore _secrets = new();
 
     public QWeatherProviderTests()
     {
         _directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
-        _quotaPath = Path.Combine(_directory, "qweather-quota.json");
     }
 
     public void Dispose()
@@ -123,7 +121,6 @@ public sealed class QWeatherProviderTests : IDisposable
         var provider = new QWeatherProvider(
             client,
             _secrets,
-            CreateTracker(),
             Host,
             _clock.Read,
             new StubLocaleProvider { QWeatherLanguage = "en" });
@@ -268,22 +265,20 @@ public sealed class QWeatherProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task Fetch_CountsRequestsAgainstQuotaAndReusesDailyForecast()
+    public async Task Fetch_ReusesDailyForecastWithinSameDay()
     {
         var handler = new RecordingHttpMessageHandler(RespondByPath);
         using var client = new HttpClient(handler);
-        var tracker = new MonthlyQuotaTracker(_quotaPath, 10, _clock.Read);
-        QWeatherProvider provider = CreateProvider(client, tracker);
+        QWeatherProvider provider = CreateProvider(client);
         var location = new WeatherLocation("深圳", 22.5455, 114.0683);
 
         await provider.FetchAsync(location, TestRuntime.Token);
-        Assert.Equal(2, tracker.ReadState().Count);
+        Assert.Equal(2, handler.CallCount);
 
         // 同一天同一地点再刷新时，逐日预报直接复用，只发实况一次请求。
         await provider.FetchAsync(location, TestRuntime.Token);
 
         Assert.Equal(3, handler.CallCount);
-        Assert.Equal(3, tracker.ReadState().Count);
     }
 
     [Fact]
@@ -291,7 +286,7 @@ public sealed class QWeatherProviderTests : IDisposable
     {
         var handler = new RecordingHttpMessageHandler(RespondByPath);
         using var client = new HttpClient(handler);
-        QWeatherProvider provider = new(client, _secrets, CreateTracker(), Host, _clock.Read);
+        QWeatherProvider provider = new(client, _secrets, Host, _clock.Read);
 
         WeatherFetchResult result = await provider.FetchAsync(new WeatherLocation("深圳", 22.5, 114.0), TestRuntime.Token);
 
@@ -323,19 +318,6 @@ public sealed class QWeatherProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task Fetch_WhenBusinessCodeIs401_Pauses()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("""{ "code": "401" }"""));
-        using var client = new HttpClient(handler);
-        QWeatherProvider provider = CreateProvider(client);
-
-        WeatherFetchResult result = await provider.FetchAsync(new WeatherLocation("深圳", 22.5, 114.0), TestRuntime.Token);
-
-        Assert.Equal(WeatherFailureKind.Unauthorized, result.FailureKind);
-        Assert.True(provider.IsPaused);
-    }
-
-    [Fact]
     public async Task Fetch_WhenRateLimited_RespectsRetryAfterAndRecovers()
     {
         int calls = 0;
@@ -363,26 +345,11 @@ public sealed class QWeatherProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task Fetch_WhenMonthlyQuotaExhausted_ReturnsQuotaExceededWithoutRequest()
+    public async Task Fetch_WhenForbiddenWithNoCredit_PausesUntilNextMonth()
     {
-        var handler = new RecordingHttpMessageHandler(RespondByPath);
-        using var client = new HttpClient(handler);
-        var tracker = new MonthlyQuotaTracker(_quotaPath, 1, _clock.Read);
-        Assert.True(tracker.TryConsume());
-        QWeatherProvider provider = CreateProvider(client, tracker);
-
-        WeatherFetchResult result = await provider.FetchAsync(new WeatherLocation("深圳", 22.5, 114.0), TestRuntime.Token);
-
-        Assert.Equal(WeatherFailureKind.QuotaExceeded, result.FailureKind);
-        Assert.Contains("上限", result.ErrorMessage!, StringComparison.Ordinal);
-        Assert.Equal(0, handler.CallCount);
-        Assert.Equal(new DateTimeOffset(2027, 1, 1, 0, 0, 0, _clock.Now.Offset), provider.PausedUntil);
-    }
-
-    [Fact]
-    public async Task Fetch_WhenBusinessCodeIs402_PausesUntilNextMonth()
-    {
-        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json("""{ "code": "402" }"""));
+        const string body =
+            """{ "error": { "status": 403, "type": "https://dev.qweather.com/docs/resource/error-code/#no-credit" } }""";
+        var handler = new RecordingHttpMessageHandler(_ => HttpResponses.Json(body, HttpStatusCode.Forbidden));
         using var client = new HttpClient(handler);
         QWeatherProvider provider = CreateProvider(client);
 
@@ -512,9 +479,9 @@ public sealed class QWeatherProviderTests : IDisposable
         using var client = new HttpClient(new RecordingHttpMessageHandler(RespondByPath));
 
         Assert.Throws<ArgumentException>(
-            () => new QWeatherProvider(client, _secrets, CreateTracker(), "abc.example.com", _clock.Read));
+            () => new QWeatherProvider(client, _secrets, "abc.example.com", _clock.Read));
         Assert.Throws<ArgumentException>(
-            () => new QWeatherProvider(client, _secrets, CreateTracker(), "https://abc.qweatherapi.com/v7", _clock.Read));
+            () => new QWeatherProvider(client, _secrets, "https://abc.qweatherapi.com/v7", _clock.Read));
     }
 
     [Fact]
@@ -525,7 +492,6 @@ public sealed class QWeatherProviderTests : IDisposable
         var provider = new QWeatherProvider(
             client,
             _secrets,
-            CreateTracker(),
             "  HTTPS://ABC123.QWeatherAPI.com  ",
             _clock.Read);
 
@@ -548,7 +514,6 @@ public sealed class QWeatherProviderTests : IDisposable
             var provider = new QWeatherProvider(
                 client,
                 new ThrowingReadSecretStore(ex),
-                CreateTracker(),
                 Host,
                 _clock.Read);
 
@@ -585,23 +550,21 @@ public sealed class QWeatherProviderTests : IDisposable
     }
 
     [Fact]
-    public async Task FetchAsync_WhenApiCodeHasControlCharsAndExceedsLimit_SanitizesAndTruncates()
+    public async Task FetchAsync_WhenApiCodeContainsControlCharsOrIsTooLong_SanitizesMessage()
     {
-        const string badCode = "999\n\rBadVeryLongCodeValue12345678901234567890";
         using var client = new HttpClient(new RecordingHttpMessageHandler(_ =>
-            HttpResponses.Json($$"""{"code":"{{badCode.Replace("\n", "\\n").Replace("\r", "\\r")}}"}""")));
+            HttpResponses.Json("""{ "code": "500\r\n12345678901234567890" }""")));
         QWeatherProvider provider = CreateProvider(client);
+        var location = new WeatherLocation("北京", 39.9042, 116.4074);
 
-        WeatherFetchResult result = await provider.FetchAsync(
-            new WeatherLocation("北京", 39.9042, 116.4074),
-            TestRuntime.Token);
+        WeatherFetchResult result = await provider.FetchAsync(location, TestRuntime.Token);
 
         Assert.False(result.Succeeded);
         Assert.Equal(WeatherFailureKind.InvalidResponse, result.FailureKind);
-        Assert.Contains("999BadVeryLongCodeValue123456789", result.ErrorMessage!, StringComparison.Ordinal);
-        Assert.DoesNotContain("1234567890", result.ErrorMessage!, StringComparison.Ordinal);
-        Assert.DoesNotContain('\n', result.ErrorMessage!);
-        Assert.DoesNotContain('\r', result.ErrorMessage!);
+        Assert.DoesNotContain("\r", result.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", result.ErrorMessage!, StringComparison.Ordinal);
+        Assert.Contains("5001234567890123", result.ErrorMessage!, StringComparison.Ordinal);
+        Assert.DoesNotContain("50012345678901234", result.ErrorMessage!, StringComparison.Ordinal);
     }
 
     /// <summary>按路径返回实况或逐日预报。</summary>
@@ -615,13 +578,10 @@ public sealed class QWeatherProviderTests : IDisposable
         { "code": "200", "now": { "temp": "19", "icon": "{{icon}}", "text": "" } }
         """;
 
-    private MonthlyQuotaTracker CreateTracker(int limit = MonthlyQuotaTracker.DefaultMonthlyLimit)
-        => new(_quotaPath, limit, _clock.Read);
-
-    private QWeatherProvider CreateProvider(HttpClient client, MonthlyQuotaTracker? tracker = null)
+    private QWeatherProvider CreateProvider(HttpClient client)
     {
         _secrets.WriteString(SecretSlots.QWeatherKey, ApiKey);
-        return new QWeatherProvider(client, _secrets, tracker ?? CreateTracker(), Host, _clock.Read);
+        return new QWeatherProvider(client, _secrets, Host, _clock.Read);
     }
 
     /// <summary>读取凭据时固定抛出指定异常的存储桩。</summary>

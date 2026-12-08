@@ -4,6 +4,7 @@ using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
+using Pawland.Core.Location;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
 
@@ -52,6 +53,10 @@ internal sealed class CapsuleCoordinator : IDisposable
     private Task? _weatherTask;
     private Task? _quotaTask;
     private int _inFlight;
+
+    /// <summary>最近一次实际拉取天气所用的城市位置键，用于避免城市变化与自身刷新重复出站。</summary>
+    private volatile string _refreshingPlaceKey = string.Empty;
+
     private bool _disposed;
 
     /// <summary>初始化信息胶囊调度器并启动本地回环桥接监听。</summary>
@@ -72,6 +77,9 @@ internal sealed class CapsuleCoordinator : IDisposable
         _weather = composition.CreateWeatherService();
         _quota = composition.CreateAiQuotaService();
         _carousel = new AiQuotaCarouselState(settings.Island.AiQuota);
+
+        // 城市变化（自动探测或手动选择）都从这里统一转成一次天气刷新。
+        _composition.CurrentPlace.Changed += OnCurrentPlaceChanged;
 
         // 桥接服务从启动起即保持监听，不随小猫显隐、形态切换或设置窗口开闭而停止，
         // 确保配对与脚本同步在任何形态下均可正常响应（ADR-0008）。
@@ -100,6 +108,16 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     /// <summary>当前模型用量胶囊服务实例。</summary>
     public AiQuotaCapsuleService Quota => _quota;
+
+    /// <summary>当前城市的唯一真源（ADR-0007）：设置页展示与手动选择都经它读写。</summary>
+    /// <remarks><see cref="ICurrentPlaceService.Changed"/> 在后台线程触发，订阅方需自行切回 UI 线程。</remarks>
+    public ICurrentPlaceService CurrentPlace => _composition.CurrentPlace;
+
+    /// <summary>
+    /// 共享的自动定位服务（ADR-0007）：设置页读取探测状态并触发重新定位。
+    /// </summary>
+    /// <remarks><see cref="IAutoLocationService.StateChanged"/> 在后台线程触发，订阅方需自行切回 UI 线程。</remarks>
+    public IAutoLocationService AutoLocation => _composition.AutoLocation;
 
     /// <summary>桥接配对认证管理器，供设置页展示配对状态与吊销令牌（ADR-0008）。</summary>
     public QuotaBridgeAuth BridgeAuth => _composition.BridgeAuth;
@@ -349,6 +367,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
 
         UpdateCarouselTimer();
+
         PublishUpdated();
     }
 
@@ -401,6 +420,22 @@ internal sealed class CapsuleCoordinator : IDisposable
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
         await RefreshWeatherAsync(force: true, linked.Token).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// 丢弃现有自动定位结果并重新探测，随后立即刷新一次天气。供设置页「重新定位」入口使用。
+    /// </summary>
+    /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
+    /// <remarks>天气胶囊关闭时直接返回，保持网络静默（ADR-0007）。</remarks>
+    public Task ForceRelocateAndRefreshWeatherAsync(CancellationToken cancellationToken = default)
+        => ResetWeatherAndRefreshAsync(clearAutoLocation: true, cancellationToken);
+
+    /// <summary>
+    /// 凭据变化后作废刷新节拍并立即刷新一次天气，让新保存或已清除的 API Key 立刻生效。
+    /// </summary>
+    /// <param name="cancellationToken">调用方取消令牌；窗口关闭时据此放弃在途请求。</param>
+    /// <remarks>不重新定位：凭据变更不影响当前城市。天气胶囊关闭时直接返回。</remarks>
+    public Task RefreshWeatherAfterCredentialChangeAsync(CancellationToken cancellationToken = default)
+        => ResetWeatherAndRefreshAsync(clearAutoLocation: false, cancellationToken);
 
     /// <summary>
     /// 手动刷新单个模型用量来源，供设置页卡片上的「立即刷新」使用。
@@ -471,6 +506,9 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         _disposed = true;
 
+        // 城市可能由后台探测写入：先退订，避免释放后仍有回调触发刷新。
+        _composition.CurrentPlace.Changed -= OnCurrentPlaceChanged;
+
         // 桥接服务与脚本的请求线程独立于 UI：先解绑事件再把释放交给后台线程，
         // 避免 StopAsync 在 UI 线程上等待在途连接时把窗口关闭卡住。
         QuotaBridgeServer? bridge = _bridge;
@@ -503,6 +541,16 @@ internal sealed class CapsuleCoordinator : IDisposable
         _sessionSources.Clear();
         _lifetime.Dispose();
     }
+
+    /// <summary>把城市来源转成日志用的短标签。</summary>
+    /// <param name="origin">城市来源。</param>
+    /// <returns>中文短标签。</returns>
+    private static string DescribeOrigin(PlaceOrigin origin) => origin switch
+    {
+        PlaceOrigin.Auto => "自动定位",
+        PlaceOrigin.Manual => "手动选择",
+        _ => "未确定",
+    };
 
     /// <summary>按开关启停两条轮询循环；同一会话内重复调用不会启动第二条。</summary>
     /// <param name="token">本会话的取消令牌。</param>
@@ -625,6 +673,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <summary>刷新一次天气，任何异常都收敛在这里，不影响轮询循环与界面。</summary>
     /// <param name="force">是否忽略刷新间隔。</param>
     /// <param name="token">取消令牌。</param>
+    /// <remarks>自动定位方式下先确保城市可用，天气服务只负责按当前城市拉取数据。</remarks>
     private async Task RefreshWeatherAsync(bool force, CancellationToken token)
     {
         WeatherCapsuleService service = _weather;
@@ -632,7 +681,22 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         try
         {
-            await service.RefreshAsync(force, token).ConfigureAwait(false);
+            await EnsureAutoLocationAsync(token).ConfigureAwait(false);
+
+            // 记录本轮按哪座城市拉取，供城市变化回调判断是否需要再来一轮。
+            _refreshingPlaceKey = _composition.CurrentPlace.Current?.LocationKey ?? string.Empty;
+            WeatherSnapshot snapshot = await service.RefreshAsync(force, token).ConfigureAwait(false);
+
+            Diagnostics.Write(
+                DateTimeOffset.Now,
+                snapshot.IsStale || snapshot.ErrorMessage is not null ? LogLevel.Warning : LogLevel.Information,
+                "weather/refresh",
+                string.Concat(
+                    "城市 ",
+                    string.IsNullOrWhiteSpace(snapshot.CityName) ? "未确定" : snapshot.CityName,
+                    "，",
+                    snapshot.IsStale ? "采用缓存" : "已更新",
+                    snapshot.ErrorMessage is null ? string.Empty : string.Concat("，原因：", snapshot.ErrorMessage)));
         }
         catch (OperationCanceledException)
         {
@@ -646,6 +710,120 @@ internal sealed class CapsuleCoordinator : IDisposable
         {
             EndRefresh();
             PublishUpdated();
+        }
+    }
+
+    /// <summary>作废刷新节拍后立即刷新一次天气，供重新定位与凭据变化共用。</summary>
+    /// <param name="clearAutoLocation">是否同时让自动定位结果失效并触发重新探测。</param>
+    /// <param name="cancellationToken">调用方取消令牌。</param>
+    /// <remarks>天气胶囊关闭时直接返回，不发起任何定位或天气请求（ADR-0007）。</remarks>
+    private async Task ResetWeatherAndRefreshAsync(bool clearAutoLocation, CancellationToken cancellationToken)
+    {
+        if (_disposed || cancellationToken.IsCancellationRequested || !_settings.Island.WeatherCapsuleEnabled)
+        {
+            return;
+        }
+
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+
+        if (clearAutoLocation)
+        {
+            _composition.AutoLocation.Reset();
+        }
+
+        // 先作废节拍再刷新，使「当前数据」立即反映新城市。
+        _weather.ResetSchedule();
+        await RefreshWeatherAsync(force: true, linked.Token).ConfigureAwait(false);
+    }
+
+    /// <summary>城市变化后刷新天气：天气关闭或调度器已释放时不发起任何请求。</summary>
+    /// <remarks>城市可能由后台探测写入，这里切回界面线程再刷新。</remarks>
+    private void OnCurrentPlaceChanged(object? sender, EventArgs e)
+    {
+        if (_disposed || _dispatcher.HasShutdownStarted)
+        {
+            return;
+        }
+
+        _dispatcher.BeginInvoke(
+            new Action(() =>
+            {
+                if (_disposed || !_settings.Island.WeatherCapsuleEnabled)
+                {
+                    return;
+                }
+
+                CancellationToken token;
+                lock (_gate)
+                {
+                    token = _session is { } session ? session.Token : _lifetime.Token;
+                }
+
+                // 未激活时同样作废节拍，避免重新激活后仍按旧城市展示。
+                _weather.ResetSchedule();
+
+                if (!IsActive)
+                {
+                    return;
+                }
+
+                // 本轮刷新已经用上了这座城市（例如刚由自动探测写回）时不重复拉取。
+                string placeKey = _composition.CurrentPlace.Current?.LocationKey ?? string.Empty;
+                if (_inFlight > 0 && string.Equals(_refreshingPlaceKey, placeKey, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _ = RefreshWeatherAsync(force: true, token);
+            }),
+            DispatcherPriority.Background);
+    }
+
+    /// <summary>自动定位方式下确保当前城市可用；其余方式与关闭状态直接返回。</summary>
+    /// <param name="token">本会话取消令牌。</param>
+    private async Task EnsureAutoLocationAsync(CancellationToken token)
+    {
+        if (!_settings.Island.WeatherCapsuleEnabled
+            || _settings.Island.Weather.LocationMode != WeatherLocationMode.Auto)
+        {
+            return;
+        }
+
+        ICurrentPlaceService places = _composition.CurrentPlace;
+        string scope = "location/probe";
+        Diagnostics.Write(
+            DateTimeOffset.Now,
+            LogLevel.Information,
+            scope,
+            string.Concat(
+                "开始探测：当前城市 ",
+                places.Current?.FullName ?? "无",
+                "（",
+                DescribeOrigin(places.Origin),
+                places.IsStale ? "，已过期" : string.Empty,
+                "）"));
+
+        try
+        {
+            LocationPlace? place = await _composition.AutoLocation
+                .EnsureLocatedAsync(force: false, token)
+                .ConfigureAwait(false);
+
+            Diagnostics.Write(
+                DateTimeOffset.Now,
+                place is null ? LogLevel.Warning : LogLevel.Information,
+                scope,
+                place is null
+                    ? "探测失败，保留当前城市"
+                    : string.Concat("探测完成：", place.FullName, "（", place.LocationKey, "）"));
+        }
+        catch (OperationCanceledException)
+        {
+            // 隐藏或退出时的正常取消。
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "location/probe", ex);
         }
     }
 

@@ -226,6 +226,9 @@ internal sealed class StubWeatherProvider : IWeatherProvider
     public WeatherFetchResult Result { get; set; } =
         WeatherFetchResult.Failure(WeatherFailureKind.Network, "未预设响应。");
 
+    /// <summary>按请求位置生成结果；设置后优先于 <see cref="Result"/>，用于并发场景区分每一轮响应。</summary>
+    public Func<WeatherLocation, WeatherFetchResult>? ResultFactory { get; set; }
+
     /// <summary>设置后 <see cref="FetchAsync"/> 会等它完成才返回，用于构造并发场景。</summary>
     public TaskCompletionSource? Gate { get; set; }
 
@@ -253,7 +256,7 @@ internal sealed class StubWeatherProvider : IWeatherProvider
             }
         }
 
-        return Result;
+        return ResultFactory is { } factory ? factory(location) : Result;
     }
 }
 
@@ -313,6 +316,9 @@ internal sealed class StubWeatherLocationResolver : IPlaceWeatherLocationResolve
     /// <summary>设置后转换会等它完成才返回，用于构造转换途中清除缓存的场景。</summary>
     public TaskCompletionSource? Gate { get; set; }
 
+    /// <summary>设置后按入参位置直接生成转换结果，用于并发场景区分每一轮的城市。</summary>
+    public bool ResolveFromInput { get; set; }
+
     /// <inheritdoc />
     public async Task<WeatherLocationResolution> ResolveAsync(
         LocationPlace place,
@@ -326,21 +332,24 @@ internal sealed class StubWeatherLocationResolver : IPlaceWeatherLocationResolve
             await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        if (ResolveFromInput)
+        {
+            return WeatherLocationResolution.Resolved(
+                new WeatherLocation(place.ShortName, place.Latitude, place.Longitude, place.TimeZone, Kind, place.ShortName));
+        }
+
         return PlaceResult ?? WeatherLocationResolution.Failed("未预设位置转换结果。");
     }
 }
 
-/// <summary>可控的独立自动定位桩，用于验证天气调度对定位服务的依赖而不访问网络。</summary>
+/// <summary>可控的自动定位桩，用于验证探测时机与结果回写而不访问网络。</summary>
 internal sealed class StubAutoLocationService : IAutoLocationService
 {
     /// <inheritdoc />
     public LocationProbeState State { get; set; } = LocationProbeState.Idle;
 
-    /// <inheritdoc />
-    public LocationPlace? Current { get; set; }
-
-    /// <inheritdoc />
-    public DateTimeOffset? ResolvedAt { get; set; }
+    /// <summary>探测成功时写入的当前城市真源；为 <see langword="null"/> 时只返回结果。</summary>
+    public ICurrentPlaceService? CurrentPlace { get; set; }
 
     /// <summary>下一次 <see cref="EnsureLocatedAsync"/> 返回的位置；为 <see langword="null"/> 时模拟定位失败。</summary>
     public LocationPlace? Result { get; set; }
@@ -378,7 +387,11 @@ internal sealed class StubAutoLocationService : IAutoLocationService
             await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        Current = Result;
+        if (Result is { } place)
+        {
+            CurrentPlace?.ApplyAutoLocation(place);
+        }
+
         return Result;
     }
 
@@ -386,9 +399,8 @@ internal sealed class StubAutoLocationService : IAutoLocationService
     public void Reset()
     {
         ResetCount++;
-        Current = null;
-        ResolvedAt = null;
         State = LocationProbeState.Idle;
+        CurrentPlace?.InvalidateAutoLocation();
     }
 }
 

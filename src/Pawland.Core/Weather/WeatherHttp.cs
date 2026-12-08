@@ -23,12 +23,12 @@ internal static class WeatherHttp
                 .SendAsync(request, cancellationToken)
                 .ConfigureAwait(false);
 
+            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return FromStatus(response);
+                return FromStatus(response, body);
             }
 
-            string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             return new HttpOutcome(true, (int)response.StatusCode, body, WeatherFailureKind.None, null, null, null);
         }
         catch (HttpRequestException)
@@ -57,7 +57,7 @@ internal static class WeatherHttp
     }
 
     /// <summary>将非成功状态码映射为失败归类。</summary>
-    private static HttpOutcome FromStatus(HttpResponseMessage response)
+    private static HttpOutcome FromStatus(HttpResponseMessage response, string? body)
     {
         int status = (int)response.StatusCode;
 
@@ -66,7 +66,7 @@ internal static class WeatherHttp
             return new HttpOutcome(
                 false,
                 status,
-                null,
+                body,
                 WeatherFailureKind.Unauthorized,
                 "天气服务拒绝了访问，请检查凭据后重试。",
                 null,
@@ -81,7 +81,7 @@ internal static class WeatherHttp
             return new HttpOutcome(
                 false,
                 status,
-                null,
+                body,
                 WeatherFailureKind.RateLimited,
                 "天气服务请求过于频繁，已暂停自动刷新。",
                 retryAfter?.Delta,
@@ -91,7 +91,7 @@ internal static class WeatherHttp
         return new HttpOutcome(
             false,
             status,
-            null,
+            body,
             WeatherFailureKind.Network,
             string.Create(CultureInfo.InvariantCulture, $"天气服务返回 HTTP {status}，请稍后重试。"),
             null,
@@ -102,7 +102,7 @@ internal static class WeatherHttp
 /// <summary>一次 HTTP 往返的结果。</summary>
 /// <param name="IsSuccess">HTTP 状态码是否在 2xx。</param>
 /// <param name="StatusCode">HTTP 状态码，未拿到响应时为 0。</param>
-/// <param name="Body">响应正文，失败时为 <see langword="null"/>。</param>
+/// <param name="Body">响应正文；网络失败或超时未收到响应时为 <see langword="null"/>。</param>
 /// <param name="FailureKind">失败归类，成功时为 <see cref="WeatherFailureKind.None"/>。</param>
 /// <param name="ErrorMessage">中文失败原因，成功时为 <see langword="null"/>。</param>
 /// <param name="RetryAfter">服务端以秒数形式给出的重试间隔。</param>

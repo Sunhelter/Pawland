@@ -7,6 +7,7 @@ using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
 using Pawland.App.Tray;
 using Pawland.Core.Diagnostics;
+using Pawland.Core.Location;
 using Pawland.Core.Settings;
 
 namespace Pawland.App;
@@ -41,7 +42,7 @@ public partial class App : Application
         _settings = _settingsStore.Load();
 
         // 胶囊服务与协调器由 App 持有，供设置窗口复用，避免重复创建 HttpClient 与安全存储实例。
-        _capsuleComposition = new CapsuleComposition(_settings);
+        _capsuleComposition = new CapsuleComposition(_settings, PersistCurrentPlace);
         _capsuleCoordinator = new CapsuleCoordinator(_settings, _capsuleComposition, Dispatcher);
 
         // 界面线程、后台任务与进程级未捕获异常均写入日志，便于定位未显示在界面上的异常。
@@ -137,4 +138,51 @@ public partial class App : Application
     /// <summary>构造默认存储。经工厂返回契约类型，替换实现时不用改调用方。</summary>
     [SuppressMessage("Performance", "CA1859:Use concrete types when possible for improved performance", Justification = "组合根有意按 ISettingsStore 取用，保留替换实现与测试替身的接缝。")]
     private static ISettingsStore CreateSettingsStore() => new JsonSettingsStore(PawlandPaths.SettingsFile);
+
+    /// <summary>把当前城市写回配置。</summary>
+    /// <param name="place">当前城市。</param>
+    /// <param name="origin">确定来源。</param>
+    /// <param name="resolvedAt">确定时刻；<see langword="null"/> 表示该自动定位结果已失效。</param>
+    /// <remarks>自动探测在后台线程写入，这里切回界面线程再写盘，避免与设置页的保存互相覆盖。</remarks>
+    private void PersistCurrentPlace(LocationPlace place, PlaceOrigin origin, DateTimeOffset? resolvedAt)
+    {
+        void Apply()
+        {
+            _settings.Island.Weather.ApplyPlace(place, origin, resolvedAt);
+            _capsuleComposition?.Diagnostics.Write(
+                DateTimeOffset.Now,
+                LogLevel.Information,
+                "location/place",
+                string.Concat("当前城市：", place.FullName, "（", DescribeOrigin(origin), "）"));
+
+            try
+            {
+                _settingsStore?.Save(_settings);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 写盘失败只影响下次启动的恢复值，本次会话仍以内存中的城市为准。
+                _capsuleComposition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "location/persist", ex);
+            }
+        }
+
+        if (Dispatcher.CheckAccess())
+        {
+            Apply();
+        }
+        else
+        {
+            Dispatcher.BeginInvoke(new Action(Apply));
+        }
+    }
+
+    /// <summary>把城市来源转成日志用的短标签。</summary>
+    /// <param name="origin">城市来源。</param>
+    /// <returns>中文短标签。</returns>
+    private static string DescribeOrigin(PlaceOrigin origin) => origin switch
+    {
+        PlaceOrigin.Auto => "自动定位",
+        PlaceOrigin.Manual => "手动选择",
+        _ => "未确定",
+    };
 }

@@ -1,76 +1,66 @@
-using Pawland.Core.Capsules;
 using Pawland.Core.Weather;
 
 namespace Pawland.Core.Location;
 
 /// <summary>
-/// 独立于天气模块的自动定位服务（ADR-0007）：按系统区域格式选择起始探测方向，
-/// 双向纠偏后给出统一位置模型，并对结果做 6 小时本地缓存。
+/// 自动定位服务（ADR-0007）：按当前城市所在地区选择探测方向，双向纠偏后把结果写回
+/// <see cref="ICurrentPlaceService"/>，城市本身不在本类另存一份。
 /// </summary>
 /// <remarks>
-/// <para>区域格式为 <c>CN</c> 时优先查询中国大陆出口归属地并用内置对照表匹配区划代码，
-/// 未命中或失败时回退其他地区 IP 接口；区域格式非 <c>CN</c> 时优先查询其他地区 IP 接口，
-/// 若识别出出口位于中国大陆，再补查一次内置对照表以获得区县级精度。</para>
+/// <para>方向判定以当前城市为准：已确定中国大陆的城市时先查 <c>ipv4.itdog.cn</c> 并用内置对照表匹配区划代码，
+/// 未命中或失败时回退其他地区 IP 接口；当前城市属于其他地区时先查 <c>ipwho.is</c>，若识别出出口位于中国大陆，
+/// 再补查一次内置对照表以获得区县级精度。只有在尚未确定任何城市时（首次安装）才用系统区域格式决定起点。</para>
 /// <para>同一时刻只允许一次探测在途：并发调用复用同一个任务，且探测本身不绑定任何调用方的
 /// 取消令牌，单个调用方取消只中止它自己的等待。</para>
-/// <para>结果缓存有效期为 <see cref="CacheLifetime"/>，定位时刻晚于当前时间（时钟回拨）按过期处理。</para>
-/// <para><see cref="Reset"/> 会递增代际版本号，在途探测返回时据判断丢弃，避免旧结果覆盖新配置。</para>
+/// <para>结果的有效期由 <see cref="ICurrentPlaceService.IsStale"/> 判定，只有自动定位确定的城市会过期。</para>
+/// <para><see cref="Reset"/> 会递增代际版本号，在途探测返回时据判断丢弃，避免旧结果覆盖新城市。</para>
 /// </remarks>
 public sealed class AutoLocationService : IAutoLocationService
 {
-    /// <summary>定位结果的有效期，超过后重新探测。</summary>
-    public static readonly TimeSpan CacheLifetime = TimeSpan.FromHours(6);
-
-    /// <summary>定位缓存的默认文件名，位于应用缓存目录。</summary>
-    public const string DefaultCacheFileName = "autolocation.json";
-
     private readonly Lock _gate = new();
+    private readonly ICurrentPlaceService _currentPlace;
     private readonly ISystemLocaleProvider _locale;
     private readonly IIpCityLookup _mainlandIpLookup;
     private readonly IMainlandRegionCatalog _catalog;
     private readonly IGlobalIpLocationLookup _primaryIpLookup;
     private readonly IGlobalIpLocationLookup _fallbackIpLookup;
-    private readonly JsonFileCache<LocationCacheState>? _cache;
-    private readonly Func<DateTimeOffset> _clock;
 
-    private LocationPlace? _current;
-    private DateTimeOffset? _resolvedAt;
     private LocationProbeState _state = LocationProbeState.Idle;
     private PendingProbe? _pending;
-    private bool _cacheLoaded;
     private int _generation;
 
     /// <summary>初始化自动定位服务。</summary>
-    /// <param name="locale">系统区域与语言读取器。</param>
+    /// <param name="currentPlace">当前城市真源，既提供探测方向也接收探测结果。</param>
+    /// <param name="locale">系统区域与语言读取器，只在尚无城市时决定首次探测方向。</param>
     /// <param name="mainlandIpLookup">中国大陆出口 IP 归属查询。</param>
     /// <param name="catalog">内置中国大陆区划目录。</param>
     /// <param name="primaryIpLookup">其他地区出口 IP 归属查询的主源。</param>
     /// <param name="fallbackIpLookup">主源失败时使用的热备源。</param>
-    /// <param name="cache">定位缓存；不传时只使用内存中的结果。</param>
-    /// <param name="clock">取当前时间的委托，便于测试缓存有效期。</param>
-    /// <exception cref="ArgumentNullException">除 <paramref name="cache"/> 与 <paramref name="clock"/> 外的参数为 <see langword="null"/>。</exception>
+    /// <exception cref="ArgumentNullException">任一参数为 <see langword="null"/>。</exception>
     public AutoLocationService(
+        ICurrentPlaceService currentPlace,
         ISystemLocaleProvider locale,
         IIpCityLookup mainlandIpLookup,
         IMainlandRegionCatalog catalog,
         IGlobalIpLocationLookup primaryIpLookup,
-        IGlobalIpLocationLookup fallbackIpLookup,
-        JsonFileCache<LocationCacheState>? cache = null,
-        Func<DateTimeOffset>? clock = null)
+        IGlobalIpLocationLookup fallbackIpLookup)
     {
+        ArgumentNullException.ThrowIfNull(currentPlace);
         ArgumentNullException.ThrowIfNull(locale);
         ArgumentNullException.ThrowIfNull(mainlandIpLookup);
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(primaryIpLookup);
         ArgumentNullException.ThrowIfNull(fallbackIpLookup);
 
+        _currentPlace = currentPlace;
         _locale = locale;
         _mainlandIpLookup = mainlandIpLookup;
         _catalog = catalog;
         _primaryIpLookup = primaryIpLookup;
         _fallbackIpLookup = fallbackIpLookup;
-        _cache = cache;
-        _clock = clock ?? (() => DateTimeOffset.Now);
+
+        // 配置里已有未过期的自动定位结果时直接进入已定位状态。
+        _state = CanReuseCurrentLocked() ? LocationProbeState.Resolved : LocationProbeState.Idle;
     }
 
     /// <inheritdoc />
@@ -81,30 +71,6 @@ public sealed class AutoLocationService : IAutoLocationService
             lock (_gate)
             {
                 return _state;
-            }
-        }
-    }
-
-    /// <inheritdoc />
-    public LocationPlace? Current
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _current;
-            }
-        }
-    }
-
-    /// <inheritdoc />
-    public DateTimeOffset? ResolvedAt
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _resolvedAt;
             }
         }
     }
@@ -123,11 +89,11 @@ public sealed class AutoLocationService : IAutoLocationService
 
         lock (_gate)
         {
-            LoadCacheLocked();
-
-            if (!force && IsFreshLocked())
+            if (!force && CanReuseCurrentLocked())
             {
-                pending = Task.FromResult(_current);
+                // 复用结果时同样进入已定位状态。
+                TransitionLocked(LocationProbeState.Resolved);
+                pending = Task.FromResult(_currentPlace.Current);
             }
             else if (_pending is { } existing)
             {
@@ -149,24 +115,22 @@ public sealed class AutoLocationService : IAutoLocationService
     {
         lock (_gate)
         {
-            // 递增代际，使在途探测返回时无法回写状态与缓存。
+            // 递增代际，使在途探测返回时无法回写城市。
             _generation++;
             _pending = null;
-            _current = null;
-            _resolvedAt = null;
-            _cacheLoaded = true;
-            _cache?.Delete();
-
             TransitionLocked(LocationProbeState.Idle);
         }
+
+        // 城市保留，只让自动定位结果失效。
+        _currentPlace.InvalidateAutoLocation();
     }
 
-    /// <summary>执行一次探测，并在代际未变化时回写状态与缓存。</summary>
+    /// <summary>执行一次探测，并在代际未变化时回写当前城市。</summary>
     /// <param name="generation">发起探测时的代际版本号。</param>
     /// <returns>本次取得的位置；探测失败或结果因重置被丢弃时为 <see langword="null"/>。</returns>
     private async Task<LocationPlace?> ProbeAsync(int generation)
     {
-        // 先让出执行：若探测在调用方赋值 _pending 之前同步完成，回写时就清不掉在途标记，
+        // 先让出执行：若探测在调用方赋值 _pending 之前同步完成，回写时将无法清除在途标记，
         // 之后每次调用都会复用一个已完成的任务而不再重新探测。
         await Task.Yield();
 
@@ -177,7 +141,7 @@ public sealed class AutoLocationService : IAutoLocationService
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // 网络、超时与解析异常一律按失败处理，保留既有结果。
+            // 网络、超时与解析异常一律按失败处理，保留既有城市。
             resolved = null;
         }
 
@@ -191,7 +155,7 @@ public sealed class AutoLocationService : IAutoLocationService
             if (generation != _generation)
             {
                 // 探测期间发生过重置，本轮结果已不属于当前状态，不回写。
-                return _current;
+                return _currentPlace.Current;
             }
 
             if (resolved is null)
@@ -199,22 +163,27 @@ public sealed class AutoLocationService : IAutoLocationService
                 TransitionLocked(LocationProbeState.Failed);
                 return null;
             }
-
-            DateTimeOffset resolvedAt = _clock();
-            _current = resolved;
-            _resolvedAt = resolvedAt;
-            TrySaveCacheLocked(resolved, resolvedAt);
-            TransitionLocked(LocationProbeState.Resolved);
-
-            return resolved;
         }
+
+        // 先写回城市再通知「已定位」，订阅方在事件里读到的就是新城市。
+        _currentPlace.ApplyAutoLocation(resolved);
+
+        lock (_gate)
+        {
+            if (generation == _generation)
+            {
+                TransitionLocked(LocationProbeState.Resolved);
+            }
+        }
+
+        return resolved;
     }
 
-    /// <summary>按系统区域格式选择探测方向，并在识别出中国大陆出口时纠偏。</summary>
+    /// <summary>按当前城市所在地区选择探测方向，并在识别出中国大陆出口时纠偏。</summary>
     /// <returns>取得的位置；两条路径都失败时为 <see langword="null"/>。</returns>
     private async Task<LocationPlace?> ProbeCoreAsync()
     {
-        if (_locale.IsMainlandChinaRegion)
+        if (PrefersMainland())
         {
             LocationPlace? mainland = await LookupMainlandAsync().ConfigureAwait(false);
             if (mainland is not null)
@@ -238,6 +207,19 @@ public sealed class AutoLocationService : IAutoLocationService
         }
 
         return other;
+    }
+
+    /// <summary>判断本次探测是否应先查中国大陆出口归属地。</summary>
+    /// <returns>当前城市属于中国大陆时为 <see langword="true"/>；尚无城市时由系统区域格式决定。</returns>
+    private bool PrefersMainland()
+    {
+        if (_currentPlace.Current is { } place)
+        {
+            return place.IsMainlandChina;
+        }
+
+        // 首次安装尚未确定任何城市，只有这一处会参考系统区域格式。
+        return _locale.IsMainlandChinaRegion;
     }
 
     /// <summary>查询中国大陆出口归属地并匹配内置对照表。</summary>
@@ -307,62 +289,13 @@ public sealed class AutoLocationService : IAutoLocationService
         return probe.Probe;
     }
 
-    /// <summary>首次访问时载入磁盘缓存；无效或过期条目直接丢弃。</summary>
-    private void LoadCacheLocked()
-    {
-        if (_cacheLoaded)
-        {
-            return;
-        }
-
-        _cacheLoaded = true;
-
-        LocationCacheState? state = _cache?.Load();
-        if (state?.Place is not { } place || !place.IsValid || !IsWithinLifetime(state.ResolvedAt))
-        {
-            return;
-        }
-
-        _current = place;
-        _resolvedAt = state.ResolvedAt;
-        TransitionLocked(LocationProbeState.Resolved);
-    }
-
-    /// <summary>判断内存中的结果是否仍在有效期内。</summary>
-    /// <returns>位置非空且定位时刻落在 <c>[0, 6 小时)</c> 内时为 <see langword="true"/>。</returns>
-    private bool IsFreshLocked()
-        => _current is not null
-            && _resolvedAt is DateTimeOffset resolvedAt
-            && IsWithinLifetime(resolvedAt);
-
-    /// <summary>判断给定时刻是否仍在有效期内；时钟回拨或未来时间戳按过期处理。</summary>
-    /// <param name="resolvedAt">定位完成的时刻。</param>
-    /// <returns>时间差落在 <c>[0, 6 小时)</c> 内时为 <see langword="true"/>。</returns>
-    private bool IsWithinLifetime(DateTimeOffset resolvedAt)
-    {
-        TimeSpan age = _clock() - resolvedAt;
-        return age >= TimeSpan.Zero && age < CacheLifetime;
-    }
-
-    /// <summary>把定位结果写入磁盘；写盘在锁内完成，避免与重置的删除互相覆盖。</summary>
-    /// <param name="place">定位结果。</param>
-    /// <param name="resolvedAt">定位完成的时刻。</param>
-    private void TrySaveCacheLocked(LocationPlace place, DateTimeOffset resolvedAt)
-    {
-        if (_cache is null)
-        {
-            return;
-        }
-
-        try
-        {
-            _cache.Save(new LocationCacheState { Place = place, ResolvedAt = resolvedAt });
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // 缓存仅用于重启后快速复用，写盘失败时保持内存结果即可。
-        }
-    }
+    /// <summary>判断是否可以直接复用当前城市，而不必重新探测。</summary>
+    /// <returns>当前城市由自动定位确定且仍在有效期内时为 <see langword="true"/>。</returns>
+    /// <remarks>手动选择的城市不属于自动定位结果，切回自动定位时仍需按它所在地区探测一次。</remarks>
+    private bool CanReuseCurrentLocked()
+        => _currentPlace.Current is not null
+            && _currentPlace.Origin == PlaceOrigin.Auto
+            && !_currentPlace.IsStale;
 
     /// <summary>迁移状态并在锁内同步通知订阅方。</summary>
     /// <param name="state">新状态。</param>

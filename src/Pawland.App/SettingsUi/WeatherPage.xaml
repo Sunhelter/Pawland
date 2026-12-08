@@ -7,7 +7,7 @@
         分组四：天气服务（ADR-0006、ADR-0007），对照 docs/design/03-4-settings-weather-service.html：
         总开关置顶，其后「数据来源」「城市」「更新间隔」各一张卡片，卡片间距 6。
         和风天气的专属 Host 与 API Key 是数据来源卡片内的折叠子区，只在选中和风天气时展开；
-        城市只在定位方式之间切换，两种模式的内容行当前留空。
+        城市卡片按定位方式互斥显示两行：自动定位展示定位状态，手动选择提供可编辑下拉检索。
         API Key 仅经 Windows 本地加密保存（ADR-0005），界面永远只显示已配置 / 未配置。
     -->
     <StackPanel Margin="32,8,32,32">
@@ -189,22 +189,79 @@
                         </Grid>
                     </Border>
 
-                    <!-- 自动定位：内容行留空，暂无定位结果展示 -->
+                    <!-- 自动定位：展示当前定位城市与重新定位入口 -->
                     <Border x:Name="AutoCityRow"
                             Padding="16,12"
                             Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
                             BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                             BorderThickness="0,1,0,0"
-                            CornerRadius="0,0,7,7" />
+                            CornerRadius="0,0,7,7">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
 
-                    <!-- 手动选择：内容行留空，暂无地区检索与选中展示 -->
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock FontSize="13"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                           Text="当前定位城市" />
+                                <TextBlock x:Name="AutoCityStatusText"
+                                           Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="等待定位" />
+                            </StackPanel>
+
+                            <Button x:Name="RelocateButton"
+                                    Grid.Column="1"
+                                    Height="34"
+                                    MinWidth="88"
+                                    Padding="12,3"
+                                    VerticalAlignment="Center"
+                                    Click="OnRelocateClick"
+                                    Content="重新定位" />
+                        </Grid>
+                    </Border>
+
+                    <!-- 手动选择：单行可编辑下拉，内置大陆表优先，无命中时才防抖查询其他地区 -->
                     <Border x:Name="ManualCityRow"
                             Padding="16,12"
                             Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
                             BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}"
                             BorderThickness="0,1,0,0"
                             CornerRadius="0,0,7,7"
-                            Visibility="Collapsed" />
+                            Visibility="Collapsed">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock FontSize="13"
+                                           FontWeight="Medium"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                           Text="选中城市" />
+                                <TextBlock x:Name="ManualCityHintText"
+                                           Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="支持中文、拼音、简拼与六位区划代码" />
+                            </StackPanel>
+
+                            <ComboBox x:Name="CityBox"
+                                      Grid.Column="1"
+                                      Width="320"
+                                      Height="34"
+                                      VerticalAlignment="Center"
+                                      VerticalContentAlignment="Center"
+                                      DisplayMemberPath="FullName"
+                                      DropDownClosed="OnCityDropDownClosed"
+                                      IsEditable="True"
+                                      IsTextSearchEnabled="False"
+                                      MaxDropDownHeight="320"
+                                      SelectionChanged="OnCitySelectionChanged"
+                                      StaysOpenOnEdit="True" />
+                        </Grid>
+                    </Border>
                 </StackPanel>
             </Border>
 

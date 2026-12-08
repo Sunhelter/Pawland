@@ -65,7 +65,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         private set => SetProperty(ref _weatherCondition, value);
     }
 
-    /// <summary>城市名。</summary>
+    /// <summary>城市名，取自位置的末级简短地名（如「西湖区」「东京」），不展示完整行政层级。</summary>
     public string WeatherCity
     {
         get => _weatherCity;

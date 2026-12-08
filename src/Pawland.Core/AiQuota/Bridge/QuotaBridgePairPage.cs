@@ -9,7 +9,7 @@ namespace Pawland.Core.AiQuota.Bridge;
 /// <remarks>
 /// 配对码来自 query，属于不受信任的输入：一律经 <see cref="WebUtility.HtmlEncode"/> 转义后再拼进 HTML，
 /// 不允许直接插入模板；页面本身也不含任何内联脚本，配合 <c>default-src 'none'</c> 的 CSP，
-/// 即便将来有人改写模板也拿不到可执行的注入面。
+/// 即便将来有人改写模板也无法获得可执行的注入面。
 /// </remarks>
 internal static class QuotaBridgePairPage
 {

@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Pawland.Core.Capsules;
 using Pawland.Core.Location;
 using Pawland.Core.Security;
@@ -8,65 +10,40 @@ using Pawland.Core.Settings;
 namespace Pawland.Core.Weather;
 
 /// <summary>
-/// 和风天气实现（ADR-0007，自备 Key）。API Key 只从 <see cref="ISecretStore"/> 读取，
-/// 通过请求头传递而不拼进 URL；每次出站请求先过 <see cref="MonthlyQuotaTracker"/>。
+/// 和风天气数据源与坐标反查，
+/// 错误码文档 https://dev.qweather.com/docs/resource/error-code/
 /// </summary>
-/// <remarks>
-/// <para>遇到 401/403 或 429 时置位熔断，冷却期内不再发请求，只返回带明确原因的结果；
-/// 本地配额用尽则熔断到下月 1 日。熔断状态不落盘，重启后重新判断即可。</para>
-/// <para>逐日预报按「地点 + 日期」在内存里复用，稳态下每次刷新只发一次实况请求，
-/// 与 ADR-0007「实况与逐日预报分层缓存」的要求一致；预报请求偶发失败时保留已拿到的实况。</para>
-/// </remarks>
-public sealed class QWeatherProvider : IWeatherProvider
+public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationResolver
 {
-    /// <summary>API Key 的请求头名，避免将 Key 写入 URL 被日志或代理记录。</summary>
     public const string ApiKeyHeaderName = "X-QW-Api-Key";
+    public const string LookupPath = "/geo/v2/city/lookup";
+    public const string RequiredHostSuffix = ".qweatherapi.com";
+    public const int MaxHostLength = 253;
+    public const int MaxHostLabelLength = 63;
 
-    /// <summary>实况接口的路径片段。</summary>
-    public const string NowSegment = "now";
+    public const string MissingHostMessage = "未填写专属 Host，和风天气暂不可用，当前将回退至 Open-Meteo。";
+    public const string InvalidHostMessage = "专属 Host 格式不正确：须为 *.qweatherapi.com 子域名。";
 
-    /// <summary>逐日预报接口的路径片段。</summary>
-    public const string ForecastSegment = "3d";
-
-    /// <summary>凭据被拒后的熔断时长。</summary>
     public static readonly TimeSpan UnauthorizedPause = TimeSpan.FromHours(1);
-
-    /// <summary>被限流且服务端未给出有效 Retry-After 时的默认熔断时长。</summary>
     public static readonly TimeSpan DefaultRateLimitPause = TimeSpan.FromHours(1);
 
-    private readonly Lock _stateGate = new();
+    private readonly Lock _gate = new();
     private readonly HttpClient _httpClient;
     private readonly ISecretStore _secretStore;
-    private readonly MonthlyQuotaTracker _quotaTracker;
     private readonly Func<DateTimeOffset> _clock;
     private readonly string _host;
     private readonly string _language;
 
     private DateTimeOffset? _pausedUntil;
     private string? _dailyCacheKey;
-    private string? _dailyCacheBody;
+    private DailySummary? _dailyCache;
 
-    /// <summary>构造和风天气数据源。</summary>
-    /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
-    /// <param name="secretStore">凭据存储，API Key 取自 <see cref="SecretSlots.QWeatherKey"/>。</param>
-    /// <param name="quotaTracker">月度请求计数保护器。</param>
-    /// <param name="host">官方专属 Host，可带 <c>https://</c> 前缀，构造时会被标准化。</param>
-    /// <param name="clock">取当前时间的委托，便于测试熔断与冷却。</param>
-    /// <param name="locale">系统区域与语言读取器；不传时请求使用 <c>zh</c>。</param>
-    /// <exception cref="ArgumentException"><paramref name="host"/> 不是官方 <c>*.qweatherapi.com</c> 主机。</exception>
-    public QWeatherProvider(
-        HttpClient httpClient,
-        ISecretStore secretStore,
-        MonthlyQuotaTracker quotaTracker,
-        string host,
-        Func<DateTimeOffset>? clock = null,
-        ISystemLocaleProvider? locale = null)
+    public QWeatherProvider(HttpClient httpClient, ISecretStore secretStore, string host, Func<DateTimeOffset>? clock = null, ISystemLocaleProvider? locale = null)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
         ArgumentNullException.ThrowIfNull(secretStore);
-        ArgumentNullException.ThrowIfNull(quotaTracker);
 
-        if (!QWeatherHostValidator.TryNormalize(host, out string normalizedHost))
+        if (!TryNormalizeHost(host, out string normalizedHost))
         {
             throw new ArgumentException(
                 "和风天气专属 Host 必须为 *.qweatherapi.com 子域名，可带 https:// 前缀，不可包含路径、端口或查询参数。",
@@ -75,36 +52,112 @@ public sealed class QWeatherProvider : IWeatherProvider
 
         _httpClient = httpClient;
         _secretStore = secretStore;
-        _quotaTracker = quotaTracker;
         _host = normalizedHost;
         _clock = clock ?? (() => DateTimeOffset.Now);
-        _language = locale?.QWeatherLanguage is { Length: > 0 } language ? language : QWeatherApi.DefaultLanguage;
+        _language = locale?.QWeatherLanguage is { Length: > 0 } lang ? lang : "zh";
     }
 
-    /// <inheritdoc />
     public WeatherProviderKind Kind => WeatherProviderKind.QWeather;
 
-    /// <inheritdoc />
     public bool IsPaused => PausedUntil is not null;
 
-    /// <inheritdoc />
     public DateTimeOffset? PausedUntil
     {
         get
         {
-            lock (_stateGate)
+            lock (_gate)
             {
-                if (_pausedUntil is not DateTimeOffset until || _clock() >= until)
-                {
-                    return null;
-                }
-
-                return until;
+                return _pausedUntil is DateTimeOffset until && _clock() < until ? until : null;
             }
         }
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// 校验并标准化专属 Host，返回小写裸域名
+    /// </summary>
+    public static bool TryNormalizeHost(string? input, out string host)
+    {
+        host = string.Empty;
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return false;
+        }
+
+        string text = input.Trim();
+        if (text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            text = text["https://".Length..];
+        }
+
+        if (text.Length is 0 or > MaxHostLength)
+        {
+            return false;
+        }
+
+        string normalized = text.ToLowerInvariant();
+        if (!normalized.EndsWith(RequiredHostSuffix, StringComparison.Ordinal)
+            || !normalized.All(static c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '.' or '-'))
+        {
+            return false;
+        }
+
+        string prefix = normalized[..^RequiredHostSuffix.Length];
+        if (prefix.Length == 0 || prefix.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (string label in prefix.Split('.'))
+        {
+            if (label.Length is 0 or > MaxHostLabelLength || label[0] == '-' || label[^1] == '-')
+            {
+                return false;
+            }
+        }
+
+        host = normalized;
+        return true;
+    }
+
+    /// <summary>
+    /// 校验专属 Host 并生成设置页提示文案
+    /// </summary>
+    public static bool TryDescribeHost(string? input, out string host, out string message)
+    {
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            host = string.Empty;
+            message = MissingHostMessage;
+            return false;
+        }
+
+        if (!TryNormalizeHost(input, out host))
+        {
+            host = string.Empty;
+            message = InvalidHostMessage;
+            return false;
+        }
+
+        message = $"已识别专属 Host：{host}。";
+        return true;
+    }
+
+    /// <summary>
+    /// 校验官方 LocationID（3–12 位 ASCII 字母数字，且至少含 1 位数字）
+    /// </summary>
+    internal static bool TryReadLocationId(string? value, out string locationId)
+    {
+        string text = value?.Trim() ?? string.Empty;
+        if (text.Length is >= 3 and <= 12 && text.All(char.IsAsciiLetterOrDigit) && text.Any(char.IsAsciiDigit))
+        {
+            locationId = text;
+            return true;
+        }
+
+        locationId = string.Empty;
+        return false;
+    }
+
     public async Task<WeatherFetchResult> FetchAsync(
         WeatherLocation location,
         CancellationToken cancellationToken = default)
@@ -113,200 +166,254 @@ public sealed class QWeatherProvider : IWeatherProvider
 
         if (PausedUntil is DateTimeOffset pausedUntil)
         {
-            return WeatherFetchResult.Failure(WeatherFailureKind.Paused, FormatPauseMessage(pausedUntil));
-        }
-
-        string? apiKey;
-        try
-        {
-            apiKey = _secretStore.ReadString(SecretSlots.QWeatherKey);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-        {
             return WeatherFetchResult.Failure(
-                WeatherFailureKind.MissingCredential,
-                "读取和风天气 API Key 失败，请重新保存 API Key 后重试。");
+                WeatherFailureKind.Paused,
+                string.Create(CultureInfo.InvariantCulture, $"和风天气已暂停自动刷新，{pausedUntil.ToLocalTime():MM-dd HH:mm} 后恢复；也可立即改用 Open-Meteo。"));
         }
 
-        if (string.IsNullOrWhiteSpace(apiKey))
+        if (!TryReadApiKey(out string apiKey, out string keyError))
         {
-            return WeatherFetchResult.Failure(
-                WeatherFailureKind.MissingCredential,
-                "未配置和风天气 API Key，请在设置中填写后重试，或改用 Open-Meteo。");
+            return WeatherFetchResult.Failure(WeatherFailureKind.MissingCredential, keyError);
         }
 
-        (string? nowBody, WeatherFetchResult? nowFailure) = await SendRequestAsync(
-            NowSegment,
-            location,
-            apiKey,
-            cancellationToken).ConfigureAwait(false);
+        string locationParam = BuildLocationParameter(location);
+        (JsonObject? nowRoot, WeatherFetchResult? nowFailure) = await SendWeatherRequestAsync(
+            BuildWeatherUri("now", locationParam), apiKey, cancellationToken).ConfigureAwait(false);
 
-        if (nowFailure is not null)
+        if (nowFailure is not null || nowRoot is null)
         {
-            return nowFailure;
+            return nowFailure!;
         }
 
-        string dailyCacheKey = BuildDailyCacheKey(location);
-        string? dailyBody = ReadCachedDaily(dailyCacheKey);
+        string dailyKey = string.Create(CultureInfo.InvariantCulture, $"{locationParam},{_clock():yyyy-MM-dd}");
+        DailySummary? daily = ReadCachedDaily(dailyKey);
 
-        if (dailyBody is null)
+        if (daily is null)
         {
-            (string? fetchedBody, WeatherFetchResult? dailyFailure) = await SendRequestAsync(
-                ForecastSegment,
-                location,
-                apiKey,
-                cancellationToken).ConfigureAwait(false);
+            (JsonObject? dailyRoot, WeatherFetchResult? dailyFailure) = await SendWeatherRequestAsync(
+                BuildWeatherUri("3d", locationParam), apiKey, cancellationToken).ConfigureAwait(false);
 
-            if (fetchedBody is not null)
+            if (dailyRoot is not null)
             {
-                dailyBody = fetchedBody;
-                StoreDaily(dailyCacheKey, fetchedBody);
+                daily = ParseDaily(dailyRoot);
+                if (daily is not null)
+                {
+                    StoreDaily(dailyKey, daily.Value);
+                }
             }
             else if (dailyFailure is not null && !CanDegrade(dailyFailure.FailureKind))
             {
-                // 鉴权、限流、配额类失败同样影响实况，直接返回；网络类失败则保留实况数据。
                 return dailyFailure;
             }
         }
 
-        try
+        WeatherSnapshot? snapshot = ParseSnapshot(nowRoot, daily, location, _clock());
+        if (snapshot is null)
         {
-            using JsonDocument nowDocument = JsonDocument.Parse(nowBody ?? string.Empty);
-
-            WeatherSnapshot? snapshot;
-            if (dailyBody is null)
-            {
-                snapshot = Parse(nowDocument.RootElement, null, location, _clock());
-            }
-            else
-            {
-                using JsonDocument dailyDocument = JsonDocument.Parse(dailyBody);
-                snapshot = Parse(nowDocument.RootElement, dailyDocument.RootElement, location, _clock());
-            }
-
-            if (snapshot is null)
-            {
-                return WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "和风天气返回的数据不完整。");
-            }
-
-            ClearPause();
-            return WeatherFetchResult.Success(snapshot);
+            return WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "和风天气返回的数据不完整。");
         }
-        catch (JsonException)
-        {
-            return WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "和风天气返回的数据无法解析。");
-        }
+
+        SetPause(null);
+        return WeatherFetchResult.Success(snapshot);
     }
 
-    /// <summary>发送带配额计数的请求，并将 HTTP 与业务错误映射为中文结果。</summary>
-    /// <param name="segment">接口路径片段，见 <see cref="NowSegment"/> 与 <see cref="ForecastSegment"/>。</param>
-    /// <param name="location">目标位置。</param>
-    /// <param name="apiKey">明文 API Key。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>成功时给出响应正文，失败时给出可返回的错误结果。</returns>
-    private async Task<(string? Body, WeatherFetchResult? Failure)> SendRequestAsync(
-        string segment,
-        WeatherLocation location,
+    public async Task<WeatherLocationResolution> ResolveAsync(
+        LocationPlace place,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+
+        if (!place.IsValid)
+        {
+            return WeatherLocationResolution.Failed("位置信息不完整，请重新选择所在地区。");
+        }
+
+        if (!TryReadApiKey(out string apiKey, out string keyError))
+        {
+            return WeatherLocationResolution.Failed(keyError);
+        }
+
+        Uri uri = new(string.Create(
+            CultureInfo.InvariantCulture,
+            $"https://{_host}{LookupPath}?location={place.Longitude:F2},{place.Latitude:F2}&lang={_language}&number=1"));
+
+        HttpOutcome outcome = await SendHttpAsync(uri, apiKey, cancellationToken).ConfigureAwait(false);
+        if (!outcome.IsSuccess)
+        {
+            // 官方文档：查无此地返回 HTTP 400 + #no-such-location，此时回退经纬度。
+            if (outcome.StatusCode == (int)HttpStatusCode.BadRequest
+                && string.Equals(ReadErrorType(outcome.Body), "no-such-location", StringComparison.OrdinalIgnoreCase))
+            {
+                return CoordinateFallback(place);
+            }
+
+            return WeatherLocationResolution.Failed(MapError(outcome, pauseOnFailure: false).ErrorMessage!);
+        }
+
+        JsonObject? root = ParseJsonObject(outcome.Body);
+        if (root is null)
+        {
+            return WeatherLocationResolution.Failed("和风天气位置查询返回的数据无法解析。");
+        }
+
+        if (root["location"] is JsonArray locations)
+        {
+            foreach (JsonNode? node in locations)
+            {
+                if (node is not JsonObject item
+                    || ReadNumber(item, "lat") is not double lat
+                    || ReadNumber(item, "lon") is not double lon
+                    || !WeatherLocation.IsValidCoordinate(lat, lon))
+                {
+                    continue;
+                }
+
+                if (!TryReadLocationId(ReadString(item, "id"), out string locationId))
+                {
+                    break;
+                }
+
+                string tz = ReadString(item, "tz");
+                return WeatherLocationResolution.Resolved(new WeatherLocation(
+                    place.ShortName, lat, lon, tz.Length > 0 ? tz : place.TimeZone, WeatherProviderKind.QWeather, locationId));
+            }
+        }
+
+        return CoordinateFallback(place);
+    }
+
+    private async Task<(JsonObject? Root, WeatherFetchResult? Failure)> SendWeatherRequestAsync(
+        Uri uri,
         string apiKey,
         CancellationToken cancellationToken)
     {
-        if (!_quotaTracker.TryConsume())
-        {
-            Pause(StartOfNextMonth());
-            return (null, WeatherFetchResult.Failure(
-                WeatherFailureKind.QuotaExceeded,
-                "和风天气本月请求次数已达上限，已停止自动刷新；可下月恢复，或改用 Open-Meteo。"));
-        }
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, BuildUri(segment, location));
-        request.Headers.TryAddWithoutValidation(ApiKeyHeaderName, apiKey);
-
-        HttpOutcome outcome = await WeatherHttp.SendAsync(_httpClient, request, cancellationToken).ConfigureAwait(false);
+        HttpOutcome outcome = await SendHttpAsync(uri, apiKey, cancellationToken).ConfigureAwait(false);
         if (!outcome.IsSuccess)
         {
-            return (null, MapHttpFailure(outcome));
+            return (null, MapError(outcome, pauseOnFailure: true));
         }
 
-        string? code = QWeatherApi.ReadCode(outcome.Body);
-        if (!string.Equals(code, QWeatherApi.SuccessCode, StringComparison.Ordinal))
+        JsonObject? root = ParseJsonObject(outcome.Body);
+        if (root is null)
         {
-            return (null, MapApiCode(code));
+            return (null, WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "和风天气返回的数据无法解析。"));
         }
 
-        return (outcome.Body, null);
+        // 成功响应中的业务 code 仅在明确非 200 时视为异常（兼容 204 无数据等历史响应）。
+        string code = ReadString(root, "code");
+        if (code.Length > 0 && code != "200")
+        {
+            string safeCode = SanitizeCode(code);
+            string message = safeCode.Length > 0
+                ? $"和风天气返回异常（状态码 {safeCode}），请稍后重试。"
+                : "和风天气返回异常，请稍后重试。";
+            return (null, WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, message));
+        }
+
+        return (root, null);
     }
 
-    /// <summary>将 HTTP 层失败映射为结果，必要时置位冷却期。</summary>
-    /// <param name="outcome">本次 HTTP 往返结果。</param>
-    private WeatherFetchResult MapHttpFailure(HttpOutcome outcome)
+    private async Task<HttpOutcome> SendHttpAsync(Uri uri, string apiKey, CancellationToken cancellationToken)
     {
-        switch (outcome.FailureKind)
-        {
-            case WeatherFailureKind.Unauthorized:
-                Pause(_clock() + UnauthorizedPause);
-                return WeatherFetchResult.Failure(
-                    WeatherFailureKind.Unauthorized,
-                    "和风天气访问被拒绝，请检查 API Key 是否有效且与专属 Host 匹配。已暂停自动刷新。");
-
-            case WeatherFailureKind.RateLimited:
-                Pause(ResolveRateLimitResume(outcome));
-                return WeatherFetchResult.Failure(
-                    WeatherFailureKind.RateLimited,
-                    "和风天气请求过于频繁，已暂停自动刷新，请稍后手动重试。");
-
-            default:
-                return WeatherFetchResult.Failure(
-                    outcome.FailureKind,
-                    outcome.ErrorMessage ?? "和风天气请求失败，请稍后重试。");
-        }
-    }
-
-    /// <summary>将和风业务状态码映射为结果，必要时置位冷却期。</summary>
-    /// <param name="code">响应中的 <c>code</c> 字段。</param>
-    private WeatherFetchResult MapApiCode(string? code)
-    {
-        switch (code)
-        {
-            case "401":
-            case "403":
-                Pause(_clock() + UnauthorizedPause);
-                return WeatherFetchResult.Failure(
-                    WeatherFailureKind.Unauthorized,
-                    "和风天气访问被拒绝，请检查 API Key 是否有效且与专属 Host 匹配。已暂停自动刷新。");
-
-            case "402":
-                Pause(StartOfNextMonth());
-                return WeatherFetchResult.Failure(
-                    WeatherFailureKind.QuotaExceeded,
-                    "和风天气账户调用次数或余额已用尽，已停止自动刷新，请充值或改用 Open-Meteo。");
-
-            case "429":
-                Pause(_clock() + DefaultRateLimitPause);
-                return WeatherFetchResult.Failure(
-                    WeatherFailureKind.RateLimited,
-                    "和风天气触发频率限制，已暂停自动刷新，请稍后手动重试。");
-
-            case null:
-                return WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "和风天气返回的数据缺少状态码。");
-
-            default:
-                string safeCode = QWeatherApi.SanitizeCode(code);
-                string message = safeCode.Length > 0
-                    ? string.Create(CultureInfo.InvariantCulture, $"和风天气服务返回异常（状态码 {safeCode}），请稍后重试。")
-                    : "和风天气服务返回异常，请稍后重试。";
-                return WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, message);
-        }
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.TryAddWithoutValidation(ApiKeyHeaderName, apiKey);
+        return await WeatherHttp.SendAsync(_httpClient, request, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// 计算限流后的恢复时刻：优先采用 Retry-After 秒数，其次采用 HTTP-date，
-    /// 两者均缺失或已过期时回退至默认冷却时长。
+    /// 按和风官方 HTTP 状态码与 RFC 7807 error.type 映射失败原因，并按需置位冷却。
     /// </summary>
-    /// <param name="outcome">本次 HTTP 往返结果。</param>
+    private WeatherFetchResult MapError(HttpOutcome outcome, bool pauseOnFailure)
+    {
+        if (outcome.StatusCode == 0)
+        {
+            return WeatherFetchResult.Failure(outcome.FailureKind, outcome.ErrorMessage ?? "和风天气请求失败，请稍后重试。");
+        }
+
+        string errorType = ReadErrorType(outcome.Body);
+
+        return (HttpStatusCode)outcome.StatusCode switch
+        {
+            HttpStatusCode.BadRequest => errorType switch
+            {
+                "no-such-location" or "data-not-available" =>
+                    WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "当前地区暂无和风天气数据，请更换地区或改用 Open-Meteo。"),
+                _ =>
+                    WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "和风天气请求参数无效，请检查设置或稍后重试。"),
+            },
+
+            HttpStatusCode.Unauthorized =>
+                FailWithPause(pauseOnFailure, _clock() + UnauthorizedPause, WeatherFailureKind.Unauthorized,
+                    "和风天气身份认证失败，请检查 API Key 是否正确。"),
+
+            HttpStatusCode.Forbidden => errorType switch
+            {
+                "no-credit" => FailWithPause(pauseOnFailure, StartOfNextMonth(), WeatherFailureKind.QuotaExceeded,
+                    "和风天气账号可用额度不足，已暂停自动刷新，请充值或改用 Open-Meteo。"),
+                "overdue" => FailWithPause(pauseOnFailure, StartOfNextMonth(), WeatherFailureKind.QuotaExceeded,
+                    "和风天气账号存在逾期未支付账单，已暂停自动刷新，请处理账单或改用 Open-Meteo。"),
+                "invalid-host" => FailWithPause(pauseOnFailure, _clock() + UnauthorizedPause, WeatherFailureKind.Unauthorized,
+                    "和风天气专属 Host 不正确，请在设置中核对控制台分配的专属 Host。"),
+                "account-suspension" => FailWithPause(pauseOnFailure, _clock() + UnauthorizedPause, WeatherFailureKind.Unauthorized,
+                    "和风天气账号已被冻结，已暂停自动刷新，请前往控制台查看。"),
+                "security-restriction" => FailWithPause(pauseOnFailure, _clock() + UnauthorizedPause, WeatherFailureKind.Unauthorized,
+                    "和风天气请求违反了安全限制，已暂停自动刷新，请检查控制台请求限制。"),
+                _ => FailWithPause(pauseOnFailure, _clock() + UnauthorizedPause, WeatherFailureKind.Unauthorized,
+                    "和风天气拒绝了访问，请检查 API Key、专属 Host 与账号权限。"),
+            },
+
+            HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed =>
+                WeatherFetchResult.Failure(WeatherFailureKind.InvalidResponse, "和风天气接口地址异常，请检查专属 Host 配置。"),
+
+            HttpStatusCode.TooManyRequests => errorType == "over-monthly-limit"
+                ? FailWithPause(pauseOnFailure, StartOfNextMonth(), WeatherFailureKind.QuotaExceeded,
+                    "和风天气本月订阅额度已用尽，已暂停自动刷新，可下月恢复或改用 Open-Meteo。")
+                : FailWithPause(pauseOnFailure, ResolveRateLimitResume(outcome), WeatherFailureKind.RateLimited,
+                    "和风天气请求过于频繁，已暂停自动刷新，请稍后手动重试。"),
+
+            _ => WeatherFetchResult.Failure(
+                WeatherFailureKind.Network,
+                outcome.ErrorMessage ?? $"和风天气服务暂时不可用（HTTP {outcome.StatusCode}），请稍后重试。"),
+        };
+    }
+
+    private WeatherFetchResult FailWithPause(bool shouldPause, DateTimeOffset until, WeatherFailureKind kind, string message)
+    {
+        if (shouldPause)
+        {
+            SetPause(until);
+        }
+
+        return WeatherFetchResult.Failure(kind, message);
+    }
+
+    private bool TryReadApiKey(out string apiKey, out string error)
+    {
+        try
+        {
+            string? key = _secretStore.ReadString(SecretSlots.QWeatherKey);
+            if (!string.IsNullOrWhiteSpace(key))
+            {
+                apiKey = key;
+                error = string.Empty;
+                return true;
+            }
+
+            apiKey = string.Empty;
+            error = "未配置和风天气 API Key，请在设置中填写后重试，或改用 Open-Meteo。";
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            apiKey = string.Empty;
+            error = "读取和风天气 API Key 失败，请重新保存 API Key 后重试。";
+            return false;
+        }
+    }
+
     private DateTimeOffset ResolveRateLimitResume(HttpOutcome outcome)
     {
         DateTimeOffset now = _clock();
-
         if (outcome.RetryAfter is TimeSpan delta && delta > TimeSpan.Zero)
         {
             return now + delta;
@@ -320,166 +427,204 @@ public sealed class QWeatherProvider : IWeatherProvider
         return now + DefaultRateLimitPause;
     }
 
-    /// <summary>将实况与逐日预报响应解析为统一天气快照。</summary>
-    /// <param name="nowRoot">实况响应根对象。</param>
-    /// <param name="dailyRoot">逐日预报响应根对象；无可用预报时为 <see langword="null"/>。</param>
-    /// <param name="location">本次请求的位置，用于补齐城市名。</param>
-    /// <param name="fetchedAt">获取时间。</param>
-    /// <returns>天气快照；缺少实况温度等必要字段时返回 <see langword="null"/>。</returns>
-    private static WeatherSnapshot? Parse(
-        JsonElement nowRoot,
-        JsonElement? dailyRoot,
+    private static WeatherLocationResolution CoordinateFallback(LocationPlace place)
+    {
+        WeatherLocation? location = WeatherLocation.TryCreate(
+            place.ShortName, place.Latitude, place.Longitude, place.TimeZone, WeatherProviderKind.QWeather);
+
+        return location is null
+            ? WeatherLocationResolution.Failed("位置坐标不可用，请重新选择所在地区。")
+            : WeatherLocationResolution.CoordinateFallback(location);
+    }
+
+    private static WeatherSnapshot? ParseSnapshot(
+        JsonObject nowRoot,
+        DailySummary? daily,
         WeatherLocation location,
         DateTimeOffset fetchedAt)
     {
-        if (nowRoot.ValueKind != JsonValueKind.Object
-            || !nowRoot.TryGetProperty("now", out JsonElement now)
-            || !WeatherJson.TryReadNumber(now, "temp", out double temperature))
+        if (nowRoot["now"] is not JsonObject now || ReadNumber(now, "temp") is not double temp)
         {
             return null;
         }
 
-        int icon = WeatherJson.TryReadNumber(now, "icon", out double rawIcon)
+        int icon = ReadNumber(now, "icon") is double rawIcon
             ? (int)Math.Round(rawIcon, MidpointRounding.AwayFromZero)
             : -1;
 
-        WeatherCondition condition = QWeatherIcon.ToCondition(icon);
-        string text = WeatherJson.ReadString(now, "text");
+        WeatherCondition condition = MapIcon(icon);
+        string text = ReadString(now, "text");
+        double? windDir = ReadNumber(now, "wind360");
 
-        var snapshot = new WeatherSnapshot
+        return new WeatherSnapshot
         {
             Provider = WeatherProviderKind.QWeather,
             CityName = location.Name,
-            TemperatureCelsius = temperature,
+            TemperatureCelsius = temp,
             Condition = condition,
-            ConditionText = string.IsNullOrWhiteSpace(text)
-                ? WeatherConditionText.ToDisplayText(condition)
-                : text,
+            ConditionText = text.Length > 0 ? text : WeatherConditionText.ToDisplayText(condition),
             FetchedAt = fetchedAt,
+            WindDirectionDegrees = windDir,
+            WindDirectionText = windDir is double deg ? WindDirection.ToText(deg) : ReadString(now, "windDir"),
+            WindSpeedKilometersPerHour = ReadNumber(now, "windSpeed"),
+            TodayHighCelsius = daily?.High,
+            TodayLowCelsius = daily?.Low,
+            PrecipitationMillimeters = daily?.Precip,
         };
+    }
 
-        double? windDirection = WeatherJson.ReadNumberOrNull(now, "wind360");
-        snapshot.WindDirectionDegrees = windDirection;
-        snapshot.WindDirectionText = windDirection is double degrees
-            ? WindDirection.ToText(degrees)
-            : WeatherJson.ReadString(now, "windDir");
-        snapshot.WindSpeedKilometersPerHour = WeatherJson.ReadNumberOrNull(now, "windSpeed");
-
-        if (dailyRoot is JsonElement dailyRootValue
-            && dailyRootValue.ValueKind == JsonValueKind.Object
-            && dailyRootValue.TryGetProperty("daily", out JsonElement daily)
-            && daily.ValueKind == JsonValueKind.Array
-            && daily.GetArrayLength() > 0)
+    private static DailySummary? ParseDaily(JsonObject dailyRoot)
+    {
+        if (dailyRoot["daily"] is not JsonArray days || days.Count == 0 || days[0] is not JsonObject today)
         {
-            // 和风天气 3d 接口数组首项为当日预报。
-            JsonElement today = daily[0];
-            snapshot.TodayHighCelsius = WeatherJson.ReadNumberOrNull(today, "tempMax");
-            snapshot.TodayLowCelsius = WeatherJson.ReadNumberOrNull(today, "tempMin");
-            snapshot.PrecipitationMillimeters = WeatherJson.ReadNumberOrNull(today, "precip");
+            return null;
         }
 
-        return snapshot;
+        return new DailySummary(
+            ReadNumber(today, "tempMax"),
+            ReadNumber(today, "tempMin"),
+            ReadNumber(today, "precip"));
     }
 
-    /// <summary>拼装请求地址，API Key 仅通过请求头传递。</summary>
-    /// <param name="segment">接口路径片段。</param>
-    /// <param name="location">目标位置。</param>
-    /// <returns>完整请求地址。</returns>
-    private Uri BuildUri(string segment, WeatherLocation location)
+    private static WeatherCondition MapIcon(int icon) => icon switch
     {
-        string url = string.Create(
-            CultureInfo.InvariantCulture,
-            $"https://{_host}/v7/weather/{segment}?location={BuildLocationParameter(location)}&lang={_language}");
-
-        return new Uri(url);
-    }
+        100 or 150 => WeatherCondition.Clear,
+        101 or 102 or 103 or 151 or 152 or 153 => WeatherCondition.PartlyCloudy,
+        104 or 154 => WeatherCondition.Cloudy,
+        >= 200 and <= 213 => WeatherCondition.Windy,
+        302 or 303 or 304 => WeatherCondition.Thunderstorm,
+        309 => WeatherCondition.Drizzle,
+        >= 300 and <= 399 => WeatherCondition.Rain,
+        >= 400 and <= 499 => WeatherCondition.Snow,
+        503 or 504 or 507 or 508 => WeatherCondition.Windy,
+        >= 500 and <= 599 => WeatherCondition.Fog,
+        _ => WeatherCondition.Unknown,
+    };
 
     /// <summary>
-    /// 生成和风的 <c>location</c> 参数：位置来自和风官方地理编码且带有有效 <c>LocationID</c> 时
-    /// 优先使用该 ID，否则退回「经度,纬度」坐标。
+    /// 提取 RFC 7807 错误体中 error.type 的锚点名（如 no-credit、no-such-location）
     /// </summary>
-    /// <param name="location">目标位置。</param>
-    /// <returns>直接可拼入查询串的位置参数。</returns>
+    private static string ReadErrorType(string? body)
+    {
+        if (ParseJsonObject(body)?["error"] is not JsonObject error)
+        {
+            return string.Empty;
+        }
+
+        string type = ReadString(error, "type");
+        int hash = type.IndexOf('#', StringComparison.Ordinal);
+        return hash >= 0 && hash + 1 < type.Length
+            ? type[(hash + 1)..].Trim().ToLowerInvariant()
+            : string.Empty;
+    }
+
+    private static JsonObject? ParseJsonObject(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonNode.Parse(body) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static string ReadString(JsonObject obj, string key)
+        => obj[key] is JsonValue v && v.TryGetValue(out string? s) ? s.Trim() : string.Empty;
+
+    private static double? ReadNumber(JsonObject obj, string key)
+    {
+        if (obj[key] is not JsonValue v)
+        {
+            return null;
+        }
+
+        if (v.TryGetValue(out double d))
+        {
+            return double.IsFinite(d) ? d : null;
+        }
+
+        return v.TryGetValue(out string? s)
+            && double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed)
+            && double.IsFinite(parsed)
+            ? parsed
+            : null;
+    }
+
+    private Uri BuildWeatherUri(string segment, string locationParam)
+        => new(string.Create(
+            CultureInfo.InvariantCulture,
+            $"https://{_host}/v7/weather/{segment}?location={locationParam}&lang={_language}"));
+
     private static string BuildLocationParameter(WeatherLocation location)
-        => TryReadOfficialLocationId(location, out string locationId)
-            ? locationId
+        => location.Provider == WeatherProviderKind.QWeather && TryReadLocationId(location.ProviderRemark, out string id)
+            ? id
             : string.Create(CultureInfo.InvariantCulture, $"{location.Longitude:F2},{location.Latitude:F2}");
 
-    /// <summary>读取位置携带的和风官方 <c>LocationID</c>。</summary>
-    /// <param name="location">目标位置。</param>
-    /// <param name="locationId">读到的官方 ID；不可用时为空串。</param>
-    /// <returns>位置属于和风且附带合法 ID 时为 <see langword="true"/>。</returns>
-    private static bool TryReadOfficialLocationId(WeatherLocation location, out string locationId)
+    private DailySummary? ReadCachedDaily(string key)
     {
-        locationId = string.Empty;
-
-        return location.Provider == WeatherProviderKind.QWeather
-            && QWeatherApi.TryReadLocationId(location.ProviderRemark, out locationId);
-    }
-
-    /// <summary>逐日预报缓存键：同一位置参数在同一自然日内复用，位置参数区分官方 ID 与坐标。</summary>
-    /// <param name="location">目标位置。</param>
-    /// <returns>可直接用作缓存键的文本。</returns>
-    private string BuildDailyCacheKey(WeatherLocation location)
-        => string.Create(
-            CultureInfo.InvariantCulture,
-            $"{BuildLocationParameter(location)},{_clock():yyyy-MM-dd}");
-
-    /// <summary>读取当天缓存的逐日预报正文。</summary>
-    /// <returns>缓存正文；未命中时为 <see langword="null"/>。</returns>
-    private string? ReadCachedDaily(string key)
-    {
-        lock (_stateGate)
+        lock (_gate)
         {
-            return string.Equals(_dailyCacheKey, key, StringComparison.Ordinal) ? _dailyCacheBody : null;
+            return string.Equals(_dailyCacheKey, key, StringComparison.Ordinal) ? _dailyCache : null;
         }
     }
 
-    /// <summary>缓存当天获取到的逐日预报正文。</summary>
-    private void StoreDaily(string key, string body)
+    private void StoreDaily(string key, DailySummary summary)
     {
-        lock (_stateGate)
+        lock (_gate)
         {
             _dailyCacheKey = key;
-            _dailyCacheBody = body;
+            _dailyCache = summary;
         }
     }
 
-    /// <summary>判断预报请求失败时是否允许在缺少高低温的情况下继续展示实况。</summary>
-    private static bool CanDegrade(WeatherFailureKind failureKind)
-        => failureKind is WeatherFailureKind.Network
-            or WeatherFailureKind.Timeout
-            or WeatherFailureKind.InvalidResponse;
-
-    /// <summary>置位冷却期。</summary>
-    private void Pause(DateTimeOffset until)
+    private void SetPause(DateTimeOffset? until)
     {
-        lock (_stateGate)
+        lock (_gate)
         {
             _pausedUntil = until;
         }
     }
 
-    /// <summary>解除冷却期。</summary>
-    private void ClearPause()
-    {
-        lock (_stateGate)
-        {
-            _pausedUntil = null;
-        }
-    }
-
-    /// <summary>计算下月 1 日零点，用于配额耗尽后的冷却。</summary>
     private DateTimeOffset StartOfNextMonth()
     {
         DateTimeOffset now = _clock();
-        var firstOfMonth = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, now.Offset);
-        return firstOfMonth.AddMonths(1);
+        return new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, now.Offset).AddMonths(1);
     }
 
-    /// <summary>生成冷却期提示文案（按本机时区格式化恢复时刻）。</summary>
-    private static string FormatPauseMessage(DateTimeOffset pausedUntil)
-        => string.Create(
-            CultureInfo.InvariantCulture,
-            $"和风天气已暂停自动刷新，{pausedUntil.ToLocalTime():MM-dd HH:mm} 后恢复；也可立即改用 Open-Meteo。");
+    private static bool CanDegrade(WeatherFailureKind kind)
+        => kind is WeatherFailureKind.Network or WeatherFailureKind.Timeout or WeatherFailureKind.InvalidResponse;
+
+    /// <summary>清洗远端返回的业务状态码：剔除控制字符并限制最大长度，避免异常响应破坏界面布局。</summary>
+    private static string SanitizeCode(string code)
+    {
+        const int maxLength = 16;
+        Span<char> buffer = stackalloc char[maxLength];
+        int count = 0;
+
+        foreach (char ch in code)
+        {
+            if (char.IsControl(ch))
+            {
+                continue;
+            }
+
+            if (count >= maxLength)
+            {
+                break;
+            }
+
+            buffer[count++] = ch;
+        }
+
+        return new string(buffer[..count]).Trim();
+    }
+
+    private readonly record struct DailySummary(double? High, double? Low, double? Precip);
 }
