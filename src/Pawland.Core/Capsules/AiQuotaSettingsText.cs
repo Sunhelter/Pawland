@@ -14,38 +14,22 @@ namespace Pawland.Core.Capsules;
 /// </remarks>
 public static class AiQuotaSettingsText
 {
-    /// <summary>API Key 已保存时展示的状态。</summary>
+    // 设置窗口「模型用量」页的状态行与按钮文案，供界面与测试共用同一份字面量。
     public const string ApiKeyConfigured = "已配置（Windows 本地加密）";
-
-    /// <summary>API Key 未保存时展示的状态。</summary>
     public const string ApiKeyMissing = "未配置";
-
-    /// <summary>篡改猴脚本尚未配对时的状态行。</summary>
     public const string BridgeUnpaired = "未配对 · 请安装脚本并点击「一键配对」";
-
-    /// <summary>篡改猴脚本已配对但本轮尚未同步时的状态行。</summary>
     public const string BridgeWaiting = "等待篡改猴脚本同步…";
+    public const string NoSyncRecord = "尚无同步记录";
+    public const string GoogleAccountTitle = "Google 账号";
+    public const string ValuePlaceholder = "--";
+    public const string QueueButtonWaiting = "已加入更新队列";
+    public const string QueueButtonDispatched = "等待脚本同步…";
 
     /// <summary>OpenCode Go 的同步方式展示名：个人 API Key 直连接口，不经过篡改猴脚本。</summary>
     public const string SyncMethodApiKey = "API Key";
 
     /// <summary>网页源的同步方式展示名：篡改猴脚本在浏览器内读取后经本机桥接推送。</summary>
     public const string SyncMethodUserscript = "篡改猴脚本";
-
-    /// <summary>从来没有同步过（或本机没有缓存）时的更新时间写法。</summary>
-    public const string NoSyncRecord = "尚无同步记录";
-
-    /// <summary>Google 聚合卡片的标题。</summary>
-    public const string GoogleAccountTitle = "Google 账号";
-
-    /// <summary>额度数值缺失时的占位符。</summary>
-    public const string ValuePlaceholder = "--";
-
-    /// <summary>按钮在排队但无法推算触发时刻时的默认文案。</summary>
-    public const string QueueButtonWaiting = "已加入更新队列";
-
-    /// <summary>手动任务已被脚本取走、等待结果回传时的按钮文案。</summary>
-    public const string QueueButtonDispatched = "等待脚本同步…";
 
     /// <summary>
     /// 各来源在设置页里的展示名，与「添加账号」弹窗的服务下拉框、灵动岛「固定来源」下拉框同一套。
@@ -194,7 +178,6 @@ public static class AiQuotaSettingsText
     /// 计算「立即刷新」排队任务预计等待多少秒后由篡改猴脚本拉取。脚本按自身间隔轮询计划，
     /// 排队来源将在下一次计划请求中派发；此处仅执行纯时间推算，不启动计时器。
     /// </summary>
-    /// <returns>向上取整的剩余秒数；从未检查或预计触发时刻已过时为 <see langword="null"/>。</returns>
     public static int? ComputeBridgeQueueCountdown(
         DateTimeOffset? lastPlanCheckAt,
         int? scriptPollIntervalSeconds,
@@ -230,11 +213,9 @@ public static class AiQuotaSettingsText
 
     /// <summary>
     /// 格式化「浏览器同步脚本」卡片首行的状态行（ADR-0008）：端口绑定失败等启动错误优先于配对状态展示，
-    /// 已配对且脚本已上报轮询间隔时附带显示轮询频率。
+    /// 已配对且脚本已上报轮询间隔时附带显示轮询频率，
+    /// 形如 <c>已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒轮询 · 最近同步 15:42（Gemini · v0.3.0）</c>。
     /// </summary>
-    /// <returns>
-    /// 形如 <c>已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒轮询 · 最近同步 15:42（Gemini · v0.3.0）</c> 的状态行。
-    /// </returns>
     public static string FormatBridgeStatus(
         bool paired,
         int port,

@@ -37,7 +37,6 @@ public sealed class AiQuotaCarouselState
     /// <param name="snapshots">当前已启用来源的快照。</param>
     /// <param name="provider">本次完成刷新的来源。</param>
     /// <param name="now">事件时刻。</param>
-    /// <returns>事件处理后展示的来源。</returns>
     public AiQuotaProviderKind? OnProviderRefreshed(
         IReadOnlyList<AiQuotaSnapshot> snapshots,
         AiQuotaProviderKind provider,
@@ -62,7 +61,6 @@ public sealed class AiQuotaCarouselState
     /// </summary>
     /// <param name="snapshots">当前已启用来源的快照。</param>
     /// <param name="now">当前时刻。</param>
-    /// <returns>推进后展示的来源。</returns>
     public AiQuotaProviderKind? Tick(IReadOnlyList<AiQuotaSnapshot> snapshots, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
@@ -90,7 +88,7 @@ public sealed class AiQuotaCarouselState
     /// <summary>按快照顺序取「已启用且有快照」的来源，同一来源仅保留一次。</summary>
     private List<AiQuotaProviderKind> Eligible(IReadOnlyList<AiQuotaSnapshot> snapshots)
     {
-        List<AiQuotaProviderKind> eligible = new(snapshots.Count);
+        var eligible = new List<AiQuotaProviderKind>(snapshots.Count);
 
         foreach (AiQuotaSnapshot snapshot in snapshots)
         {

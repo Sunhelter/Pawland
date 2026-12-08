@@ -93,7 +93,10 @@ public sealed class IpWhoisLocationLookup : IGlobalIpLocationLookup
                 return null;
             }
 
-            return IpPlaceFactory.Create(isMainland, fullName, shortName, latitude, longitude, timeZone);
+            // 中国大陆按坐标键落库并使用固定时区；其他地区保留接口给出的 IANA 时区。
+            return isMainland
+                ? LocationPlace.TryCreateForUnresolvedMainland(fullName, shortName, latitude, longitude)
+                : LocationPlace.TryCreateForOtherRegion(fullName, shortName, latitude, longitude, timeZone);
         }
         catch (JsonException)
         {
@@ -171,31 +174,15 @@ public sealed class GeoJsLocationLookup : IGlobalIpLocationLookup
             string fullName = string.Join(' ', levels);
             string shortName = levels[^1];
 
-            return IpPlaceFactory.Create(isMainland, fullName, shortName, latitude, longitude, timeZone);
+            return isMainland
+                ? LocationPlace.TryCreateForUnresolvedMainland(fullName, shortName, latitude, longitude)
+                : LocationPlace.TryCreateForOtherRegion(fullName, shortName, latitude, longitude, timeZone);
         }
         catch (JsonException)
         {
             return null;
         }
     }
-}
-
-/// <summary>
-/// IP 归属解析结果的统一构造：中国大陆按坐标键落库并使用固定时区，
-/// 其他地区保留接口给出的 IANA 时区。
-/// </summary>
-internal static class IpPlaceFactory
-{
-    internal static LocationPlace? Create(
-        bool isMainland,
-        string fullName,
-        string shortName,
-        double latitude,
-        double longitude,
-        string timeZone)
-        => isMainland
-            ? LocationPlace.TryCreateForUnresolvedMainland(fullName, shortName, latitude, longitude)
-            : LocationPlace.TryCreateForOtherRegion(fullName, shortName, latitude, longitude, timeZone);
 }
 
 /// <summary>定位模块共用只读 HTTP 请求封装：非 2xx、网络失败与超时返回 <see langword="null"/>，主动取消正常上抛。</summary>

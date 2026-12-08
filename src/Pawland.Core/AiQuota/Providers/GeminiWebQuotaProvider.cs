@@ -39,28 +39,20 @@ public readonly record struct GeminiGraphQlResult(AiQuotaSnapshot Snapshot, Gemi
 /// </remarks>
 public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
 {
-    /// <summary>用量页地址，用于引导用户在浏览器中重新登录。</summary>
+    // 协议常量：用量页地址、额度池标识与展示标签。
     public const string UsagePageUrl = "https://gemini.google.com/usage";
-
-    /// <summary>5 小时窗口的额度池标识。</summary>
     public const string FiveHourPool = "GXU_FIVE_HOURLY";
-
-    /// <summary>每周窗口的额度池标识。</summary>
     public const string WeeklyPool = "GXU_WEEKLY";
-
-    /// <summary>5 小时窗口的展示标签。</summary>
     public const string FiveHourLabel = "5 小时";
-
-    /// <summary>每周窗口的展示标签。</summary>
     public const string WeeklyLabel = "本周";
 
     /// <summary>登录失效时的统一引导文案。</summary>
     public const string ExpiredHint = "请在浏览器中重新登录 gemini.google.com 后重新同步。";
 
-    /// <summary>接口状态码：需要重新登录。</summary>
+    /// <summary>GraphQL 状态码：需要重新登录。</summary>
     private const int StatusCodeUnauthenticated = 16;
 
-    /// <summary>接口状态码：无访问权限。</summary>
+    /// <summary>GraphQL 状态码：无访问权限。</summary>
     private const int StatusCodePermissionDenied = 7;
 
     /// <summary>订阅档位 <c>TIER1</c> 对应的套餐名。</summary>
@@ -72,9 +64,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     /// <inheritdoc />
     public string DisplayName => "Gemini";
 
-    /// <summary>剥离响应前缀 <c>)]}'</c> 并移除首尾空白。</summary>
-    /// <param name="body">接口响应正文，可以为 <see langword="null"/>。</param>
-    /// <returns>可直接用于 JSON 解析的文本。</returns>
+    /// <summary>剥离响应前缀 <c>)]}'</c> 并移除首尾空白，返回可直接解析的文本。</summary>
     public static string StripAntiHijackPrefix(string? body)
     {
         if (string.IsNullOrWhiteSpace(body))
@@ -94,14 +84,14 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     /// <param name="statusCode">HTTP 状态码。</param>
     /// <param name="email">会话登录邮箱，用于生成脱敏账号标识。</param>
     /// <param name="fetchedAt">快照时刻。</param>
-    /// <returns>快照与会话状态；状态为 <see cref="GeminiSessionState.Expired"/> 时需引导回浏览器重新登录。</returns>
     public static GeminiGraphQlResult ParseGraphQlResponse(
         string? body,
         HttpStatusCode statusCode,
         string? email,
         DateTimeOffset fetchedAt)
     {
-        AiQuotaSnapshot snapshot = NewSnapshot(fetchedAt, email);
+        AiQuotaSnapshot snapshot = AiQuotaText.CreateSnapshot(AiQuotaProviderKind.GeminiWeb, "Gemini", fetchedAt);
+        snapshot.AccountLabel = AiQuotaText.MaskEmail(email);
 
         if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
@@ -117,7 +107,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
                 GeminiSessionState.RateLimited);
         }
 
-        if (!IsSuccess(statusCode))
+        if ((int)statusCode is < 200 or >= 300)
         {
             return new(
                 snapshot.AsFailure($"Gemini 额度接口返回 HTTP {(int)statusCode}，请稍后重试。"),
@@ -207,10 +197,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>把 <c>getUsageInfo.pools</c> 里的两个额度池转成窗口。</summary>
-    /// <param name="usageInfo">用量信息对象。</param>
-    /// <param name="windows">目标窗口列表。</param>
-    /// <param name="fetchedAt">快照时刻，用于换算倒计时。</param>
+    /// <summary>把 <c>getUsageInfo.pools</c> 里的两个额度池转成窗口，同一池只取首个有效项。</summary>
     private static void AppendPools(JsonElement usageInfo, List<QuotaWindow> windows, DateTimeOffset fetchedAt)
     {
         if (!AiQuotaText.TryGetProperty(usageInfo, "pools", out JsonElement pools)
@@ -230,19 +217,19 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             }
 
             string id = FindPoolId(pool);
-            QuotaWindow? window = id switch
-            {
-                FiveHourPool => BuildWindow(pool, FiveHourLabel, fiveHour, fetchedAt),
-                WeeklyPool => BuildWindow(pool, WeeklyLabel, weekly, fetchedAt),
-                _ => null,
-            };
-
-            if (window is null)
+            if (id.Length == 0)
             {
                 continue;
             }
 
-            if (id == FiveHourPool)
+            bool isFiveHour = id == FiveHourPool;
+            if ((isFiveHour ? fiveHour : weekly) is not null)
+            {
+                continue;
+            }
+
+            QuotaWindow? window = BuildWindow(pool, isFiveHour ? FiveHourLabel : WeeklyLabel, fetchedAt);
+            if (isFiveHour)
             {
                 fiveHour = window;
             }
@@ -264,23 +251,9 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>把单个额度池转成窗口。</summary>
-    /// <param name="pool">额度池对象。</param>
-    /// <param name="label">窗口标签。</param>
-    /// <param name="existing">同一标签已解析出的窗口，用于避免重复追加。</param>
-    /// <param name="fetchedAt">快照时刻，用于换算倒计时。</param>
-    /// <returns>窗口；缺 <c>percentageUsed</c> 时为 <see langword="null"/>。</returns>
-    private static QuotaWindow? BuildWindow(
-        JsonElement pool,
-        string label,
-        QuotaWindow? existing,
-        DateTimeOffset fetchedAt)
+    /// <summary>把单个额度池转成窗口；缺 <c>percentageUsed</c> 时返回 <see langword="null"/>。</summary>
+    private static QuotaWindow? BuildWindow(JsonElement pool, string label, DateTimeOffset fetchedAt)
     {
-        if (existing is not null)
-        {
-            return null;
-        }
-
         // 具体数值在 gxu 子对象里；结构变化时退回池对象本身。
         bool hasGxu = AiQuotaText.TryGetProperty(pool, "gxu", out JsonElement gxu)
             && gxu.ValueKind == JsonValueKind.Object;
@@ -297,7 +270,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             return null;
         }
 
-        QuotaWindow window = new()
+        var window = new QuotaWindow
         {
             Label = label,
             RemainingPercent = Math.Clamp(100.0 - usedPercent, 0.0, 100.0),
@@ -323,8 +296,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         return window;
     }
 
-    /// <summary>在额度池对象中查找池标识。</summary>
-    /// <returns><see cref="FiveHourPool"/> / <see cref="WeeklyPool"/>；未识别时为空串。</returns>
+    /// <summary>在额度池对象中查找池标识；未识别时为空串。</summary>
     private static string FindPoolId(JsonElement pool)
     {
         foreach (string candidate in EnumerateStrings(pool, 0))
@@ -376,9 +348,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         }
     }
 
-    /// <summary>读取响应项里的 GraphQL 错误状态码。</summary>
-    /// <param name="item">响应项（数组中的一项，或唯一的根对象）。</param>
-    /// <returns><c>errors[].extensions.status.code</c>；没有错误时为 <see langword="null"/>。</returns>
+    /// <summary>读取响应项里的 <c>errors[].extensions.status.code</c>；没有错误时为 <see langword="null"/>。</summary>
     private static int? ReadGraphQlStatus(JsonElement item)
     {
         if (!AiQuotaText.TryGetProperty(item, "errors", out JsonElement errors)
@@ -405,8 +375,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         return null;
     }
 
-    /// <summary>取出响应项里的 <c>getUsageInfo</c> 对象。</summary>
-    /// <returns>找到时为 <see langword="true"/>。</returns>
+    /// <summary>取出响应项里的 <c>data.viewer.rpcs.getUsageInfo</c> 对象。</summary>
     private static bool TryFindUsageInfo(JsonElement item, out JsonElement usageInfo)
     {
         usageInfo = default;
@@ -425,8 +394,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             && usageInfo.ValueKind == JsonValueKind.Object;
     }
 
-    /// <summary>按订阅档位给出套餐名。</summary>
-    /// <returns>套餐名；档位未知时为空串（不猜测）。</returns>
+    /// <summary>按订阅档位给出套餐名；档位未知时为空串（不猜测）。</summary>
     private static string ResolvePlanName(JsonElement usageInfo)
     {
         if (!AiQuotaText.TryGetProperty(usageInfo, "subscriptionTier", out JsonElement tier)
@@ -453,20 +421,4 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
 
         yield return root;
     }
-
-    /// <summary>判断状态码是否属于成功范围。</summary>
-    /// <param name="statusCode">HTTP 状态码。</param>
-    private static bool IsSuccess(HttpStatusCode statusCode)
-        => (int)statusCode is >= 200 and < 300;
-
-    /// <summary>创建用于展示的初始快照。</summary>
-    /// <param name="fetchedAt">快照时刻。</param>
-    /// <param name="email">登录邮箱，用于脱敏账号标识。</param>
-    private static AiQuotaSnapshot NewSnapshot(DateTimeOffset fetchedAt, string? email) => new()
-    {
-        Provider = AiQuotaProviderKind.GeminiWeb,
-        DisplayName = "Gemini",
-        FetchedAt = fetchedAt,
-        AccountLabel = AiQuotaText.MaskEmail(email),
-    };
 }

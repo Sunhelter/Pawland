@@ -12,19 +12,11 @@ namespace Pawland.Core.AiQuota.Providers;
 /// </remarks>
 public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
 {
-    /// <summary>DeepSeek 开放平台站点根地址。</summary>
+    // 协议常量：站点根地址、用量页地址与三个只读接口路径。
     public const string SiteUrl = "https://platform.deepseek.com";
-
-    /// <summary>用量页地址，用于引导用户在浏览器中重新登录。</summary>
     public const string UsagePageUrl = "https://platform.deepseek.com/usage";
-
-    /// <summary>账户余额与累计消费汇总接口路径。</summary>
     public const string SummaryApiPath = "/api/v0/users/get_user_summary";
-
-    /// <summary>按 API Key 统计请求与 Token 数的接口路径。</summary>
     public const string AmountApiPath = "/api/v0/usage/by_api_key/amount";
-
-    /// <summary>按 API Key 统计消费金额的接口路径。</summary>
     public const string CostApiPath = "/api/v0/usage/by_api_key/cost";
 
     /// <summary>窗口数量上限，避免接口异常返回大量条目导致卡片过长。</summary>
@@ -42,8 +34,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     /// 按页面使用的时区计算「今天」的查询区间：<c>start</c> 为当地零点，<c>end</c> 为次日零点，
     /// <c>tz</c> 为与 UTC 的秒差（GMT+8 为 28800）。
     /// </summary>
-    /// <param name="now">当前时刻，其偏移量即页面所在时区。</param>
-    /// <returns>Unix 秒级起止时刻与时区秒数。</returns>
     public static (long Start, long End, int Tz) BuildRange(DateTimeOffset now)
     {
         var midnight = new DateTimeOffset(now.Year, now.Month, now.Day, 0, 0, 0, now.Offset);
@@ -51,20 +41,16 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>
-    /// 将三个只读接口的响应合并为单个快照：余额取自汇总接口，时段用量取自 amount 与 cost 接口。
+    /// 将三个只读接口的响应合并为单个快照：余额取自汇总接口，时段用量取自 amount 与 cost 接口；
+    /// 任一响应缺失、报错或无可用窗口时返回失败快照。
     /// </summary>
-    /// <param name="summaryJson">账户汇总接口响应。</param>
-    /// <param name="amountJson">请求与 Token 统计接口响应。</param>
-    /// <param name="costJson">消费金额统计接口响应。</param>
-    /// <param name="fetchedAt">快照时刻。</param>
-    /// <returns>额度快照；任一响应缺失、报错或无可用窗口时返回失败快照。</returns>
     public static AiQuotaSnapshot ParseSnapshot(
         string? summaryJson,
         string? amountJson,
         string? costJson,
         DateTimeOffset fetchedAt)
     {
-        AiQuotaSnapshot snapshot = NewSnapshot(fetchedAt);
+        AiQuotaSnapshot snapshot = AiQuotaText.CreateSnapshot(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek", fetchedAt);
 
         if (string.IsNullOrWhiteSpace(summaryJson)
             || string.IsNullOrWhiteSpace(amountJson)
@@ -111,8 +97,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>判断接口的 <c>code</c> / <c>biz_code</c> 是否为 0，并取出 <c>biz_data</c>。</summary>
-    /// <param name="root">响应根对象。</param>
-    /// <param name="bizData">成功时的业务数据对象。</param>
     private static bool TryReadBizData(JsonElement root, out JsonElement bizData)
     {
         bizData = default;
@@ -128,17 +112,11 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
             return false;
         }
 
-        if (!AiQuotaText.TryGetProperty(data, "biz_data", out bizData) || bizData.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
-
-        return true;
+        return AiQuotaText.TryGetProperty(data, "biz_data", out bizData)
+            && bizData.ValueKind == JsonValueKind.Object;
     }
 
     /// <summary>把汇总接口里的充值与赠送钱包、累计消费转成余额窗口。</summary>
-    /// <param name="bizData">汇总接口的业务数据。</param>
-    /// <param name="windows">目标窗口列表。</param>
     private static void AppendWalletWindows(JsonElement bizData, List<QuotaWindow> windows)
     {
         AppendWalletGroup(bizData, "normal_wallets", "充值余额", windows);
@@ -146,10 +124,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>将指定钱包数组字段转换为余额窗口。</summary>
-    /// <param name="bizData">业务数据。</param>
-    /// <param name="field">钱包数组字段名。</param>
-    /// <param name="label">窗口标签。</param>
-    /// <param name="windows">目标窗口列表。</param>
     private static void AppendWalletGroup(
         JsonElement bizData,
         string field,
@@ -170,20 +144,16 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
                 continue;
             }
 
-            string currency = AiQuotaText.ReadString(wallet, "currency");
             AddWindow(windows, new QuotaWindow
             {
                 Label = label,
                 RemainingAmount = balance,
-                Unit = currency,
+                Unit = AiQuotaText.ReadString(wallet, "currency"),
             });
         }
     }
 
     /// <summary>将累计消费总额转换为窗口。</summary>
-    /// <param name="bizData">汇总接口的业务数据。</param>
-    /// <param name="label">窗口标签。</param>
-    /// <param name="windows">目标窗口列表。</param>
     private static void AppendCostTotals(JsonElement bizData, string label, List<QuotaWindow> windows)
     {
         if (!AiQuotaText.TryGetProperty(bizData, "total_costs", out JsonElement totals)
@@ -210,16 +180,13 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>把 amount / cost 接口的时段统计转为窗口；指标名直接保留接口字段名。</summary>
-    /// <param name="amountBiz">请求与 Token 统计的业务数据。</param>
-    /// <param name="costBiz">消费统计的业务数据。</param>
-    /// <param name="windows">目标窗口列表。</param>
     private static void AppendUsageWindows(
         JsonElement amountBiz,
         JsonElement costBiz,
         List<QuotaWindow> windows)
     {
         string period = DescribePeriod(amountBiz);
-        Dictionary<string, double> counters = new(StringComparer.Ordinal);
+        var counters = new Dictionary<string, double>(StringComparer.Ordinal);
 
         if (AiQuotaText.TryGetProperty(amountBiz, "series", out JsonElement series)
             && series.ValueKind == JsonValueKind.Array)
@@ -250,7 +217,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
                     continue;
                 }
 
-                Dictionary<string, double> functionCounters = new(StringComparer.Ordinal);
+                var functionCounters = new Dictionary<string, double>(StringComparer.Ordinal);
                 AccumulateUsage(function, "buckets", "usage", functionCounters);
                 string unit = AiQuotaText.ReadString(function, "unit");
 
@@ -270,7 +237,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
         if (AiQuotaText.TryGetProperty(costBiz, "data", out JsonElement costGroups)
             && costGroups.ValueKind == JsonValueKind.Array)
         {
-            Dictionary<string, double> costs = new(StringComparer.OrdinalIgnoreCase);
+            var costs = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             foreach (JsonElement group in costGroups.EnumerateArray())
             {
                 if (group.ValueKind != JsonValueKind.Object
@@ -292,8 +259,7 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
 
                     foreach (JsonElement bucket in buckets.EnumerateArray())
                     {
-                        double? value = ReadFiniteNumber(AiQuotaText.ReadNumber(bucket, "cost"));
-                        if (value is double number)
+                        if (ReadFiniteNumber(AiQuotaText.ReadNumber(bucket, "cost")) is double number)
                         {
                             costs[currency] = costs.GetValueOrDefault(currency) + number;
                         }
@@ -314,13 +280,10 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>拼接时段与指标名；接口未提供时段时不保留前导空格。</summary>
-    /// <param name="period">时段标签，可能为空。</param>
-    /// <param name="name">接口字段名或中文指标名。</param>
     private static string PeriodLabel(string period, string name)
         => period.Length > 0 ? $"{period} {name}" : name;
 
     /// <summary>按接口提供的 start / end 生成时段标签；未提供时间时返回空串。</summary>
-    /// <param name="amountBiz">请求与 Token 统计的业务数据。</param>
     private static string DescribePeriod(JsonElement amountBiz)
     {
         double? start = AiQuotaText.ReadNumber(amountBiz, "start");
@@ -340,10 +303,6 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
     }
 
     /// <summary>累加一组 buckets 中的用量字段，字段名沿用接口原文。</summary>
-    /// <param name="item">series / function_series 的单项。</param>
-    /// <param name="bucketsField">桶数组字段名。</param>
-    /// <param name="usageField">用量对象字段名。</param>
-    /// <param name="totals">累加结果。</param>
     private static void AccumulateUsage(
         JsonElement item,
         string bucketsField,
@@ -394,12 +353,4 @@ public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
             windows.Add(window);
         }
     }
-
-    /// <summary>创建用于展示的初始快照。</summary>
-    private static AiQuotaSnapshot NewSnapshot(DateTimeOffset fetchedAt) => new()
-    {
-        Provider = AiQuotaProviderKind.DeepSeekWeb,
-        DisplayName = "DeepSeek",
-        FetchedAt = fetchedAt,
-    };
 }
