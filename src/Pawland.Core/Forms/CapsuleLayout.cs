@@ -24,7 +24,7 @@ public static class CapsuleLayout
     public const double AiWidth = 172.0;
     public const double FullWidth = 238.0;
 
-    /// <summary>AI 槽位固定最小宽度（DIP），防止百分比、积分与余额文本长度变化引发跳动。</summary>
+    /// <summary>模型用量槽位固定最小宽度（DIP），防止百分比、积分与余额文本长度变化引发跳动。</summary>
     public const double AiSlotMinWidth = 78.0;
 
     public static double HeightFor(IslandAppearance appearance)
@@ -111,10 +111,8 @@ public sealed class HoverLatch
             return false;
         }
 
-        TimeSpan elapsed = timestamp - leave;
-
-        // 防止时间戳回退产生负数差值时误判到期。
-        return elapsed >= _gracePeriod && elapsed >= TimeSpan.Zero;
+        // _gracePeriod 已保证非负，时间戳回退产生负差值时直接返回 false。
+        return timestamp - leave >= _gracePeriod;
     }
 
     private void Mark(bool inside, TimeSpan? timestamp)
