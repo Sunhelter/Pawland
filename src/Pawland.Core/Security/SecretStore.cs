@@ -41,26 +41,14 @@ public static class SecretSlots
             return false;
         }
 
-        // 拒绝 "." / ".." 与首尾点号，避免在 Windows 上被静默归一化为其他路径。
-        if (slot is "." or ".."
-            || slot[0] == '.'
-            || slot[^1] == '.'
-            || slot.Contains("..", StringComparison.Ordinal))
+        // 拒绝首尾点号及连续两点，避免在 Windows 上被静默归一化或触发路径语义变化。
+        if (slot[0] == '.' || slot[^1] == '.' || slot.Contains("..", StringComparison.Ordinal))
         {
             return false;
         }
 
-        foreach (char character in slot)
-        {
-            if (character is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-' or '_' or '.')
-            {
-                continue;
-            }
-
-            return false;
-        }
-
-        return true;
+        return slot.All(static character =>
+            character is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-' or '_' or '.');
     }
 
     public static void EnsureValid(string slot, string paramName)

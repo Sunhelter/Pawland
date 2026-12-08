@@ -77,15 +77,8 @@ internal sealed class DailyLogFile
         }
 
         ReadOnlySpan<char> digits = fileName.AsSpan(0, DateLength);
-        foreach (char ch in digits)
-        {
-            if (ch is < '0' or > '9')
-            {
-                return false;
-            }
-        }
-
-        return DateOnly.TryParseExact(digits, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
+        return !digits.ContainsAnyExceptInRange('0', '9')
+            && DateOnly.TryParseExact(digits, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
     }
 
     internal void Append(DateTimeOffset timestamp, string line)
@@ -194,7 +187,7 @@ internal sealed class DailyLogFile
         }
     }
 
-    private LogCleanupResult CleanupLocked(DateOnly today)
+    private void CleanupLocked(DateOnly today)
     {
         _lastCleanupDate = today;
         _bytesSinceCleanup = 0;
@@ -202,11 +195,9 @@ internal sealed class DailyLogFile
         List<LogFileEntry> entries = EnumerateEntries();
         if (entries.Count == 0)
         {
-            return LogCleanupResult.Empty;
+            return;
         }
 
-        int deleted = 0;
-        long freed = 0;
         DateOnly cutoff = _policy.GetCutoffDate(today);
 
         foreach (LogFileEntry entry in entries)
@@ -217,14 +208,10 @@ internal sealed class DailyLogFile
                 continue;
             }
 
-            if (!TryDelete(entry))
+            if (TryDelete(entry))
             {
-                continue;
+                entry.Deleted = true;
             }
-
-            entry.Deleted = true;
-            deleted++;
-            freed += entry.Length;
         }
 
         long total = 0;
@@ -263,11 +250,7 @@ internal sealed class DailyLogFile
 
             entry.Deleted = true;
             total -= entry.Length;
-            deleted++;
-            freed += entry.Length;
         }
-
-        return new LogCleanupResult(deleted, freed);
     }
 
     private List<LogFileEntry> EnumerateEntries()

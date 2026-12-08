@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using Pawland.Core.Location;
-using Pawland.Core.Weather;
 
 namespace Pawland.Core.Settings;
 
