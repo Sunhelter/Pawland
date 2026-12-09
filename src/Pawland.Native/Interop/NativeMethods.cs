@@ -2,18 +2,12 @@ using System.Runtime.InteropServices;
 
 namespace Pawland.Native.Interop;
 
-/// <summary>
-/// 托盘图标所需的 Win32 声明。只保留当前用到的成员，新增 API 时按用途追加并注明常量含义。
-/// </summary>
+/// <summary>托盘图标、弹出菜单与资源管理器广播所需的 shell32 / user32 声明（ADR-0004）。</summary>
 internal static partial class NativeMethods
 {
-    /// <summary>托盘回调消息编码：v4 通知将事件类型置于 <c>lParam</c> 低 16 位。</summary>
+    // v4 通知把事件类型放在 lParam 低 16 位：NIN_SELECT 与 NIN_KEYSELECT 等价左键，右键统一走 WM_CONTEXTMENU。
     internal const uint NIN_SELECT = 0x0400;
-
-    /// <summary>键盘选中图标，与左键点击同样处理。</summary>
     internal const uint NIN_KEYSELECT = 0x0401;
-
-    /// <summary>右键菜单请求（v4 通知下取代 WM_RBUTTONUP）。</summary>
     internal const uint WM_CONTEXTMENU = 0x007B;
 
     // Shell_NotifyIcon 的 dwMessage。
@@ -22,25 +16,20 @@ internal static partial class NativeMethods
     internal const uint NIM_DELETE = 0x00000002;
     internal const uint NIM_SETVERSION = 0x00000004;
 
-    // NOTIFYICONDATA.uFlags：成员有效位。
+    // NOTIFYICONDATA.uFlags 的成员有效位；NIF_SHOWTIP 让外壳在悬停时自动弹提示，须与 v4 通知配合。
     internal const uint NIF_MESSAGE = 0x00000001;
     internal const uint NIF_ICON = 0x00000002;
     internal const uint NIF_TIP = 0x00000004;
-
-    /// <summary>提示文本由外壳在悬停时自动弹出（需配合 v4 通知）。</summary>
     internal const uint NIF_SHOWTIP = 0x00000080;
 
-    /// <summary>v4 通知：回调携带事件类型与屏幕锚点，右键由 WM_CONTEXTMENU 处理。</summary>
     internal const uint NOTIFYICON_VERSION_4 = 4;
 
-    // LoadImage 参数。
+    // LoadImage 参数；SM_CXSMICON 为托盘实际使用的图标尺寸，跟随任务栏缩放。
     internal const uint IMAGE_ICON = 1;
     internal const uint LR_LOADFROMFILE = 0x00000010;
-
-    /// <summary>系统小图标尺寸，托盘图标使用该尺寸以匹配任务栏缩放。</summary>
     internal const int SM_CXSMICON = 49;
 
-    /// <summary>系统默认应用图标（IDI_APPLICATION），图标文件缺失时使用。</summary>
+    // IDI_APPLICATION：图标文件缺失时使用的系统默认应用图标。
     internal static readonly IntPtr IDI_APPLICATION = 32512;
 
     // 弹出菜单项属性。
@@ -52,7 +41,7 @@ internal static partial class NativeMethods
     internal const uint TPM_NONOTIFY = 0x0080;
     internal const uint TPM_RETURNCMD = 0x0100;
 
-    /// <summary><c>WM_NULL</c>：空消息，关闭托盘菜单后投递以解除窗口前台状态（MSDN 推荐做法）。</summary>
+    // WM_NULL：托盘菜单关闭后投递，解除窗口的前台锁定状态。
     internal const uint WM_NULL = 0x0000;
 
     [LibraryImport("shell32.dll", EntryPoint = "Shell_NotifyIconW")]
@@ -94,14 +83,163 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     internal static partial int GetSystemMetrics(int nIndex);
 
-    /// <summary>注册系统广播消息（托盘图标用 <c>TaskbarCreated</c> 判断资源管理器重启）。</summary>
     [LibraryImport("user32.dll", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial uint RegisterWindowMessage(string lpString);
 }
 
-/// <summary>
-/// NOTIFYICONDATAW（x64，976 字节）。字段顺序必须与 shellapi.h 一致，否则外壳读到错误偏移。
-/// </summary>
+/// <summary>DPAPI 数据保护（crypt32.dll）与本地内存释放（kernel32.dll）声明，仅覆盖当前用户作用域的凭据加解密（ADR-0007）。</summary>
+internal static partial class CryptoInterop
+{
+    // CRYPTPROTECT_UI_FORBIDDEN：禁止 DPAPI 弹出界面。后台线程没有消息循环，一旦触发提示框就会永久阻塞。
+    internal const uint CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+
+    [LibraryImport("crypt32.dll", EntryPoint = "CryptProtectData", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CryptProtectData(
+        ref DATA_BLOB pDataIn,
+        string? szDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [LibraryImport("crypt32.dll", EntryPoint = "CryptUnprotectData", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool CryptUnprotectData(
+        ref DATA_BLOB pDataIn,
+        IntPtr ppszDataDescr,
+        IntPtr pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    // 既用于 crypt32 的输出缓冲区，也用于 LocalAlloc 系列内存；传入其他来源的指针属于未定义行为。
+    [LibraryImport("kernel32.dll", EntryPoint = "LocalFree")]
+    internal static partial IntPtr LocalFree(IntPtr hMem);
+}
+
+/// <summary>窗口宿主、显示器查询、DWM 材质与前台窗口钩子所需的 user32 / shcore / dwmapi 声明。</summary>
+internal static unsafe partial class WindowingInterop
+{
+    // 样式索引：GWL_STYLE 用于识别常规最大化窗口，GWL_EXSTYLE 用于读写扩展样式。
+    internal const int GWL_EXSTYLE = -0x14;
+    internal const int GWL_STYLE = -0x10;
+
+    // SetWindowPos 标志位；SWP_FRAMECHANGED 在改动样式后强制重算非客户区，否则新样式不立即生效。
+    internal const uint SWP_NOSIZE = 0x0001;
+    internal const uint SWP_NOMOVE = 0x0002;
+    internal const uint SWP_NOZORDER = 0x0004;
+    internal const uint SWP_NOACTIVATE = 0x0010;
+    internal const uint SWP_FRAMECHANGED = 0x0020;
+
+    // HWND_TOPMOST / HWND_NOTOPMOST 是 Z 序锚点的特殊句柄值，不是真实窗口。
+    internal static readonly IntPtr HWND_TOPMOST = -1;
+    internal static readonly IntPtr HWND_NOTOPMOST = -2;
+
+    // 显示器查找：最近一台（跨屏空隙也不返回空句柄）或主显示器。
+    internal const uint MONITOR_DEFAULTTONEAREST = 2;
+    internal const uint MONITOR_DEFAULTTOPRIMARY = 1;
+
+    // MDT_EFFECTIVE_DPI：按当前实际生效的缩放比例取 DPI，不做虚拟化。
+    internal const int MDT_EFFECTIVE_DPI = 0;
+
+    // DWM 属性 ID（dwmapi.h）。
+    internal const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    internal const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    internal const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+
+    // DWMWA_EXTENDED_FRAME_BOUNDS：不含 DWM 不可见边框的可视范围，用于还原真实几何。
+    internal const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
+    // EVENT_SYSTEM_FOREGROUND：前台窗口变化；OUTOFCONTEXT 在安装线程回调而不注入目标进程，
+    // SKIPOWNPROCESS 跳过本进程事件，避免自绘窗口切换时自我触发。
+    internal const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    internal const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+    internal const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+
+    internal const int WM_NCHITTEST = 0x0084;
+    internal const int WM_HOTKEY = 0x0312;
+    internal const int WM_SETTINGCHANGE = 0x001A;
+
+    // MOD_NOREPEAT：按住热键不重复投递 WM_HOTKEY；VK_ESCAPE 为取消拖拽的按键。
+    internal const uint MOD_NOREPEAT = 0x4000;
+    internal const uint VK_ESCAPE = 0x1B;
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    internal static partial IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    internal static partial IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowPos", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [LibraryImport("dwmapi.dll")]
+    internal static partial int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, int* pvAttribute, int cbAttribute);
+
+    [LibraryImport("dwmapi.dll")]
+    internal static partial int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out RECT pvAttribute, int cbAttribute);
+
+    [LibraryImport("user32.dll", EntryPoint = "MonitorFromPoint")]
+    internal static partial IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [LibraryImport("user32.dll", EntryPoint = "MonitorFromWindow")]
+    internal static partial IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetDpiForWindow")]
+    internal static partial uint GetDpiForWindow(IntPtr hwnd);
+
+    [LibraryImport("shcore.dll")]
+    internal static partial int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    internal static partial IntPtr GetForegroundWindow();
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowRect")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetClassNameW")]
+    internal static partial int GetClassName(IntPtr hWnd, char* lpClassName, int nMaxCount);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowThreadProcessId")]
+    internal static partial uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWinEventHook", SetLastError = true)]
+    internal static partial IntPtr SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        IntPtr hmodWinEventProc,
+        delegate* unmanaged<IntPtr, uint, IntPtr, int, int, uint, uint, void> pfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [LibraryImport("user32.dll", EntryPoint = "UnhookWinEvent", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool UnhookWinEvent(IntPtr hWinEventHook);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetCursorPos", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetCursorPos(out POINT lpPoint);
+
+    [LibraryImport("user32.dll", EntryPoint = "RegisterHotKey", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [LibraryImport("user32.dll", EntryPoint = "UnregisterHotKey", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool UnregisterHotKey(IntPtr hWnd, int id);
+}
+
+/// <summary>NOTIFYICONDATAW（x64，976 字节），字段顺序必须与 shellapi.h 一致。</summary>
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal unsafe struct NOTIFYICONDATAW
 {
@@ -120,4 +258,46 @@ internal unsafe struct NOTIFYICONDATAW
     internal uint dwInfoFlags;
     internal Guid guidItem;
     internal IntPtr hBalloonIcon;
+}
+
+/// <summary>DATA_BLOB（wincrypt.h）：cbData 为字节数，pbData 指向非托管或已固定的托管内存。</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct DATA_BLOB
+{
+    internal uint cbData;
+    internal IntPtr pbData;
+}
+
+/// <summary>Win32 RECT：左闭右开，右下边界不含。</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RECT
+{
+    internal int Left;
+    internal int Top;
+    internal int Right;
+    internal int Bottom;
+}
+
+/// <summary>Win32 POINT，屏幕坐标可为负（多屏左侧或上方显示器）。</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct POINT
+{
+    internal int X;
+    internal int Y;
+
+    internal POINT(int x, int y)
+    {
+        X = x;
+        Y = y;
+    }
+}
+
+/// <summary>Win32 MONITORINFO：显示器范围 rcMonitor 与工作区 rcWork。</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct MONITORINFO
+{
+    internal int cbSize;
+    internal RECT rcMonitor;
+    internal RECT rcWork;
+    internal uint dwFlags;
 }
