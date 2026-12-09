@@ -5,14 +5,14 @@ using Pawland.Native.Tray;
 namespace Pawland.App.Tray;
 
 /// <summary>
-/// 托盘图标宿主：用一个不可见窗口承接 <see cref="TrayIcon"/> 的回调，并在右键时弹出
-/// <see cref="TrayContextMenu"/>。图标与菜单壳都在 Native，文案与动作留在 App 层（ADR-0004）。
+/// 托盘图标宿主
 /// </summary>
 internal sealed class TrayIconHost : IDisposable
 {
-    /// <summary>托盘回调消息号，取 WM_APP + 1 以避开系统消息区间。</summary>
+    // 取 WM_APP + 1 以避开系统消息区间。
     private const uint TrayCallbackMessage = 0x8001;
 
+    // 无 WS_VISIBLE 的弹出窗口，只接收消息。
     private const int WsPopup = unchecked((int)0x80000000);
 
     private readonly HwndSource _messageSource;
@@ -22,47 +22,30 @@ internal sealed class TrayIconHost : IDisposable
     private bool _isMenuOpen;
     private bool _disposed;
 
-    /// <summary>初始化托盘图标宿主并挂接左键切换与右键菜单交互。</summary>
-    /// <param name="iconPath">图标文件路径；不存在时回退为系统默认图标。</param>
     public TrayIconHost(string iconPath)
     {
-        // 无 WS_VISIBLE 的弹出窗口：创建后不可见，只用来接收消息与承接菜单的前台状态。
-        var parameters = new HwndSourceParameters("PawlandTrayMessageWindow")
+        _messageSource = new HwndSource(new HwndSourceParameters("PawlandTrayMessageWindow")
         {
             Width = 0,
             Height = 0,
             WindowStyle = WsPopup,
-        };
-        _messageSource = new HwndSource(parameters);
+        });
         _messageSource.AddHook(WndProc);
 
         _icon = new TrayIcon(_messageSource.Handle, TrayCallbackMessage, iconPath, "Pawland · 爪爪岛");
         _icon.Clicked += OnIconClicked;
     }
 
-    /// <summary>用户左键点击托盘图标或菜单项请求切换小猫显隐。</summary>
     public event EventHandler? TogglePetRequested;
 
-    /// <summary>用户从托盘菜单请求打开设置窗口。</summary>
     public event EventHandler? OpenSettingsRequested;
 
-    /// <summary>用户从托盘菜单请求退出应用。</summary>
     public event EventHandler? ExitRequested;
 
-    /// <summary>把图标登记到通知区域。</summary>
-    public void Show()
-    {
-        _icon.Show();
-    }
+    public void Show() => _icon.Show();
 
-    /// <summary>同步小猫可见状态，决定菜单首项是「隐藏小猫」还是「显示小猫」。</summary>
-    /// <param name="visible">小猫当前是否可见。</param>
-    public void UpdatePetVisibility(bool visible)
-    {
-        _petVisible = visible;
-    }
+    public void UpdatePetVisibility(bool visible) => _petVisible = visible;
 
-    /// <inheritdoc />
     public void Dispose()
     {
         if (_disposed)
@@ -86,7 +69,7 @@ internal sealed class TrayIconHost : IDisposable
         }
         else if (_icon.TaskbarCreatedMessage != 0 && (uint)msg == _icon.TaskbarCreatedMessage)
         {
-            // RegisterWindowMessage 失败会返回 0（即 WM_NULL），此时不能把菜单收尾的 WM_NULL 当成重启广播。
+            // RegisterWindowMessage 失败返回 0。
             _icon.Refresh();
             handled = true;
         }
@@ -107,7 +90,7 @@ internal sealed class TrayIconHost : IDisposable
             return;
         }
 
-        // TrackPopupMenuEx 会开嵌套模态消息循环，期间可能再次进到这里。
+        // 菜单开嵌套模态循环，期间可能再次进入。
         if (_isMenuOpen)
         {
             return;
@@ -161,9 +144,6 @@ internal sealed class TrayIconHost : IDisposable
         }
     }
 
-    /// <summary>把动作推迟到当前消息处理结束之后，避免在窗口过程里关窗口、退出应用。</summary>
-    private void Dispatch(Action action)
-    {
-        _messageSource.Dispatcher.InvokeAsync(action);
-    }
+    // 推迟到当前消息处理之后。
+    private void Dispatch(Action action) => _messageSource.Dispatcher.InvokeAsync(action);
 }

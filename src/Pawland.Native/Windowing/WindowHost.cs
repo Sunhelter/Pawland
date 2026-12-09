@@ -24,7 +24,7 @@ public static class ExtendedWindowStyle
     // WS_EX_TOPMOST 仅用于查询样式位，置顶实际通过 SetWindowPos 设置。
     public const int TopMost = 0x0000_0008;
 
-    // WS_EX_APPWINDOW 会压过 WS_EX_TOOLWINDOW 的效果，置工具窗样式时必须一并清除。
+    // WS_EX_APPWINDOW 会覆盖 WS_EX_TOOLWINDOW 的效果，置工具窗样式时必须一并清除。
     public const int AppWindow = 0x0004_0000;
 
     // 桌面窗口必须同时具备的样式组合（ADR-0006）。
