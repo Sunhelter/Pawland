@@ -9,8 +9,7 @@ using WeatherKind = Pawland.Core.Capsules.WeatherCondition;
 namespace Pawland.App.Capsules;
 
 /// <summary>
-/// 展开卡片的数据模型（ADR-0007）。每次刷新整体重建来源列表：快照本身采用「整轮替换」语义，
-/// 界面一次性重绘更不易出现新旧数据混杂的状态。
+/// 展开卡片模型
 /// </summary>
 internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
 {
@@ -34,149 +33,122 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     private string _refreshButtonText = "刷新";
     private bool _refreshEnabled = true;
 
-    /// <inheritdoc />
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    /// <summary>是否展示天气卡片。</summary>
     public bool WeatherVisible
     {
         get => _weatherVisible;
         private set => SetProperty(ref _weatherVisible, value);
     }
 
-    /// <summary>天气矢量图标，与收起态胶囊共用同一套几何体。</summary>
     public Geometry WeatherIcon
     {
         get => _weatherIcon;
         private set => SetProperty(ref _weatherIcon, value);
     }
 
-    /// <summary>当前温度，形如 <c>24°</c>。</summary>
     public string WeatherTemperature
     {
         get => _weatherTemperature;
         private set => SetProperty(ref _weatherTemperature, value);
     }
 
-    /// <summary>天气描述，优先使用数据源原文。</summary>
     public string WeatherCondition
     {
         get => _weatherCondition;
         private set => SetProperty(ref _weatherCondition, value);
     }
 
-    /// <summary>城市名，取自位置的末级简短地名（如「西湖区」「东京」），不展示完整行政层级。</summary>
     public string WeatherCity
     {
         get => _weatherCity;
         private set => SetProperty(ref _weatherCity, value);
     }
 
-    /// <summary>今日高低温概览。</summary>
     public string WeatherRange
     {
         get => _weatherRange;
         private set => SetProperty(ref _weatherRange, value);
     }
 
-    /// <summary>降水与风力概览。</summary>
     public string WeatherDetail
     {
         get => _weatherDetail;
         private set => SetProperty(ref _weatherDetail, value);
     }
 
-    /// <summary>过期或失败时的提示，含上次更新时间。</summary>
     public string WeatherStatus
     {
         get => _weatherStatus;
         private set => SetProperty(ref _weatherStatus, value);
     }
 
-    /// <summary>是否展示天气提示。</summary>
     public bool WeatherStatusVisible
     {
         get => _weatherStatusVisible;
         private set => SetProperty(ref _weatherStatusVisible, value);
     }
 
-    /// <summary>是否展示模型用量区域。</summary>
     public bool AiQuotaVisible
     {
         get => _aiQuotaVisible;
         private set => SetProperty(ref _aiQuotaVisible, value);
     }
 
-    /// <summary>额度百分比类来源的双环卡片。</summary>
     public IReadOnlyList<QuotaRingModel> Rings
     {
         get => _rings;
         private set => SetProperty(ref _rings, value);
     }
 
-    /// <summary>余额 / 积分类来源的紧凑卡片。</summary>
     public IReadOnlyList<QuotaBalanceModel> Balances
     {
         get => _balances;
         private set => SetProperty(ref _balances, value);
     }
 
-    /// <summary>模型用量模块开启但没有任何已启用来源时展示的引导。</summary>
     public bool SourcesEmptyVisible
     {
         get => _sourcesEmptyVisible;
         private set => SetProperty(ref _sourcesEmptyVisible, value);
     }
 
-    /// <summary>来源已配置但首轮采集尚未返回时的占位提示。</summary>
     public bool SourcesLoadingVisible
     {
         get => _sourcesLoadingVisible;
         private set => SetProperty(ref _sourcesLoadingVisible, value);
     }
 
-    /// <summary>两个模块都关闭时展示空态。</summary>
     public bool EmptyStateVisible
     {
         get => _emptyStateVisible;
         private set => SetProperty(ref _emptyStateVisible, value);
     }
 
-    /// <summary>最近一次数据更新时间，形如 <c>更新于 14:05</c>；没有任何数据时为空串。</summary>
     public string UpdatedText
     {
         get => _updatedText;
         private set => SetProperty(ref _updatedText, value);
     }
 
-    /// <summary>是否有刷新在进行。</summary>
     public bool IsRefreshing
     {
         get => _isRefreshing;
         private set => SetProperty(ref _isRefreshing, value);
     }
 
-    /// <summary>刷新按钮文案。</summary>
     public string RefreshButtonText
     {
         get => _refreshButtonText;
         private set => SetProperty(ref _refreshButtonText, value);
     }
 
-    /// <summary>刷新按钮是否可用，刷新期间禁用避免重复触发。</summary>
     public bool RefreshEnabled
     {
         get => _refreshEnabled;
         private set => SetProperty(ref _refreshEnabled, value);
     }
 
-    /// <summary>按最新快照重算全部展示字段。</summary>
-    /// <param name="weather">天气快照，可以为 <see langword="null"/>。</param>
-    /// <param name="snapshots">已启用来源的额度快照。</param>
-    /// <param name="weatherEnabled">天气模块是否开启。</param>
-    /// <param name="quotaEnabled">模型用量模块是否开启。</param>
-    /// <param name="aiSourcesConfigured">配置里是否至少开启了一个额度来源。</param>
-    /// <param name="now">当前时刻，用于把重置时刻换算成倒计时。</param>
     public void Update(
         WeatherSnapshot? weather,
         IReadOnlyList<AiQuotaSnapshot> snapshots,
@@ -216,15 +188,15 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         Rings = rings;
         Balances = balances;
 
-        // 区分「没配来源」与「配了但首轮还没回来」：前者引导去设置，后者说明正在采集。
-        int sourceCount = rings.Count + balances.Count;
+        // 没配来源引导去设置，配了未回来说明正在采集。
         SourcesEmptyVisible = quotaEnabled && !aiSourcesConfigured;
-        SourcesLoadingVisible = quotaEnabled && aiSourcesConfigured && sourceCount == 0;
+        SourcesLoadingVisible = quotaEnabled && aiSourcesConfigured && rings.Count + balances.Count == 0;
         UpdatedText = BuildUpdatedText(weather, snapshots);
     }
 
-    /// <summary>同步刷新按钮状态。</summary>
-    /// <param name="refreshing">是否正在刷新。</param>
+    /// <summary>
+    /// 同步刷新按钮状态
+    /// </summary>
     public void SetRefreshing(bool refreshing)
     {
         IsRefreshing = refreshing;
@@ -254,12 +226,12 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         WeatherRange = BuildRange(weather);
         WeatherDetail = BuildDetail(weather);
 
-        string status = BuildWeatherStatus(weather);
+        string status = StatusText(weather.FetchedAt, weather.IsStale, weather.ErrorMessage);
         WeatherStatus = status;
         WeatherStatusVisible = status.Length > 0;
     }
 
-    /// <summary>今日高低温：只有一端的来源只展示那一段，不补猜测值。</summary>
+    // 只有一端就只展示那一段。
     private static string BuildRange(WeatherSnapshot weather)
     {
         bool hasHigh = weather.TodayHighCelsius.HasValue;
@@ -280,7 +252,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         return hasLow ? $"今日最低 {CapsuleSummary.FormatTemperature(weather.TodayLowCelsius)}" : string.Empty;
     }
 
-    /// <summary>降水与风力：有概率优先用概率，没有再退回降水量。</summary>
+    // 有概率用概率，否则用降水量。
     private static string BuildDetail(WeatherSnapshot weather)
     {
         var parts = new List<string>(2);
@@ -308,29 +280,9 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         return string.Join(" · ", parts);
     }
 
-    /// <summary>过期与失败提示：两者都带上「上次更新时间」，不让用户误以为是刚拉到的新数据。</summary>
-    private static string BuildWeatherStatus(WeatherSnapshot weather)
-    {
-        string time = FormatTime(weather.FetchedAt);
-        bool hasError = !string.IsNullOrWhiteSpace(weather.ErrorMessage);
-
-        if (hasError)
-        {
-            return weather.IsStale
-                ? $"{weather.ErrorMessage!.TrimEnd('。')}（缓存于 {time}）。"
-                : weather.ErrorMessage!;
-        }
-
-        return weather.IsStale ? $"缓存于 {time}" : string.Empty;
-    }
-
-    /// <summary>构造双环卡片：优先在剩余最紧的分组内挑 5 小时与每周窗口。</summary>
+    // 优先在最紧分组内挑滚动与每周窗口。
     private static QuotaRingModel BuildRing(AiQuotaSnapshot snapshot, DateTimeOffset now)
     {
-        string title = string.IsNullOrWhiteSpace(snapshot.DisplayName)
-            ? CapsuleSummary.DisplayNameOf(snapshot.Provider)
-            : snapshot.DisplayName;
-
         QuotaWindow? tightest = null;
         foreach (QuotaWindow window in snapshot.Windows)
         {
@@ -342,16 +294,16 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             }
         }
 
-        // Antigravity 会把不同模型组各给一对窗口：展示最紧的那组，避免拿满额组掩盖告急组。
+        // 展示最紧的一组，避免满额组掩盖告急组。
         IReadOnlyList<QuotaWindow> scope = SelectTightestGroup(snapshot.Windows, tightest);
         RingWindows rings = QuotaWindowClassifier.SelectRingWindows(scope);
 
         return new QuotaRingModel
         {
             Provider = snapshot.Provider,
-            Title = title,
+            Title = TitleOf(snapshot),
             Monogram = CapsuleSummary.MonogramOf(snapshot.Provider),
-            // 圆环弧长与语义色都按已用比例：外环滚动窗口、内环每周窗口。
+            // 外环滚动窗口，内环每周窗口。
             HasOuter = rings.Rolling?.RemainingPercent is double,
             OuterPercent = QuotaUsage.FillPercent(rings.Rolling?.RemainingPercent),
             HasInner = rings.Weekly?.RemainingPercent is double,
@@ -362,13 +314,9 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         };
     }
 
-    /// <summary>余额类卡片：主指标取第一个数值窗口，其余窗口压成一行元信息。</summary>
+    // 主指标取第一个数值窗口。
     private static QuotaBalanceModel BuildBalance(AiQuotaSnapshot snapshot)
     {
-        string title = string.IsNullOrWhiteSpace(snapshot.DisplayName)
-            ? CapsuleSummary.DisplayNameOf(snapshot.Provider)
-            : snapshot.DisplayName;
-
         QuotaWindow? primary = null;
         foreach (QuotaWindow window in snapshot.Windows)
         {
@@ -401,7 +349,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         return new QuotaBalanceModel
         {
             Provider = snapshot.Provider,
-            Title = title,
+            Title = TitleOf(snapshot),
             Monogram = CapsuleSummary.MonogramOf(snapshot.Provider),
             PrimaryValue = primary is null
                 ? CapsuleSummary.AiPlaceholder
@@ -412,9 +360,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         };
     }
 
-    /// <summary>取剩余最紧的分组内的窗口；来源没有分组时返回全部窗口。</summary>
-    /// <param name="windows">来源的全部窗口。</param>
-    /// <param name="tightest">剩余最紧的窗口。</param>
+    // 没有分组时返回全部窗口。
     private static IReadOnlyList<QuotaWindow> SelectTightestGroup(
         IReadOnlyList<QuotaWindow> windows,
         QuotaWindow? tightest)
@@ -436,26 +382,28 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         return scope.Count == 0 ? windows : scope;
     }
 
+    // 整体失败优先说明失败。
     private static string BuildSourceStatus(AiQuotaSnapshot snapshot)
+        => snapshot.Succeeded
+            ? StatusText(snapshot.FetchedAt, snapshot.IsStale, snapshot.ErrorMessage)
+            : string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
+                ? $"同步失败（缓存于 {FormatTime(snapshot.FetchedAt)}），请稍后重试。"
+                : snapshot.ErrorMessage;
+
+    // 提示带上次更新时间，避免误认新数据。
+    private static string StatusText(DateTimeOffset fetchedAt, bool isStale, string? errorMessage)
     {
-        string time = FormatTime(snapshot.FetchedAt);
+        string time = FormatTime(fetchedAt);
 
-        if (!snapshot.Succeeded)
+        if (!string.IsNullOrWhiteSpace(errorMessage))
         {
-            return string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-                ? $"同步失败（缓存于 {time}），请稍后重试。"
-                : snapshot.ErrorMessage!;
+            return isStale ? $"{errorMessage.TrimEnd('。')}（缓存于 {time}）。" : errorMessage;
         }
 
-        if (snapshot.IsStale && !string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
-        {
-            return $"{snapshot.ErrorMessage.TrimEnd('。')}（缓存于 {time}）。";
-        }
-
-        return snapshot.IsStale ? $"缓存于 {time}" : string.Empty;
+        return isStale ? $"缓存于 {time}" : string.Empty;
     }
 
-    /// <summary>取最新一份数据的更新时间；没有任何数据时返回空串。</summary>
+    // 返回空串表示没有数据。
     private static string BuildUpdatedText(WeatherSnapshot? weather, IReadOnlyList<AiQuotaSnapshot> snapshots)
     {
         DateTimeOffset? latest = weather?.FetchedAt;
@@ -472,6 +420,12 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             ? $"更新于 {FormatTime(at)}"
             : string.Empty;
     }
+
+    // 无显示名时回落到标准名称。
+    private static string TitleOf(AiQuotaSnapshot snapshot)
+        => string.IsNullOrWhiteSpace(snapshot.DisplayName)
+            ? CapsuleSummary.DisplayNameOf(snapshot.Provider)
+            : snapshot.DisplayName;
 
     private static string FormatTime(DateTimeOffset at)
         => at == default ? "--:--" : at.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
@@ -491,73 +445,56 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     }
 }
 
-/// <summary>双环卡片的展示数据（额度百分比类来源）。</summary>
+/// <summary>
+/// 双环卡片数据
+/// </summary>
 internal sealed class QuotaRingModel
 {
-    /// <summary>来源标识，供无障碍与提示使用。</summary>
     public AiQuotaProviderKind Provider { get; init; }
 
-    /// <summary>展示标题。</summary>
     public string Title { get; init; } = string.Empty;
 
-    /// <summary>环心的平台短标识。</summary>
     public string Monogram { get; init; } = string.Empty;
 
-    /// <summary>是否有外环（5 小时 / 滚动窗口）。</summary>
     public bool HasOuter { get; init; }
 
-    /// <summary>外环已用百分比（0 到 100）。</summary>
     public double OuterPercent { get; init; }
 
-    /// <summary>是否有内环（每周窗口）。</summary>
     public bool HasInner { get; init; }
 
-    /// <summary>内环已用百分比（0 到 100）。</summary>
     public double InnerPercent { get; init; }
 
-    /// <summary>最紧窗口的摘要数值文本，形如 <c>28%</c>。</summary>
     public string ValueText { get; init; } = CapsuleSummary.PercentPlaceholder;
 
-    /// <summary>按精度格式化的重置倒计时。</summary>
     public string Countdown { get; init; } = string.Empty;
 
-    /// <summary>是否显示重置倒计时。</summary>
     public bool HasCountdown => Countdown.Length > 0;
 
-    /// <summary>失败或过期提示。</summary>
     public string Status { get; init; } = string.Empty;
 
-    /// <summary>是否显示状态提示。</summary>
     public bool HasStatus => Status.Length > 0;
 }
 
-/// <summary>余额 / 积分类卡片的展示数据。</summary>
+/// <summary>
+/// 余额卡片数据
+/// </summary>
 internal sealed class QuotaBalanceModel
 {
-    /// <summary>来源标识。</summary>
     public AiQuotaProviderKind Provider { get; init; }
 
-    /// <summary>展示标题。</summary>
     public string Title { get; init; } = string.Empty;
 
-    /// <summary>图标占位短标识。</summary>
     public string Monogram { get; init; } = string.Empty;
 
-    /// <summary>主指标数值文本，形如 <c>¥24.5</c> 或 <c>1,280分</c>。</summary>
     public string PrimaryValue { get; init; } = CapsuleSummary.AiPlaceholder;
 
-    /// <summary>主指标的窗口标签，例如「账户余额」。</summary>
     public string PrimaryLabel { get; init; } = string.Empty;
 
-    /// <summary>其余窗口的一行摘要，例如时段用量。</summary>
     public string Detail { get; init; } = string.Empty;
 
-    /// <summary>是否显示次级用量摘要。</summary>
     public bool HasDetail => Detail.Length > 0;
 
-    /// <summary>失败或过期提示。</summary>
     public string Status { get; init; } = string.Empty;
 
-    /// <summary>是否显示状态提示。</summary>
     public bool HasStatus => Status.Length > 0;
 }

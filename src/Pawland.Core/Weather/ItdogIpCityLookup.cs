@@ -2,19 +2,23 @@ using System.Text.Json;
 
 namespace Pawland.Core.Weather;
 
+/// <summary>按出口 IP 查询归属城市的只读契约（ADR-0007）。</summary>
+public interface IIpCityLookup
+{
+    Task<IpCityResult?> LookupAsync(CancellationToken cancellationToken = default);
+}
+
+/// <summary>出口 IP 归属地查询结果。</summary>
+public sealed record IpCityResult(string Ip, string City, string Region);
+
 /// <summary>
-/// 基于 <c>https://ipv4.itdog.cn/</c> 的出口 IP 归属地查询（ADR-0007）。
+/// 基于 <c>https://ipv4.itdog.cn/</c> 的出口 IP 归属地查询（ADR-0007），
+/// 只做只读 GET 并自动跳过末段运营商名称。
 /// </summary>
-/// <remarks>
-/// 接口返回 <c>{"type":"success","version":"IPV4","ip":"203.0.113.10","address":"中国/浙江/杭州/中国电信"}</c>，
-/// 仅执行只读 GET，不携带任何凭据。城市取自 <c>address</c> 的分段，并自动跳过运营商名称。
-/// </remarks>
 public sealed class ItdogIpCityLookup : IIpCityLookup
 {
-    /// <summary>默认查询地址。可在构造时替换，便于测试。</summary>
     public const string DefaultEndpoint = "https://ipv4.itdog.cn/";
 
-    /// <summary><c>address</c> 中可能出现的运营商名称：命中说明该段非行政区，需向前回退一段。</summary>
     private static readonly string[] CarrierNames =
     [
         "联通", "电信", "移动", "铁通", "广电", "教育网", "鹏博士", "长城宽带",
@@ -23,9 +27,6 @@ public sealed class ItdogIpCityLookup : IIpCityLookup
     private readonly HttpClient _httpClient;
     private readonly string _endpoint;
 
-    /// <summary>初始化基于 <c>itdog.cn</c> 的出口 IP 归属地查询器。</summary>
-    /// <param name="httpClient">注入的 HTTP 客户端，本类不负责释放。</param>
-    /// <param name="endpoint">查询地址，默认 <see cref="DefaultEndpoint"/>。</param>
     public ItdogIpCityLookup(HttpClient httpClient, string endpoint = DefaultEndpoint)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
@@ -35,7 +36,6 @@ public sealed class ItdogIpCityLookup : IIpCityLookup
         _endpoint = endpoint;
     }
 
-    /// <inheritdoc />
     public async Task<IpCityResult?> LookupAsync(CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_endpoint));
@@ -44,9 +44,6 @@ public sealed class ItdogIpCityLookup : IIpCityLookup
         return outcome.IsSuccess ? Parse(outcome.Body) : null;
     }
 
-    /// <summary>解析 itdog 的归属地响应。</summary>
-    /// <param name="body">响应正文。</param>
-    /// <returns>IP 与城市；<c>type</c> 不是 success、地址为空或解析失败时为 <see langword="null"/>。</returns>
     public static IpCityResult? Parse(string? body)
     {
         if (string.IsNullOrWhiteSpace(body))
@@ -63,7 +60,6 @@ public sealed class ItdogIpCityLookup : IIpCityLookup
                 return null;
             }
 
-            // 接口异常时可能返回 {"type":"fail","msg":"..."}，不视为有效结果。
             string type = WeatherJson.ReadString(root, "type");
             if (type.Length > 0 && !string.Equals(type, "success", StringComparison.OrdinalIgnoreCase))
             {
@@ -75,7 +71,7 @@ public sealed class ItdogIpCityLookup : IIpCityLookup
                 '/',
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-            // 形如「中国/浙江/杭州/中国电信」：第 0 段为国家，第 1 段为省，第 2 段为城市，末段可能为运营商。
+            // 分段格式为「地区/省/市[/运营商]」，至少包含前两段。
             if (segments.Length < 2)
             {
                 return null;
@@ -96,7 +92,6 @@ public sealed class ItdogIpCityLookup : IIpCityLookup
         }
     }
 
-    /// <summary>从地址分段中提取城市：优先第 2 段，命中运营商名称时回退至前一段。</summary>
     private static string PickCity(string[] segments)
     {
         for (int index = Math.Min(2, segments.Length - 1); index >= 1; index--)
@@ -110,17 +105,60 @@ public sealed class ItdogIpCityLookup : IIpCityLookup
         return string.Empty;
     }
 
-    /// <summary>判断分段文本是否包含常见运营商关键字。</summary>
     private static bool IsCarrier(string value)
+        => CarrierNames.Any(carrier => value.Contains(carrier, StringComparison.Ordinal));
+}
+
+/// <summary>行政区名后缀归一化与比较（ADR-0007）。</summary>
+internal static class RegionName
+{
+    // 按长度降序排列，避免短后缀先于复合后缀命中。
+    private static readonly string[] AdministrativeSuffixes =
+    [
+        "特别行政区",
+        "维吾尔自治区",
+        "壮族自治区",
+        "回族自治区",
+        "自治区",
+        "自治州",
+        "自治县",
+        "自治旗",
+        "地区",
+        "省",
+        "市",
+        "区",
+        "县",
+        "旗",
+    ];
+
+    internal static string Normalize(string? value)
     {
-        foreach (string carrier in CarrierNames)
+        if (string.IsNullOrWhiteSpace(value))
         {
-            if (value.Contains(carrier, StringComparison.Ordinal))
+            return string.Empty;
+        }
+
+        string text = value.Trim();
+
+        foreach (string suffix in AdministrativeSuffixes)
+        {
+            // 只剥离一次且至少保留两个字符，保护「沙市」「芒市」等完整地名。
+            if (text.Length > suffix.Length + 1 && text.EndsWith(suffix, StringComparison.Ordinal))
             {
-                return true;
+                return text[..^suffix.Length];
             }
         }
 
-        return false;
+        return text;
+    }
+
+    internal static bool Matches(string? left, string? right)
+    {
+        string normalizedLeft = Normalize(left);
+        string normalizedRight = Normalize(right);
+
+        return normalizedLeft.Length > 0
+            && normalizedRight.Length > 0
+            && string.Equals(normalizedLeft, normalizedRight, StringComparison.Ordinal);
     }
 }

@@ -6,107 +6,67 @@ using Pawland.Core.Capsules;
 namespace Pawland.App.Shell;
 
 /// <summary>
-/// 双层运动圆环：外环表示 5 小时 / 滚动窗口，内环表示每周窗口（ADR-0007）。
+/// 双环额度圆环
 /// </summary>
-/// <remarks>
-/// <para>用 <see cref="DrawingContext"/> 画两段圆弧而不是堆进度条，卡片高度才能压在 440px 以内。
-/// 数值变化用有限时长的 <see cref="DoubleAnimation"/> 驱动，动画结束后不再有帧回调，
-/// 符合 AGENTS.md「静止零功耗」。</para>
-/// <para>两环都按<b>已用比例</b>着色：已用 &lt; 80% 绿、80%–99% 黄、≥ 100% 红，
-/// 与设置页的横向进度条共用 <see cref="QuotaUsage"/> 的口径，且不跟随系统强调色。</para>
-/// </remarks>
 internal sealed class DualRingGauge : FrameworkElement
 {
     private static readonly Duration AnimationDuration = new(TimeSpan.FromMilliseconds(420));
 
-    /// <summary>两环之间的间距（与线宽同量级，保证视觉可分）。</summary>
+    // 两环间距，与线宽同量级。
     private const double RingGapRatio = 0.55;
 
-    /// <summary>外环已用百分比（0 到 100）。</summary>
-    public static readonly DependencyProperty OuterPercentProperty = DependencyProperty.Register(
+    public static readonly DependencyProperty OuterPercentProperty = Register(
         nameof(OuterPercent),
-        typeof(double),
-        typeof(DualRingGauge),
-        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender, OnOuterPercentChanged));
+        0.0,
+        OnOuterPercentChanged);
 
-    /// <summary>内环已用百分比（0 到 100）。</summary>
-    public static readonly DependencyProperty InnerPercentProperty = DependencyProperty.Register(
+    public static readonly DependencyProperty InnerPercentProperty = Register(
         nameof(InnerPercent),
-        typeof(double),
-        typeof(DualRingGauge),
-        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender, OnInnerPercentChanged));
+        0.0,
+        OnInnerPercentChanged);
 
-    /// <summary>是否绘制外环的依赖属性。</summary>
-    public static readonly DependencyProperty HasOuterProperty = DependencyProperty.Register(
-        nameof(HasOuter),
-        typeof(bool),
-        typeof(DualRingGauge),
-        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty HasOuterProperty = Register(nameof(HasOuter), true);
 
-    /// <summary>是否绘制内环的依赖属性。</summary>
-    public static readonly DependencyProperty HasInnerProperty = DependencyProperty.Register(
-        nameof(HasInner),
-        typeof(bool),
-        typeof(DualRingGauge),
-        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty HasInnerProperty = Register(nameof(HasInner), true);
 
-    /// <summary>环的线宽（DIP）。</summary>
-    public static readonly DependencyProperty RingThicknessProperty = DependencyProperty.Register(
-        nameof(RingThickness),
-        typeof(double),
-        typeof(DualRingGauge),
-        new FrameworkPropertyMetadata(5.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty RingThicknessProperty = Register(nameof(RingThickness), 5.0);
 
-    /// <summary>动画中的外环数值；<see cref="OnRender"/> 只读它。</summary>
-    private static readonly DependencyProperty OuterDisplayProperty = DependencyProperty.Register(
-        nameof(OuterDisplay),
-        typeof(double),
-        typeof(DualRingGauge),
-        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    // OnRender 只读动画中的数值。
+    private static readonly DependencyProperty OuterDisplayProperty = RegisterDouble(nameof(OuterDisplay));
 
-    /// <summary>动画中的内环数值。</summary>
-    private static readonly DependencyProperty InnerDisplayProperty = DependencyProperty.Register(
-        nameof(InnerDisplay),
-        typeof(double),
-        typeof(DualRingGauge),
-        new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    private static readonly DependencyProperty InnerDisplayProperty = RegisterDouble(nameof(InnerDisplay));
 
-    /// <summary>资源字典缺失时的回退色值（取浅色档位），只在异常路径用到。</summary>
+    // 资源缺失时的回退色。
     private static readonly Brush SuccessFallback = Freeze(new SolidColorBrush(Color.FromRgb(0x10, 0x7C, 0x10)));
 
     private static readonly Brush CautionFallback = Freeze(new SolidColorBrush(Color.FromRgb(0xEA, 0xB3, 0x08)));
 
     private static readonly Brush CriticalFallback = Freeze(new SolidColorBrush(Color.FromRgb(0xBA, 0x1A, 0x1A)));
 
-    /// <summary>外环已用百分比（0 到 100）。</summary>
     public double OuterPercent
     {
         get => (double)GetValue(OuterPercentProperty);
         set => SetValue(OuterPercentProperty, value);
     }
 
-    /// <summary>内环已用百分比（0 到 100）。</summary>
     public double InnerPercent
     {
         get => (double)GetValue(InnerPercentProperty);
         set => SetValue(InnerPercentProperty, value);
     }
 
-    /// <summary>是否绘制外环。</summary>
     public bool HasOuter
     {
         get => (bool)GetValue(HasOuterProperty);
         set => SetValue(HasOuterProperty, value);
     }
 
-    /// <summary>是否绘制内环。</summary>
     public bool HasInner
     {
         get => (bool)GetValue(HasInnerProperty);
         set => SetValue(HasInnerProperty, value);
     }
 
-    /// <summary>环的线宽（DIP）。</summary>
     public double RingThickness
     {
         get => (double)GetValue(RingThicknessProperty);
@@ -125,7 +85,7 @@ internal sealed class DualRingGauge : FrameworkElement
         set => SetValue(InnerDisplayProperty, value);
     }
 
-    /// <inheritdoc />
+    // 画圆弧而非进度条，控制卡片高度。
     protected override void OnRender(DrawingContext drawingContext)
     {
         base.OnRender(drawingContext);
@@ -144,7 +104,7 @@ internal sealed class DualRingGauge : FrameworkElement
         if (HasOuter)
         {
             Brush outerBrush = ResolveFill(QuotaUsage.FromUsed(OuterPercent));
-            drawingContext.DrawEllipse(null, BuildTrackPen(ResolveTrack(outerBrush), thickness), center, outerRadius, outerRadius);
+            drawingContext.DrawEllipse(null, RoundPen(ResolveTrack(outerBrush), thickness), center, outerRadius, outerRadius);
             DrawArc(drawingContext, center, outerRadius, OuterDisplay, outerBrush, thickness);
         }
 
@@ -155,11 +115,11 @@ internal sealed class DualRingGauge : FrameworkElement
         }
 
         Brush innerBrush = ResolveFill(QuotaUsage.FromUsed(InnerPercent));
-        drawingContext.DrawEllipse(null, BuildTrackPen(ResolveTrack(innerBrush), thickness), center, innerRadius, innerRadius);
+        drawingContext.DrawEllipse(null, RoundPen(ResolveTrack(innerBrush), thickness), center, innerRadius, innerRadius);
         DrawArc(drawingContext, center, innerRadius, InnerDisplay, innerBrush, thickness * 0.85);
     }
 
-    /// <summary>按档位取填充画刷：优先取资源字典里的语义色，缺失时退到浅色档位。</summary>
+    // 优先取语义色，缺失回退。
     private Brush ResolveFill(QuotaUsageTone tone)
     {
         if (TryFindResource(QuotaTonePalette.FillBrushKey(tone)) is Brush brush)
@@ -175,8 +135,7 @@ internal sealed class DualRingGauge : FrameworkElement
         };
     }
 
-    /// <summary>轨道取填充色的低透明度版本，视觉上与设计稿的 18%–22% 描边一致。</summary>
-    /// <param name="fill">该环的填充画刷。</param>
+    // 轨道取填充色的低透明度版本。
     private static Brush ResolveTrack(Brush fill)
     {
         if (fill is SolidColorBrush solid)
@@ -189,20 +148,7 @@ internal sealed class DualRingGauge : FrameworkElement
         return fill;
     }
 
-    private static Pen BuildTrackPen(Brush brush, double thickness)
-    {
-        var pen = new Pen(brush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        FreezeIfPossible(pen);
-        return pen;
-    }
-
-    /// <summary>从 12 点方向顺时针画一段圆弧。</summary>
-    /// <param name="drawingContext">绘制上下文。</param>
-    /// <param name="center">圆心。</param>
-    /// <param name="radius">半径。</param>
-    /// <param name="percent">已用百分比，0 到 100。</param>
-    /// <param name="brush">圆弧颜色。</param>
-    /// <param name="thickness">线宽。</param>
+    // 从 12 点方向顺时针。
     private static void DrawArc(
         DrawingContext drawingContext,
         Point center,
@@ -217,8 +163,7 @@ internal sealed class DualRingGauge : FrameworkElement
             return;
         }
 
-        var pen = new Pen(brush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        FreezeIfPossible(pen);
+        Pen pen = RoundPen(brush, thickness);
 
         if (clamped >= 99.99)
         {
@@ -248,18 +193,21 @@ internal sealed class DualRingGauge : FrameworkElement
         drawingContext.DrawGeometry(null, pen, geometry);
     }
 
-    /// <summary>取圆上某个角度（0 度为 3 点方向、顺时针增大）上的点。</summary>
+    private static Pen RoundPen(Brush brush, double thickness)
+    {
+        var pen = new Pen(brush, thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        FreezeIfPossible(pen);
+        return pen;
+    }
+
+    // 0 度为 3 点方向。
     private static Point PointOnCircle(Point center, double radius, double degrees)
     {
         double radians = degrees * Math.PI / 180.0;
         return new Point(center.X + (radius * Math.Cos(radians)), center.Y + (radius * Math.Sin(radians)));
     }
 
-    /// <summary>
-    /// 能冻结就冻结：外环画刷来自主题动态资源，可能带有动画或数据绑定而无法冻结，
-    /// 直接 <see cref="Freezable.Freeze()"/> 会抛 <see cref="InvalidOperationException"/> 把整次渲染打断。
-    /// </summary>
-    /// <param name="freezable">待尝试冻结的画笔或画刷。</param>
+    // 主题画刷可能无法冻结，Freeze 会抛异常打断渲染。
     private static void FreezeIfPossible(Freezable freezable)
     {
         if (freezable.CanFreeze)
@@ -274,21 +222,26 @@ internal sealed class DualRingGauge : FrameworkElement
         return brush;
     }
 
+    private static DependencyProperty Register(
+        string name,
+        object defaultValue,
+        PropertyChangedCallback? changed = null)
+        => DependencyProperty.Register(
+            name,
+            defaultValue.GetType(),
+            typeof(DualRingGauge),
+            new FrameworkPropertyMetadata(defaultValue, FrameworkPropertyMetadataOptions.AffectsRender, changed));
+
+    private static DependencyProperty RegisterDouble(string name)
+        => Register(name, 0.0);
+
     private static void OnOuterPercentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
-    {
-        var gauge = (DualRingGauge)d;
-        gauge.Animate(OuterDisplayProperty, (double)e.NewValue);
-    }
+        => ((DualRingGauge)d).Animate(OuterDisplayProperty, (double)e.NewValue);
 
     private static void OnInnerPercentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
-    {
-        var gauge = (DualRingGauge)d;
-        gauge.Animate(InnerDisplayProperty, (double)e.NewValue);
-    }
+        => ((DualRingGauge)d).Animate(InnerDisplayProperty, (double)e.NewValue);
 
-    /// <summary>把显示值动画到目标值；未加载时直接落到目标，避免首次出现时从 0 扫一遍。</summary>
-    /// <param name="property">要动画的显示值属性。</param>
-    /// <param name="target">目标百分比。</param>
+    // 未加载时直接落到目标。
     private void Animate(DependencyProperty property, double target)
     {
         double clamped = Math.Clamp(double.IsFinite(target) ? target : 0.0, 0.0, 100.0);
@@ -299,7 +252,7 @@ internal sealed class DualRingGauge : FrameworkElement
             return;
         }
 
-        // 从当前显示值续接：先固化动画结果，再从它出发，避免每次刷新都从 0 重新扫一遍。
+        // 从当前显示值续接。
         double current = (double)GetValue(property);
         BeginAnimation(property, null);
         SetValue(property, current);

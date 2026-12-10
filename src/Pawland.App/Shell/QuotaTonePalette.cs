@@ -5,24 +5,18 @@ using Pawland.Core.Capsules;
 namespace Pawland.App.Shell;
 
 /// <summary>
-/// 额度三档语义色的深浅色切换（ADR-0006）。
+/// 额度语义色
 /// </summary>
-/// <remarks>
-/// <para>WPF 没有 WinUI 那套 <c>ThemeDictionaries</c>，因此把两套画刷放成两个资源字典，
-/// 按系统深浅色换掉合并进来的那一份；界面里的 <c>DynamicResource</c> 引用会自动跟着更新。</para>
-/// <para>换字典后要主动让 <see cref="DualRingGauge"/> 这类自绘元素重画一次：
-/// 它渲染时读画刷，不会因为资源替换而自动失效。</para>
-/// </remarks>
 internal static class QuotaTonePalette
 {
     private const string LightSource = "pack://application:,,,/Pawland;component/Shell/QuotaTonePalette.Light.xaml";
     private const string DarkSource = "pack://application:,,,/Pawland;component/Shell/QuotaTonePalette.Dark.xaml";
 
-    /// <summary>按当前系统深浅色重新装载语义色字典。</summary>
+    /// <summary>
+    /// 同步系统主题
+    /// </summary>
     internal static void SyncWithSystem() => Apply(dark: WindowMaterial.IsDarkMode());
 
-    /// <summary>装载指定模式下的语义色字典，重复调用无副作用。</summary>
-    /// <param name="dark">为 <see langword="true"/> 时装载深色色值。</param>
     internal static void Apply(bool dark)
     {
         if (Application.Current is not { } app)
@@ -34,7 +28,7 @@ internal static class QuotaTonePalette
         string wanted = dark ? DarkSource : LightSource;
         ResourceDictionary? existing = FindPalette(app.Resources);
 
-        // 已经在目标色板上就不必再换：换字典会触发一次全窗口重绘。
+        // 换字典会触发全窗口重绘。
         if (existing?.Source?.OriginalString.EndsWith(wantedFile, StringComparison.OrdinalIgnoreCase) == true)
         {
             return;
@@ -55,7 +49,7 @@ internal static class QuotaTonePalette
         InvalidateSelfDrawnVisuals();
     }
 
-    /// <summary>按档位取数值文本的画刷资源键：黄色在浅底上要换更深的色值才够对比度。</summary>
+    // 浅底黄色需更深色值，文本与填充各一份键表。
     internal static string TextBrushKey(QuotaUsageTone tone) => tone switch
     {
         QuotaUsageTone.Caution => "QuotaToneCautionTextBrush",
@@ -63,7 +57,6 @@ internal static class QuotaTonePalette
         _ => "QuotaToneSuccessBrush",
     };
 
-    /// <summary>按档位取进度条与圆弧的画刷资源键。</summary>
     internal static string FillBrushKey(QuotaUsageTone tone) => tone switch
     {
         QuotaUsageTone.Caution => "QuotaToneCautionBrush",
@@ -85,7 +78,7 @@ internal static class QuotaTonePalette
         return null;
     }
 
-    /// <summary>资源替换不会让自绘元素自动重绘，这里让已打开的窗口各刷一次。</summary>
+    // 资源替换不会让自绘元素失效，逐个窗口刷新。
     private static void InvalidateSelfDrawnVisuals()
     {
         foreach (Window window in Application.Current.Windows)

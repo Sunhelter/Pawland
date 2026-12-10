@@ -4,23 +4,16 @@ using Pawland.Core.Capsules;
 namespace Pawland.App.Capsules;
 
 /// <summary>
-/// 各模型用量平台的官方矢量图标，数据取自 <c>docs/design/icons/*.svg</c> 的 <c>Path</c>。
+/// 平台图标路径
 /// </summary>
-/// <remarks>
-/// 收起态胶囊与设置页共用这一份路径：胶囊里按 13px 画在额度数值前，设置页里按 18px 画在来源名称前。
-/// <para>单色图标只保留路径数据，颜色由调用方按主题语义资源给，深浅色与强调色切换不需要改这里；
-/// Google 四色图标自带品牌色，因此单独给一份带画刷的分层数据，不参与主题换色。</para>
-/// </remarks>
 internal static class ProviderIcons
 {
-    /// <summary>Gemini 的四角星标。</summary>
     public const string Gemini =
         "M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 " +
         "01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a" +
         "14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 " +
         "0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z";
 
-    /// <summary>WorkBuddy 的折带标识。</summary>
     public const string WorkBuddy =
         "M18.777 1.647c.28-.02.536.114.972.51 1.018.926 2.437 2.828 3.318 4.452l.34.631.482.24.11.06v3.638a5.206 5.206 0 00-5.32-1.23c" +
         "-.491.166-1.021.471-2.08 1.082l-6.09 3.516c-1.057.61-1.586.916-1.975 1.259a5.208 5.208 0 00-1.493 5.572c.165.49.471 1.02 " +
@@ -31,15 +24,12 @@ internal static class ProviderIcons
         "1.203l-1.296-2.243a1.203 1.203 0 01.44-1.644zM18.629 14.452a1.203 1.203 0 011.642.44l1.295 2.244a1.203 1.203 0 11-2.083 1.203l-1.295" +
         "-2.243a1.203 1.203 0 01.44-1.644z";
 
-    /// <summary>OpenCode Go 的方框标。</summary>
     public const string OpenCodeGo = "M16 6H8v12h8V6zm4 16H4V2h16v20z";
 
-    /// <summary>Antigravity 的倒 V 标。</summary>
     public const string Antigravity =
         "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 " +
         "2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z";
 
-    /// <summary>DeepSeek 的鲸鱼标。</summary>
     public const string DeepSeek =
         "M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133" +
         "-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136" +
@@ -58,38 +48,25 @@ internal static class ProviderIcons
         "-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352" +
         ".144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z";
 
-    /// <summary>
-    /// Stitch 的胶囊双孔标（<c>docs/design/icons/stitch.svg</c>）。
-    /// </summary>
-    /// <remarks>
-    /// 外胶囊顺时针、两个内孔逆时针，所以 <c>EvenOdd</c> 与 <c>Nonzero</c> 两种填充规则都得到双孔镂空，
-    /// 不依赖调用方额外指定 <c>FillRule</c>。
-    /// </remarks>
+    // 外胶囊顺时针、内孔逆时针，两种填充规则都镂空。
     public const string Stitch =
         "M5.5 7.5H18.5A4.5 4.5 0 0 1 18.5 16.5H5.5A4.5 4.5 0 0 1 5.5 7.5Z" +
         "M11 12A1.25 1.25 0 1 0 8.5 12A1.25 1.25 0 1 0 11 12Z" +
         "M15.5 12A1.25 1.25 0 1 0 13 12A1.25 1.25 0 1 0 15.5 12Z";
 
-    /// <summary>Google 四色标的蓝色路径（右上缺席的那一角）。</summary>
     private const string GoogleBlue =
         "M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z";
 
-    /// <summary>Google 四色标的绿色路径（右下的收口）。</summary>
     private const string GoogleGreen =
         "M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z";
 
-    /// <summary>Google 四色标的黄色路径（左侧横条）。</summary>
     private const string GoogleYellow =
         "M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z";
 
-    /// <summary>Google 四色标的红色路径（左上弧）。</summary>
     private const string GoogleRed =
         "M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z";
 
-    /// <summary>
-    /// Google 四色标的分层数据：自带品牌色的四条路径，按顺序叠在一起即完整图标。
-    /// </summary>
-    /// <remarks>品牌色不随主题变化，因此这里给冻结的实心画刷，调用方直接 <c>Fill</c> 即可。</remarks>
+    // 品牌色不随主题变化，给冻结画刷。
     public static IReadOnlyList<ProviderIconLayer> GoogleBrand { get; } =
     [
         new(GoogleBlue, FrozenBrush("#4285F4")),
@@ -98,9 +75,6 @@ internal static class ProviderIcons
         new(GoogleRed, FrozenBrush("#EA4335")),
     ];
 
-    /// <summary>取来源对应的图标路径数据。</summary>
-    /// <param name="kind">额度来源。</param>
-    /// <returns>24×24 视图框下的 SVG <c>Path</c> 数据。</returns>
     public static string Of(AiQuotaProviderKind kind) => kind switch
     {
         AiQuotaProviderKind.GeminiWeb => Gemini,
@@ -112,8 +86,6 @@ internal static class ProviderIcons
         _ => OpenCodeGo,
     };
 
-    /// <summary>把 <c>#RRGGBB</c> 转成冻结的实心画刷。</summary>
-    /// <param name="hex">形如 <c>#4285F4</c> 的颜色值。</param>
     private static SolidColorBrush FrozenBrush(string hex)
     {
         var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
@@ -122,7 +94,7 @@ internal static class ProviderIcons
     }
 }
 
-/// <summary>单色图标之外的彩色图标分层：一条路径配一支固定画刷。</summary>
-/// <param name="Data">24×24 视图框下的 SVG <c>Path</c> 数据。</param>
-/// <param name="Fill">该条路径的填充画刷（品牌色，不随主题变化）。</param>
+/// <summary>
+/// 彩色图标分层
+/// </summary>
 internal readonly record struct ProviderIconLayer(string Data, Brush Fill);

@@ -1,33 +1,28 @@
 namespace Pawland.Core.Forms;
 
+/// <summary>小猫与灵动岛共享的实体形态（ADR-0002）。</summary>
+public enum PetForm
+{
+    Free,
+    Dragging,
+    Snapping,
+    Islanded,
+}
+
+/// <summary>一次拖拽会话的起点记录，用于取消时回退至拖拽前的形态与位置（ADR-0002）。</summary>
+public readonly record struct DragSession(PetForm OriginForm, PixelPoint OriginPosition, PixelPoint OriginPointer);
+
 /// <summary>
-/// 形态状态机：驱动小猫本体态与灵动岛态之间的切换，记录拖拽起点以支持取消回退。
+/// 形态状态机（ADR-0002）：管理桌面自由态与灵动岛态切换，以及拖拽会话与取消回退。
+/// 吸附判定由外部通过 <see cref="SnapEvaluator"/> 计算后传入 <see cref="EndDrag"/>。
 /// </summary>
-/// <remarks>
-/// <para>严格按 ADR-0002 的转换规则实现，纯逻辑、零 WPF/Win32 依赖：</para>
-/// <list type="bullet">
-/// <item><description><see cref="PetForm.Free"/> 按下 → <see cref="PetForm.Dragging"/>；释放命中顶边 → <see cref="PetForm.Snapping"/>，弹簧收敛后 → <see cref="PetForm.Islanded"/>；未命中 → <see cref="PetForm.Free"/>。</description></item>
-/// <item><description><see cref="PetForm.Islanded"/> 向下拖离超过阈值 → <see cref="PetForm.Dragging"/>，释放后按同一规则判定。</description></item>
-/// <item><description>拖拽会话中取消（<c>Esc</c>）→ 回退到拖拽前的形态与位置。</description></item>
-/// </list>
-/// <para>吸附判定不在这里：调用方先用 <see cref="SnapEvaluator"/> 算出 <see cref="SnapEvaluation"/>，
-/// 再交给 <see cref="EndDrag"/>。状态机只负责形态与位置，便于单独测试。</para>
-/// <para><see cref="Position"/> 是窗口左上角的物理像素坐标，与 <see cref="SnapEvaluation.Position"/> 同一坐标系。</para>
-/// </remarks>
 public sealed class PetFormMachine
 {
-    /// <summary>默认脱岛阈值，24 逻辑像素；真机应传入按 DPI 换算后的物理像素。</summary>
     public const double DefaultDetachThresholdDip = 24.0;
 
     private double _detachThresholdPixels;
-
     private DragSession? _drag;
 
-    /// <summary>初始化形态状态机。</summary>
-    /// <param name="initialPosition">初始窗口左上角（物理像素），首次启动取主屏右下角默认落点。</param>
-    /// <param name="detachThresholdPixels">
-    /// 岛态向下拖离超过该距离（物理像素）才脱岛。默认按 1 倍 DPI 的 24 逻辑像素。
-    /// </param>
     public PetFormMachine(PixelPoint initialPosition, double detachThresholdPixels = DefaultDetachThresholdDip)
     {
         NumericGuard.NonNegative(detachThresholdPixels, nameof(detachThresholdPixels));
@@ -36,29 +31,15 @@ public sealed class PetFormMachine
         DetachThresholdPixels = detachThresholdPixels;
     }
 
-    /// <summary>当前形态。</summary>
     public PetForm Form { get; private set; } = PetForm.Free;
-
-    /// <summary>当前窗口左上角（物理像素）。</summary>
     public PixelPoint Position { get; private set; }
 
-    /// <summary>
-    /// 进行中的拖拽会话；为 <see langword="null"/> 表示当前无待回退的起点。
-    /// <see cref="PetForm.Snapping"/> 期间会话仍然保留，使吸附过渡中途按 <c>Esc</c> 也能回退。
-    /// </summary>
+    /// <summary>进行中的拖拽会话；在 <see cref="PetForm.Snapping"/> 期间仍保留以支持中途取消回退。</summary>
     public DragSession? ActiveDrag => _drag;
 
-    /// <summary>
-    /// <see cref="PetForm.Snapping"/> 期间的插值终点；其余形态下为 <see langword="null"/>。
-    /// 上层用其初始化驱动位置的 <c>Spring</c> 目标。
-    /// </summary>
+    /// <summary><see cref="PetForm.Snapping"/> 期间的弹簧插值终点；其余形态为 <see langword="null"/>。</summary>
     public PixelPoint? SnapTarget { get; private set; }
 
-    /// <summary>
-    /// 岛态向下拖离超过该距离（物理像素）才脱岛。
-    /// 可随时改写：小猫拖到不同 DPI 缩放的显示器或系统缩放变化时，直接按新换算值更新即可，
-    /// 无需重建状态机。
-    /// </summary>
     public double DetachThresholdPixels
     {
         get => _detachThresholdPixels;
@@ -69,11 +50,6 @@ public sealed class PetFormMachine
         }
     }
 
-    /// <summary>
-    /// 开始拖拽会话。仅在 <see cref="PetForm.Free"/> 与 <see cref="PetForm.Islanded"/> 下有效。
-    /// </summary>
-    /// <param name="pointerPosition">按下时的指针位置（物理像素）。</param>
-    /// <returns>是否建立了拖拽会话；<see cref="PetForm.Free"/> 下同时切换为 <see cref="PetForm.Dragging"/>。</returns>
     public bool BeginDrag(PixelPoint pointerPosition)
     {
         if (_drag is not null || Form is PetForm.Dragging or PetForm.Snapping)
@@ -83,7 +59,7 @@ public sealed class PetFormMachine
 
         _drag = new DragSession(Form, Position, pointerPosition);
 
-        // 自由态直接跟手；岛态先保持停驻，等指针向下拖离超过阈值才脱岛，避免轻点即离开岛态。
+        // 岛态先保持停驻，等向下拖离超过阈值再切换为拖拽中，避免轻点即脱离岛态。
         if (Form == PetForm.Free)
         {
             Form = PetForm.Dragging;
@@ -92,12 +68,6 @@ public sealed class PetFormMachine
         return true;
     }
 
-    /// <summary>
-    /// 拖拽中更新位置。
-    /// </summary>
-    /// <param name="pointerPosition">当前指针位置（物理像素）。</param>
-    /// <param name="windowPosition">指针驱动的窗口左上角（物理像素），偏移量由调用方维护。</param>
-    /// <returns>是否发生了形态切换（岛态脱岛转为 <see cref="PetForm.Dragging"/>）。</returns>
     public bool UpdateDrag(PixelPoint pointerPosition, PixelPoint windowPosition)
     {
         if (_drag is not DragSession session)
@@ -126,12 +96,6 @@ public sealed class PetFormMachine
         return false;
     }
 
-    /// <summary>
-    /// 释放拖拽。
-    /// </summary>
-    /// <param name="windowPosition">释放瞬间的窗口左上角（物理像素）。</param>
-    /// <param name="evaluation">释放点对应的吸附评估结果，由调用方用 <see cref="SnapEvaluator"/> 计算得出。</param>
-    /// <returns>是否发生了形态切换。</returns>
     public bool EndDrag(PixelPoint windowPosition, SnapEvaluation evaluation)
     {
         if (_drag is null)
@@ -141,7 +105,7 @@ public sealed class PetFormMachine
 
         if (Form == PetForm.Islanded)
         {
-            // 岛态轻点后未拖离：保持岛态，仅将位置回正至吸附点。
+            // 岛态轻点后未拖离：保持岛态，必要时回正至吸附点。
             _drag = null;
             if (evaluation.FormsIsland)
             {
@@ -158,7 +122,7 @@ public sealed class PetFormMachine
 
         if (evaluation.FormsIsland)
         {
-            // 起点保留在释放点，由弹簧插值至吸附点；会话保留至收敛，中途按 Esc 仍可回退。
+            // 起点留在释放点，会话保留至弹簧收敛，使过渡中途取消也可回退。
             Position = windowPosition;
             SnapTarget = evaluation.Position;
             Form = PetForm.Snapping;
@@ -171,10 +135,6 @@ public sealed class PetFormMachine
         return true;
     }
 
-    /// <summary>
-    /// 吸附弹簧收敛后调用，将 <see cref="PetForm.Snapping"/> 固化为 <see cref="PetForm.Islanded"/>。
-    /// </summary>
-    /// <returns>是否完成了固化。</returns>
     public bool CompleteSnap()
     {
         if (Form != PetForm.Snapping)
@@ -193,10 +153,6 @@ public sealed class PetFormMachine
         return true;
     }
 
-    /// <summary>
-    /// 取消拖拽（<c>Esc</c>），回退至拖拽前的形态与位置。拖拽与吸附过渡中均有效。
-    /// </summary>
-    /// <returns>是否发生回退。</returns>
     public bool CancelDrag()
     {
         if (_drag is not DragSession session)
@@ -211,14 +167,8 @@ public sealed class PetFormMachine
         return true;
     }
 
-    /// <summary>
-    /// 从配置恢复形态与位置，用于启动、显示器变化或重新开启宠物模块。
-    /// </summary>
-    /// <param name="form">目标形态，仅限终态 <see cref="PetForm.Free"/> 或 <see cref="PetForm.Islanded"/>。</param>
-    /// <param name="position">窗口左上角（物理像素）。</param>
     public void Restore(PetForm form, PixelPoint position)
     {
-        // 使用白名单而非黑名单，强制转换的未定义枚举值也予以拒绝。
         if (form is not (PetForm.Free or PetForm.Islanded))
         {
             throw new ArgumentOutOfRangeException(nameof(form), form, "只能恢复到终态 Free 或 Islanded。");

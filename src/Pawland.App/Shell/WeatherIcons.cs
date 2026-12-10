@@ -5,46 +5,30 @@ using Pawland.Core.Capsules;
 namespace Pawland.App.Shell;
 
 /// <summary>
-/// 收起态胶囊与展开卡片使用的天气矢量图标（ADR-0006）。
+/// 天气矢量图标
 /// </summary>
-/// <remarks>
-/// <para>避免使用 <c>☀</c> / <c>⛅</c> 等文字符号：符号在不同字号与字体下笔画粗细差异显著，
-/// 在 13px 小字号下容易笔画粘连失真。这里统一使用 24×24 坐标系的
-/// 矢量填充几何体，按目标尺寸等比缩放。</para>
-/// <para>所有几何体在类型初始化时构造并冻结：图标随天气状态切换，但不该在每次刷新时重建。</para>
-/// </remarks>
 internal static class WeatherIcons
 {
-    /// <summary>晴天：实心太阳加八条射线。</summary>
     private static readonly Geometry Clear = BuildClear();
 
-    /// <summary>多云：太阳露出一角，云挡在前方。</summary>
     private static readonly Geometry PartlyCloudy = BuildPartlyCloudy();
 
-    /// <summary>阴天：一朵完整的云。</summary>
     private static readonly Geometry Cloudy = BuildCloud();
 
-    /// <summary>雾：云下两条横线。</summary>
     private static readonly Geometry Fog = BuildFog();
 
-    /// <summary>雨：云下三滴雨。</summary>
     private static readonly Geometry Rain = BuildRain();
 
-    /// <summary>雪：云下三个雪点。</summary>
     private static readonly Geometry Snow = BuildSnow();
 
-    /// <summary>雷雨：云下一道闪电。</summary>
     private static readonly Geometry Thunderstorm = BuildThunder();
 
-    /// <summary>大风：三条长短不一的横线。</summary>
     private static readonly Geometry Windy = BuildWindy();
 
-    /// <summary>未知天气：一个圆点。</summary>
     private static readonly Geometry Unknown = BuildUnknown();
 
-    /// <summary>取天气状态对应的图标几何体。</summary>
-    /// <param name="condition">归一化后的天气状态。</param>
-    /// <returns>已冻结的几何体，可以直接赋给 <see cref="System.Windows.Shapes.Path.Data"/>。</returns>
+    // 文字符号在小字号下笔画粘连，改用矢量。
+    // 构造一次并冻结，不随刷新重建。
     public static Geometry For(WeatherCondition condition) => condition switch
     {
         WeatherCondition.Clear => Clear,
@@ -59,7 +43,7 @@ internal static class WeatherIcons
         _ => Unknown,
     };
 
-    /// <summary>云朵轮廓，供阴 / 雨 / 雪 / 雷几种图标复用；每次调用返回新实例，便于并集运算。</summary>
+    // 阴 / 雨 / 雪 / 雷复用，每次返回新实例。
     private static PathGeometry CloudPath() => PathGeometry.CreateFromGeometry(Geometry.Parse(
         "M7,17.6 A4.1,4.1 0 0 1 7.4,9.5 A5.4,5.4 0 0 1 17.2,9.9 A3.7,3.7 0 0 1 16.9,17.6 Z"));
 
@@ -91,7 +75,7 @@ internal static class WeatherIcons
     {
         var sun = new EllipseGeometry(new Point(8.6, 8.0), 4.2, 4.2);
 
-        // 并集让云自然挡住太阳的下半部分，读起来就是「多云」。
+        // 并集让云挡住太阳下半部分。
         Geometry merged = Geometry.Combine(sun, CloudPath(), GeometryCombineMode.Union, null);
         merged.Freeze();
         return merged;
@@ -175,6 +159,6 @@ internal static class WeatherIcons
         return geometry;
     }
 
-    /// <summary>圆头横条，用于雾与风这类线性元素的圆角收尾。</summary>
-    private static RectangleGeometry Bar(Rect rect) => new RectangleGeometry(rect, 0.95, 0.95);
+    // 圆头横条。
+    private static RectangleGeometry Bar(Rect rect) => new(rect, 0.95, 0.95);
 }

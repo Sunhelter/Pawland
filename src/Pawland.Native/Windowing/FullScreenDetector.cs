@@ -4,17 +4,115 @@ using Pawland.Native.Interop;
 
 namespace Pawland.Native.Windowing;
 
-/// <summary>
-/// 全屏判定所需的窗口快照。把查询结果与判定逻辑分开，纯函数部分可以在单元测试里完整覆盖。
-/// </summary>
-/// <param name="Window">
-/// 窗口可视矩形（屏幕物理像素）。优先取 <c>DWMWA_EXTENDED_FRAME_BOUNDS</c>，
-/// 已剔除 DWM 那圈约 7~8px 的不可见边框，与 <c>rcMonitor</c> 的比较才有意义。
-/// </param>
-/// <param name="Monitor">该窗口所在显示器的 <c>rcMonitor</c>。</param>
-/// <param name="ClassName">窗口类名，读取失败时为 <see langword="null"/>。</param>
-/// <param name="ProcessId">窗口所属进程 ID。</param>
-/// <param name="WindowStyle">窗口基本样式 <c>GWL_STYLE</c>，读取失败时为 0。</param>
+/// <summary>前台窗口切换事件的参数。</summary>
+public sealed class ForegroundWindowEventArgs(IntPtr handle) : EventArgs
+{
+    public IntPtr Handle { get; } = handle;
+}
+
+/// <summary>用 SetWinEventHook(EVENT_SYSTEM_FOREGROUND) 在进程外接收前台窗口变化，供灵动岛自动收起与全屏避让使用。</summary>
+public sealed class ForegroundWindowWatcher : IDisposable
+{
+    private delegate void WinEventCallback(
+        IntPtr hook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint eventThread,
+        uint eventTime);
+
+    // 必须用字段持有委托，否则托管对象会被回收、原生回调变成野指针。
+    private readonly WinEventCallback _callback;
+    private IntPtr _hook;
+    private bool _disposed;
+
+    public ForegroundWindowWatcher() => _callback = OnWinEvent;
+
+    // 回调处在系统事件的同步路径上，订阅方只应做轻量转发（例如投递到 UI 线程）。
+    public event EventHandler<ForegroundWindowEventArgs>? ForegroundWindowChanged;
+
+    public bool IsActive => _hook != IntPtr.Zero;
+
+    // 必须在有消息泵的线程（WPF UI 线程）上调用。
+    public unsafe bool Start()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_hook != IntPtr.Zero)
+        {
+            return true;
+        }
+
+        var callback = (delegate* unmanaged<IntPtr, uint, IntPtr, int, int, uint, uint, void>)
+            Marshal.GetFunctionPointerForDelegate(_callback);
+
+        _hook = WindowingInterop.SetWinEventHook(
+            WindowingInterop.EVENT_SYSTEM_FOREGROUND,
+            WindowingInterop.EVENT_SYSTEM_FOREGROUND,
+            IntPtr.Zero,
+            callback,
+            0,
+            0,
+            WindowingInterop.WINEVENT_OUTOFCONTEXT | WindowingInterop.WINEVENT_SKIPOWNPROCESS);
+
+        return _hook != IntPtr.Zero;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Unhook();
+        _disposed = true;
+        GC.SuppressFinalize(this);
+    }
+
+    // 调用方漏调 Dispose 时，托管 thunk 会随实例回收而释放，而系统仍持有 HWINEVENTHOOK，
+    // 下一次切窗回调就会跳到已释放的地址；终结器线程上只执行一次 UnhookWinEvent，不访问托管事件。
+    ~ForegroundWindowWatcher() => Unhook();
+
+    private void Unhook()
+    {
+        if (_hook == IntPtr.Zero)
+        {
+            return;
+        }
+
+        WindowingInterop.UnhookWinEvent(_hook);
+        _hook = IntPtr.Zero;
+    }
+
+    // 对外暴露到程序集内部，便于单元测试直接验证异常隔离与句柄过滤。
+    internal void OnWinEvent(
+        IntPtr hook,
+        uint eventType,
+        IntPtr hwnd,
+        int idObject,
+        int idChild,
+        uint eventThread,
+        uint eventTime)
+    {
+        if (_disposed || hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            ForegroundWindowChanged?.Invoke(this, new ForegroundWindowEventArgs(hwnd));
+        }
+        catch (Exception)
+        {
+            // 此处位于原生回调栈帧：托管异常穿过 delegate* unmanaged 边界会直接终止进程，只能捕获隔离后忽略。
+        }
+    }
+}
+
+/// <summary>全屏判定所需的窗口快照，Window 优先取 DWMWA_EXTENDED_FRAME_BOUNDS 以剔除 DWM 不可见边框。</summary>
 public readonly record struct FullScreenProbe(
     PixelRect Window,
     PixelRect Monitor,
@@ -22,34 +120,22 @@ public readonly record struct FullScreenProbe(
     uint ProcessId,
     int WindowStyle = 0);
 
-/// <summary>
-/// 前景窗口全屏检测，用于灵动岛在无边框全屏应用（游戏、播放器）前自动收起（ADR-0002）。
-/// 判定看窗口可视矩形是否覆盖显示器 <c>rcMonitor</c>，并排除桌面外壳、常规最大化窗口与本进程窗口。
-/// </summary>
+/// <summary>前景窗口全屏检测（ADR-0002）：窗口可视矩形是否覆盖显示器 rcMonitor，并排除桌面外壳、常规最大化窗口与本进程窗口。</summary>
 public static class FullScreenDetector
 {
-    /// <summary>允许的像素误差：显示器缩放与坐标取整会让窗口矩形偏离 <c>rcMonitor</c> 一两个像素。</summary>
+    // 显示器缩放与坐标取整会让窗口矩形偏离 rcMonitor 一两个像素。
     public const double DefaultTolerance = 1.0;
 
-    /// <summary>窗口类名缓冲区：Win32 类名上限 256 个字符，再多留一个 <c>\0</c> 的位置。</summary>
+    // Win32 类名上限 256 个字符，再多留一个 \0 的位置。
     private const int MaxClassNameLength = 257;
 
-    /// <summary><c>WS_CAPTION</c>：窗口带标题栏，无边框全屏应用不会具备。</summary>
+    // WS_CAPTION / WS_THICKFRAME / WS_MAXIMIZE 三位同时成立才是常规最大化窗口；无边框全屏应用使用 WS_POPUP。
     private const int CaptionStyle = 0x00C0_0000;
-
-    /// <summary><c>WS_THICKFRAME</c>：边框可拖动缩放，同样是标准窗口才有。</summary>
     private const int ThickFrameStyle = 0x0004_0000;
-
-    /// <summary><c>WS_MAXIMIZE</c>：窗口处于最大化状态。</summary>
     private const int MaximizedStyle = 0x0100_0000;
-
-    /// <summary>「标题栏 + 可调边框 + 最大化」三位同时成立，才是常规最大化窗口。</summary>
     private const int NormalMaximizedStyle = CaptionStyle | ThickFrameStyle | MaximizedStyle;
 
-    /// <summary>
-    /// 桌面、桌面工作层与任务栏的窗口类名。这些窗口常年铺满整块屏幕，但不算「全屏应用」，
-    /// 否则切回桌面就会误判为需要隐藏灵动岛。多屏任务栏的类名是 <c>Shell_SecondaryTrayWnd</c>。
-    /// </summary>
+    // 桌面、桌面工作层与任务栏常年铺满整块屏幕，不算全屏应用；多屏任务栏的类名是 Shell_SecondaryTrayWnd。
     private static readonly HashSet<string> ShellSurfaceClasses = new(StringComparer.OrdinalIgnoreCase)
     {
         "Progman",
@@ -58,27 +144,12 @@ public static class FullScreenDetector
         "Shell_SecondaryTrayWnd",
     };
 
-    /// <summary>判断窗口类名是否属于桌面外壳（桌面、桌面工作层、任务栏）。</summary>
-    /// <param name="className">窗口类名，可以为 <see langword="null"/>。</param>
-    /// <returns>属于外壳窗口时返回 <see langword="true"/>。</returns>
     public static bool IsShellSurface(string? className)
         => !string.IsNullOrEmpty(className) && ShellSurfaceClasses.Contains(className);
 
-    /// <summary>
-    /// 判断窗口是否是「常规最大化窗口」。任务栏自动隐藏（或副屏不显示任务栏）时，
-    /// 这类窗口的可视矩形同样铺满 <c>rcMonitor</c>，纯几何判定会把它误当成全屏应用；
-    /// 真正的无边框全屏应用使用 <c>WS_POPUP</c>，不会同时带标题栏与可调边框。
-    /// </summary>
-    /// <param name="windowStyle">窗口基本样式 <c>GWL_STYLE</c>。</param>
-    /// <returns>三位样式同时成立时返回 <see langword="true"/>。</returns>
     public static bool IsMaximizedNormalWindow(int windowStyle)
         => (windowStyle & NormalMaximizedStyle) == NormalMaximizedStyle;
 
-    /// <summary>判断窗口矩形是否覆盖整个显示器范围。</summary>
-    /// <param name="window">窗口矩形。</param>
-    /// <param name="monitor">显示器 <c>rcMonitor</c>。</param>
-    /// <param name="tolerance">允许的像素误差，不能为负。</param>
-    /// <returns>四边都不小于显示器范围（在误差内）时返回 <see langword="true"/>。</returns>
     public static bool CoversMonitor(PixelRect window, PixelRect monitor, double tolerance = DefaultTolerance)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(tolerance);
@@ -94,13 +165,6 @@ public static class FullScreenDetector
             && window.Bottom >= monitor.Bottom - tolerance;
     }
 
-    /// <summary>
-    /// 综合判定一次全屏命中：排除本进程窗口、桌面外壳与常规最大化窗口后，再看是否覆盖所在显示器。
-    /// </summary>
-    /// <param name="probe">窗口快照。</param>
-    /// <param name="currentProcessId">Pawland 自身进程 ID，其窗口一律不参与判定。</param>
-    /// <param name="tolerance">允许的像素误差。</param>
-    /// <returns>前景窗口处于全屏状态时返回 <see langword="true"/>。</returns>
     public static bool IsFullScreen(
         in FullScreenProbe probe,
         uint currentProcessId,
@@ -124,10 +188,6 @@ public static class FullScreenDetector
         return CoversMonitor(probe.Window, probe.Monitor, tolerance);
     }
 
-    /// <summary>采集指定窗口的判定快照。句柄无效或系统查询失败时返回 <see langword="false"/>。</summary>
-    /// <param name="window">目标窗口句柄。</param>
-    /// <param name="probe">成功时输出窗口快照，失败时为 <see langword="default"/>。</param>
-    /// <returns>成功采集时返回 <see langword="true"/>。</returns>
     public static bool TryProbe(IntPtr window, out FullScreenProbe probe)
     {
         probe = default;
@@ -162,19 +222,9 @@ public static class FullScreenDetector
         return true;
     }
 
-    /// <summary>判断当前前台窗口是否处于全屏状态。</summary>
-    /// <param name="currentProcessId">Pawland 自身进程 ID。</param>
-    /// <returns>前台窗口全屏时返回 <see langword="true"/>；无前台窗口或查询失败时返回 <see langword="false"/>。</returns>
     public static bool IsForegroundFullScreen(uint currentProcessId)
         => TryProbeForeground(currentProcessId, out _);
 
-    /// <summary>
-    /// 探测当前前台窗口是否全屏，并带回窗口快照，供调用方判断其覆盖哪块显示器。
-    /// </summary>
-    /// <param name="currentProcessId">Pawland 自身进程 ID。</param>
-    /// <param name="probe">全屏判定为真时是被测窗口的快照，否则为 <see langword="default"/>。</param>
-    /// <param name="tolerance">允许的像素误差。</param>
-    /// <returns>前台窗口处于全屏状态时返回 <see langword="true"/>。</returns>
     public static bool TryProbeForeground(uint currentProcessId, out FullScreenProbe probe, double tolerance = DefaultTolerance)
     {
         probe = default;
@@ -189,14 +239,9 @@ public static class FullScreenDetector
         return true;
     }
 
-    /// <summary>
-    /// 取窗口的可视矩形：<c>DWMWA_EXTENDED_FRAME_BOUNDS</c> 去掉了 DWM 的不可见边框，
-    /// 不可用时退回 <c>GetWindowRect</c>。
-    /// </summary>
-    /// <param name="window">窗口句柄。</param>
-    /// <param name="windowRect">之前读到的 <c>GetWindowRect</c> 结果。</param>
     private static PixelRect ReadVisibleBounds(IntPtr window, RECT windowRect)
     {
+        // DWMWA_EXTENDED_FRAME_BOUNDS 去掉了 DWM 的不可见边框，不可用时退回 GetWindowRect。
         if (WindowingInterop.DwmGetWindowAttribute(
                 window,
                 WindowingInterop.DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -213,7 +258,6 @@ public static class FullScreenDetector
         return RectAdapter.ToPixelRect(windowRect);
     }
 
-    /// <summary>读取窗口类名；失败时返回 <see langword="null"/>。</summary>
     private static unsafe string? ReadClassName(IntPtr window)
     {
         char* buffer = stackalloc char[MaxClassNameLength];
