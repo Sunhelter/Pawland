@@ -63,6 +63,35 @@ public static class WindDirection
         int index = (int)Math.Round(normalized / 45.0, MidpointRounding.AwayFromZero) % Names.Length;
         return Names[index];
     }
+
+    /// <summary>
+    /// 风速换算蒲福风级
+    /// </summary>
+    public static int ToBeaufortScale(double kilometersPerHour)
+    {
+        // 非有限值与负值按无风处理，避免脏数据向上取到高风级。
+        if (!double.IsFinite(kilometersPerHour) || kilometersPerHour < 0.0)
+        {
+            return 0;
+        }
+
+        return kilometersPerHour switch
+        {
+            < 1.0 => 0,
+            < 6.0 => 1,
+            < 12.0 => 2,
+            < 20.0 => 3,
+            < 29.0 => 4,
+            < 39.0 => 5,
+            < 50.0 => 6,
+            < 62.0 => 7,
+            < 75.0 => 8,
+            < 89.0 => 9,
+            < 103.0 => 10,
+            < 118.0 => 11,
+            _ => 12,
+        };
+    }
 }
 
 /// <summary>
@@ -87,6 +116,8 @@ public sealed class WeatherSnapshot
     public double? PrecipitationProbabilityPercent { get; set; }
 
     public double? PrecipitationMillimeters { get; set; }
+
+    public double? RelativeHumidityPercent { get; set; }
 
     public double? WindSpeedKilometersPerHour { get; set; }
 

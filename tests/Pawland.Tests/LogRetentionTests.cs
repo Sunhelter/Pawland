@@ -140,7 +140,10 @@ public sealed class LogRetentionTests : IDisposable
         File.WriteAllText(Path.Combine(_directory, "2026123" + FileExtension), "keep");
         File.WriteAllText(Path.Combine(_directory, "20261332" + FileExtension), "keep");
         File.WriteAllText(Path.Combine(_directory, "20261203" + FileExtension + ".txt"), "keep");
-        Directory.CreateDirectory(Path.Combine(_directory, "20261201" + FileExtension));
+
+        // 取与前一张过期文件不同的相对日期，避免当天恰好是月初时同名冲突。
+        DateOnly directoryLikeDate = Today.AddDays(-9);
+        Directory.CreateDirectory(PathFor(directoryLikeDate));
 
         log.Policy = log.Policy;
 
@@ -150,7 +153,7 @@ public sealed class LogRetentionTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_directory, "2026123" + FileExtension)));
         Assert.True(File.Exists(Path.Combine(_directory, "20261332" + FileExtension)));
         Assert.True(File.Exists(Path.Combine(_directory, "20261203" + FileExtension + ".txt")));
-        Assert.True(Directory.Exists(Path.Combine(_directory, "20261201" + FileExtension)));
+        Assert.True(Directory.Exists(PathFor(directoryLikeDate)));
     }
 
     [Fact]

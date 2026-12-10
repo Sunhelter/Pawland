@@ -27,10 +27,10 @@ public sealed class CapsuleLayoutTests
     }
 
     [Theory]
-    [InlineData(false, false, 66.0)]
-    [InlineData(true, false, 132.0)]
-    [InlineData(false, true, 172.0)]
-    [InlineData(true, true, 238.0)]
+    [InlineData(false, false, 52.0)]
+    [InlineData(true, false, 116.0)]
+    [InlineData(false, true, 136.0)]
+    [InlineData(true, true, 204.0)]
     public void WidthFor_UsesPresetTier(bool weather, bool quota, double expected)
     {
         Assert.Equal(expected, CapsuleLayout.WidthFor(weather, quota));
@@ -43,7 +43,36 @@ public sealed class CapsuleLayoutTests
         Assert.Equal(
             CapsuleLayout.WidthFor(true, true),
             CapsuleLayout.WidthFor(true, true));
-        Assert.Equal(238.0, CapsuleLayout.WidthFor(true, true));
+        Assert.Equal(204.0, CapsuleLayout.WidthFor(true, true));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void WidthFor_NotchAddsFlarePaddingOnBothSides(bool weather, bool quota)
+    {
+        double capsule = CapsuleLayout.WidthFor(weather, quota);
+        double notch = CapsuleLayout.WidthFor(IslandAppearance.NotchAttached, weather, quota);
+
+        Assert.Equal(capsule, CapsuleLayout.WidthFor(IslandAppearance.FloatingCapsule, weather, quota), 6);
+        Assert.Equal(CapsuleLayout.NotchHorizontalFlareDip * 2.0, notch - capsule, 6);
+
+        // 两种形态都必须是偶数宽度，避免 DPI 缩放出现半像素。
+        Assert.Equal(0.0, capsule % 2.0, 6);
+        Assert.Equal(0.0, notch % 2.0, 6);
+    }
+
+    [Fact]
+    public void WidthFor_LeavesRoomForAiSlotMinimum()
+    {
+        // 左右内边距 32、标识 20、槽位间距 12、1 px 分隔线，再加模型用量槽位最小宽。
+        const double required = (16.0 * 2) + 20.0 + 12.0 + 1.0 + CapsuleLayout.AiSlotMinWidth;
+
+        Assert.Equal(60.0, CapsuleLayout.AiSlotMinWidth);
+        Assert.True(CapsuleLayout.AiWidth >= required);
+        Assert.True(CapsuleLayout.FullWidth >= required + 12.0 + 52.0);
     }
 
     [Fact]

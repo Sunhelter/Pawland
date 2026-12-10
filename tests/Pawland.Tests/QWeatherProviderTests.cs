@@ -98,6 +98,7 @@ public sealed class QWeatherProviderTests : IDisposable
         Assert.Equal(0.5, snapshot.PrecipitationMillimeters!.Value, 6);
         Assert.Equal(12.0, snapshot.WindSpeedKilometersPerHour!.Value, 6);
         Assert.Equal("东北", snapshot.WindDirectionText);
+        Assert.Equal(70.0, snapshot.RelativeHumidityPercent!.Value, 6);
         Assert.Equal(_clock.Now, snapshot.FetchedAt);
 
         Assert.Equal(2, handler.CallCount);
@@ -565,6 +566,56 @@ public sealed class QWeatherProviderTests : IDisposable
         Assert.DoesNotContain("\n", result.ErrorMessage!, StringComparison.Ordinal);
         Assert.Contains("5001234567890123", result.ErrorMessage!, StringComparison.Ordinal);
         Assert.DoesNotContain("50012345678901234", result.ErrorMessage!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenHumidityIsMissing_LeavesNull()
+    {
+        const string payload = """{ "code": "200", "now": { "temp": "19", "icon": "100", "text": "晴" } }""";
+        using var client = new HttpClient(new RecordingHttpMessageHandler(_ => HttpResponses.Json(payload)));
+        QWeatherProvider provider = CreateProvider(client);
+
+        WeatherFetchResult result = await provider.FetchAsync(
+            new WeatherLocation("北京", 39.9042, 116.4074),
+            TestRuntime.Token);
+
+        Assert.True(result.Succeeded);
+        Assert.Null(result.Snapshot!.RelativeHumidityPercent);
+    }
+
+    [Theory]
+    [InlineData("120", 100.0)]
+    [InlineData("-5", 0.0)]
+    public async Task Fetch_ClampsHumidityIntoPercentRange(string humidity, double expected)
+    {
+        string payload = $$"""
+            { "code": "200", "now": { "temp": "19", "icon": "100", "text": "晴", "humidity": "{{humidity}}" } }
+            """;
+        using var client = new HttpClient(new RecordingHttpMessageHandler(_ => HttpResponses.Json(payload)));
+        QWeatherProvider provider = CreateProvider(client);
+
+        WeatherFetchResult result = await provider.FetchAsync(
+            new WeatherLocation("北京", 39.9042, 116.4074),
+            TestRuntime.Token);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(expected, result.Snapshot!.RelativeHumidityPercent!.Value, 6);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenHumidityIsNotFinite_LeavesNull()
+    {
+        const string payload =
+            """{ "code": "200", "now": { "temp": "19", "icon": "100", "text": "晴", "humidity": "NaN" } }""";
+        using var client = new HttpClient(new RecordingHttpMessageHandler(_ => HttpResponses.Json(payload)));
+        QWeatherProvider provider = CreateProvider(client);
+
+        WeatherFetchResult result = await provider.FetchAsync(
+            new WeatherLocation("北京", 39.9042, 116.4074),
+            TestRuntime.Token);
+
+        Assert.True(result.Succeeded);
+        Assert.Null(result.Snapshot!.RelativeHumidityPercent);
     }
 
     /// <summary>按路径返回实况或逐日预报。</summary>
