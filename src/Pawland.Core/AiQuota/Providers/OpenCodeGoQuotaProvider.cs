@@ -5,7 +5,9 @@ using Pawland.Core.Security;
 
 namespace Pawland.Core.AiQuota.Providers;
 
-/// <summary>OpenCode Go 额度源：用个人 API Key 直接请求官方只读用量接口。</summary>
+/// <summary>
+/// OpenCode Go 额度源
+/// </summary>
 public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
 {
     public const string UsageApiUrl = "https://opencode.ai/inference/go/v1/usage";

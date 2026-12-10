@@ -132,9 +132,6 @@ public partial class App : Application
     [SuppressMessage("Performance", "CA1859:Use concrete types when possible for improved performance", Justification = "组合根有意按 ISettingsStore 取用，保留替换实现与测试替身的接缝。")]
     private static ISettingsStore CreateSettingsStore() => new JsonSettingsStore(PawlandPaths.SettingsFile);
 
-    /// <summary>
-    /// 把当前城市写回配置
-    /// </summary>
     // 后台线程写入，切回界面线程写盘。
     private void PersistCurrentPlace(LocationPlace place, PlaceOrigin origin, DateTimeOffset? resolvedAt)
     {

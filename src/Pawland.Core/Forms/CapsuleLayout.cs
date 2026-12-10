@@ -1,6 +1,8 @@
 namespace Pawland.Core.Forms;
 
-/// <summary>收起态灵动岛上按从左到右排列的槽位（ADR-0006）。</summary>
+/// <summary>
+/// 灵动岛槽位顺序
+/// </summary>
 public enum CapsuleSlot
 {
     Logo = 0,
@@ -9,14 +11,13 @@ public enum CapsuleSlot
 }
 
 /// <summary>
-/// 收起态灵动岛的预设固定尺寸与槽位宽度档位（ADR-0006、ADR-0007）。
-/// 窗口仅在槽位开关变化时切换档位，避免每帧变更系统窗口尺寸引发 DWM 闪烁。
+/// 灵动岛预设尺寸档位
 /// </summary>
 public static class CapsuleLayout
 {
     public const double FloatingCapsuleHeight = 36.0;
 
-    /// <summary>物理刘海附着态固定高度（DIP），多出 4 DIP 用于反向圆角过渡。</summary>
+    // 多出 4 DIP 用于刘海附着态的反向圆角过渡。
     public const double NotchAttachedHeight = 40.0;
 
     public const double LogoOnlyWidth = 66.0;
@@ -24,7 +25,7 @@ public static class CapsuleLayout
     public const double AiWidth = 172.0;
     public const double FullWidth = 238.0;
 
-    /// <summary>模型用量槽位固定最小宽度（DIP），防止百分比、积分与余额文本长度变化引发跳动。</summary>
+    // 固定最小宽度，防止百分比与余额文本变化引发胶囊跳动。
     public const double AiSlotMinWidth = 78.0;
 
     public static double HeightFor(IslandAppearance appearance)
@@ -68,8 +69,7 @@ public static class CapsuleLayout
 }
 
 /// <summary>
-/// 悬停迟滞状态机（ADR-0006）：指针离开胶囊后保留宽限期，
-/// 避免经过胶囊与展开卡片之间空隙时卡片立即收起。
+/// 悬停迟滞状态机
 /// </summary>
 public sealed class HoverLatch
 {

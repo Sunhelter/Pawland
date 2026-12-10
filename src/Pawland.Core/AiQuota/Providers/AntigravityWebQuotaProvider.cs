@@ -4,7 +4,9 @@ using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota.Providers;
 
-/// <summary>Antigravity Web 额度源：解析 <c>GetUserQuotaSummary</c> 响应。</summary>
+/// <summary>
+/// Antigravity 网页额度源
+/// </summary>
 public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
 {
     public AiQuotaProviderKind Kind => AiQuotaProviderKind.AntigravityWeb;

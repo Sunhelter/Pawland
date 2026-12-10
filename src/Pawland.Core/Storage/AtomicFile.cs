@@ -3,7 +3,9 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Pawland.Core.Storage;
 
-/// <summary>本地文件的原子落盘工具：先写入临时文件并刷新至磁盘，再原子替换目标路径。</summary>
+/// <summary>
+/// 本地文件原子写入工具
+/// </summary>
 internal static class AtomicFile
 {
     private const string TempFileSuffix = ".tmp";

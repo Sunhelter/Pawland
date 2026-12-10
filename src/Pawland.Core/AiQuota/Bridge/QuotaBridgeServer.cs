@@ -11,7 +11,9 @@ using Pawland.Core.Settings;
 
 namespace Pawland.Core.AiQuota.Bridge;
 
-/// <summary>篡改猴脚本专用的本地回环 HTTP 服务（ADR-0008）：恒绑 127.0.0.1，提供五个业务端点与两个引导页。</summary>
+/// <summary>
+/// 本地回环桥接 HTTP 服务
+/// </summary>
 public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 {
     public const int MaxHeaderBytes = 16 * 1024;
@@ -1342,10 +1344,8 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return value ?? throw new BridgeRequestException(400, "请求正文为空。");
     }
 
-    /// <summary>某个来源最近一次被接受的同步记录。</summary>
     private sealed record SyncStamp(DateTimeOffset At, string AccountId);
 
-    /// <summary>一次可回传的 HTTP 响应。</summary>
     private sealed record BridgeResponse(
         int StatusCode,
         string ContentType,
@@ -1354,7 +1354,6 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         string? Allow = null,
         string? FrameOptions = null);
 
-    /// <summary>已解析的请求。</summary>
     private sealed record BridgeRequest(
         string Method,
         string Path,
@@ -1365,7 +1364,6 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         public string? Header(string name) => Headers.TryGetValue(name, out string? value) ? value : null;
     }
 
-    /// <summary>请求层面的可返回错误：附带状态码与中文说明。</summary>
     private sealed class BridgeRequestException : Exception
     {
         public BridgeRequestException(int statusCode, string message)

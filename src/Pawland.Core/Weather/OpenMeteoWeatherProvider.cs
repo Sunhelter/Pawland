@@ -5,7 +5,9 @@ using Pawland.Core.Settings;
 
 namespace Pawland.Core.Weather;
 
-/// <summary>Open-Meteo 天气数据源实现（ADR-0007 默认数据源，免 Key，单次请求取回实况与当日预报）。</summary>
+/// <summary>
+/// Open-Meteo 天气数据源
+/// </summary>
 public sealed class OpenMeteoWeatherProvider : IWeatherProvider
 {
     public const string ForecastEndpoint = "https://api.open-meteo.com/v1/forecast";
@@ -109,7 +111,9 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
     }
 }
 
-/// <summary>WMO 4677 天气代码映射。</summary>
+/// <summary>
+/// WMO 天气代码映射
+/// </summary>
 internal static class WmoWeatherCode
 {
     internal static WeatherCondition ToCondition(int code) => code switch

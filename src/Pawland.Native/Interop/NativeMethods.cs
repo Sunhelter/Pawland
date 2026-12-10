@@ -2,7 +2,9 @@ using System.Runtime.InteropServices;
 
 namespace Pawland.Native.Interop;
 
-/// <summary>托盘图标、弹出菜单与资源管理器广播所需的 shell32 / user32 声明（ADR-0004）。</summary>
+/// <summary>
+/// 托盘与菜单 Win32 声明
+/// </summary>
 internal static partial class NativeMethods
 {
     // v4 通知把事件类型放在 lParam 低 16 位：NIN_SELECT 与 NIN_KEYSELECT 等价左键，右键统一走 WM_CONTEXTMENU。
@@ -87,7 +89,9 @@ internal static partial class NativeMethods
     internal static partial uint RegisterWindowMessage(string lpString);
 }
 
-/// <summary>DPAPI 数据保护（crypt32.dll）与本地内存释放（kernel32.dll）声明，仅覆盖当前用户作用域的凭据加解密（ADR-0007）。</summary>
+/// <summary>
+/// DPAPI 凭据加解密声明
+/// </summary>
 internal static partial class CryptoInterop
 {
     // CRYPTPROTECT_UI_FORBIDDEN：禁止 DPAPI 弹出界面。后台线程没有消息循环，一旦触发提示框就会永久阻塞。
@@ -120,7 +124,9 @@ internal static partial class CryptoInterop
     internal static partial IntPtr LocalFree(IntPtr hMem);
 }
 
-/// <summary>窗口宿主、显示器查询、DWM 材质与前台窗口钩子所需的 user32 / shcore / dwmapi 声明。</summary>
+/// <summary>
+/// 窗口与显示器 Win32 声明
+/// </summary>
 internal static unsafe partial class WindowingInterop
 {
     // 样式索引：GWL_STYLE 用于识别常规最大化窗口，GWL_EXSTYLE 用于读写扩展样式。
@@ -239,7 +245,9 @@ internal static unsafe partial class WindowingInterop
     internal static partial bool UnregisterHotKey(IntPtr hWnd, int id);
 }
 
-/// <summary>NOTIFYICONDATAW（x64，976 字节），字段顺序必须与 shellapi.h 一致。</summary>
+/// <summary>
+/// 托盘图标通知结构
+/// </summary>
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 internal unsafe struct NOTIFYICONDATAW
 {
@@ -260,7 +268,9 @@ internal unsafe struct NOTIFYICONDATAW
     internal IntPtr hBalloonIcon;
 }
 
-/// <summary>DATA_BLOB（wincrypt.h）：cbData 为字节数，pbData 指向非托管或已固定的托管内存。</summary>
+/// <summary>
+/// DPAPI 数据缓冲区结构
+/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct DATA_BLOB
 {
@@ -268,7 +278,9 @@ internal struct DATA_BLOB
     internal IntPtr pbData;
 }
 
-/// <summary>Win32 RECT：左闭右开，右下边界不含。</summary>
+/// <summary>
+/// Win32 矩形结构
+/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RECT
 {
@@ -278,7 +290,9 @@ internal struct RECT
     internal int Bottom;
 }
 
-/// <summary>Win32 POINT，屏幕坐标可为负（多屏左侧或上方显示器）。</summary>
+/// <summary>
+/// Win32 坐标点结构
+/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct POINT
 {
@@ -292,7 +306,9 @@ internal struct POINT
     }
 }
 
-/// <summary>Win32 MONITORINFO：显示器范围 rcMonitor 与工作区 rcWork。</summary>
+/// <summary>
+/// Win32 显示器信息结构
+/// </summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct MONITORINFO
 {

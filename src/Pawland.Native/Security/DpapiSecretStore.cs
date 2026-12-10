@@ -8,7 +8,9 @@ using Pawland.Native.Interop;
 
 namespace Pawland.Native.Security;
 
-/// <summary>基于 Windows DPAPI（当前用户作用域）的凭据存储：每个槽位加密为 sha256(槽位名).bin，文件名只由哈希决定（ADR-0007）。</summary>
+/// <summary>
+/// 基于 DPAPI 的凭据存储
+/// </summary>
 public sealed class DpapiSecretStore : ISecretStore
 {
     private const string CiphertextExtension = ".bin";

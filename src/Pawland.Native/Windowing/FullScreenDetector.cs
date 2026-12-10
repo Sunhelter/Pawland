@@ -4,13 +4,17 @@ using Pawland.Native.Interop;
 
 namespace Pawland.Native.Windowing;
 
-/// <summary>前台窗口切换事件的参数。</summary>
+/// <summary>
+/// 前台窗口切换事件参数
+/// </summary>
 public sealed class ForegroundWindowEventArgs(IntPtr handle) : EventArgs
 {
     public IntPtr Handle { get; } = handle;
 }
 
-/// <summary>用 SetWinEventHook(EVENT_SYSTEM_FOREGROUND) 在进程外接收前台窗口变化，供灵动岛自动收起与全屏避让使用。</summary>
+/// <summary>
+/// 前台窗口变化监听
+/// </summary>
 public sealed class ForegroundWindowWatcher : IDisposable
 {
     private delegate void WinEventCallback(
@@ -112,7 +116,9 @@ public sealed class ForegroundWindowWatcher : IDisposable
     }
 }
 
-/// <summary>全屏判定所需的窗口快照，Window 优先取 DWMWA_EXTENDED_FRAME_BOUNDS 以剔除 DWM 不可见边框。</summary>
+/// <summary>
+/// 全屏判定窗口快照
+/// </summary>
 public readonly record struct FullScreenProbe(
     PixelRect Window,
     PixelRect Monitor,
@@ -120,7 +126,9 @@ public readonly record struct FullScreenProbe(
     uint ProcessId,
     int WindowStyle = 0);
 
-/// <summary>前景窗口全屏检测（ADR-0002）：窗口可视矩形是否覆盖显示器 rcMonitor，并排除桌面外壳、常规最大化窗口与本进程窗口。</summary>
+/// <summary>
+/// 前景窗口全屏检测
+/// </summary>
 public static class FullScreenDetector
 {
     // 显示器缩放与坐标取整会让窗口矩形偏离 rcMonitor 一两个像素。

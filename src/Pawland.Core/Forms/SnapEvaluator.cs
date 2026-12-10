@@ -1,7 +1,7 @@
 namespace Pawland.Core.Forms;
 
 /// <summary>
-/// 参与吸附判定的工作区边缘集合（ADR-0002）：上下边吸附成岛，左右侧仅贴边对齐。
+/// 吸附判定工作区边缘
 /// </summary>
 [Flags]
 public enum SnapEdges
@@ -12,15 +12,14 @@ public enum SnapEdges
     Right = 1 << 2,
     Bottom = 1 << 3,
     Sides = Left | Right,
-
-    /// <summary>默认判定顶边与左右边框；底边成岛由调用方按需加入 <see cref="Bottom"/>。</summary>
     All = Top | Sides,
 }
 
-/// <summary>吸附判定参数：允许边缘集合与物理像素阈值。</summary>
+/// <summary>
+/// 吸附判定参数
+/// </summary>
 public readonly record struct SnapOptions
 {
-    /// <summary>默认吸附阈值，24 逻辑像素（ADR-0002）。</summary>
     public const double DefaultThresholdDip = 24.0;
 
     public SnapOptions(SnapEdges allowedEdges, double thresholdPixels)
@@ -46,22 +45,23 @@ public readonly record struct SnapOptions
     public bool Allows(SnapEdges edge) => edge != SnapEdges.None && (AllowedEdges & edge) == edge;
 }
 
-/// <summary>吸附评估结果：命中的边缘与对应窗口左上角位置（物理像素）。</summary>
+/// <summary>
+/// 吸附评估结果
+/// </summary>
 public readonly record struct SnapEvaluation(SnapEdges Edge, PixelPoint Position)
 {
     public static SnapEvaluation Miss => new(SnapEdges.None, default);
 
     public bool IsHit => Edge != SnapEdges.None;
 
-    /// <summary>上下边吸附后切换为岛态，左右边框仅贴边对齐（ADR-0002）。</summary>
+    // 上下边吸附切换为岛态，左右边框仅贴边对齐。
     public bool FormsIsland => Edge is SnapEdges.Top or SnapEdges.Bottom;
 
     public bool IsEdgeAlignment => IsHit && !FormsIsland;
 }
 
 /// <summary>
-/// 吸附评估纯函数（ADR-0002）：按「指针判命中、窗口算落点」原则判定工作区边缘吸附。
-/// 调用方须传入指针所在显示器的工作区 <c>rcWork</c>。
+/// 工作区边缘吸附评估
 /// </summary>
 public static class SnapEvaluator
 {

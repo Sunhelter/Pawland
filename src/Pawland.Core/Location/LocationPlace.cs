@@ -3,7 +3,9 @@ using System.Text.Json.Serialization;
 
 namespace Pawland.Core.Location;
 
-/// <summary>当前城市的确定来源（ADR-0007）。</summary>
+/// <summary>
+/// 当前城市确定来源
+/// </summary>
 public enum PlaceOrigin
 {
     None,
@@ -11,7 +13,9 @@ public enum PlaceOrigin
     Manual,
 }
 
-/// <summary>自动定位的显式状态（ADR-0007）。</summary>
+/// <summary>
+/// 自动定位探测状态
+/// </summary>
 public enum LocationProbeState
 {
     Idle,
@@ -20,7 +24,9 @@ public enum LocationProbeState
     Failed,
 }
 
-/// <summary>自动定位状态的界面展示文案（ADR-0007），单行状态摘要不加句末句号。</summary>
+/// <summary>
+/// 自动定位状态展示文案
+/// </summary>
 public static class LocationProbeText
 {
     public const string IdleLabel = "等待定位";
@@ -44,8 +50,7 @@ public static class LocationProbeText
 }
 
 /// <summary>
-/// 统一地理位置模型（ADR-0007）：中国大陆与「其他地区」共用同一口径，
-/// 坐标采用 <c>WGS-84</c>。中国大陆位置键为 6 位区划代码，其他地区为 <c>coord:{lon:F2},{lat:F2}</c>。
+/// 统一地理位置模型
 /// </summary>
 public sealed class LocationPlace
 {
@@ -83,7 +88,6 @@ public sealed class LocationPlace
     public double Longitude { get; }
     public string TimeZone { get; }
 
-    /// <summary>字段是否完整自洽（展示名、坐标、时区及位置键均符合约定）。</summary>
     [JsonIgnore]
     public bool IsValid
     {
@@ -139,7 +143,9 @@ public sealed class LocationPlace
         return Validate(new LocationPlace(key, false, null, fullName, shortName, latitude, longitude, timeZone));
     }
 
-    /// <summary>按坐标键构造已确认属于中国大陆、但未匹配到区划代码的位置。</summary>
+    /// <summary>
+    /// 创建未匹配区划的中国大陆位置
+    /// </summary>
     public static LocationPlace? TryCreateForUnresolvedMainland(
         string? fullName,
         string? shortName,
@@ -171,7 +177,9 @@ public sealed class LocationPlace
     private static string Clean(string? value) => value?.Trim() ?? string.Empty;
 }
 
-/// <summary>展示名拼接工具：非空层级以空格连接，相邻同名层级只保留一次。</summary>
+/// <summary>
+/// 地点层级名拼接工具
+/// </summary>
 internal static class LocationNames
 {
     internal static List<string> Distinct(params string[] values)

@@ -2,14 +2,18 @@ using Pawland.Core.Forms;
 
 namespace Pawland.Native.Windowing;
 
-/// <summary>WM_NCHITTEST 的返回值，仅保留 Pawland 用到的两项。</summary>
+/// <summary>
+/// 窗口命中测试结果
+/// </summary>
 public enum HitTestResult
 {
     Transparent = -1,
     Client = 1,
 }
 
-/// <summary>轮廓命中判定（ADR-0002）：以视图输出的屏幕空间包围盒代替逐像素 alpha 判定，全部是纯函数。</summary>
+/// <summary>
+/// 轮廓包围盒命中判定
+/// </summary>
 public static class OutlineHitTest
 {
     // HTTRANSPARENT 只能穿透到同一线程内的下层窗口；跨进程穿透依赖分层窗口 alpha 为 0，轮廓外像素必须完全透明。

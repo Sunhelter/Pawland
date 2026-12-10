@@ -3,10 +3,11 @@ using Pawland.Core.Location;
 
 namespace Pawland.Core.Settings;
 
-/// <summary>天气胶囊配置（ADR-0007）；和风天气 API Key 经由 <see cref="Pawland.Core.Security.ISecretStore"/> 保存。</summary>
+/// <summary>
+/// 天气胶囊配置
+/// </summary>
 public sealed class WeatherSettings
 {
-    /// <summary>刷新间隔档位（分钟），设置页与归一化逻辑共用同一口径。</summary>
     public static IReadOnlyList<int> RefreshIntervalOptions { get; } = [10, 15, 30, 60];
 
     public const int MinRefreshIntervalMinutes = 10;
@@ -15,8 +16,6 @@ public sealed class WeatherSettings
 
     public WeatherProviderKind Provider { get; set; } = WeatherProviderKind.OpenMeteo;
     public WeatherLocationMode LocationMode { get; set; } = WeatherLocationMode.Auto;
-
-    /// <summary>中国大陆为 6 位行政区划代码，其他地区为 <c>coord:{lon:F2},{lat:F2}</c>。</summary>
     public string LocationKey { get; set; } = string.Empty;
 
     public bool IsMainlandChina { get; set; }
@@ -26,7 +25,6 @@ public sealed class WeatherSettings
     public double Longitude { get; set; }
     public string TimeZone { get; set; } = string.Empty;
 
-    /// <summary>和风天气控制台分配的 API Host（形如 <c>abcd.qweatherapi.com</c>），不含协议与路径。</summary>
     public string QWeatherHost { get; set; } = string.Empty;
 
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
@@ -78,7 +76,9 @@ public sealed class WeatherSettings
         PlaceResolvedAt = resolvedAt;
     }
 
-    /// <summary>将任意分钟数收敛到最近的合法档位。</summary>
+    /// <summary>
+    /// 收敛刷新间隔至合法档位
+    /// </summary>
     public static int SnapRefreshIntervalMinutes(int minutes)
     {
         int best = RefreshIntervalOptions[0];

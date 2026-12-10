@@ -5,7 +5,9 @@ using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota.Bridge;
 
-/// <summary>桥接协议常量、来源名映射、运行态与数据契约（ADR-0008），来源名固定取 <see cref="AiQuotaProviderKind"/> 的枚举名。</summary>
+/// <summary>
+/// 桥接协议常量与来源映射
+/// </summary>
 public static class QuotaBridgeProtocol
 {
     public const string AppId = "pawland";
@@ -73,7 +75,9 @@ public static class QuotaBridgeProtocol
     public static string DisplayName(AiQuotaProviderKind kind) => AiQuotaSettingsText.ProviderName(kind);
 }
 
-/// <summary>桥接服务的运行态快照（ADR-0008），计划检查时刻与轮询间隔仅存内存，重建即清空。</summary>
+/// <summary>
+/// 桥接运行态快照
+/// </summary>
 public sealed record QuotaBridgeRuntimeState(
     DateTimeOffset? LastSyncAt,
     string? LastScriptVersion,
@@ -88,7 +92,9 @@ public sealed record QuotaBridgeRuntimeState(
     public bool HasPlanCheck => LastPlanCheckAt is not null;
 }
 
-/// <summary>桥接服务摄入快照后的事件参数。</summary>
+/// <summary>
+/// 桥接快照摄入事件参数
+/// </summary>
 public sealed class QuotaBridgeSnapshotEventArgs : EventArgs
 {
     public QuotaBridgeSnapshotEventArgs(AiQuotaSnapshot snapshot, QuotaBridgeRuntimeState state)
@@ -105,7 +111,9 @@ public sealed class QuotaBridgeSnapshotEventArgs : EventArgs
     public QuotaBridgeRuntimeState State { get; }
 }
 
-/// <summary>健康检查响应，不透露令牌本身。</summary>
+/// <summary>
+/// 桥接健康检查响应
+/// </summary>
 public sealed class QuotaBridgeHealthResponse
 {
     public string App { get; set; } = QuotaBridgeProtocol.AppId;
@@ -115,7 +123,9 @@ public sealed class QuotaBridgeHealthResponse
     public bool Paired { get; set; }
 }
 
-/// <summary>脚本提交一次性配对码的请求。</summary>
+/// <summary>
+/// 配对码交换请求
+/// </summary>
 public sealed class QuotaBridgePairRequest
 {
     public string Code { get; set; } = string.Empty;
@@ -123,7 +133,9 @@ public sealed class QuotaBridgePairRequest
     public string? ScriptVersion { get; set; }
 }
 
-/// <summary>配对成功后的响应：持久令牌、桥接端口与应用版本。</summary>
+/// <summary>
+/// 配对成功响应
+/// </summary>
 public sealed class QuotaBridgePairResponse
 {
     public string Token { get; set; } = string.Empty;
@@ -133,7 +145,9 @@ public sealed class QuotaBridgePairResponse
     public string AppVersion { get; set; } = string.Empty;
 }
 
-/// <summary>脚本轮询的按需刷新计划（ADR-0008），只给「刷谁、何时刷」，不含凭据与额度数据。</summary>
+/// <summary>
+/// 脚本按需刷新计划响应
+/// </summary>
 public sealed class QuotaBridgePlanResponse
 {
     public int Protocol { get; set; } = QuotaBridgeProtocol.Version;
@@ -145,7 +159,9 @@ public sealed class QuotaBridgePlanResponse
     public List<QuotaBridgePlanTask> Tasks { get; set; } = [];
 }
 
-/// <summary>刷新计划里的单个来源任务。</summary>
+/// <summary>
+/// 刷新计划来源任务
+/// </summary>
 public sealed class QuotaBridgePlanTask
 {
     public string AccountId { get; set; } = QuotaBridgeProtocol.DefaultAccountId;
@@ -165,7 +181,9 @@ public sealed class QuotaBridgePlanTask
     public bool Manual { get; set; }
 }
 
-/// <summary>脚本推送一次额度快照的请求，只搬运原始响应正文与状态码。</summary>
+/// <summary>
+/// 快照摄入请求
+/// </summary>
 public sealed class QuotaBridgeIngestRequest
 {
     public string? AccountId { get; set; }
@@ -190,7 +208,9 @@ public sealed class QuotaBridgeIngestRequest
     public DateTimeOffset? FetchedAt { get; set; }
 }
 
-/// <summary>摄入结果响应。</summary>
+/// <summary>
+/// 快照摄入响应
+/// </summary>
 public sealed class QuotaBridgeIngestResponse
 {
     public bool Accepted { get; set; }
@@ -202,13 +222,17 @@ public sealed class QuotaBridgeIngestResponse
     public string Message { get; set; } = string.Empty;
 }
 
-/// <summary>通用错误响应，用于 400 / 401 / 404 / 405 / 413 等状态码。</summary>
+/// <summary>
+/// 桥接通用错误响应
+/// </summary>
 public sealed class QuotaBridgeErrorResponse
 {
     public string Error { get; set; } = string.Empty;
 }
 
-/// <summary>脚本设置页用的只读账号清单（ADR-0008），不含令牌、Cookie 或原始响应正文。</summary>
+/// <summary>
+/// 脚本设置页账号清单响应
+/// </summary>
 public sealed class QuotaBridgeAccountsResponse
 {
     public int Protocol { get; set; } = QuotaBridgeProtocol.Version;
@@ -220,7 +244,9 @@ public sealed class QuotaBridgeAccountsResponse
     public List<QuotaBridgeAccountItem> Accounts { get; set; } = [];
 }
 
-/// <summary>账号清单中的单个已接入网页源。</summary>
+/// <summary>
+/// 账号清单网页源条目
+/// </summary>
 public sealed class QuotaBridgeAccountItem
 {
     public string AccountId { get; set; } = QuotaBridgeProtocol.DefaultAccountId;
@@ -242,7 +268,9 @@ public sealed class QuotaBridgeAccountItem
     public string ErrorMessage { get; set; } = string.Empty;
 }
 
-/// <summary>桥接协议的源生成序列化上下文（ADR-0008）：字段名统一 camelCase，不依赖运行期反射。</summary>
+/// <summary>
+/// 桥接协议序列化上下文
+/// </summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,

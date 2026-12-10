@@ -6,7 +6,9 @@ using Pawland.Core.Weather;
 
 namespace Pawland.Core.Location;
 
-/// <summary>中国大陆内置区划目录契约（ADR-0007）：数据随程序集嵌入，全程离线检索。</summary>
+/// <summary>
+/// 中国大陆内置区划目录契约
+/// </summary>
 public interface IMainlandRegionCatalog
 {
     const int DefaultSearchResults = 8;
@@ -19,7 +21,9 @@ public interface IMainlandRegionCatalog
     MainlandRegion? MatchCity(string city, string? province);
 }
 
-/// <summary>内置对照表中的单条中国大陆区划条目（区县级封顶，坐标采用 <c>WGS-84</c>）。</summary>
+/// <summary>
+/// 中国大陆区划条目
+/// </summary>
 public sealed class MainlandRegion
 {
     public string Code { get; set; } = string.Empty;
@@ -27,16 +31,13 @@ public sealed class MainlandRegion
     public string City { get; set; } = string.Empty;
     public string District { get; set; } = string.Empty;
 
-    /// <summary>逐级全拼（小写且以 <c>|</c> 分隔，如 <c>zhejiang|hangzhou|xihu</c>）。</summary>
+    // 逐级全拼与简拼均以 | 分隔。
     public string Pinyin { get; set; } = string.Empty;
-
-    /// <summary>逐级简拼（首字母且以 <c>|</c> 分隔，如 <c>zj|hz|xh</c>）。</summary>
     public string PinyinShort { get; set; } = string.Empty;
 
     public double Latitude { get; set; }
     public double Longitude { get; set; }
 
-    /// <summary>完整展示名：非空层级以空格连接，相邻同名层级仅保留一次。</summary>
     public string FullName
     {
         get
@@ -82,8 +83,7 @@ public sealed class MainlandRegion
 }
 
 /// <summary>
-/// 中国大陆内置区划目录（ADR-0007）：懒加载嵌入式 gzip 压缩 TSV，
-/// 支持中文名、6 位代码与层级边界拼音检索（按「匹配强度 × 行政层级」排序）。
+/// 中国大陆内置区划目录
 /// </summary>
 public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
 {
@@ -351,7 +351,7 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
         return total;
     }
 
-    /// <summary>按「匹配强度 × 行政层级」计分，使同强度下层级越粗越靠前。</summary>
+    // 按「匹配强度 × 行政层级」计分，同强度下层级越粗越靠前。
     private static int ScoreToken(CatalogEntry entry, string token)
     {
         MainlandRegion region = entry.Region;
@@ -424,7 +424,7 @@ public sealed class MainlandRegionCatalog : IMainlandRegionCatalog
         return text.StartsWith(token, StringComparison.Ordinal) ? ScoreNamePrefixBase + level : NoMatch;
     }
 
-    /// <summary>仅在层级边界上比较拼音，避免音节内部子串误匹配。</summary>
+    // 仅在层级边界比较拼音，避免音节内部子串误匹配。
     private static int ScorePinyin(CatalogEntry entry, string token)
     {
         string pinyin = token.ToLowerInvariant();

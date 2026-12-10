@@ -3,7 +3,9 @@ using System.Text.Json;
 
 namespace Pawland.Core.Location;
 
-/// <summary>手动地点检索契约（ADR-0007）：优先查内置中国大陆目录，无命中时再查其他地区。</summary>
+/// <summary>
+/// 手动地点检索契约
+/// </summary>
 public interface ILocationSearchService
 {
     const int DefaultSearchResults = 8;
@@ -14,7 +16,9 @@ public interface ILocationSearchService
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>「其他地区」地点检索契约（ADR-0007）：直接返回 <c>WGS-84</c> 坐标与 IANA 时区。</summary>
+/// <summary>
+/// 其他地区地点检索契约
+/// </summary>
 public interface IGlobalPlaceSearchService
 {
     const int DefaultSearchResults = 8;
@@ -25,7 +29,9 @@ public interface IGlobalPlaceSearchService
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>手动地点检索统一入口（ADR-0007）：中国大陆目录有命中时不发起任何外部请求。</summary>
+/// <summary>
+/// 手动地点检索服务
+/// </summary>
 public sealed class LocationSearchService : ILocationSearchService
 {
     private readonly IMainlandRegionCatalog _catalog;
@@ -77,8 +83,7 @@ public sealed class LocationSearchService : ILocationSearchService
 }
 
 /// <summary>
-/// 基于 Open-Meteo Geocoding 的「其他地区」地点检索（ADR-0007）：免 Key，
-/// 过滤中国大陆条目；请求失败或内容异常一律降级为空集合。
+/// Open-Meteo 地点检索服务
 /// </summary>
 public sealed class OpenMeteoPlaceSearchService : IGlobalPlaceSearchService
 {

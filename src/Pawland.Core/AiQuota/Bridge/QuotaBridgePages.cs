@@ -3,7 +3,9 @@ using System.Net;
 
 namespace Pawland.Core.AiQuota.Bridge;
 
-/// <summary>桥接服务自带的两个自包含中文引导页（ADR-0008）：<c>GET /pair</c> 配对页与 <c>GET /settings</c> 设置壳页。</summary>
+/// <summary>
+/// 桥接服务内置引导页
+/// </summary>
 internal static class QuotaBridgePages
 {
     public const string InstallUrl = "https://greasyfork.org/zh-CN/scripts/608986";

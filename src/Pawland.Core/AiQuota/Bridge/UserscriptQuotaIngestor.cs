@@ -6,7 +6,9 @@ using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota.Bridge;
 
-/// <summary>一次脚本推送的处理结论；来源名按请求原样回填，便于脚本核对。</summary>
+/// <summary>
+/// 脚本推送处理结论
+/// </summary>
 public sealed record UserscriptQuotaIngestResult(
     bool Accepted,
     string Provider,
@@ -18,7 +20,9 @@ public sealed record UserscriptQuotaIngestResult(
         => new(false, provider, false, message, null);
 }
 
-/// <summary>把篡改猴脚本推送的原始响应分发给各来源既有的静态解析器（ADR-0008），不在 JS 与 C# 之间维护两套口径。</summary>
+/// <summary>
+/// 脚本推送快照分发器
+/// </summary>
 public sealed class UserscriptQuotaIngestor
 {
     private const string GeminiSite = "gemini.google.com";
@@ -32,11 +36,11 @@ public sealed class UserscriptQuotaIngestor
     // 回填到响应中的来源名最大长度，避免超长文本写回给脚本。
     private const int MaxProviderNameLength = 32;
 
+    // 解析失败也算「已接受」，只是快照带有失败原因。
     [SuppressMessage(
         "Performance",
         "CA1822:Mark members as static",
         Justification = "桥接服务以实例形式注入本类，后续按来源补充配置或日志时不必修改调用点。")]
-    // 解析失败也算「已接受」，只是快照带有失败原因。
     public UserscriptQuotaIngestResult Dispatch(QuotaBridgeIngestRequest? request, DateTimeOffset now)
     {
         if (request is null)
@@ -64,7 +68,7 @@ public sealed class UserscriptQuotaIngestor
 
         if (kind == AiQuotaProviderKind.OpenCodeGo)
         {
-            // OpenCode Go 使用个人 API Key 直连刷新，不支持也不接受脚本推送（ADR-0008）。
+            // OpenCode Go 使用个人 API Key 直连刷新，不支持脚本推送。
             return UserscriptQuotaIngestResult.Reject(
                 providerName,
                 "OpenCode Go 使用个人 API Key 直连刷新，不支持通过篡改猴脚本同步。");

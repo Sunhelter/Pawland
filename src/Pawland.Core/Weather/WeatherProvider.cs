@@ -7,7 +7,9 @@ using Pawland.Core.Settings;
 
 namespace Pawland.Core.Weather;
 
-/// <summary>天气请求失败归类，决定上层退避、暂停或提示改配置。</summary>
+/// <summary>
+/// 天气请求失败归类
+/// </summary>
 public enum WeatherFailureKind
 {
     None = 0,
@@ -22,7 +24,9 @@ public enum WeatherFailureKind
     LocationUnavailable = 9,
 }
 
-/// <summary>一次天气拉取结果：成功带快照，失败带归类与中文原因。</summary>
+/// <summary>
+/// 天气拉取结果
+/// </summary>
 public sealed class WeatherFetchResult
 {
     private WeatherFetchResult(bool succeeded, WeatherSnapshot? snapshot, WeatherFailureKind failureKind, string? errorMessage)
@@ -38,7 +42,9 @@ public sealed class WeatherFetchResult
     public WeatherFailureKind FailureKind { get; }
     public string? ErrorMessage { get; }
 
-    /// <summary>凭据失效、限流、配额耗尽或已熔断时暂停自动重试，避免无效请求。</summary>
+    /// <summary>
+    /// 失败类型是否暂停自动重试
+    /// </summary>
     public bool PausesAutoRetry => FailureKind is WeatherFailureKind.Unauthorized
         or WeatherFailureKind.RateLimited
         or WeatherFailureKind.QuotaExceeded
@@ -63,7 +69,9 @@ public sealed class WeatherFetchResult
     }
 }
 
-/// <summary>天气数据源契约（ADR-0007）：所有网络、解析与限流错误须收敛为 <see cref="WeatherFetchResult"/>。</summary>
+/// <summary>
+/// 天气数据源契约
+/// </summary>
 public interface IWeatherProvider
 {
     WeatherProviderKind Kind { get; }
@@ -73,7 +81,9 @@ public interface IWeatherProvider
     Task<WeatherFetchResult> FetchAsync(WeatherLocation location, CancellationToken cancellationToken = default);
 }
 
-/// <summary>天气服务共用 HTTP 发送与状态码归类。</summary>
+/// <summary>
+/// 天气只读 HTTP 封装
+/// </summary>
 internal static class WeatherHttp
 {
     internal static async Task<HttpOutcome> SendAsync(
@@ -158,6 +168,9 @@ internal static class WeatherHttp
     }
 }
 
+/// <summary>
+/// HTTP 响应中间结果
+/// </summary>
 internal readonly record struct HttpOutcome(
     bool IsSuccess,
     int StatusCode,
@@ -167,7 +180,9 @@ internal readonly record struct HttpOutcome(
     TimeSpan? RetryAfter,
     DateTimeOffset? RetryAfterDate);
 
-/// <summary>天气响应 JSON 取值助手：兼容数字与数字字符串并拒绝非有限值。</summary>
+/// <summary>
+/// 天气 JSON 取值辅助
+/// </summary>
 internal static class WeatherJson
 {
     internal static bool TryReadNumber(JsonElement parent, string propertyName, out double value)

@@ -10,8 +10,7 @@ using Pawland.Core.Settings;
 namespace Pawland.Core.Weather;
 
 /// <summary>
-/// 和风天气数据源与坐标反查，
-/// 错误码文档 https://dev.qweather.com/docs/resource/error-code/
+/// 和风天气数据源与坐标反查
 /// </summary>
 public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationResolver
 {
@@ -73,7 +72,7 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
     }
 
     /// <summary>
-    /// 校验并标准化专属 Host，返回小写裸域名
+    /// 校验并标准化专属 Host
     /// </summary>
     public static bool TryNormalizeHost(string? input, out string host)
     {
@@ -120,7 +119,7 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
     }
 
     /// <summary>
-    /// 校验专属 Host 并生成设置页提示文案
+    /// 校验专属 Host 并生成提示
     /// </summary>
     public static bool TryDescribeHost(string? input, out string host, out string message)
     {
@@ -142,9 +141,7 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
         return true;
     }
 
-    /// <summary>
-    /// 校验官方 LocationID（3–12 位 ASCII 字母数字，且至少含 1 位数字）
-    /// </summary>
+    // 官方 LocationID 为 3–12 位 ASCII 字母数字，且至少含 1 位数字。
     internal static bool TryReadLocationId(string? value, out string locationId)
     {
         string text = value?.Trim() ?? string.Empty;
@@ -320,9 +317,7 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
         return await WeatherHttp.SendAsync(_httpClient, request, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// 按和风官方 HTTP 状态码与 RFC 7807 error.type 映射失败原因，并按需置位冷却。
-    /// </summary>
+    // 按和风 HTTP 状态码与 RFC 7807 error.type 映射失败原因，并按需置位冷却。
     private WeatherFetchResult MapError(HttpOutcome outcome, bool pauseOnFailure)
     {
         if (outcome.StatusCode == 0)
@@ -501,9 +496,7 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
         _ => WeatherCondition.Unknown,
     };
 
-    /// <summary>
-    /// 提取 RFC 7807 错误体中 error.type 的锚点名（如 no-credit、no-such-location）
-    /// </summary>
+    // 提取 RFC 7807 错误体中 error.type 的锚点名（如 no-credit、no-such-location）。
     private static string ReadErrorType(string? body)
     {
         if (ParseJsonObject(body)?["error"] is not JsonObject error)
@@ -601,7 +594,7 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
     private static bool CanDegrade(WeatherFailureKind kind)
         => kind is WeatherFailureKind.Network or WeatherFailureKind.Timeout or WeatherFailureKind.InvalidResponse;
 
-    /// <summary>清洗远端返回的业务状态码：剔除控制字符并限制最大长度，避免异常响应破坏界面布局。</summary>
+    // 剔除控制字符并限制最大长度，避免异常响应破坏界面布局。
     private static string SanitizeCode(string code)
     {
         const int maxLength = 16;

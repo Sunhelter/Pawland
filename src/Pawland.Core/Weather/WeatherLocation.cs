@@ -4,7 +4,9 @@ using Pawland.Core.Settings;
 
 namespace Pawland.Core.Weather;
 
-/// <summary>一次天气请求的目标位置（含数据源专用参数，如和风 LocationID）。</summary>
+/// <summary>
+/// 天气请求目标位置
+/// </summary>
 public sealed class WeatherLocation
 {
     public const string DefaultName = "当前位置";
@@ -59,7 +61,9 @@ public sealed class WeatherLocation
             : null;
 }
 
-/// <summary>位置转换结果：区分成功、回退经纬度与硬失败。</summary>
+/// <summary>
+/// 天气位置转换结果
+/// </summary>
 public sealed class WeatherLocationResolution
 {
     private WeatherLocationResolution(WeatherLocation? location, bool isFallback, string? errorMessage)
@@ -93,20 +97,26 @@ public sealed class WeatherLocationResolution
     }
 }
 
-/// <summary>数据源专用位置转换契约（仅需反查专用 ID 的数据源实现）。</summary>
+/// <summary>
+/// 数据源专用位置转换契约
+/// </summary>
 public interface IPlaceWeatherLocationResolver
 {
     WeatherProviderKind Kind { get; }
     Task<WeatherLocationResolution> ResolveAsync(LocationPlace place, CancellationToken cancellationToken = default);
 }
 
-/// <summary>位置转换磁盘缓存根对象。</summary>
+/// <summary>
+/// 位置转换缓存状态
+/// </summary>
 public sealed class WeatherLocationMapState
 {
     public List<WeatherLocationMapping> Mappings { get; set; } = [];
 }
 
-/// <summary>单条「(LocationKey, Provider) → 数据源位置」缓存项。</summary>
+/// <summary>
+/// 位置转换缓存条目
+/// </summary>
 public sealed class WeatherLocationMapping
 {
     public string LocationKey { get; set; } = string.Empty;
@@ -141,7 +151,9 @@ public sealed class WeatherLocationMapping
         };
 }
 
-/// <summary>按 (LocationKey, Provider) 调度并缓存位置转换；Open-Meteo 直接复用坐标。</summary>
+/// <summary>
+/// 天气位置转换调度器
+/// </summary>
 public sealed class WeatherLocationResolver
 {
     public const string CacheFileName = "weather-location-map.json";

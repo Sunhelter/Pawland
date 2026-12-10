@@ -165,7 +165,6 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>
     /// 创建本地回环桥接服务
     /// </summary>
-    // 端口取自当前配置，改端口时由协调器重建。
     public QuotaBridgeServer CreateBridgeServer(AiQuotaCapsuleService quota)
     {
         ArgumentNullException.ThrowIfNull(quota);

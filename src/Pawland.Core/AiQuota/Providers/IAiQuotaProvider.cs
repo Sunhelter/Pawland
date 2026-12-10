@@ -3,7 +3,9 @@ using Pawland.Core.Settings;
 
 namespace Pawland.Core.AiQuota.Providers;
 
-/// <summary>来源的数据通道：决定应用是否主动为其发起网络请求。</summary>
+/// <summary>
+/// 用量来源数据通道
+/// </summary>
 public enum AiQuotaProviderTransport
 {
     BridgePush = 0,
@@ -11,7 +13,9 @@ public enum AiQuotaProviderTransport
     HttpPull = 1,
 }
 
-/// <summary>单个模型用量来源的契约：失败须返回带中文原因的快照，不向外抛异常。</summary>
+/// <summary>
+/// 模型用量来源契约
+/// </summary>
 public interface IAiQuotaProvider
 {
     AiQuotaProviderKind Kind { get; }
@@ -32,7 +36,9 @@ public interface IAiQuotaProvider
     }
 }
 
-/// <summary>一次模型用量更新的上下文：配置与当前时刻，同轮多个来源共用。</summary>
+/// <summary>
+/// 模型用量拉取上下文
+/// </summary>
 public sealed class AiQuotaFetchContext
 {
     private readonly Func<DateTimeOffset> _clock;

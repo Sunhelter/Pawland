@@ -3,7 +3,9 @@ using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota.Providers;
 
-/// <summary>DeepSeek Web 额度源：合并三个只读接口的响应。</summary>
+/// <summary>
+/// DeepSeek 网页额度源
+/// </summary>
 public sealed class DeepSeekWebQuotaProvider : IAiQuotaProvider
 {
     // 协议常量：用量页地址与汇总接口路径。

@@ -1,6 +1,8 @@
 namespace Pawland.Core.Location;
 
-/// <summary>当前城市的唯一真源契约（ADR-0007）：仅 <see cref="PlaceOrigin.Auto"/> 结果会过期。</summary>
+/// <summary>
+/// 当前城市唯一真源契约
+/// </summary>
 public interface ICurrentPlaceService
 {
     LocationPlace? Current { get; }
@@ -8,17 +10,21 @@ public interface ICurrentPlaceService
     DateTimeOffset? ResolvedAt { get; }
     bool IsStale { get; }
 
-    /// <summary>当前城市发生变化时触发（可能在后台线程触发）。</summary>
+    // 可能在后台线程触发。
     event EventHandler? Changed;
 
     void ApplyManual(LocationPlace place);
     void ApplyAutoLocation(LocationPlace place);
 
-    /// <summary>仅在来源为自动定位时清除确定时刻，保留城市本身作为回退展示。</summary>
+    /// <summary>
+    /// 清除自动定位确定时刻
+    /// </summary>
     void InvalidateAutoLocation();
 }
 
-/// <summary>当前城市的进程内唯一真源（ADR-0007），通过注入回调写盘以保持核心层无文件依赖。</summary>
+/// <summary>
+/// 当前城市唯一真源
+/// </summary>
 public sealed class CurrentPlaceService : ICurrentPlaceService
 {
     public static readonly TimeSpan AutoLocationLifetime = TimeSpan.FromHours(6);

@@ -4,7 +4,9 @@ using Pawland.Core.Settings;
 
 namespace Pawland.Core.AiQuota;
 
-/// <summary>模型用量胶囊的调度服务：并发刷新已启用来源、隔离单源故障、成功快照落盘、失败回退上次成功快照。</summary>
+/// <summary>
+/// 模型用量胶囊调度服务
+/// </summary>
 public sealed class AiQuotaCapsuleService
 {
     public static readonly TimeSpan MaxBackoff = TimeSpan.FromMinutes(60);
@@ -371,7 +373,7 @@ public sealed class AiQuotaCapsuleService
             failure = ex;
         }
 
-        // 先摘掉在途标记再完成，等待方被唤醒时看到的就是「本轮已结束」。
+        // 先移除在途标记再完成，等待方被唤醒时看到的就是「本轮已结束」。
         lock (_gate)
         {
             if (_pending.TryGetValue(pending.Scope, out PendingRefresh? current)
@@ -729,7 +731,9 @@ public sealed class AiQuotaCapsuleService
     }
 }
 
-/// <summary>一次外部快照摄入的结论：是否生效，以及生效后的快照。</summary>
+/// <summary>
+/// 外部快照摄入结论
+/// </summary>
 public readonly record struct AiQuotaIngestResult(bool Applied, AiQuotaSnapshot Snapshot, string? Message)
 {
     internal static AiQuotaIngestResult Accepted(AiQuotaSnapshot snapshot) => new(true, snapshot, null);
@@ -737,7 +741,9 @@ public readonly record struct AiQuotaIngestResult(bool Applied, AiQuotaSnapshot 
     internal static AiQuotaIngestResult Ignored(AiQuotaSnapshot snapshot, string message) => new(false, snapshot, message);
 }
 
-/// <summary>外部通道送入快照并生效后的事件参数，供宿主即时重绘界面。</summary>
+/// <summary>
+/// 外部快照摄入事件参数
+/// </summary>
 public sealed class AiQuotaSnapshotIngestedEventArgs : EventArgs
 {
     public AiQuotaSnapshotIngestedEventArgs(AiQuotaSnapshot snapshot)

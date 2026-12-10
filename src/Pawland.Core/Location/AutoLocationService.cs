@@ -2,22 +2,27 @@ using Pawland.Core.Weather;
 
 namespace Pawland.Core.Location;
 
-/// <summary>自动定位服务契约（ADR-0007）：城市本身由 <see cref="ICurrentPlaceService"/> 持有。</summary>
+/// <summary>
+/// 自动定位服务契约
+/// </summary>
 public interface IAutoLocationService
 {
     LocationProbeState State { get; }
     event EventHandler? StateChanged;
 
-    /// <summary>确保当前城市可用；调用方取消只中止当前等待，不中断共享探测。</summary>
+    /// <summary>
+    /// 确保当前城市可用
+    /// </summary>
     Task<LocationPlace?> EnsureLocatedAsync(bool force = false, CancellationToken cancellationToken = default);
 
-    /// <summary>使自动定位结果失效并阻止在途探测结果回写。</summary>
+    /// <summary>
+    /// 重置自动定位状态
+    /// </summary>
     void Reset();
 }
 
 /// <summary>
-/// 自动定位服务（ADR-0007）：按当前城市或系统区域选择起始探测路径，
-/// 双向纠偏并将结果写回 <see cref="ICurrentPlaceService"/>；支持单飞去重与代际防覆盖。
+/// 自动定位服务
 /// </summary>
 public sealed class AutoLocationService : IAutoLocationService
 {

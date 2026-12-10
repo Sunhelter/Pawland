@@ -5,8 +5,7 @@ using Pawland.Core.Settings;
 namespace Pawland.Core.Weather;
 
 /// <summary>
-/// 天气胶囊统一调度服务（ADR-0007）：从 <see cref="ICurrentPlaceService"/> 读取城市，
-/// 经 <see cref="WeatherLocationResolver"/> 转换位置并按节拍与退避策略拉取天气，失败时回退缓存。
+/// 天气胶囊调度服务
 /// </summary>
 public sealed class WeatherCapsuleService
 {
@@ -97,7 +96,9 @@ public sealed class WeatherCapsuleService
         }
     }
 
-    /// <summary>从磁盘缓存预填当前快照并标记为过期，直至首次拉取成功。</summary>
+    /// <summary>
+    /// 从缓存预填当前天气快照
+    /// </summary>
     public void RestoreFromCache()
     {
         WeatherSnapshot? cached = _cache.Load();
@@ -132,7 +133,9 @@ public sealed class WeatherCapsuleService
         }
     }
 
-    /// <summary>拉取天气；同城在途请求单飞复用，单个调用方取消不影响其他等待方。</summary>
+    /// <summary>
+    /// 并发去重拉取天气
+    /// </summary>
     public Task<WeatherSnapshot> RefreshAsync(bool force = false, CancellationToken cancellationToken = default)
     {
         if (cancellationToken.IsCancellationRequested)

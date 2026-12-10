@@ -3,7 +3,9 @@ using Pawland.Core.Settings;
 
 namespace Pawland.Core.AiQuota;
 
-/// <summary>收起态 AI 槽位的单源轮播状态机：候选由快照与配置开关决定，失效时回退固定来源或首项。</summary>
+/// <summary>
+/// 收起态用量槽位轮播状态机
+/// </summary>
 public sealed class AiQuotaCarouselState
 {
     private readonly AiQuotaSettings _settings;
