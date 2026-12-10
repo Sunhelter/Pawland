@@ -2,20 +2,24 @@ using System.Diagnostics;
 using System.IO;
 using Pawland.App.Capsules;
 using Pawland.Core.Location;
+using Pawland.Core.Security;
 using Pawland.Core.Settings;
 
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 设置窗口的会话上下文（ADR-0006、ADR-0007）：把宿主已装配好的配置、存储、胶囊组合根与调度器
-/// 交给 5 个分组页共用，并统一处理「改完即存盘并让灵动岛生效」以及窗口关闭时的取消与解绑。
+/// 设置窗口导航页契约
 /// </summary>
-/// <remarks>
-/// <para>本类不新建 <c>HttpClient</c> 或 <c>DpapiSecretStore</c>：
-/// 这些都由 <see cref="CapsuleComposition"/> 持有一份，设置页只读复用，避免重复建连。</para>
-/// <para>关闭窗口时 <see cref="Dispose"/> 会取消 <see cref="Token"/> 并解绑调度器事件，
-/// 在途的城市搜索与单源刷新因此不会在窗口销毁后回到界面。</para>
-/// </remarks>
+internal interface ISettingsPage
+{
+    void Refresh();
+
+    void Detach();
+}
+
+/// <summary>
+/// 设置窗口共享会话
+/// </summary>
 internal sealed class SettingsSession : IDisposable
 {
     private readonly Action? _onSettingsApplied;
@@ -26,14 +30,6 @@ internal sealed class SettingsSession : IDisposable
     private bool _petVisible;
     private bool _disposed;
 
-    /// <param name="settings">已加载的配置对象，页面直接改它。</param>
-    /// <param name="store">配置存储；为 <see langword="null"/> 时改动只在本会话生效。</param>
-    /// <param name="settingsFilePath">配置文件路径，用于展示与打开目录。</param>
-    /// <param name="composition">胶囊组合根，提供凭据、地理编码与桥接状态机。</param>
-    /// <param name="coordinator">胶囊调度器，提供刷新入口与实时更新事件。</param>
-    /// <param name="onSettingsApplied">保存后通知宿主重新应用配置的回调。</param>
-    /// <param name="readPetVisible">读取小猫当前可见性；为 <see langword="null"/> 时退回配置值。</param>
-    /// <param name="writePetVisible">切换小猫可见性。</param>
     public SettingsSession(
         PawlandSettings settings,
         ISettingsStore? store = null,
@@ -63,41 +59,29 @@ internal sealed class SettingsSession : IDisposable
         }
     }
 
-    /// <summary>任一胶囊数据或刷新状态变化，页面据此重绘。</summary>
     public event EventHandler? Updated;
 
-    /// <summary>刷新开始或结束，页面据此启用/禁用按钮。</summary>
     public event EventHandler? RefreshStateChanged;
 
-    /// <summary>小猫可见性变化（本窗口切换或托盘切换都会触发）。</summary>
     public event EventHandler? PetVisibilityChanged;
 
     public PawlandSettings Settings { get; }
 
-    /// <summary>配置存储；为 <see langword="null"/> 时表示本次会话不持久化。</summary>
     public ISettingsStore? Store { get; }
 
-    /// <summary>配置文件路径，没有启用存储时为 <see langword="null"/>。</summary>
     public string? SettingsFilePath { get; }
 
-    /// <summary>胶囊组合根；宿主未提供时为 <see langword="null"/>，页面据此降级为只读展示。</summary>
     public CapsuleComposition? Composition { get; }
 
-    /// <summary>胶囊调度器；宿主未提供时为 <see langword="null"/>。</summary>
     public CapsuleCoordinator? Coordinator { get; }
 
-    /// <summary>当前城市的唯一真源；调度器未提供时为 <see langword="null"/>。</summary>
-    /// <remarks><see cref="ICurrentPlaceService.Changed"/> 在后台线程触发，订阅方需自行切回 UI 线程。</remarks>
+    // 后台线程触发 Changed 事件，订阅方需切回界面线程处理。
     public ICurrentPlaceService? CurrentPlace => Coordinator?.CurrentPlace;
 
-    /// <summary>共享的自动定位服务；调度器未提供时为 <see langword="null"/>。</summary>
-    /// <remarks><see cref="IAutoLocationService.StateChanged"/> 在后台线程触发，订阅方需自行切回 UI 线程。</remarks>
     public IAutoLocationService? AutoLocation => Coordinator?.AutoLocation;
 
-    /// <summary>窗口级取消令牌，关闭窗口时取消。</summary>
     public CancellationToken Token => _lifetime.Token;
 
-    /// <summary>窗口是否已关闭；晚到的异步结果据此直接丢弃。</summary>
     public bool IsClosed => _disposed;
 
     public bool IsPetVisible => _readPetVisible?.Invoke() ?? _petVisible;
@@ -114,7 +98,9 @@ internal sealed class SettingsSession : IDisposable
         PetVisibilityChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>由宿主在托盘切换可见性后同步，不重复触发写入。</summary>
+    /// <summary>
+    /// 同步外部切换的小猫显隐状态
+    /// </summary>
     public void NotifyPetVisibility(bool visible)
     {
         if (_disposed)
@@ -127,9 +113,28 @@ internal sealed class SettingsSession : IDisposable
     }
 
     /// <summary>
-    /// 保存配置并让灵动岛生效。改动即时写盘：设置页所有控件都在改动后调用本方法。
+    /// 检查安全存储槽位是否已写入非空凭据
     /// </summary>
-    /// <returns>失败原因；保存成功或本次会话不持久化时为 <see langword="null"/>。</returns>
+    public bool HasSavedSecret(string slot)
+    {
+        if (Composition is not { } composition)
+        {
+            return false;
+        }
+
+        try
+        {
+            return !string.IsNullOrWhiteSpace(composition.Secrets.ReadString(slot));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 保存配置并通知宿主应用
+    /// </summary>
     public string? SaveAndApply()
     {
         if (_disposed)
@@ -151,13 +156,14 @@ internal sealed class SettingsSession : IDisposable
             }
         }
 
-        // 即使写盘失败也继续应用：本次会话内的体验不该被磁盘权限问题挡住。
+        // 即使写盘失败也继续应用，避免磁盘权限问题阻断当前会话。
         _onSettingsApplied?.Invoke();
         return error;
     }
 
-    /// <summary>用默认浏览器打开一个链接。</summary>
-    /// <returns>已交给默认浏览器时为 <see langword="true"/>；环境不支持或启动失败时为 <see langword="false"/>。</returns>
+    /// <summary>
+    /// 用默认浏览器打开指定链接
+    /// </summary>
     public static bool TryOpenUrl(string url)
     {
         if (string.IsNullOrWhiteSpace(url))
@@ -177,12 +183,9 @@ internal sealed class SettingsSession : IDisposable
         }
     }
 
-    /// <summary>用文件资源管理器打开一个目录，失败时返回中文原因。</summary>
-    /// <returns>打开成功时为 <see langword="null"/>。</returns>
-    /// <remarks>
-    /// 交给 shell 打开目录时 <see cref="Process.Start(ProcessStartInfo)"/> 可能返回 <see langword="null"/>
-    /// （由资源管理器进程接管），这不代表失败，因此只按是否抛异常判定结果。
-    /// </remarks>
+    /// <summary>
+    /// 用文件资源管理器打开指定目录
+    /// </summary>
     public static string? TryOpenDirectory(string path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -193,6 +196,8 @@ internal sealed class SettingsSession : IDisposable
         try
         {
             Directory.CreateDirectory(path);
+
+            // Shell 接管目录打开时 Process.Start 可能返回 null，不表示失败。
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
             return null;
         }
@@ -203,7 +208,6 @@ internal sealed class SettingsSession : IDisposable
         }
     }
 
-    /// <inheritdoc />
     public void Dispose()
     {
         if (_disposed)
