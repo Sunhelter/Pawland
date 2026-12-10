@@ -2,14 +2,18 @@ using Pawland.Native.Interop;
 
 namespace Pawland.Native.Tray;
 
-/// <summary>托盘图标的点击类型。</summary>
+/// <summary>
+/// 托盘图标点击类型
+/// </summary>
 public enum TrayIconClickKind
 {
     Left,
     Right,
 }
 
-/// <summary>托盘图标点击事件参数，坐标是回调携带的屏幕像素锚点，可直接用于定位菜单。</summary>
+/// <summary>
+/// 托盘图标点击事件参数
+/// </summary>
 public sealed class TrayIconClickEventArgs(TrayIconClickKind kind, int screenX, int screenY) : EventArgs
 {
     public TrayIconClickKind Kind { get; } = kind;
@@ -19,7 +23,9 @@ public sealed class TrayIconClickEventArgs(TrayIconClickKind kind, int screenX, 
     public int ScreenY { get; } = screenY;
 }
 
-/// <summary>任务栏通知区域图标（Shell_NotifyIcon 的薄封装），回调经宿主窗口的窗口过程转交给 <see cref="ProcessCallback"/>（ADR-0004）。</summary>
+/// <summary>
+/// 系统托盘图标封装
+/// </summary>
 public sealed class TrayIcon : IDisposable
 {
     private const uint IconId = 1;

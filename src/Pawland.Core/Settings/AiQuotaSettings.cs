@@ -3,8 +3,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.Core.Settings;
 
 /// <summary>
-/// 模型用量胶囊配置（ADR-0007、ADR-0008）：保存各来源的开关、备注与刷新节奏；
-/// 个人 API Key 均经由 <see cref="Pawland.Core.Security.ISecretStore"/> 保存。
+/// 模型用量胶囊配置
 /// </summary>
 public sealed class AiQuotaSettings
 {
@@ -21,13 +20,11 @@ public sealed class AiQuotaSettings
     public const int DefaultCarouselIntervalSeconds = 15;
 
     public const int MaxAccountLabelLength = 24;
-
-    /// <summary>Google 家族共享备注在 <see cref="AccountLabels"/> 中的键名。</summary>
     public const string GoogleAccountLabelKey = "Google";
 
     public const int DefaultBridgePort = 19820;
 
-    /// <summary>避开需管理员权限的 1024 以下端口。</summary>
+    // 避开需管理员权限的 1024 以下端口。
     public const int MinBridgePort = 1024;
 
     public const int MaxBridgePort = 65535;
@@ -39,10 +36,7 @@ public sealed class AiQuotaSettings
     public bool DeepSeekWebEnabled { get; set; }
     public bool StitchWebEnabled { get; set; }
 
-    /// <summary>已添加账号的来源清单，用于区分「未接入」与「已暂停更新」。</summary>
     public List<string> AttachedProviders { get; set; } = [];
-
-    /// <summary>各来源备注别名（仅用于界面区分账号，非敏感信息）。</summary>
     public Dictionary<string, string> AccountLabels { get; set; } = [];
 
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
@@ -50,8 +44,6 @@ public sealed class AiQuotaSettings
     public AiQuotaCarouselMode CarouselMode { get; set; } = AiQuotaCarouselMode.OnLatestRefresh;
     public int CarouselIntervalSeconds { get; set; } = DefaultCarouselIntervalSeconds;
     public AiQuotaProviderKind FixedCarouselProvider { get; set; } = AiQuotaProviderKind.GeminiWeb;
-
-    /// <summary>篡改猴脚本本地回环桥接端口（仅绑定 <c>127.0.0.1</c>）。</summary>
     public int BridgePort { get; set; } = DefaultBridgePort;
 
     public bool IsProviderEnabled(AiQuotaProviderKind kind) => kind switch
@@ -111,7 +103,9 @@ public sealed class AiQuotaSettings
 
     public bool HasAnyEnabledGoogleProvider() => AiQuotaSettingsText.GoogleProviders.Any(IsProviderEnabled);
 
-    /// <summary>读取 Google 家族共享备注；优先共享键，回退读取子产品键。</summary>
+    /// <summary>
+    /// 读取 Google 家族共享备注
+    /// </summary>
     public string GetGoogleAccountLabel()
     {
         string shared = ReadLabel(GoogleAccountLabelKey);
@@ -132,7 +126,9 @@ public sealed class AiQuotaSettings
         return string.Empty;
     }
 
-    /// <summary>写入或清除 Google 家族共享备注，并清除子产品上的冗余备注键。</summary>
+    /// <summary>
+    /// 写入 Google 家族共享备注
+    /// </summary>
     public void SetGoogleAccountLabel(string? label)
     {
         WriteLabel(GoogleAccountLabelKey, label);
@@ -143,7 +139,9 @@ public sealed class AiQuotaSettings
         }
     }
 
-    /// <summary>仅批量启停已接入的 Google 子产品，避免误启用未添加来源。</summary>
+    /// <summary>
+    /// 批量启停已接入 Google 子产品
+    /// </summary>
     public bool SetGoogleProvidersEnabled(bool enabled)
     {
         bool changed = false;

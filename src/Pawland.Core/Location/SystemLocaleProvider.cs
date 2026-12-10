@@ -2,7 +2,9 @@ using System.Globalization;
 
 namespace Pawland.Core.Location;
 
-/// <summary>系统区域与显示语言读取契约（ADR-0007），提供首次自动定位方向信号与各接口语言参数。</summary>
+/// <summary>
+/// 系统区域与语言信号契约
+/// </summary>
 public interface ISystemLocaleProvider
 {
     string RegionFormat { get; }
@@ -14,8 +16,7 @@ public interface ISystemLocaleProvider
 }
 
 /// <summary>
-/// 基于 .NET 区域格式与显示语言读取系统信号（ADR-0007），不引入平台互操作。
-/// 不支持的语言统一回退 <see cref="FallbackLanguage"/>。
+/// 系统区域与语言信号读取
 /// </summary>
 public sealed class SystemLocaleProvider : ISystemLocaleProvider
 {

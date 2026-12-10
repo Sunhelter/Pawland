@@ -4,7 +4,9 @@ using Pawland.Native.Interop;
 
 namespace Pawland.Native.Windowing;
 
-/// <summary>HwndSource 钩子需要匹配的消息号，原生常量在 <see cref="WindowingInterop"/> 中不可见，这里按需公开转发。</summary>
+/// <summary>
+/// 窗口过程常用消息号
+/// </summary>
 public static class WindowMessage
 {
     public const int HitTest = WindowingInterop.WM_NCHITTEST;
@@ -14,7 +16,9 @@ public static class WindowMessage
     public const int SettingChange = WindowingInterop.WM_SETTINGCHANGE;
 }
 
-/// <summary>扩展窗口样式（GWL_EXSTYLE）的位运算，纯函数以便脱离窗口验证掩码行为。</summary>
+/// <summary>
+/// 扩展窗口样式位运算
+/// </summary>
 public static class ExtendedWindowStyle
 {
     public const int ToolWindow = 0x0000_0080;
@@ -27,7 +31,7 @@ public static class ExtendedWindowStyle
     // WS_EX_APPWINDOW 会覆盖 WS_EX_TOOLWINDOW 的效果，置工具窗样式时必须一并清除。
     public const int AppWindow = 0x0004_0000;
 
-    // 桌面窗口必须同时具备的样式组合（ADR-0006）。
+    // 桌面悬浮窗口必须同时具备的样式组合。
     public const int NonActivatingToolWindowMask = NoActivate | ToolWindow;
 
     public static int AddNonActivatingToolWindow(int exStyle)
@@ -42,7 +46,9 @@ public static class ExtendedWindowStyle
     public static bool HasTopMost(int exStyle) => (exStyle & TopMost) == TopMost;
 }
 
-/// <summary>窗口宿主样式操作，把 <see cref="ExtendedWindowStyle"/> 的位掩码落到真实 HWND 上；句柄无效或调用失败一律返回 <see langword="false"/>。</summary>
+/// <summary>
+/// Win32 窗口宿主操作
+/// </summary>
 public static class WindowHost
 {
     // 应在窗口首次显示前调用（WPF 的 SourceInitialized），否则任务栏图标要等外壳下次刷新才消失。
@@ -158,7 +164,9 @@ public static class WindowHost
     }
 }
 
-/// <summary>系统背景材质（DWMWA_SYSTEMBACKDROP_TYPE），取值对应 DWM_SYSTEMBACKDROP_TYPE 且从 1 起。</summary>
+/// <summary>
+/// DWM 系统背景材质
+/// </summary>
 public enum SystemBackdropType
 {
     None = 1,
@@ -167,7 +175,9 @@ public enum SystemBackdropType
     TabbedWindow = 4,
 }
 
-/// <summary>窗口圆角偏好（DWMWA_WINDOW_CORNER_PREFERENCE），取值对应 DWM_WINDOW_CORNER_PREFERENCE。</summary>
+/// <summary>
+/// DWM 窗口圆角偏好
+/// </summary>
 public enum WindowCornerPreference
 {
     Default = 0,
@@ -176,7 +186,9 @@ public enum WindowCornerPreference
     RoundSmall = 3,
 }
 
-/// <summary>DWM 原生材质与窗口外观（ADR-0006），旧版 Windows 上只返回 <see langword="false"/>，由调用方回退实色背景。</summary>
+/// <summary>
+/// DWM 材质与窗口外观
+/// </summary>
 public static unsafe class DwmWindow
 {
     public static bool TrySetBackdrop(IntPtr handle, SystemBackdropType backdrop)
@@ -201,7 +213,9 @@ public static unsafe class DwmWindow
     }
 }
 
-/// <summary>拖拽期间的 Esc 监听：用 RegisterHotKey 把 Esc 挂到指定窗口，非激活窗口也能收到 WM_HOTKEY。</summary>
+/// <summary>
+/// 拖拽取消热键管理
+/// </summary>
 public static class WindowHotkey
 {
     public const int CancelDragHotkeyId = 0x5041;

@@ -5,7 +5,9 @@ using Pawland.Core.Security;
 
 namespace Pawland.Core.AiQuota.Bridge;
 
-/// <summary>桥接服务的配对状态机（ADR-0008）：持久令牌与一次性配对码，比较一律走恒定时间实现。</summary>
+/// <summary>
+/// 桥接配对认证状态机
+/// </summary>
 public sealed class QuotaBridgeAuth
 {
     public const int TokenByteCount = 32;

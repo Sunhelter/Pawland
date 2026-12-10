@@ -4,14 +4,18 @@ using Pawland.Native.Interop;
 
 namespace Pawland.Native.Windowing;
 
-/// <summary>Win32 RECT 与 <see cref="PixelRect"/> 的转换，避免各处重复拼宽度与高度。</summary>
+/// <summary>
+/// Win32 矩形转换工具
+/// </summary>
 internal static class RectAdapter
 {
     internal static PixelRect ToPixelRect(RECT rect)
         => new(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top);
 }
 
-/// <summary>DIP 与物理像素换算（ADR-0002），纯函数，DPI 由调用方从 <see cref="MonitorQuery"/> 取得后传入。</summary>
+/// <summary>
+/// DIP 与物理像素换算
+/// </summary>
 public static class DpiConversion
 {
     // 只适用于尺寸与同一 DPI 下的局部坐标：跨屏全局坐标须先减去所在显示器原点再换算，否则混合 DPI 会整体错位。
@@ -40,7 +44,9 @@ public static class DpiConversion
         => new(ToDips(point.X, dpi), ToDips(point.Y, dpi));
 }
 
-/// <summary>指针位置查询：非激活窗口收不到焦点事件，自绘拖拽与悬停判定只能查询系统指针位置（ADR-0002）。</summary>
+/// <summary>
+/// 系统指针位置查询
+/// </summary>
 public static class CursorQuery
 {
     public static PixelPoint? TryGetPosition()
@@ -54,13 +60,17 @@ public static class CursorQuery
     }
 }
 
-/// <summary>单个显示器的几何与缩放信息：Monitor 为 rcMonitor（含任务栏），WorkArea 为 rcWork（不含任务栏），吸附与钳制只用后者（ADR-0002）。</summary>
+/// <summary>
+/// 显示器几何与缩放信息
+/// </summary>
 public readonly record struct MonitorInfo(PixelRect Monitor, PixelRect WorkArea, uint Dpi)
 {
     public double Scale => DpiConversion.Scale(Dpi);
 }
 
-/// <summary>显示器查询：按屏幕点或窗口句柄取所在显示器的工作区、显示器范围与 DPI，结果统一为物理像素（ADR-0002）。</summary>
+/// <summary>
+/// 显示器工作区与 DPI 查询
+/// </summary>
 public static class MonitorQuery
 {
     public static MonitorInfo Primary

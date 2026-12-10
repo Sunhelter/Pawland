@@ -3,35 +3,32 @@ using System.Text;
 namespace Pawland.Core.Security;
 
 /// <summary>
-/// 按逻辑槽位键读写敏感凭据的存储契约（ADR-0007）。实现负责加密保护，
-/// 槽位名须满足 <see cref="SecretSlots.IsValid"/>，非法槽位应抛出 <see cref="ArgumentException"/>。
+/// 凭据加密存储契约
 /// </summary>
 public interface ISecretStore
 {
-    /// <summary>读取指定槽位的明文凭据字节；不存在或无法解密时返回 <see langword="null"/>。</summary>
+    /// <summary>
+    /// 读取指定槽位明文凭据
+    /// </summary>
     byte[]? Read(string slot);
 
-    /// <summary>加密并保存指定槽位的明文凭据字节（实现应复制数组而非持有引用）。</summary>
+    /// <summary>
+    /// 加密并保存凭据字节
+    /// </summary>
     void Write(string slot, byte[] value);
 
     bool Delete(string slot);
 }
 
 /// <summary>
-/// 凭据槽位命名约束与标准槽位常量。槽位名可能作为文件名使用，
-/// 因此禁止 <c>.</c> / <c>..</c>、首尾点号及连续两点，防止路径语义变化或目录穿越。
+/// 凭据槽位名与约束
 /// </summary>
 public static class SecretSlots
 {
     public const int MaxLength = 64;
 
-    /// <summary>和风天气 API Key（ADR-0007）。</summary>
     public const string QWeatherKey = "qweather-key";
-
-    /// <summary>OpenCode Go 个人 API Key（ADR-0007）。</summary>
     public const string OpenCodeGoApiKey = "opencode-go-api-key";
-
-    /// <summary>篡改猴脚本与本地回环桥接服务之间的配对令牌（ADR-0008）。</summary>
     public const string UserscriptBridgeToken = "userscript.bridge.token";
 
     public static bool IsValid(string? slot)
@@ -64,7 +61,9 @@ public static class SecretSlots
     }
 }
 
-/// <summary>按 UTF-8 字符串读写凭据的扩展方法。</summary>
+/// <summary>
+/// 凭据 UTF-8 读写扩展
+/// </summary>
 public static class SecretStoreExtensions
 {
     public static string? ReadString(this ISecretStore store, string slot)

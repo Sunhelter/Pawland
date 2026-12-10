@@ -5,7 +5,9 @@ using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota.Providers;
 
-/// <summary>Google Stitch 网页额度源：解析 Wiz <c>batchexecute</c> 响应。</summary>
+/// <summary>
+/// Stitch 网页额度源
+/// </summary>
 public sealed class StitchWebQuotaProvider : IAiQuotaProvider
 {
     // 协议常量：设置页地址、批量执行端点与读取每日积分的 RPC 标识。

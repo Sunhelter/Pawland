@@ -3,13 +3,17 @@ using System.Text.Json;
 
 namespace Pawland.Core.Location;
 
-/// <summary>「其他地区」出口 IP 归属查询契约：只读查询，不携带任何凭据。</summary>
+/// <summary>
+/// 出口 IP 归属查询契约
+/// </summary>
 public interface IGlobalIpLocationLookup
 {
     Task<LocationPlace?> LookupAsync(CancellationToken cancellationToken = default);
 }
 
-/// <summary>基于 <c>ipwho.is</c> 的出口 IP 归属查询，作为「其他地区」自动定位主源。</summary>
+/// <summary>
+/// ipwho.is 出口 IP 查询
+/// </summary>
 public sealed class IpWhoisLocationLookup : IGlobalIpLocationLookup
 {
     public const string DefaultEndpoint = "https://ipwho.is/";
@@ -105,7 +109,9 @@ public sealed class IpWhoisLocationLookup : IGlobalIpLocationLookup
     }
 }
 
-/// <summary>基于 <c>get.geojs.io</c> 的出口 IP 归属查询，作为「其他地区」自动定位热备源。</summary>
+/// <summary>
+/// geojs.io 出口 IP 查询
+/// </summary>
 public sealed class GeoJsLocationLookup : IGlobalIpLocationLookup
 {
     public const string DefaultEndpoint = "https://get.geojs.io/v1/ip/geo.json";
@@ -185,7 +191,9 @@ public sealed class GeoJsLocationLookup : IGlobalIpLocationLookup
     }
 }
 
-/// <summary>定位模块共用只读 HTTP 请求封装：非 2xx、网络失败与超时返回 <see langword="null"/>，主动取消正常上抛。</summary>
+/// <summary>
+/// 定位只读 HTTP 封装
+/// </summary>
 internal static class LocationHttp
 {
     internal static async Task<string?> GetAsync(HttpClient client, Uri uri, CancellationToken cancellationToken)
@@ -217,7 +225,9 @@ internal static class LocationHttp
     }
 }
 
-/// <summary>定位响应 JSON 取值助手：兼容数字与数字字符串并拒绝非有限数。</summary>
+/// <summary>
+/// 定位 JSON 取值辅助
+/// </summary>
 internal static class LocationJson
 {
     internal static string ReadString(JsonElement parent, string propertyName)

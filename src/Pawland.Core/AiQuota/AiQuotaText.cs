@@ -5,7 +5,9 @@ using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota;
 
-/// <summary>额度解析公共助手：快照构造、比例归一化、倒计时对齐、邮箱脱敏与大小写不敏感 JSON 读取。</summary>
+/// <summary>
+/// 额度解析公共辅助
+/// </summary>
 internal static partial class AiQuotaText
 {
     internal const string AntiHijackPrefix = ")]}'";

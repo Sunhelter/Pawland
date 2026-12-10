@@ -4,8 +4,7 @@ using System.Text;
 namespace Pawland.Core.Diagnostics;
 
 /// <summary>
-/// 按天分文件的日志写入器：每天一个 <c>yyyyMMdd.log</c>，单行清洗落盘，
-/// 并按 <see cref="Policy"/> 清理超期与超容量的历史文件。
+/// 按天分文件日志写入器
 /// </summary>
 internal sealed class DailyLogFile
 {
@@ -15,7 +14,7 @@ internal sealed class DailyLogFile
     private const int DateLength = 8;
     private const string DateFormat = "yyyyMMdd";
 
-    /// <summary>累计写入达到 64 KB 后触发一次清理，避免每次追加都枚举目录。</summary>
+    // 累计写入 64 KB 后触发一次清理，避免每次追加都枚举目录。
     private const long CleanupWriteThresholdBytes = 64 * 1024;
 
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
@@ -56,7 +55,7 @@ internal sealed class DailyLogFile
         }
     }
 
-    /// <summary>统一换算为本机时间，保证文件名日期与行首时间戳不跨天错位。</summary>
+    // 统一换算为本机时间，保证文件名日期与行首时间戳不跨天错位。
     internal static DateTimeOffset Normalize(DateTimeOffset timestamp) => timestamp.ToLocalTime();
 
     internal string FilePathFor(DateTimeOffset timestamp)
@@ -130,7 +129,7 @@ internal sealed class DailyLogFile
         }
     }
 
-    /// <summary>折叠控制字符与连续空白为单个空格并截断超长文本，确保每条日志仅占一行。</summary>
+    // 折叠控制字符与连续空白并截断超长文本，确保每条日志占一行。
     internal static string Sanitize(string? value, string fallback)
     {
         if (string.IsNullOrWhiteSpace(value))

@@ -1,23 +1,26 @@
 namespace Pawland.Core.Forms;
 
-/// <summary>灵动岛收起态的两种外观形态（ADR-0006）。</summary>
+/// <summary>
+/// 灵动岛外观形态
+/// </summary>
 public enum IslandAppearance
 {
-    /// <summary>悬浮胶囊态：原生 Acrylic，距工作区边缘保留可配置留白。</summary>
     FloatingCapsule = 0,
-
-    /// <summary>物理刘海附着态：平齐贴紧工作区边缘，反向圆角随停靠边翻转。</summary>
     NotchAttached = 1,
 }
 
-/// <summary>灵动岛定位方式（ADR-0002、ADR-0006）。</summary>
+/// <summary>
+/// 灵动岛定位方式
+/// </summary>
 public enum IslandPositionMode
 {
     Docked = 0,
     Free = 1,
 }
 
-/// <summary>灵动岛停靠的工作区边缘（ADR-0002、ADR-0006）。</summary>
+/// <summary>
+/// 灵动岛停靠边缘
+/// </summary>
 public enum IslandDockEdge
 {
     Top = 0,
@@ -26,7 +29,9 @@ public enum IslandDockEdge
     Right = 3,
 }
 
-/// <summary>展开态 Flyout 相对收起态胶囊的弹出方向（ADR-0006）。</summary>
+/// <summary>
+/// 展开卡片弹出方向
+/// </summary>
 public enum FlyoutDirection
 {
     Down = 0,
@@ -35,22 +40,24 @@ public enum FlyoutDirection
     Left = 3,
 }
 
-/// <summary>展开态 Flyout 的弹出方向与物理像素落点。</summary>
+/// <summary>
+/// 展开卡片落点
+/// </summary>
 public readonly record struct FlyoutPlacement(FlyoutDirection Direction, PixelPoint Position);
 
-/// <summary>灵动岛拖拽释放后的停靠判定结果（ADR-0002、ADR-0006）。</summary>
+/// <summary>
+/// 灵动岛停靠判定结果
+/// </summary>
 public readonly record struct IslandDockPlacement(
     IslandPositionMode Mode,
     IslandDockEdge Edge,
     PixelPoint Position);
 
 /// <summary>
-/// 灵动岛拖拽释放后的停靠判定纯函数（ADR-0002）：比较窗口边缘与工作区边缘距离，
-/// 超过阈值则留在钳制后的自由位置。
+/// 灵动岛停靠判定
 /// </summary>
 public static class IslandDocking
 {
-    /// <summary>默认停靠阈值，24 逻辑像素（ADR-0002）。</summary>
     public const double DefaultSnapThresholdDip = 24.0;
 
     public static IslandDockPlacement Resolve(
@@ -102,12 +109,10 @@ public static class IslandDocking
 }
 
 /// <summary>
-/// 灵动岛收起态胶囊与展开态 Flyout 的位置摆放纯函数（ADR-0006）：
-/// 仅计算物理像素坐标，不修改固定窗口尺寸。
+/// 灵动岛与展开卡片定位
 /// </summary>
 public static class IslandPlacement
 {
-    /// <summary>胶囊与 Flyout 之间的默认留白（8 逻辑像素）。</summary>
     public const double DefaultFlyoutGapDip = 8.0;
 
     public static PixelPoint CapsuleTopCenter(PixelSize capsuleSize, PixelRect workArea)
@@ -129,7 +134,9 @@ public static class IslandPlacement
         return WorkAreaGeometry.ClampToWorkArea(centered, flyoutSize, workArea);
     }
 
-    /// <summary>按外观、停靠边与留白计算胶囊落点；附着态固定 0 px 平齐贴边。</summary>
+    /// <summary>
+    /// 按外观与停靠边计算胶囊落点
+    /// </summary>
     public static PixelPoint CapsuleFor(
         PixelSize capsuleSize,
         PixelRect workArea,
@@ -139,6 +146,7 @@ public static class IslandPlacement
     {
         NumericGuard.NonNegative(edgeMarginPixels, nameof(edgeMarginPixels));
 
+        // 附着态固定 0 px 平齐贴边。
         double margin = appearance == IslandAppearance.NotchAttached ? 0.0 : edgeMarginPixels;
 
         PixelPoint target = edge switch
@@ -160,7 +168,9 @@ public static class IslandPlacement
         return WorkAreaGeometry.ClampToWorkArea(target, capsuleSize, workArea);
     }
 
-    /// <summary>计算 Flyout 弹出方向与钳制后的落点：优先沿停靠边向外弹出，空间不足时改选剩余空间最大方向。</summary>
+    /// <summary>
+    /// 计算展开卡片弹出方向与落点
+    /// </summary>
     public static FlyoutPlacement ResolveFlyout(
         PixelRect capsuleBounds,
         PixelSize flyoutSize,

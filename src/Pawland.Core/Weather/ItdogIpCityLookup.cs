@@ -2,18 +2,21 @@ using System.Text.Json;
 
 namespace Pawland.Core.Weather;
 
-/// <summary>按出口 IP 查询归属城市的只读契约（ADR-0007）。</summary>
+/// <summary>
+/// 出口 IP 城市查询契约
+/// </summary>
 public interface IIpCityLookup
 {
     Task<IpCityResult?> LookupAsync(CancellationToken cancellationToken = default);
 }
 
-/// <summary>出口 IP 归属地查询结果。</summary>
+/// <summary>
+/// 出口 IP 城市查询结果
+/// </summary>
 public sealed record IpCityResult(string Ip, string City, string Region);
 
 /// <summary>
-/// 基于 <c>https://ipv4.itdog.cn/</c> 的出口 IP 归属地查询（ADR-0007），
-/// 只做只读 GET 并自动跳过末段运营商名称。
+/// ipv4.itdog.cn 出口 IP 查询
 /// </summary>
 public sealed class ItdogIpCityLookup : IIpCityLookup
 {
@@ -109,7 +112,9 @@ public sealed class ItdogIpCityLookup : IIpCityLookup
         => CarrierNames.Any(carrier => value.Contains(carrier, StringComparison.Ordinal));
 }
 
-/// <summary>行政区名后缀归一化与比较（ADR-0007）。</summary>
+/// <summary>
+/// 行政区名后缀归一化
+/// </summary>
 internal static class RegionName
 {
     // 按长度降序排列，避免短后缀先于复合后缀命中。

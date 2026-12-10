@@ -405,7 +405,6 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// <summary>
     /// 生成配对页地址
     /// </summary>
-    // 配对码单次使用即作废。
     public Uri? IssueBridgePairingUri()
     {
         if (_bridge is not QuotaBridgeServer bridge || !bridge.IsRunning)

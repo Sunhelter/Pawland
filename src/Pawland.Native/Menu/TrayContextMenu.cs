@@ -2,7 +2,9 @@ using Pawland.Native.Interop;
 
 namespace Pawland.Native.Menu;
 
-/// <summary>托盘右键菜单（原生 TrackPopupMenuEx），文案与业务语义全部由调用方传入（ADR-0004）。</summary>
+/// <summary>
+/// 托盘右键弹出菜单
+/// </summary>
 public sealed class TrayContextMenu : IDisposable
 {
     private readonly IntPtr _handle;

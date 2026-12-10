@@ -1,15 +1,13 @@
 namespace Pawland.Core.Physics;
 
 /// <summary>
-/// 一维二阶阻尼弹簧（运动方程 <c>x'' = -k(x - target) - c x'</c>），
-/// 采用固定步长半隐式欧拉积分；收敛后立即贴合目标并标记 <see cref="IsSettled"/>，
-/// 供渲染层在收敛当帧取消订阅以保持静止零功耗。
+/// 一维二阶阻尼弹簧
 /// </summary>
 public sealed class Spring
 {
     public const double DefaultSubstepSeconds = 1.0 / 240.0;
 
-    /// <summary>单帧推进上限（秒），避免长卡顿后位置大幅跳变。</summary>
+    // 限制单帧最大推进步长，避免长卡顿后位置跳变。
     public const double MaxFrameSeconds = 0.25;
 
     public const double DefaultStiffness = 300.0;
@@ -63,7 +61,6 @@ public sealed class Spring
         }
     }
 
-    /// <summary>阻尼系数 c；临界阻尼为 <c>2 * sqrt(k)</c>。</summary>
     public double Damping
     {
         get => _damping;
@@ -123,7 +120,9 @@ public sealed class Spring
         Settle();
     }
 
-    /// <summary>按固定子步长推进一个帧间隔；非正数或非有限步长将被忽略。</summary>
+    /// <summary>
+    /// 按固定子步长推进一帧
+    /// </summary>
     public bool Step(double deltaSeconds)
     {
         if (_settled || !double.IsFinite(deltaSeconds) || deltaSeconds <= 0.0)
@@ -169,7 +168,9 @@ public sealed class Spring
     }
 }
 
-/// <summary>由两个相互独立的一维 <see cref="Spring"/> 组成的二维弹簧。</summary>
+/// <summary>
+/// 二维独立阻尼弹簧
+/// </summary>
 public sealed class Spring2D
 {
     public Spring2D(Spring horizontal, Spring vertical)

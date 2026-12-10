@@ -1,17 +1,20 @@
 namespace Pawland.Core.Forms;
 
-/// <summary>平台无关的物理像素坐标点，原点为主显示器左上角（ADR-0002）。</summary>
+/// <summary>
+/// 物理像素坐标点
+/// </summary>
 public readonly record struct PixelPoint(double X, double Y);
 
-/// <summary>平台无关的物理像素尺寸。</summary>
+/// <summary>
+/// 物理像素尺寸
+/// </summary>
 public readonly record struct PixelSize(double Width, double Height)
 {
     public bool IsEmpty => Width <= 0.0 || Height <= 0.0;
 }
 
 /// <summary>
-/// 平台无关的物理像素矩形，锚定显示器工作区 <c>rcWork</c> 而非 <c>rcMonitor</c>，
-/// 避免与任务栏或自动隐藏任务栏重叠（ADR-0002）。
+/// 物理像素矩形
 /// </summary>
 public readonly record struct PixelRect(double Left, double Top, double Width, double Height)
 {
@@ -26,7 +29,6 @@ public readonly record struct PixelRect(double Left, double Top, double Width, d
     public PixelPoint TopLeft => new(Left, Top);
     public PixelPoint BottomRight => new(Right, Bottom);
 
-    /// <summary>判断两个矩形是否存在面积大于零的重叠区域（空矩形恒为不重叠）。</summary>
     public bool IntersectsWith(PixelRect other)
         => !IsEmpty
             && !other.IsEmpty
@@ -36,10 +38,14 @@ public readonly record struct PixelRect(double Left, double Top, double Width, d
             && other.Top < Bottom;
 }
 
-/// <summary>工作区几何纯函数：以物理像素执行边界钳制与默认落点计算。</summary>
+/// <summary>
+/// 工作区几何钳制与落点
+/// </summary>
 public static class WorkAreaGeometry
 {
-    /// <summary>将窗口左上角钳制到工作区内；窗口大于工作区时退化为贴左上边界。</summary>
+    /// <summary>
+    /// 钳制窗口左上角到工作区
+    /// </summary>
     public static PixelPoint ClampToWorkArea(PixelPoint position, PixelSize windowSize, PixelRect workArea)
     {
         NumericGuard.Finite(position.X, nameof(position));
@@ -55,7 +61,9 @@ public static class WorkAreaGeometry
             ClampAxis(position.Y, windowSize.Height, workArea.Top, workArea.Bottom));
     }
 
-    /// <summary>计算自由态默认落点（工作区右下角，ADR-0002）。</summary>
+    /// <summary>
+    /// 计算自由态默认右下角落点
+    /// </summary>
     public static PixelPoint DefaultFreePosition(PixelSize windowSize, PixelRect workArea, double marginPixels = 0.0)
     {
         NumericGuard.NonNegative(marginPixels, nameof(marginPixels));
@@ -88,7 +96,9 @@ public static class WorkAreaGeometry
             && position.Y + windowSize.Height <= workArea.Bottom + tolerancePixels;
     }
 
-    /// <summary>计算贴合工作区顶边的水平居中落点（ADR-0006）。</summary>
+    /// <summary>
+    /// 计算顶边水平居中落点
+    /// </summary>
     public static PixelPoint TopCenter(PixelSize windowSize, PixelRect workArea)
         => ClampToWorkArea(new PixelPoint(workArea.CenterX - (windowSize.Width / 2.0), workArea.Top), windowSize, workArea);
 
@@ -101,7 +111,9 @@ public static class WorkAreaGeometry
     }
 }
 
-/// <summary>将视图画布局部 DIP 轮廓换算为屏幕物理像素矩形的纯函数（ADR-0002、ADR-0003）。</summary>
+/// <summary>
+/// 轮廓坐标屏幕换算
+/// </summary>
 public static class OutlineComposer
 {
     public static IReadOnlyList<PixelRect> ToScreen(IReadOnlyList<PixelRect> localBounds, PixelPoint windowOrigin, double scale)

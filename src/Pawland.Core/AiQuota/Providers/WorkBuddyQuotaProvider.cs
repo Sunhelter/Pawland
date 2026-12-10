@@ -3,7 +3,9 @@ using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota.Providers;
 
-/// <summary>WorkBuddy（含 CodeBuddy）额度源：解析积分汇总响应。</summary>
+/// <summary>
+/// WorkBuddy 网页额度源
+/// </summary>
 public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 {
     // 协议常量：只读汇总接口路径、用量页地址与额度展示单位。

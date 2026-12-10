@@ -4,7 +4,9 @@ using Pawland.Core.Capsules;
 
 namespace Pawland.Core.AiQuota.Providers;
 
-/// <summary>Gemini 会话在本次解析后的处置结论。</summary>
+/// <summary>
+/// Gemini 会话解析状态
+/// </summary>
 public enum GeminiSessionState
 {
     Valid = 0,
@@ -18,10 +20,14 @@ public enum GeminiSessionState
     Unknown = 4,
 }
 
-/// <summary>GraphQL 响应的一次解析结果：快照与会话状态。</summary>
+/// <summary>
+/// Gemini 响应解析结果
+/// </summary>
 public readonly record struct GeminiGraphQlResult(AiQuotaSnapshot Snapshot, GeminiSessionState State);
 
-/// <summary>Gemini Web 额度源：解析 <c>executeQuery</c> 响应。</summary>
+/// <summary>
+/// Gemini 网页额度源
+/// </summary>
 public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
 {
     // 协议常量：用量页地址、额度池标识与展示标签。

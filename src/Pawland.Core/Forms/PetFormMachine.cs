@@ -1,6 +1,8 @@
 namespace Pawland.Core.Forms;
 
-/// <summary>小猫与灵动岛共享的实体形态（ADR-0002）。</summary>
+/// <summary>
+/// 小猫实体形态
+/// </summary>
 public enum PetForm
 {
     Free,
@@ -9,12 +11,13 @@ public enum PetForm
     Islanded,
 }
 
-/// <summary>一次拖拽会话的起点记录，用于取消时回退至拖拽前的形态与位置（ADR-0002）。</summary>
+/// <summary>
+/// 拖拽会话起点记录
+/// </summary>
 public readonly record struct DragSession(PetForm OriginForm, PixelPoint OriginPosition, PixelPoint OriginPointer);
 
 /// <summary>
-/// 形态状态机（ADR-0002）：管理桌面自由态与灵动岛态切换，以及拖拽会话与取消回退。
-/// 吸附判定由外部通过 <see cref="SnapEvaluator"/> 计算后传入 <see cref="EndDrag"/>。
+/// 形态与拖拽状态机
 /// </summary>
 public sealed class PetFormMachine
 {
@@ -34,10 +37,14 @@ public sealed class PetFormMachine
     public PetForm Form { get; private set; } = PetForm.Free;
     public PixelPoint Position { get; private set; }
 
-    /// <summary>进行中的拖拽会话；在 <see cref="PetForm.Snapping"/> 期间仍保留以支持中途取消回退。</summary>
+    /// <summary>
+    /// 进行中的拖拽会话
+    /// </summary>
     public DragSession? ActiveDrag => _drag;
 
-    /// <summary><see cref="PetForm.Snapping"/> 期间的弹簧插值终点；其余形态为 <see langword="null"/>。</summary>
+    /// <summary>
+    /// 吸附过渡弹簧终点
+    /// </summary>
     public PixelPoint? SnapTarget { get; private set; }
 
     public double DetachThresholdPixels

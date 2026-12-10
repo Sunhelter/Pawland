@@ -5,7 +5,9 @@ using Pawland.Core.Storage;
 
 namespace Pawland.Core.Settings;
 
-/// <summary>配置存储契约：读取失败回退默认值，写入具备原子性（ADR-0005）。</summary>
+/// <summary>
+/// 配置存储契约
+/// </summary>
 public interface ISettingsStore
 {
     string FilePath { get; }
@@ -14,8 +16,7 @@ public interface ISettingsStore
 }
 
 /// <summary>
-/// 基于 <see cref="System.Text.Json"/> 的配置文件存储：写入采用「临时文件 + 原子替换」，
-/// 读取损坏时隔离主文件并回退到备份或默认值（ADR-0005）。
+/// JSON 配置文件存储
 /// </summary>
 public sealed class JsonSettingsStore : ISettingsStore
 {
@@ -149,7 +150,9 @@ public sealed class JsonSettingsStore : ISettingsStore
     }
 }
 
-/// <summary>配置序列化的源生成上下文（ADR-0005），兼顾启动开销与裁剪/AOT 兼容性。</summary>
+/// <summary>
+/// 配置序列化上下文
+/// </summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
@@ -165,7 +168,9 @@ internal sealed partial class SettingsJsonContext : JsonSerializerContext
 {
 }
 
-/// <summary>Pawland 在用户目录下的固定路径约定。</summary>
+/// <summary>
+/// 用户目录路径约定
+/// </summary>
 public static class PawlandPaths
 {
     public const string AppFolderName = "Pawland";

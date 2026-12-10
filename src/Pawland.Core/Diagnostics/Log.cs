@@ -1,6 +1,8 @@
 namespace Pawland.Core.Diagnostics;
 
-/// <summary>日志级别；数值越大越严重，低于最低级别的记录不落盘。</summary>
+/// <summary>
+/// 日志级别
+/// </summary>
 public enum LogLevel
 {
     Debug = 0,
@@ -9,7 +11,9 @@ public enum LogLevel
     Error = 3,
 }
 
-/// <summary>日志目录容量上限单位（按 <c>1024</c> 进制换算，枚举名同步用于配置文件序列化）。</summary>
+/// <summary>
+/// 日志容量上限单位
+/// </summary>
 public enum LogSizeUnit
 {
     KB = 0,
@@ -17,7 +21,9 @@ public enum LogSizeUnit
     GB = 2,
 }
 
-/// <summary>日志自动清理的日历期限单位（枚举名同步用于配置文件序列化）。</summary>
+/// <summary>
+/// 日志清理期限单位
+/// </summary>
 public enum LogRetentionUnit
 {
     Days = 0,
@@ -25,7 +31,9 @@ public enum LogRetentionUnit
     Years = 2,
 }
 
-/// <summary>一次日志清理的结果：已删除的按天日志文件数与释放的字节数。</summary>
+/// <summary>
+/// 日志清理结果
+/// </summary>
 public readonly record struct LogCleanupResult(int DeletedFiles, long FreedBytes)
 {
     public static LogCleanupResult Empty => default;
@@ -33,8 +41,7 @@ public readonly record struct LogCleanupResult(int DeletedFiles, long FreedBytes
 }
 
 /// <summary>
-/// 日志保留策略（容量上限与清理期限）。<see langword="default"/> 或非正值经
-/// <see cref="Normalized"/> 收敛至默认策略，避免退化为过小阈值误删日志。
+/// 日志保留策略
 /// </summary>
 public readonly record struct RetentionPolicy(
     int MaxSizeValue,
@@ -46,7 +53,7 @@ public readonly record struct RetentionPolicy(
     public const int DefaultMaxSizeValue = 20;
     public const int DefaultRetentionValue = 30;
 
-    /// <summary>按 GB 换算约 1 PB，防止 <see cref="CapacityBytes"/> 溢出。</summary>
+    // 按 GB 换算约 1 PB，防止 CapacityBytes 溢出。
     public const int MaxSizeValueLimit = 1_048_576;
 
     public const int MaxRetentionDays = 3650;
@@ -110,7 +117,9 @@ public readonly record struct RetentionPolicy(
         _ => MaxRetentionDays,
     };
 
-    /// <summary>以 <paramref name="today"/> 为基准回推截止日期；越界时返回 <see cref="DateOnly.MinValue"/>。</summary>
+    /// <summary>
+    /// 回推日志清理截止日期
+    /// </summary>
     public DateOnly GetCutoffDate(DateOnly today)
     {
         RetentionPolicy normalized = Normalized();
@@ -132,8 +141,7 @@ public readonly record struct RetentionPolicy(
 }
 
 /// <summary>
-/// 通用脱敏日志：按级别过滤，按本地日期写入 <c>yyyyMMdd.log</c> 并按保留策略清理；
-/// 磁盘异常静默忽略，不阻断主流程。
+/// 脱敏日志记录器
 /// </summary>
 public sealed class Log
 {
@@ -165,7 +173,9 @@ public sealed class Log
 
     public bool IsEnabled(LogLevel level) => level >= MinimumLevel;
 
-    /// <summary>立即清理日志目录下的全部按天日志文件（含当日文件）。</summary>
+    /// <summary>
+    /// 立即清理全部日志文件
+    /// </summary>
     public LogCleanupResult CleanupNow() => _writer.CleanupAll(DateTimeOffset.Now);
 
     public void Write(DateTimeOffset timestamp, LogLevel level, string scope, Exception exception)
