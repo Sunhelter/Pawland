@@ -69,6 +69,7 @@ public sealed class JsonFileCacheTests : IDisposable
             TodayLowCelsius = 16.2,
             PrecipitationProbabilityPercent = 35.0,
             PrecipitationMillimeters = 0.4,
+            RelativeHumidityPercent = 70.0,
             WindSpeedKilometersPerHour = 12.6,
             WindDirectionDegrees = 45.0,
             WindDirectionText = "东北",
@@ -89,6 +90,7 @@ public sealed class JsonFileCacheTests : IDisposable
         Assert.Equal(16.2, actual.TodayLowCelsius!.Value, 6);
         Assert.Equal(35.0, actual.PrecipitationProbabilityPercent!.Value, 6);
         Assert.Equal(0.4, actual.PrecipitationMillimeters!.Value, 6);
+        Assert.Equal(70.0, actual.RelativeHumidityPercent!.Value, 6);
         Assert.Equal(12.6, actual.WindSpeedKilometersPerHour!.Value, 6);
         Assert.Equal(45.0, actual.WindDirectionDegrees!.Value, 6);
         Assert.Equal("东北", actual.WindDirectionText);

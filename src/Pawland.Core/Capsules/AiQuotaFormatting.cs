@@ -334,3 +334,113 @@ public static class QuotaResetFormatter
             : string.Create(CultureInfo.InvariantCulture, $"不足 1 秒{Suffix}");
     }
 }
+
+/// <summary>
+/// 双环时间刻度进度推算
+/// </summary>
+public static class QuotaCyclePace
+{
+    private const int DefaultRollingHours = 5;
+
+    private const int MaxRollingHours = 168;
+
+    /// <summary>
+    /// 推算当前周期已流逝百分比
+    /// </summary>
+    public static double? ElapsedPercent(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        if (PeriodOf(window) is not TimeSpan cycle || cycle <= TimeSpan.Zero)
+        {
+            return null;
+        }
+
+        TimeSpan? remaining = window.ResetsAt is DateTimeOffset resetsAt ? resetsAt - now : window.ResetCountdown;
+
+        // 缺少重置时刻、已过期或剩余时间超出周期时不给刻度，改用缓存时刻提示数据过期。
+        if (remaining is not TimeSpan left || left <= TimeSpan.Zero || left > cycle)
+        {
+            return null;
+        }
+
+        double elapsed = (cycle - left).TotalMilliseconds / cycle.TotalMilliseconds * 100.0;
+        return Math.Clamp(elapsed, 0.0, 100.0);
+    }
+
+    private static TimeSpan? PeriodOf(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
+    {
+        QuotaWindowRole.Rolling => TimeSpan.FromHours(RollingHoursOf(window.Label)),
+        QuotaWindowRole.Weekly => TimeSpan.FromDays(7),
+        QuotaWindowRole.Monthly => TimeSpan.FromDays(30),
+        _ => null,
+    };
+
+    private static int RollingHoursOf(string label)
+    {
+        int hours = 0;
+        bool started = false;
+
+        foreach (char ch in label)
+        {
+            if (char.IsAsciiDigit(ch))
+            {
+                started = true;
+                hours = Math.Min((hours * 10) + (ch - '0'), MaxRollingHours);
+                continue;
+            }
+
+            if (started)
+            {
+                break;
+            }
+        }
+
+        return started && hours > 0 ? hours : DefaultRollingHours;
+    }
+}
+
+/// <summary>
+/// Bento 积木网格跨度计算
+/// </summary>
+public static class BentoLayout
+{
+    public const int ColumnCount = 6;
+
+    public const int DefaultSpan = 2;
+
+    public const int WideSpan = 3;
+
+    /// <summary>
+    /// 按余额卡位置分配 2 列或 3 列跨度
+    /// </summary>
+    public static int[] ComputeSpans(IReadOnlyList<bool> isBalanceItems)
+    {
+        ArgumentNullException.ThrowIfNull(isBalanceItems);
+
+        var spans = new int[isBalanceItems.Count];
+        Array.Fill(spans, DefaultSpan);
+
+        int column = 0;
+        for (int index = 0; index < isBalanceItems.Count; index++)
+        {
+            bool current = isBalanceItems[index];
+            bool next = index + 1 < isBalanceItems.Count && isBalanceItems[index + 1];
+            bool afterNext = index + 2 < isBalanceItems.Count && isBalanceItems[index + 2];
+
+            // 只有行首且连续两张余额卡后不再紧跟余额卡时，才并排铺成两张宽卡填满一行。
+            if (column == 0 && current && next && !afterNext)
+            {
+                spans[index] = WideSpan;
+                spans[index + 1] = WideSpan;
+                index++;
+                column = 0;
+                continue;
+            }
+
+            column = (column + DefaultSpan) % ColumnCount;
+        }
+
+        return spans;
+    }
+}

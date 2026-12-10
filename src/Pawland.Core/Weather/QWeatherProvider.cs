@@ -462,6 +462,7 @@ public sealed class QWeatherProvider : IWeatherProvider, IPlaceWeatherLocationRe
             WindDirectionDegrees = windDir,
             WindDirectionText = windDir is double deg ? WindDirection.ToText(deg) : ReadString(now, "windDir"),
             WindSpeedKilometersPerHour = ReadNumber(now, "windSpeed"),
+            RelativeHumidityPercent = WeatherJson.ClampPercent(ReadNumber(now, "humidity")),
             TodayHighCelsius = daily?.High,
             TodayLowCelsius = daily?.Low,
             PrecipitationMillimeters = daily?.Precip,

@@ -13,7 +13,7 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
     public const string ForecastEndpoint = "https://api.open-meteo.com/v1/forecast";
 
     private const string CurrentFields =
-        "&current=temperature_2m,weather_code,precipitation,wind_speed_10m,wind_direction_10m";
+        "&current=temperature_2m,weather_code,precipitation,relative_humidity_2m,wind_speed_10m,wind_direction_10m";
 
     private const string DailyFields =
         "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&forecast_days=1";
@@ -96,6 +96,8 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
         snapshot.WindDirectionDegrees = windDirection;
         snapshot.WindDirectionText = windDirection is double degrees ? WindDirection.ToText(degrees) : string.Empty;
         snapshot.WindSpeedKilometersPerHour = WeatherJson.ReadNumberOrNull(current, "wind_speed_10m");
+        snapshot.RelativeHumidityPercent =
+            WeatherJson.ClampPercent(WeatherJson.ReadNumberOrNull(current, "relative_humidity_2m"));
 
         if (root.TryGetProperty("daily", out JsonElement daily) && daily.ValueKind == JsonValueKind.Object)
         {

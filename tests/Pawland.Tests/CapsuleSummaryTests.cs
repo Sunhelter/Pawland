@@ -160,4 +160,94 @@ public sealed class CapsuleSummaryTests
         Assert.Equal("37 次", CapsuleSummary.FormatAmount(37.0, "次"));
         Assert.Equal(CapsuleSummary.AiPlaceholder, CapsuleSummary.FormatAmount(double.NaN, "CNY"));
     }
+
+    [Theory]
+    [InlineData(0.0, 0)]
+    [InlineData(0.9, 0)]
+    [InlineData(1.0, 1)]
+    [InlineData(9.0, 2)]
+    [InlineData(11.9, 2)]
+    [InlineData(12.0, 3)]
+    [InlineData(45.0, 6)]
+    [InlineData(50.0, 7)]
+    [InlineData(118.0, 12)]
+    [InlineData(240.0, 12)]
+    [InlineData(double.NaN, 0)]
+    [InlineData(double.PositiveInfinity, 0)]
+    [InlineData(-3.0, 0)]
+    public void ToBeaufortScale_MapsSpeedToLevel(double kilometersPerHour, int expected)
+    {
+        Assert.Equal(expected, WindDirection.ToBeaufortScale(kilometersPerHour));
+    }
+
+    [Fact]
+    public void FormatPrecipitation_PrefersProbabilityOverAmount()
+    {
+        var withBoth = new WeatherSnapshot
+        {
+            PrecipitationProbabilityPercent = 35.0,
+            PrecipitationMillimeters = 0.4,
+        };
+        var amountOnly = new WeatherSnapshot { PrecipitationMillimeters = 0.46 };
+
+        Assert.Equal("35%", CapsuleSummary.FormatPrecipitation(withBoth));
+        Assert.Equal("0.5 mm", CapsuleSummary.FormatPrecipitation(amountOnly));
+    }
+
+    [Fact]
+    public void FormatWind_BuildsDirectionAndLevel()
+    {
+        var byDegrees = new WeatherSnapshot
+        {
+            WindDirectionDegrees = 135.0,
+            WindSpeedKilometersPerHour = 9.0,
+        };
+
+        // 和风天气的 windDir 自带「风」字，拼接时不得重复。
+        var byText = new WeatherSnapshot
+        {
+            WindDirectionText = "东北风",
+            WindSpeedKilometersPerHour = 45.0,
+        };
+
+        Assert.Equal("东南风 2 级", CapsuleSummary.FormatWind(byDegrees));
+        Assert.Equal("东北风 6 级", CapsuleSummary.FormatWind(byText));
+    }
+
+    [Fact]
+    public void FormatHumidity_ClampsAndRounds()
+    {
+        Assert.Equal("58%", CapsuleSummary.FormatHumidity(new WeatherSnapshot { RelativeHumidityPercent = 58.4 }));
+        Assert.Equal("100%", CapsuleSummary.FormatHumidity(new WeatherSnapshot { RelativeHumidityPercent = 130.0 }));
+    }
+
+    [Fact]
+    public void WeatherMetrics_WithoutData_FallBackToPlaceholder()
+    {
+        var empty = new WeatherSnapshot();
+
+        Assert.Equal(CapsuleSummary.MetricPlaceholder, CapsuleSummary.FormatPrecipitation(null));
+        Assert.Equal(CapsuleSummary.MetricPlaceholder, CapsuleSummary.FormatWind(null));
+        Assert.Equal(CapsuleSummary.MetricPlaceholder, CapsuleSummary.FormatHumidity(null));
+
+        Assert.Equal(CapsuleSummary.MetricPlaceholder, CapsuleSummary.FormatPrecipitation(empty));
+        Assert.Equal(CapsuleSummary.MetricPlaceholder, CapsuleSummary.FormatWind(empty));
+        Assert.Equal(CapsuleSummary.MetricPlaceholder, CapsuleSummary.FormatHumidity(empty));
+    }
+
+    [Fact]
+    public void WeatherMetrics_WithNonFiniteValues_FallBackToPlaceholder()
+    {
+        var dirty = new WeatherSnapshot
+        {
+            PrecipitationProbabilityPercent = double.NaN,
+            PrecipitationMillimeters = double.NaN,
+            WindSpeedKilometersPerHour = double.NaN,
+            RelativeHumidityPercent = double.NaN,
+        };
+
+        Assert.Equal(CapsuleSummary.MetricPlaceholder, CapsuleSummary.FormatPrecipitation(dirty));
+        Assert.Equal(CapsuleSummary.MetricPlaceholder, CapsuleSummary.FormatWind(dirty));
+        Assert.Equal(CapsuleSummary.MetricPlaceholder, CapsuleSummary.FormatHumidity(dirty));
+    }
 }

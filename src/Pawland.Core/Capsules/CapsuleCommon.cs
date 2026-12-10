@@ -14,6 +14,7 @@ public static class CapsuleSummary
 {
     public const string TemperaturePlaceholder = "--°";
     public const string PercentPlaceholder = "--%";
+    public const string MetricPlaceholder = "--";
     public const string AiPlaceholder = "--";
     public const string AiUnavailable = "未连接";
 
@@ -42,6 +43,62 @@ public static class CapsuleSummary
 
     public static string FormatWeatherTemperature(WeatherSnapshot? snapshot)
         => FormatTemperature(snapshot?.TemperatureCelsius);
+
+    /// <summary>
+    /// 格式化降水概率与降水量短文本
+    /// </summary>
+    public static string FormatPrecipitation(WeatherSnapshot? snapshot)
+    {
+        if (snapshot?.PrecipitationProbabilityPercent is double probability && double.IsFinite(probability))
+        {
+            return FormatPercent(probability);
+        }
+
+        if (snapshot?.PrecipitationMillimeters is double amount && double.IsFinite(amount))
+        {
+            double rounded = Math.Round(amount, 1, MidpointRounding.AwayFromZero);
+            return string.Create(CultureInfo.InvariantCulture, $"{rounded:0.#} mm");
+        }
+
+        return MetricPlaceholder;
+    }
+
+    /// <summary>
+    /// 格式化风向与蒲福风级短文本
+    /// </summary>
+    public static string FormatWind(WeatherSnapshot? snapshot)
+    {
+        if (snapshot?.WindSpeedKilometersPerHour is not double speed || !double.IsFinite(speed))
+        {
+            return MetricPlaceholder;
+        }
+
+        int level = WindDirection.ToBeaufortScale(speed);
+        string direction = WindDirectionLabel(snapshot);
+        return direction.Length == 0
+            ? string.Create(CultureInfo.InvariantCulture, $"{level} 级")
+            : string.Create(CultureInfo.InvariantCulture, $"{direction}风 {level} 级");
+    }
+
+    /// <summary>
+    /// 格式化相对湿度短文本
+    /// </summary>
+    public static string FormatHumidity(WeatherSnapshot? snapshot)
+        => snapshot?.RelativeHumidityPercent is double humidity && double.IsFinite(humidity)
+            ? FormatPercent(humidity)
+            : MetricPlaceholder;
+
+    private static string WindDirectionLabel(WeatherSnapshot snapshot)
+    {
+        // 和风天气的 windDir 自带「风」字，这里统一剥掉后再拼接风级。
+        string label = snapshot.WindDirectionText.Trim().TrimEnd('风');
+        if (label.Length == 0 && snapshot.WindDirectionDegrees is double degrees)
+        {
+            label = WindDirection.ToText(degrees);
+        }
+
+        return label;
+    }
 
     public static bool IsBalanceProvider(AiQuotaProviderKind kind)
         => kind is AiQuotaProviderKind.WorkBuddy or AiQuotaProviderKind.DeepSeekWeb;

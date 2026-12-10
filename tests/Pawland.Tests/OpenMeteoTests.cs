@@ -59,6 +59,7 @@ public sealed class OpenMeteoTests
         Assert.Equal(12.6, snapshot.WindSpeedKilometersPerHour!.Value, 6);
         Assert.Equal(45.0, snapshot.WindDirectionDegrees!.Value, 6);
         Assert.Equal("东北", snapshot.WindDirectionText);
+        Assert.Equal(62.0, snapshot.RelativeHumidityPercent!.Value, 6);
         Assert.Equal(clock.Now, snapshot.FetchedAt);
         Assert.False(snapshot.IsStale);
         Assert.Null(snapshot.ErrorMessage);
@@ -70,6 +71,7 @@ public sealed class OpenMeteoTests
         Assert.Contains("latitude=22.5455", request.Uri.Query, StringComparison.Ordinal);
         Assert.Contains("longitude=114.0683", request.Uri.Query, StringComparison.Ordinal);
         Assert.Contains("timezone=auto", request.Uri.Query, StringComparison.Ordinal);
+        Assert.Contains("relative_humidity_2m", request.Uri.Query, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -163,6 +165,52 @@ public sealed class OpenMeteoTests
         Assert.Equal(WeatherFailureKind.InvalidResponse, result.FailureKind);
     }
 
+    [Fact]
+    public async Task Fetch_WhenHumidityIsMissing_LeavesNull()
+    {
+        RecordingHttpMessageHandler handler = JsonHandler(
+            """{ "current": { "temperature_2m": 19.4, "weather_code": 0 }, "daily": {} }""");
+        using var client = new HttpClient(handler);
+        var provider = new OpenMeteoWeatherProvider(client);
+
+        WeatherFetchResult result = await provider.FetchAsync(Shenzhen, TestRuntime.Token);
+
+        Assert.True(result.Succeeded);
+        Assert.Null(result.Snapshot!.RelativeHumidityPercent);
+    }
+
+    [Theory]
+    [InlineData(120.0, 100.0)]
+    [InlineData(-5.0, 0.0)]
+    public async Task Fetch_ClampsHumidityIntoPercentRange(double raw, double expected)
+    {
+        string body = string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $$"""{ "current": { "temperature_2m": 19.4, "weather_code": 0, "relative_humidity_2m": {{raw}} } }""");
+        RecordingHttpMessageHandler handler = JsonHandler(body);
+        using var client = new HttpClient(handler);
+        var provider = new OpenMeteoWeatherProvider(client);
+
+        WeatherFetchResult result = await provider.FetchAsync(Shenzhen, TestRuntime.Token);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(expected, result.Snapshot!.RelativeHumidityPercent!.Value, 6);
+    }
+
+    [Fact]
+    public async Task Fetch_WhenHumidityIsNotFinite_LeavesNull()
+    {
+        RecordingHttpMessageHandler handler = JsonHandler(
+            """{ "current": { "temperature_2m": 19.4, "weather_code": 0, "relative_humidity_2m": "NaN" } }""");
+        using var client = new HttpClient(handler);
+        var provider = new OpenMeteoWeatherProvider(client);
+
+        WeatherFetchResult result = await provider.FetchAsync(Shenzhen, TestRuntime.Token);
+
+        Assert.True(result.Succeeded);
+        Assert.Null(result.Snapshot!.RelativeHumidityPercent);
+    }
+
     [Theory]
     [InlineData(double.NaN, 114.0)]
     [InlineData(91.0, 114.0)]
@@ -208,6 +256,7 @@ public sealed class OpenMeteoTests
             "temperature_2m": 19.4,
             "weather_code": {{code}},
             "precipitation": 0.0,
+            "relative_humidity_2m": 62,
             "wind_speed_10m": 12.6,
             "wind_direction_10m": 45
           },
