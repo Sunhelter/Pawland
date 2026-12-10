@@ -1,25 +1,36 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using Pawland.App.Capsules;
 using Pawland.App.Shell;
 using Pawland.Core.Capsules;
 
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 额度明细的横向进度条构建器（ADR-0006、ADR-0007）。
+/// 额度明细进度条与卡片共享辅助
 /// </summary>
-/// <remarks>
-/// <para>单来源卡片与 Google 聚合卡片共用这一份口径：百分比窗口给「标签 · 重置时刻 + 已用比例」两行与整宽进度条，
-/// 余额 / 积分窗口只给「标签 + 数值」一行。</para>
-/// <para>填充与数值共用同一档语义色：已用 &lt; 80% 绿、80%–99% 黄、≥ 100% 红，不受系统强调色影响。
-/// 颜色全部走资源引用，换深浅色时语义色字典整体替换，这里不需要重绘。</para>
-/// </remarks>
 internal static class QuotaDetailRows
 {
-    /// <summary>把快照里的窗口逐个画进面板，先清空面板上已有的内容。</summary>
-    /// <param name="panel">承载明细行的面板。</param>
-    /// <param name="snapshot">来源快照，可以为 <see langword="null"/>。</param>
+    internal const double PausedOpacity = 0.45;
+
+    internal const string ScriptInstallUrl = "https://greasyfork.org/zh-CN/scripts/608986";
+
+    internal const string BridgeDownNotice = "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明";
+
+    private static readonly Geometry ExpandGlyphGeometry = Geometry.Parse("M1,1 L5,5 L9,1");
+
+    private static readonly Geometry CollapseGlyphGeometry = Geometry.Parse("M1,5 L5,1 L9,5");
+
+    private static FontFamily MonoFont =>
+        Application.Current?.TryFindResource("AppMonoFontFamily") as FontFamily ?? new FontFamily("Consolas");
+
+    /// <summary>
+    /// 按快照重建额度明细行
+    /// </summary>
     public static void Fill(Panel panel, AiQuotaSnapshot? snapshot)
     {
         ArgumentNullException.ThrowIfNull(panel);
@@ -51,12 +62,83 @@ internal static class QuotaDetailRows
         }
     }
 
-    /// <summary>额度数值用的等宽字体：取应用资源，取不到时退回 Consolas。</summary>
-    private static FontFamily MonoFont =>
-        Application.Current?.TryFindResource("AppMonoFontFamily") as FontFamily ?? new FontFamily("Consolas");
+    /// <summary>
+    /// 判断点击源是否位于可交互控件内部
+    /// </summary>
+    internal static bool IsInteractiveElement(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is ButtonBase or PasswordBox or TextBox)
+            {
+                return true;
+            }
 
-    /// <summary>百分比窗口：上行是「标签 · 重置时刻」与右侧已用比例，下行是整宽的横向进度条。</summary>
-    /// <param name="window">额度窗口。</param>
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 同步卡片明细区展开与收起状态
+    /// </summary>
+    internal static void ApplyExpanded(
+        FrameworkElement detailPanel,
+        Path expandGlyph,
+        Button expandButton,
+        bool expanded)
+    {
+        detailPanel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        expandGlyph.Data = expanded ? CollapseGlyphGeometry : ExpandGlyphGeometry;
+        expandButton.ToolTip = expanded ? "收起明细" : "展开明细";
+    }
+
+    /// <summary>
+    /// 向设置窗口发送非重复状态提示
+    /// </summary>
+    internal static void PublishNotice(
+        DependencyObject source,
+        string notice,
+        bool force,
+        ref string? lastNotice)
+    {
+        if (!force && string.Equals(notice, lastNotice, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (notice.Length == 0)
+        {
+            lastNotice = string.Empty;
+            return;
+        }
+
+        // 卡片尚未挂载到可视树时不记录，待重新挂载后弹出。
+        if (!SettingsWindow.TryShowHint(source, notice))
+        {
+            return;
+        }
+
+        lastNotice = notice;
+    }
+
+    /// <summary>
+    /// 生成桥接排队按钮文案
+    /// </summary>
+    internal static string FormatQueueButtonText(CapsuleCoordinator? coordinator, bool awaitingPlan)
+    {
+        if (!awaitingPlan)
+        {
+            return AiQuotaSettingsText.QueueButtonDispatched;
+        }
+
+        return AiQuotaSettingsText.FormatBridgeQueueButton(
+            coordinator?.BridgeServer?.LastPlanCheckAt,
+            coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
+            DateTimeOffset.Now);
+    }
+
     private static Grid BuildProgressRow(QuotaWindow window)
     {
         QuotaUsageTone tone = QuotaUsage.FromRemaining(window.RemainingPercent);
@@ -88,6 +170,7 @@ internal static class QuotaDetailRows
         value.SetResourceReference(TextBlock.ForegroundProperty, QuotaTonePalette.TextBrushKey(tone));
         Grid.SetColumn(value, 1);
 
+        // 颜色与样式全部走动态资源，切换深浅色时自动刷新。
         var bar = new ProgressBar
         {
             Value = AiQuotaSettingsText.ProgressValue(window),
@@ -106,8 +189,6 @@ internal static class QuotaDetailRows
         return grid;
     }
 
-    /// <summary>数值窗口：标签 + 余额 / 积分，用于余额类来源的时段用量。</summary>
-    /// <param name="window">额度窗口。</param>
     private static Grid BuildValueRow(QuotaWindow window)
     {
         var grid = new Grid { Margin = new Thickness(0, 0, 0, 4) };
@@ -139,8 +220,6 @@ internal static class QuotaDetailRows
         return grid;
     }
 
-    /// <summary>窗口标签带上分组名，避免同一来源下多个模型组的窗口互相混淆。</summary>
-    /// <param name="window">额度窗口。</param>
     private static string BuildWindowLabel(QuotaWindow window)
     {
         string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;
@@ -148,5 +227,87 @@ internal static class QuotaDetailRows
         return string.IsNullOrWhiteSpace(window.Group)
             ? label
             : string.Concat(window.Group, " · ", label);
+    }
+}
+
+/// <summary>
+/// 桥接排队按钮倒计时控制器
+/// </summary>
+internal sealed class BridgeCountdownTimer
+{
+    private readonly Button _button;
+    private readonly Func<bool> _isClosed;
+    private readonly Func<bool> _isPending;
+    private readonly Func<string> _buildText;
+    private readonly Action _onResolved;
+    private DispatcherTimer? _timer;
+
+    public BridgeCountdownTimer(
+        Button button,
+        Func<bool> isClosed,
+        Func<bool> isPending,
+        Func<string> buildText,
+        Action onResolved)
+    {
+        _button = button;
+        _isClosed = isClosed;
+        _isPending = isPending;
+        _buildText = buildText;
+        _onResolved = onResolved;
+    }
+
+    public void Sync(bool active)
+    {
+        if (!active)
+        {
+            _timer?.Stop();
+            return;
+        }
+
+        if (_timer is null)
+        {
+            _timer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(1),
+            };
+            _timer.Tick += OnTick;
+        }
+
+        if (!_timer.IsEnabled)
+        {
+            _timer.Start();
+        }
+    }
+
+    public void Stop() => _timer?.Stop();
+
+    public void Detach()
+    {
+        if (_timer is null)
+        {
+            return;
+        }
+
+        _timer.Stop();
+        _timer.Tick -= OnTick;
+        _timer = null;
+    }
+
+    private void OnTick(object? sender, EventArgs e)
+    {
+        if (_isClosed())
+        {
+            _timer?.Stop();
+            return;
+        }
+
+        if (!_isPending())
+        {
+            _timer?.Stop();
+            _onResolved();
+            return;
+        }
+
+        _button.Content = _buildText();
     }
 }

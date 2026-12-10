@@ -9,13 +9,8 @@ using Pawland.Core.Settings;
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 设置窗口的第一个分组：通用设置（ADR-0006）。
+/// 通用设置页
 /// </summary>
-/// <remarks>
-/// <para>承载通用配置项：小猫显隐、数据与日志（文件位置、日志级别、容量上限、自动清理、手动清理）与版本信息。</para>
-/// <para>开机自启动与主题切换暂未开放，界面上明确标注「即将推出」而不做成无效控件。</para>
-/// <para>容量与期限的输入框只在失焦或回车时校验落盘，切换单位分段才即时生效，避免每次按键都写盘并清理目录。</para>
-/// </remarks>
 internal sealed partial class GeneralPage : UserControl, ISettingsPage
 {
     private readonly SettingsSession _session;
@@ -23,8 +18,6 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
     private bool _loading = true;
     private bool _cleanupRunning;
 
-    /// <summary>初始化「通用设置」页面。</summary>
-    /// <param name="session">设置会话，提供配置、小猫显隐与目录入口。</param>
     public GeneralPage(SettingsSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -34,7 +27,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         _session = session;
         _session.PetVisibilityChanged += OnPetVisibilityChanged;
 
-        // 显示的是数据目录本身：配置、缓存、凭据与日志都在它下面。
+        // 展示数据根目录：配置、缓存、凭据与日志均位于此目录下。
         ConfigPathText.Text = PawlandPaths.SettingsDirectory;
 
         bool persisted = !string.IsNullOrEmpty(session.SettingsFilePath);
@@ -48,7 +41,6 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         _loading = false;
     }
 
-    /// <inheritdoc />
     public void Refresh()
     {
         bool wasLoading = _loading;
@@ -62,7 +54,11 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
         DiagnosticsSettings diagnostics = _session.Settings.Diagnostics;
 
-        SelectLogLevel(diagnostics.MinimumLevel);
+        if (!SettingsWindow.SelectComboItemByTag(LogLevelBox, diagnostics.MinimumLevel))
+        {
+            LogLevelBox.SelectedIndex = 3;
+        }
+
         MaxSizeBox.Maximum = RetentionPolicy.MaxSizeValueLimit;
         MaxSizeBox.Text = diagnostics.MaxSizeValue.ToString(CultureInfo.InvariantCulture);
         RetentionBox.Maximum = RetentionPolicy.MaxRetentionValue(diagnostics.RetentionUnit);
@@ -73,7 +69,6 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         _loading = wasLoading;
     }
 
-    /// <inheritdoc />
     public void Detach() => _session.PetVisibilityChanged -= OnPetVisibilityChanged;
 
     private void OnPetVisibilityChanged(object? sender, EventArgs e) => Refresh();
@@ -89,12 +84,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
     private void OnLogLevelChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || LogLevelBox.SelectedItem is not ComboBoxItem { Tag: string tag })
-        {
-            return;
-        }
-
-        if (!Enum.TryParse(tag, out LogLevel level))
+        if (_loading || !SettingsWindow.TryParseTag(LogLevelBox.SelectedItem, out LogLevel level))
         {
             return;
         }
@@ -107,7 +97,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
         diagnostics.MinimumLevel = level;
 
-        // 不用重启即生效：改内存里同一份日志实例的最低级别即可。
+        // 直接更新运行期日志实例的最低级别，无需重启应用。
         if (_session.Composition is { } composition)
         {
             composition.Diagnostics.MinimumLevel = level;
@@ -118,7 +108,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
     private void OnMaxSizeUnitChecked(object sender, RoutedEventArgs e)
     {
-        if (_loading || !TryReadTag(sender, out string tag) || !Enum.TryParse(tag, out LogSizeUnit unit))
+        if (_loading || !SettingsWindow.TryParseTag(sender, out LogSizeUnit unit))
         {
             return;
         }
@@ -135,7 +125,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
     private void OnRetentionUnitChecked(object sender, RoutedEventArgs e)
     {
-        if (_loading || !TryReadTag(sender, out string tag) || !Enum.TryParse(tag, out LogRetentionUnit unit))
+        if (_loading || !SettingsWindow.TryParseTag(sender, out LogRetentionUnit unit))
         {
             return;
         }
@@ -146,7 +136,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
             return;
         }
 
-        // 切单位时同步收窄上限并钳位当前值（例如 3650 天切到年时立刻收敛为 100），避免界面值与实际策略脱节。
+        // 切换单位时同步收窄上限并钳位当前值，防止界面与实际策略不一致。
         int maxValue = RetentionPolicy.MaxRetentionValue(unit);
         diagnostics.RetentionUnit = unit;
         diagnostics.RetentionValue = Math.Clamp(diagnostics.RetentionValue, RetentionPolicy.MinValue, maxValue);
@@ -156,12 +146,13 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         ApplyPolicyAndSave();
     }
 
-    private void OnMaxSizeCommitted(object? sender, EventArgs e) => CommitMaxSize();
+    private void OnMaxSizeCommitted(object? sender, EventArgs e)
+        => CommitRetentionValue(MaxSizeBox, isMaxSize: true);
 
-    private void OnRetentionCommitted(object? sender, EventArgs e) => CommitRetention();
+    private void OnRetentionCommitted(object? sender, EventArgs e)
+        => CommitRetentionValue(RetentionBox, isMaxSize: false);
 
-    /// <summary>校验容量数值并落盘；非法或空值回填当前有效值，超大值按策略钳位后回填。</summary>
-    private void CommitMaxSize()
+    private void CommitRetentionValue(SettingsNumberBox box, bool isMaxSize)
     {
         if (_loading)
         {
@@ -169,56 +160,35 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         }
 
         DiagnosticsSettings diagnostics = _session.Settings.Diagnostics;
-        int candidate = ParsePositive(MaxSizeBox.Text, diagnostics.MaxSizeValue);
+        int current = isMaxSize ? diagnostics.MaxSizeValue : diagnostics.RetentionValue;
+        int candidate = ParsePositive(box.Text, current);
 
         RetentionPolicy policy = new RetentionPolicy(
-            candidate,
+            isMaxSize ? candidate : diagnostics.MaxSizeValue,
             diagnostics.MaxSizeUnit,
-            diagnostics.RetentionValue,
+            isMaxSize ? diagnostics.RetentionValue : candidate,
             diagnostics.RetentionUnit).Normalized();
 
-        MaxSizeBox.Text = policy.MaxSizeValue.ToString(CultureInfo.InvariantCulture);
+        int normalized = isMaxSize ? policy.MaxSizeValue : policy.RetentionValue;
+        box.Text = normalized.ToString(CultureInfo.InvariantCulture);
 
-        if (policy.MaxSizeValue == diagnostics.MaxSizeValue)
+        if (normalized == current)
         {
             return;
         }
 
-        diagnostics.MaxSizeValue = policy.MaxSizeValue;
+        if (isMaxSize)
+        {
+            diagnostics.MaxSizeValue = normalized;
+        }
+        else
+        {
+            diagnostics.RetentionValue = normalized;
+        }
+
         ApplyPolicyAndSave();
     }
 
-    /// <summary>校验保留期限并落盘；非法或空值回填当前有效值，超大值按单位上限钳位后回填。</summary>
-    private void CommitRetention()
-    {
-        if (_loading)
-        {
-            return;
-        }
-
-        DiagnosticsSettings diagnostics = _session.Settings.Diagnostics;
-        int candidate = ParsePositive(RetentionBox.Text, diagnostics.RetentionValue);
-
-        RetentionPolicy policy = new RetentionPolicy(
-            diagnostics.MaxSizeValue,
-            diagnostics.MaxSizeUnit,
-            candidate,
-            diagnostics.RetentionUnit).Normalized();
-
-        RetentionBox.Text = policy.RetentionValue.ToString(CultureInfo.InvariantCulture);
-
-        if (policy.RetentionValue == diagnostics.RetentionValue)
-        {
-            return;
-        }
-
-        diagnostics.RetentionValue = policy.RetentionValue;
-        ApplyPolicyAndSave();
-    }
-
-    /// <summary>
-    /// 「立即清理」：磁盘枚举与删除放到后台线程，窗口关闭或令牌取消后不再回写控件。
-    /// </summary>
     private async void OnCleanupClick(object sender, RoutedEventArgs e)
     {
         if (_cleanupRunning)
@@ -243,7 +213,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         }
         catch (OperationCanceledException)
         {
-            // 窗口已关闭：不再触碰控件。
+            // 窗口已关闭，不再访问界面控件。
             return;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -262,7 +232,6 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
             : "没有可清理的日志文件。");
     }
 
-    /// <summary>把当前配置里的保留策略推给运行中的日志实例；赋值即按新策略清理一次。</summary>
     private void ApplyPolicyAndSave()
     {
         if (_session.Composition is { } composition)
@@ -273,7 +242,6 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         ShowError(_session.SaveAndApply());
     }
 
-    /// <summary>页面仍可用时才写结果：关闭后晚到的任务不再回写已销毁的控件。</summary>
     private void FinishCleanup()
     {
         _cleanupRunning = false;
@@ -288,26 +256,12 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
     private void ShowCleanupResult(string text)
     {
-        if (_session.IsClosed)
+        if (!_session.IsClosed)
         {
-            return;
+            CleanupResultText.Text = text;
         }
-
-        CleanupResultText.Text = text;
     }
 
-    private void SelectLogLevel(LogLevel level)
-    {
-        LogLevelBox.SelectedIndex = level switch
-        {
-            LogLevel.Information => 1,
-            LogLevel.Warning => 2,
-            LogLevel.Debug => 0,
-            _ => 3,
-        };
-    }
-
-    /// <summary>按 Tag 选中分段选择器里的某一项；不触发业务写入。</summary>
     private static void SelectSegment(Border host, string tag)
     {
         if (host.Child is not Panel panel)
@@ -319,19 +273,12 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         {
             if (child is RadioButton radio)
             {
-                radio.IsChecked = TryReadTag(radio, out string value)
+                radio.IsChecked = SettingsWindow.TryReadTag(radio, out string value)
                     && string.Equals(value, tag, StringComparison.Ordinal);
             }
         }
     }
 
-    private static bool TryReadTag(object sender, out string tag)
-    {
-        tag = sender is FrameworkElement { Tag: string value } ? value : string.Empty;
-        return tag.Length > 0;
-    }
-
-    /// <summary>读正整数；空值、非数字与非正数一律回退到当前有效值。</summary>
     private static int ParsePositive(string text, int fallback)
         => int.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value > 0
             ? value
@@ -357,12 +304,11 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         return string.Create(CultureInfo.InvariantCulture, $"{value:0.#} {units[unit]}");
     }
 
-    // 只有失败才提示，成功不打扰；统一交由窗口顶部浮层显示，避免模态弹窗打断。
     private void ShowError(string? error)
     {
-        if (!string.IsNullOrEmpty(error) && Window.GetWindow(this) is SettingsWindow window)
+        if (!string.IsNullOrEmpty(error))
         {
-            window.ShowHint(error.TrimEnd('。'));
+            SettingsWindow.TryShowHint(this, error.TrimEnd('。'));
         }
     }
 }
