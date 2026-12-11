@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Forms;
 
@@ -12,7 +13,6 @@ public sealed class PawlandSettings
 
     public int Version { get; set; } = CurrentVersion;
     public StartupSettings Startup { get; set; } = new();
-    public PetSettings Pet { get; set; } = new();
     public IslandSettings Island { get; set; } = new();
     public DiagnosticsSettings Diagnostics { get; set; } = new();
 
@@ -26,11 +26,9 @@ public sealed class PawlandSettings
         }
 
         Startup ??= new StartupSettings();
-        Pet ??= new PetSettings();
         Island ??= new IslandSettings();
         Diagnostics ??= new DiagnosticsSettings();
 
-        Pet.Normalize();
         Island.Normalize();
         Diagnostics.Normalize();
     }
@@ -44,37 +42,6 @@ public sealed class StartupSettings
     public bool RunAtStartup { get; set; }
 
     public bool CloseToTray { get; set; } = true;
-}
-
-/// <summary>
-/// 桌面小猫配置
-/// </summary>
-public sealed class PetSettings
-{
-    public bool Visible { get; set; } = true;
-
-    public PetForm Form { get; set; } = PetForm.Free;
-
-    public double? X { get; set; }
-    public double? Y { get; set; }
-
-    internal void Normalize()
-    {
-        if (Form is not (PetForm.Free or PetForm.Islanded))
-        {
-            Form = PetForm.Free;
-        }
-
-        if (X is double x && !double.IsFinite(x))
-        {
-            X = null;
-        }
-
-        if (Y is double y && !double.IsFinite(y))
-        {
-            Y = null;
-        }
-    }
 }
 
 /// <summary>
@@ -110,53 +77,62 @@ public sealed class DiagnosticsSettings
 }
 
 /// <summary>
-/// 灵动岛与胶囊配置
+/// 灵动岛配置
 /// </summary>
 public sealed class IslandSettings
 {
-    public const double DefaultEdgeMarginDip = 8.0;
-    public const double MinEdgeMarginDip = 0.0;
-    public const double MaxEdgeMarginDip = 64.0;
+    public const double DefaultSnapThresholdDip = 8.0;
+    public const double MinSnapThresholdDip = 0.0;
+    public const double MaxSnapThresholdDip = 64.0;
 
-    public IslandAppearance Appearance { get; set; } = IslandAppearance.FloatingCapsule;
+    [JsonConverter(typeof(IslandAppearanceJsonConverter))]
+    public IslandAppearance Appearance { get; set; } = IslandAppearance.NotchAttached;
     public IslandPositionMode PositionMode { get; set; } = IslandPositionMode.Docked;
     public IslandDockEdge DockEdge { get; set; } = IslandDockEdge.Top;
 
-    public double EdgeMarginDip { get; set; } = DefaultEdgeMarginDip;
+    public double SnapThresholdDip { get; set; } = DefaultSnapThresholdDip;
 
     public bool WeatherCapsuleEnabled { get; set; } = true;
     public bool AiQuotaCapsuleEnabled { get; set; } = true;
     public WeatherSettings Weather { get; set; } = new();
     public AiQuotaSettings AiQuota { get; set; } = new();
 
-    public bool Pinned { get; set; }
-
     public double? X { get; set; }
     public double? Y { get; set; }
+
+    [JsonIgnore]
+    public bool IsWeatherShownOnIsland => Weather.Enabled && WeatherCapsuleEnabled;
+
+    [JsonIgnore]
+    public bool IsAiQuotaShownOnIsland => AiQuota.Enabled && AiQuotaCapsuleEnabled;
 
     internal void Normalize()
     {
         Weather ??= new WeatherSettings();
         AiQuota ??= new AiQuotaSettings();
 
-        if (!Enum.IsDefined(Appearance))
-        {
-            Appearance = IslandAppearance.FloatingCapsule;
-        }
-
         if (!Enum.IsDefined(PositionMode))
         {
             PositionMode = IslandPositionMode.Docked;
         }
 
-        if (!Enum.IsDefined(DockEdge))
+        if (PositionMode == IslandPositionMode.Docked)
+        {
+            Appearance = IslandAppearance.NotchAttached;
+        }
+        else if (!Enum.IsDefined(Appearance))
+        {
+            Appearance = IslandAppearance.FloatingIsland;
+        }
+
+        if (DockEdge is not (IslandDockEdge.Top or IslandDockEdge.Bottom))
         {
             DockEdge = IslandDockEdge.Top;
         }
 
-        EdgeMarginDip = double.IsFinite(EdgeMarginDip)
-            ? Math.Clamp(EdgeMarginDip, MinEdgeMarginDip, MaxEdgeMarginDip)
-            : DefaultEdgeMarginDip;
+        SnapThresholdDip = double.IsFinite(SnapThresholdDip)
+            ? Math.Clamp(SnapThresholdDip, MinSnapThresholdDip, MaxSnapThresholdDip)
+            : DefaultSnapThresholdDip;
 
         if (X is double x && !double.IsFinite(x))
         {

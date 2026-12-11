@@ -1,3 +1,5 @@
+using Pawland.Core.Capsules;
+
 namespace Pawland.Core.Forms;
 
 /// <summary>
@@ -15,24 +17,55 @@ public enum CapsuleSlot
 /// </summary>
 public static class CapsuleLayout
 {
-    public const double FloatingCapsuleHeight = 36.0;
+    public const double FloatingIslandHeight = 36.0;
 
     // 多出 4 DIP 用于刘海附着态的反向圆角过渡。
     public const double NotchAttachedHeight = 40.0;
 
-    public const double LogoOnlyWidth = 52.0;
-    public const double WeatherWidth = 116.0;
-    public const double AiWidth = 136.0;
-    public const double FullWidth = 204.0;
+    // 内容层左右内边距，与设计稿的 14 px 对齐。
+    public const double ContentPadding = 14.0;
 
-    // 固定最小宽度，防止百分比与余额文本变化引发胶囊跳动。
-    public const double AiSlotMinWidth = 60.0;
+    public const double LogoSize = 20.0;
+
+    public const double SlotGap = 10.0;
+
+    public const double DividerWidth = 1.0;
+
+    // 分隔线左侧间距 + 线宽 + 右侧间距合计 22 px，确保档位宽度保持偶数。
+    public const double DividerLead = 11.0;
+
+    public const double DividerTrail = 10.0;
+
+    // 14 px 图标 + 等宽温度（含负两位数） + 6 px 过期圆点的固定占位。
+    public const double WeatherSlotWidth = 72.0;
+
+    // 单源轮播内容：14 px 图标 + 「5h 100% · 周 100%」两档最宽文本。
+    public const double AiCarouselContentWidth = 118.0;
+
+    // 过期缓存圆点连同左间距固定占位，降级时不产生内容位移。
+    public const double AiStaleDotWidth = 12.0;
+
+    public const double AiCarouselSlotWidth = AiCarouselContentWidth + AiStaleDotWidth;
+
+    // 全部铺开：24 px 迷你双环与余额数字按启用来源数量并排。
+    public const double AiSpreadRingWidth = 24.0;
+
+    public const double AiSpreadRingGap = 6.0;
+
+    public const double AiSpreadBalanceWidth = 72.0;
+
+    public const double AiSpreadBalanceGap = 8.0;
+
+    public const double AiSpreadGroupGap = 10.0;
+
+    // 无启用来源时的紧凑占位宽度。
+    public const double AiSpreadPlaceholderWidth = 56.0;
 
     // 刘海附着态两侧反向圆角各占的水平内边距。
-    public const double NotchHorizontalFlareDip = 14.0;
+    public const double NotchHorizontalFlareDip = 8.0;
 
     public static double HeightFor(IslandAppearance appearance)
-        => appearance == IslandAppearance.NotchAttached ? NotchAttachedHeight : FloatingCapsuleHeight;
+        => appearance == IslandAppearance.NotchAttached ? NotchAttachedHeight : FloatingIslandHeight;
 
     public static IReadOnlyList<CapsuleSlot> SlotsFor(bool weatherEnabled, bool quotaEnabled)
     {
@@ -59,22 +92,62 @@ public static class CapsuleLayout
         _ => false,
     };
 
-    public static double WidthFor(bool weatherEnabled, bool quotaEnabled) => (weatherEnabled, quotaEnabled) switch
+    /// <summary>
+    /// 按展示模式计算模型用量槽位宽度
+    /// </summary>
+    public static double AiSlotWidthFor(AiQuotaCapsuleDisplayMode displayMode, int ringCount, int balanceCount)
     {
-        (true, true) => FullWidth,
-        (true, false) => WeatherWidth,
-        (false, true) => AiWidth,
-        _ => LogoOnlyWidth,
-    };
+        if (displayMode != AiQuotaCapsuleDisplayMode.AllSpread)
+        {
+            return AiCarouselSlotWidth;
+        }
+
+        int rings = Math.Max(ringCount, 0);
+        int balances = Math.Max(balanceCount, 0);
+
+        if (rings == 0 && balances == 0)
+        {
+            return AiSpreadPlaceholderWidth + AiStaleDotWidth;
+        }
+
+        double width = (rings * AiSpreadRingWidth) + (Math.Max(rings - 1, 0) * AiSpreadRingGap);
+        width += (balances * AiSpreadBalanceWidth) + (Math.Max(balances - 1, 0) * AiSpreadBalanceGap);
+
+        // 双环组与余额组之间单独留一次间距。
+        if (rings > 0 && balances > 0)
+        {
+            width += AiSpreadGroupGap;
+        }
+
+        return width + AiStaleDotWidth;
+    }
 
     /// <summary>
-    /// 按外观形态计算胶囊宽度
+    /// 按外观与展示模式计算胶囊宽度
     /// </summary>
-    public static double WidthFor(IslandAppearance appearance, bool weatherEnabled, bool quotaEnabled)
+    public static double WidthFor(
+        IslandAppearance appearance,
+        bool weatherEnabled,
+        bool quotaEnabled,
+        AiQuotaCapsuleDisplayMode displayMode,
+        int ringCount,
+        int balanceCount)
     {
-        double width = WidthFor(weatherEnabled, quotaEnabled);
+        double width = (ContentPadding * 2.0) + LogoSize;
 
-        // 档位宽度均为偶数，叠加两侧各 14 px 反向圆角余量后仍是偶数。
+        if (weatherEnabled)
+        {
+            width += SlotGap + WeatherSlotWidth;
+        }
+
+        if (quotaEnabled)
+        {
+            // 天气与用量同时出现时才画分隔线。
+            width += weatherEnabled ? DividerLead + DividerWidth + DividerTrail : SlotGap;
+            width += AiSlotWidthFor(displayMode, ringCount, balanceCount);
+        }
+
+        // 各分量均为偶数，叠加两侧各 8 px 反向圆角余量后仍是偶数。
         return appearance == IslandAppearance.NotchAttached
             ? width + (NotchHorizontalFlareDip * 2.0)
             : width;

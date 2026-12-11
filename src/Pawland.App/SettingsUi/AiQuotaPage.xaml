@@ -5,9 +5,9 @@
              xmlns:ui="clr-namespace:Pawland.App.SettingsUi"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        分组五：模型用量（ADR-0006、ADR-0007、ADR-0008）。对照 docs/design/03-5-settings-model-usage.html：
-        总开关置顶，关闭时整块配置隐藏（与天气页同一口径）；下面是「浏览器同步脚本」卡片、
-        「已接入账号」列表与添加账号入口。
+        分组四：模型用量。对照 docs/design/03-5-settings-model-usage.html：
+        总开关置顶，关闭时整块配置隐藏（与天气页同一口径）；下面是收起态「灵动岛展示」、
+        「更新节奏」、「浏览器同步脚本」卡片、「已接入账号」列表与添加账号入口。
         网页源的数据由篡改猴脚本经本机 127.0.0.1 桥接推送，页面上只留安装/配对/端口与结果，不留任何调试入口。
     -->
     <StackPanel Margin="32,8,32,32">
@@ -23,9 +23,11 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <TextBlock VerticalAlignment="Center"
-                                   Style="{StaticResource SettingsRowTitleStyle}"
-                                   Text="显示额度或余额" />
+                        <StackPanel Margin="0,0,16,0">
+                            <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="启用模型用量" />
+                            <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                       Text="开启后同步已接入来源的额度或余额，并可在「灵动岛」页选择是否展示" />
+                        </StackPanel>
 
                         <ToggleButton x:Name="AiQuotaCapsuleSwitch"
                                       Grid.Column="1"
@@ -71,7 +73,152 @@
 
         <!-- 配置区：总开关关闭时整块隐藏 -->
         <StackPanel x:Name="UsageConfigGroup">
-            <!-- 模块一：更新节奏 -->
+            <!-- 模块一：灵动岛展示（收起态） -->
+            <Grid Margin="2,20,2,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock VerticalAlignment="Center"
+                           Style="{StaticResource SettingsGroupTitleStyle}"
+                           Margin="0"
+                           Text="灵动岛展示" />
+
+                <TextBlock Grid.Column="1"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           FontSize="12"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           Text="收起态按展示模式取固定宽度；单源轮播按轮播模式切换来源" />
+            </Grid>
+
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel>
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="展示模式" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="单源轮播逐条轮换；全部铺开并排显示所有已启用来源" />
+                            </StackPanel>
+
+                            <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="DisplayModeCarouselOption"
+                                                 Checked="OnDisplayModeChecked"
+                                                 Content="单源轮播"
+                                                 GroupName="CapsuleDisplayMode"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="SingleCarousel" />
+                                    <RadioButton x:Name="DisplayModeSpreadOption"
+                                                 Checked="OnDisplayModeChecked"
+                                                 Content="全部铺开"
+                                                 GroupName="CapsuleDisplayMode"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="AllSpread" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="收起态轮播模式" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="按最新更新切换最省电；自定义间隔会在多个来源间定时轮播" />
+                            </StackPanel>
+
+                            <ComboBox x:Name="CarouselModeBox"
+                                      Grid.Column="1"
+                                      Height="34"
+                                      MinWidth="160"
+                                      VerticalAlignment="Center"
+                                      SelectionChanged="OnCarouselModeChanged">
+                                <ComboBoxItem Content="按最新更新切换" Tag="OnLatestRefresh" />
+                                <ComboBoxItem Content="自定义间隔轮播" Tag="Timed" />
+                                <ComboBoxItem Content="固定单源" Tag="Fixed" />
+                            </ComboBox>
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="自定义轮播间隔" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="仅「自定义间隔轮播」模式生效" />
+                            </StackPanel>
+
+                            <Slider x:Name="CarouselIntervalSlider"
+                                    Grid.Column="1"
+                                    Margin="0,0,12,0"
+                                    VerticalAlignment="Center"
+                                    IsSnapToTickEnabled="True"
+                                    Maximum="600"
+                                    Minimum="5"
+                                    TickFrequency="5"
+                                    ValueChanged="OnCarouselIntervalChanged" />
+                            <TextBlock x:Name="CarouselIntervalText"
+                                       Grid.Column="2"
+                                       MinWidth="48"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsNumeralStyle}"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Text="15 秒"
+                                       TextAlignment="Right" />
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="固定来源" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="仅「固定单源」模式生效；该来源不可用时会自动回退到其他来源" />
+                            </StackPanel>
+
+                            <!-- 选项由代码按 AiQuotaSettingsText.ProviderDisplayOrder 填充，展示名与账号卡片、添加账号弹窗共用一份 -->
+                            <ComboBox x:Name="FixedProviderBox"
+                                      Grid.Column="1"
+                                      Height="34"
+                                      MinWidth="160"
+                                      VerticalAlignment="Center"
+                                      SelectionChanged="OnFixedProviderChanged" />
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- 模块二：更新节奏 -->
             <Grid Margin="2,20,2,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -133,7 +280,7 @@
                 </Border>
             </Border>
 
-            <!-- 模块二：浏览器同步脚本（ADR-0008） -->
+            <!-- 模块三：浏览器同步脚本 -->
             <Grid Margin="2,20,2,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -241,7 +388,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- 模块三：已接入账号：标题行 + 添加账号入口 -->
+            <!-- 模块四：已接入账号：标题行 + 添加账号入口 -->
             <Grid Margin="2,20,2,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

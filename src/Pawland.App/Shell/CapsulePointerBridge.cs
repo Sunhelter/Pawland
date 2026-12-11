@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media;
 using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
 using Pawland.Native.Windowing;
@@ -36,22 +37,22 @@ internal interface IIslandCapsuleHost
     void EnsureHandleCreated();
 
     // 不参与每帧布局。
-    void ApplyLayout(IslandAppearance appearance, bool weatherEnabled, bool quotaEnabled);
+    void ApplyLayout(
+        bool weatherEnabled,
+        bool quotaEnabled,
+        AiQuotaCapsuleDisplayMode displayMode,
+        int ringCount,
+        int balanceCount);
 
     void ApplyDockEdge(IslandDockEdge edge);
 
-    void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota);
+    void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota, IReadOnlyList<QuotaSlotEntry> entries);
 
     void ShowAt(PixelPoint position);
 
     void MoveTo(PixelPoint position);
 
     void Hide();
-
-    void SetGhost(bool isGhost);
-
-    // 捕获交给小猫窗口。
-    void EndDragStateSilently();
 
     void CancelPointerDrag();
 }
@@ -73,6 +74,7 @@ internal sealed class CapsulePointerBridge
 {
     private readonly Window _window;
     private bool _isDragging;
+    private PixelPoint _lastPointer;
 
     public CapsulePointerBridge(Window window)
     {
@@ -98,18 +100,7 @@ internal sealed class CapsulePointerBridge
 
     public event EventHandler? Left;
 
-    // 不上报释放事件。
-    public void EndDragSilently() => _isDragging = false;
-
-    public void CancelDrag()
-    {
-        _isDragging = false;
-
-        if (_window.IsMouseCaptured)
-        {
-            _window.ReleaseMouseCapture();
-        }
-    }
+    public void CancelDrag() => StopDragSession();
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -118,49 +109,76 @@ internal sealed class CapsulePointerBridge
             return;
         }
 
-        // 交给 HTCAPTION 会触发 Aero Snap。
-        _isDragging = _window.CaptureMouse();
+        if (_isDragging)
+        {
+            StopDragSession();
+        }
+
+        // 非激活窗口在预览窗弹出或跨应用拖拽时可能丢失 WPF 捕获，按物理按键状态驱动跟手位移。
+        _isDragging = true;
+        _lastPointer = pointer;
+        _ = _window.CaptureMouse();
+        CompositionTarget.Rendering += OnDragFrame;
+
         Pressed?.Invoke(this, new ShellPointerEventArgs(pointer));
     }
 
-    private void OnMouseMove(object sender, MouseEventArgs e)
-    {
-        if (!_isDragging || CursorQuery.TryGetPosition() is not PixelPoint pointer)
-        {
-            return;
-        }
+    private void OnMouseMove(object sender, MouseEventArgs e) => TrackPointer();
 
-        Moved?.Invoke(this, new ShellPointerEventArgs(pointer));
-    }
+    private void OnDragFrame(object? sender, EventArgs e) => TrackPointer();
 
     private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (!_isDragging)
+        if (_isDragging)
         {
-            return;
-        }
-
-        _isDragging = false;
-        _window.ReleaseMouseCapture();
-
-        if (CursorQuery.TryGetPosition() is PixelPoint pointer)
-        {
-            Released?.Invoke(this, new ShellPointerEventArgs(pointer));
+            FinishDrag();
         }
     }
 
     private void OnLostMouseCapture(object sender, MouseEventArgs e)
     {
-        // 捕获被抢占时按释放处理。
+        if (_isDragging && !CursorQuery.IsPrimaryButtonDown())
+        {
+            FinishDrag();
+        }
+    }
+
+    private void TrackPointer()
+    {
         if (!_isDragging)
         {
             return;
         }
 
-        _isDragging = false;
-        if (CursorQuery.TryGetPosition() is PixelPoint pointer)
+        if (!CursorQuery.IsPrimaryButtonDown())
         {
-            Released?.Invoke(this, new ShellPointerEventArgs(pointer));
+            FinishDrag();
+            return;
+        }
+
+        if (CursorQuery.TryGetPosition() is PixelPoint pointer && pointer != _lastPointer)
+        {
+            _lastPointer = pointer;
+            Moved?.Invoke(this, new ShellPointerEventArgs(pointer));
+        }
+    }
+
+    private void FinishDrag()
+    {
+        StopDragSession();
+
+        PixelPoint pointer = CursorQuery.TryGetPosition() ?? _lastPointer;
+        Released?.Invoke(this, new ShellPointerEventArgs(pointer));
+    }
+
+    private void StopDragSession()
+    {
+        _isDragging = false;
+        CompositionTarget.Rendering -= OnDragFrame;
+
+        if (_window.IsMouseCaptured)
+        {
+            _window.ReleaseMouseCapture();
         }
     }
 

@@ -15,7 +15,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
     private static readonly JsonSerializerOptions ReadOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        // 枚举落盘为字符串（例如小猫形态），读取端要与 store 的源生成选项保持一致。
+        // 枚举落盘为字符串（例如停靠边），读取端要与 store 的源生成选项保持一致。
         Converters = { new JsonStringEnumConverter() },
     };
 
@@ -64,7 +64,6 @@ public sealed class JsonSettingsStoreTests : IDisposable
         PawlandSettings settings = store.Load();
 
         Assert.Equal(PawlandSettings.CurrentVersion, settings.Version);
-        Assert.True(settings.Pet.Visible);
         Assert.True(settings.Startup.CloseToTray);
         Assert.False(settings.Startup.RunAtStartup);
         Assert.True(settings.Island.WeatherCapsuleEnabled);
@@ -79,14 +78,15 @@ public sealed class JsonSettingsStoreTests : IDisposable
         var expected = new PawlandSettings
         {
             Startup = new StartupSettings { RunAtStartup = true, CloseToTray = false },
-            Pet = new PetSettings { Visible = false, Form = PetForm.Islanded, X = 120.0, Y = 40.0 },
             Island = new IslandSettings
             {
+                PositionMode = IslandPositionMode.Free,
+                DockEdge = IslandDockEdge.Bottom,
+                SnapThresholdDip = 16.0,
                 WeatherCapsuleEnabled = false,
                 AiQuotaCapsuleEnabled = false,
-                Pinned = true,
                 X = 1784.0,
-                Y = 0.0,
+                Y = 420.0,
             },
             Diagnostics = new DiagnosticsSettings { MinimumLevel = LogLevel.Warning },
         };
@@ -97,31 +97,29 @@ public sealed class JsonSettingsStoreTests : IDisposable
         Assert.Equal(expected.Version, actual.Version);
         Assert.Equal(expected.Startup.RunAtStartup, actual.Startup.RunAtStartup);
         Assert.Equal(expected.Startup.CloseToTray, actual.Startup.CloseToTray);
-        Assert.Equal(expected.Pet.Visible, actual.Pet.Visible);
-        Assert.Equal(expected.Pet.Form, actual.Pet.Form);
-        Assert.Equal(expected.Pet.X, actual.Pet.X);
-        Assert.Equal(expected.Pet.Y, actual.Pet.Y);
+        Assert.Equal(expected.Island.PositionMode, actual.Island.PositionMode);
+        Assert.Equal(expected.Island.DockEdge, actual.Island.DockEdge);
+        Assert.Equal(expected.Island.SnapThresholdDip, actual.Island.SnapThresholdDip);
         Assert.Equal(expected.Island.WeatherCapsuleEnabled, actual.Island.WeatherCapsuleEnabled);
         Assert.Equal(expected.Island.AiQuotaCapsuleEnabled, actual.Island.AiQuotaCapsuleEnabled);
-        Assert.Equal(expected.Island.Pinned, actual.Island.Pinned);
         Assert.Equal(expected.Island.X, actual.Island.X);
         Assert.Equal(expected.Island.Y, actual.Island.Y);
         Assert.Equal(expected.Diagnostics.MinimumLevel, actual.Diagnostics.MinimumLevel);
     }
 
     [Fact]
-    public void Save_WritesPetFormAsString()
+    public void Save_WritesDockEdgeAndAppearanceAsStrings()
     {
         var store = new JsonSettingsStore(_settingsPath);
         store.Save(new PawlandSettings
         {
-            Pet = new PetSettings { Form = PetForm.Islanded },
+            Island = new IslandSettings { DockEdge = IslandDockEdge.Bottom },
         });
 
         string json = File.ReadAllText(_settingsPath);
 
-        // 手改配置时不必记枚举序号，因此形态以字符串落盘。
-        Assert.Contains("\"islanded\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"bottom\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"notchAttached\"", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -144,8 +142,8 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         string json = File.ReadAllText(_settingsPath);
         Assert.Contains("\"version\"", json, StringComparison.Ordinal);
-        Assert.Contains("\"pet\"", json, StringComparison.Ordinal);
-        Assert.Contains("\"visible\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"island\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"snapThresholdDip\"", json, StringComparison.Ordinal);
         Assert.Contains(Environment.NewLine, json, StringComparison.Ordinal);
     }
 
@@ -155,7 +153,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
         var store = new JsonSettingsStore(_settingsPath);
 
         store.Save(PawlandSettings.CreateDefault());
-        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
+        store.Save(new PawlandSettings { Startup = new StartupSettings { CloseToTray = false } });
 
         string[] files = Directory.GetFiles(_directory);
         Assert.Equal(2, files.Length);
@@ -168,29 +166,29 @@ public sealed class JsonSettingsStoreTests : IDisposable
     public void Save_WhenFileExists_KeepsPreviousContentAsBackup()
     {
         var store = new JsonSettingsStore(_settingsPath);
-        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
+        store.Save(new PawlandSettings { Startup = new StartupSettings { CloseToTray = false } });
 
-        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = true } });
+        store.Save(new PawlandSettings { Startup = new StartupSettings { CloseToTray = true } });
 
         Assert.True(File.Exists(store.BackupFilePath));
         PawlandSettings? backup = JsonSerializer.Deserialize<PawlandSettings>(
             File.ReadAllText(store.BackupFilePath),
             ReadOptions);
         Assert.NotNull(backup);
-        Assert.False(backup.Pet.Visible);
+        Assert.False(backup.Startup.CloseToTray);
     }
 
     [Fact]
     public void Load_WhenJsonCorrupt_ReturnsDefaultsAndQuarantinesFile()
     {
         Directory.CreateDirectory(_directory);
-        const string broken = "{ \"pet\": { \"visible\": tru }";
+        const string broken = "{ \"startup\": { \"closeToTray\": tru }";
         File.WriteAllText(_settingsPath, broken);
         var store = new JsonSettingsStore(_settingsPath);
 
         PawlandSettings settings = store.Load();
 
-        Assert.True(settings.Pet.Visible);
+        Assert.True(settings.Startup.CloseToTray);
         Assert.False(File.Exists(_settingsPath));
         Assert.True(File.Exists(store.CorruptFilePath));
         Assert.Equal(broken, File.ReadAllText(store.CorruptFilePath));
@@ -200,13 +198,13 @@ public sealed class JsonSettingsStoreTests : IDisposable
     public void Load_WhenJsonCorrupt_UsesBackupInsteadOfDefaults()
     {
         var store = new JsonSettingsStore(_settingsPath);
-        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
-        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = true } });
+        store.Save(new PawlandSettings { Startup = new StartupSettings { CloseToTray = false } });
+        store.Save(new PawlandSettings { Startup = new StartupSettings { CloseToTray = true } });
         File.WriteAllText(_settingsPath, "not json at all");
 
         PawlandSettings settings = store.Load();
 
-        Assert.False(settings.Pet.Visible);
+        Assert.False(settings.Startup.CloseToTray);
         Assert.True(File.Exists(store.CorruptFilePath));
     }
 
@@ -220,26 +218,25 @@ public sealed class JsonSettingsStoreTests : IDisposable
         PawlandSettings settings = store.Load();
 
         Assert.Equal(PawlandSettings.CurrentVersion, settings.Version);
-        Assert.NotNull(settings.Pet);
+        Assert.NotNull(settings.Island);
     }
 
     [Fact]
     public void Load_WhenFieldsMissing_FillsThemWithDefaults()
     {
         Directory.CreateDirectory(_directory);
-        File.WriteAllText(_settingsPath, "{ \"pet\": { \"visible\": false } }");
+        File.WriteAllText(_settingsPath, "{ \"startup\": { \"closeToTray\": false } }");
         var store = new JsonSettingsStore(_settingsPath);
 
         PawlandSettings settings = store.Load();
 
-        Assert.False(settings.Pet.Visible);
+        Assert.False(settings.Startup.CloseToTray);
         Assert.Equal(PawlandSettings.CurrentVersion, settings.Version);
-        Assert.True(settings.Startup.CloseToTray);
         Assert.True(settings.Island.WeatherCapsuleEnabled);
     }
 
     [Fact]
-    public void Load_WhenFileHasUnknownFields_IgnoresThem()
+    public void Load_WhenFileHasLegacyOrUnknownFields_IgnoresThem()
     {
         Directory.CreateDirectory(_directory);
         File.WriteAllText(
@@ -248,6 +245,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
             {
               "version": 1,
               "pet": { "visible": false, "futureColor": "mocha" },
+              "island": { "appearance": "FloatingCapsule", "edgeMarginDip": 12.0, "weatherCapsuleEnabled": false },
               "futureSection": { "enabled": true }
             }
             """);
@@ -255,7 +253,35 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         PawlandSettings settings = store.Load();
 
-        Assert.False(settings.Pet.Visible);
+        Assert.False(settings.Island.WeatherCapsuleEnabled);
+        Assert.False(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void Load_WhenLegacyFloatingCapsuleInFreeMode_MapsToFloatingIsland()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": {
+                "positionMode": "Free",
+                "appearance": "FloatingCapsule",
+                "x": 240.0,
+                "y": 160.0
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(IslandPositionMode.Free, settings.Island.PositionMode);
+        Assert.Equal(IslandAppearance.FloatingIsland, settings.Island.Appearance);
+        Assert.Equal(240.0, settings.Island.X);
+        Assert.Equal(160.0, settings.Island.Y);
         Assert.False(File.Exists(store.CorruptFilePath));
     }
 
@@ -269,7 +295,6 @@ public sealed class JsonSettingsStoreTests : IDisposable
             {
               "version": 1,
               "startup": null,
-              "pet": null,
               "island": null
             }
             """);
@@ -278,21 +303,20 @@ public sealed class JsonSettingsStoreTests : IDisposable
         PawlandSettings settings = store.Load();
 
         Assert.NotNull(settings.Startup);
-        Assert.NotNull(settings.Pet);
         Assert.NotNull(settings.Island);
-        Assert.True(settings.Pet.Visible);
+        Assert.True(settings.Startup.CloseToTray);
     }
 
     [Fact]
     public void Load_WhenValueHasWrongType_ReturnsDefaults()
     {
         Directory.CreateDirectory(_directory);
-        File.WriteAllText(_settingsPath, "{ \"pet\": { \"visible\": \"yes\" } }");
+        File.WriteAllText(_settingsPath, "{ \"startup\": { \"closeToTray\": \"yes\" } }");
         var store = new JsonSettingsStore(_settingsPath);
 
         PawlandSettings settings = store.Load();
 
-        Assert.True(settings.Pet.Visible);
+        Assert.True(settings.Startup.CloseToTray);
         Assert.True(File.Exists(store.CorruptFilePath));
     }
 
@@ -313,16 +337,16 @@ public sealed class JsonSettingsStoreTests : IDisposable
     public void Load_WhenPrimaryCorrupt_RestoresBackupToPrimaryFile()
     {
         var store = new JsonSettingsStore(_settingsPath);
-        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
-        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = true } });
-        File.WriteAllText(_settingsPath, "{ \"pet\": oops }");
+        store.Save(new PawlandSettings { Startup = new StartupSettings { CloseToTray = false } });
+        store.Save(new PawlandSettings { Startup = new StartupSettings { CloseToTray = true } });
+        File.WriteAllText(_settingsPath, "{ \"startup\": oops }");
 
         PawlandSettings recovered = store.Load();
 
-        // 备份里是上一份内容（隐藏小猫），恢复后要能活到下次启动，而不是只活在本次会话。
-        Assert.False(recovered.Pet.Visible);
+        // 备份里是上一份内容（关闭窗口退出），恢复后要能活到下次启动，而不是只活在本次会话。
+        Assert.False(recovered.Startup.CloseToTray);
         Assert.True(File.Exists(_settingsPath));
-        Assert.False(store.Load().Pet.Visible);
+        Assert.False(store.Load().Startup.CloseToTray);
         Assert.True(File.Exists(store.CorruptFilePath));
     }
 
@@ -330,20 +354,20 @@ public sealed class JsonSettingsStoreTests : IDisposable
     public void Load_WhenFileLocked_FallsBackToDefaultsWithoutQuarantiningOrOverwriting()
     {
         var store = new JsonSettingsStore(_settingsPath);
-        store.Save(new PawlandSettings { Pet = new PetSettings { Visible = false } });
+        store.Save(new PawlandSettings { Startup = new StartupSettings { CloseToTray = false } });
 
         using (new FileStream(_settingsPath, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             PawlandSettings fallback = store.Load();
 
             // 读不到主文件又没有备份时回默认值，不能沿用文件里的 false，也不能把文件判成损坏。
-            Assert.True(fallback.Pet.Visible);
+            Assert.True(fallback.Startup.CloseToTray);
             Assert.False(File.Exists(store.CorruptFilePath));
             Assert.True(File.Exists(_settingsPath));
         }
 
         // 占用释放后仍读到原来的内容，说明锁期间没有动过文件。
-        Assert.False(store.Load().Pet.Visible);
+        Assert.False(store.Load().Startup.CloseToTray);
     }
 
     [Fact]
@@ -354,9 +378,9 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         Parallel.For(0, 40, index =>
         {
-            store.Save(new PawlandSettings { Pet = new PetSettings { Visible = index % 2 == 0 } });
+            store.Save(new PawlandSettings { Startup = new StartupSettings { CloseToTray = index % 2 == 0 } });
             PawlandSettings loaded = store.Load();
-            Assert.NotNull(loaded.Pet);
+            Assert.NotNull(loaded.Startup);
         });
 
         PawlandSettings final = store.Load();

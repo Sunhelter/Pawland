@@ -71,23 +71,36 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         _ = new WindowInteropHelper(this).EnsureHandle();
     }
 
-    public void ApplyLayout(IslandAppearance appearance, bool weatherEnabled, bool quotaEnabled)
+    public void ApplyLayout(
+        bool weatherEnabled,
+        bool quotaEnabled,
+        AiQuotaCapsuleDisplayMode displayMode,
+        int ringCount,
+        int balanceCount)
     {
-        CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled);
+        const IslandAppearance appearance = IslandAppearance.NotchAttached;
 
-        double width = CapsuleLayout.WidthFor(weatherEnabled, quotaEnabled);
+        CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled, appearance, displayMode, ringCount, balanceCount);
+
+        bool resized = false;
+        double width = CapsuleLayout.WidthFor(appearance, weatherEnabled, quotaEnabled, displayMode, ringCount, balanceCount);
         if (Math.Abs(Width - width) >= 0.01)
         {
             Width = width;
+            resized = true;
         }
 
         double height = CapsuleLayout.HeightFor(appearance);
         if (Math.Abs(Height - height) >= 0.01)
         {
             Height = height;
+            resized = true;
         }
 
-        RebuildSurface();
+        if (!resized)
+        {
+            RebuildSurface();
+        }
     }
 
     public void ApplyDockEdge(IslandDockEdge edge)
@@ -101,8 +114,8 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         RebuildSurface();
     }
 
-    public void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota)
-        => CapsuleContent.UpdateContent(weather, aiQuota);
+    public void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota, IReadOnlyList<QuotaSlotEntry> entries)
+        => CapsuleContent.UpdateContent(weather, aiQuota, entries);
 
     public void ShowAt(PixelPoint position)
     {
@@ -125,10 +138,6 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         }
     }
 
-    public void SetGhost(bool isGhost) => CapsuleContent.SetGhost(isGhost);
-
-    public void EndDragStateSilently() => _pointer.EndDragSilently();
-
     public void CancelPointerDrag() => _pointer.CancelDrag();
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -144,11 +153,10 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         // 分层窗口与原生 Acrylic 互斥。
         WindowMaterial.MakeNonActivatingToolWindow(this);
         UpdateScale();
-        EnsureSurfaceBrush();
         RebuildSurface();
     }
 
-    // 按尺寸与停靠边重建轮廓。
+    // 按尺寸与停靠边重建填充与描边两条轮廓。
     private void RebuildSurface()
     {
         if (ActualWidth <= 0.0 || ActualHeight <= 0.0)
@@ -156,21 +164,8 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
             return;
         }
 
-        SurfacePath.Data = NotchGeometry.Create(ActualWidth, ActualHeight, _dockEdge);
-    }
-
-    // 优先取系统中性色，不硬编码色值。
-    private void EnsureSurfaceBrush()
-    {
-        if (SurfacePath.Fill is not null)
-        {
-            return;
-        }
-
-        if (TryFindResource("CardBackgroundFillColorDefaultBrush") is Brush fallback)
-        {
-            SurfacePath.Fill = fallback;
-        }
+        SurfacePath.Data = NotchGeometry.CreateFill(ActualWidth, ActualHeight, _dockEdge);
+        OutlinePath.Data = NotchGeometry.CreateOutline(ActualWidth, ActualHeight, _dockEdge);
     }
 
     private void UpdateScale()
@@ -187,17 +182,28 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
 /// </summary>
 internal static class NotchGeometry
 {
-    // 常规圆角半径。
+    // 外轮廓圆角半径。
     private const double CornerRadius = 8.0;
 
-    // 反向圆角半径，向两侧各延伸 14px。
-    private const double FlareRadius = 14.0;
+    // 反向圆角半径，两侧各占 8 px。
+    private const double FlareRadius = 8.0;
 
-    // 圆弧采样步数。
-    private const int ArcSteps = 10;
+    // 圆弧采样步数：8 px 半径下每段弦的偏差不足 0.03 px。
+    private const int ArcSteps = 12;
 
-    // 反向圆角用折线采样画 Path。
-    public static Geometry Create(double width, double height, IslandDockEdge edge)
+    /// <summary>
+    /// 生成闭合填充轮廓
+    /// </summary>
+    public static Geometry CreateFill(double width, double height, IslandDockEdge edge)
+        => Build(width, height, edge, closed: true);
+
+    /// <summary>
+    /// 生成仅含非贴边外轮廓的描边路径
+    /// </summary>
+    public static Geometry CreateOutline(double width, double height, IslandDockEdge edge)
+        => Build(width, height, edge, closed: false);
+
+    private static Geometry Build(double width, double height, IslandDockEdge edge, bool closed)
     {
         if (!double.IsFinite(width) || !double.IsFinite(height) || width <= 1.0 || height <= 1.0)
         {
@@ -211,11 +217,12 @@ internal static class NotchGeometry
         double cr = Math.Min(CornerRadius, Math.Min(localWidth, localHeight) / 2.0);
         double fr = Math.Min(FlareRadius, Math.Min(localWidth / 2.0, localHeight / 2.0));
 
-        var local = new List<Point>(64);
+        var local = new List<Point>(96);
 
-        // 贴边一侧平齐，两端反向圆角从屏幕边缘收进侧面。
+        // 贴边一侧从翼部外梢起笔：外凹弧的圆心落在贴边线上的角点，
+        // 弧线因此同时与屏幕边缘和侧面相切，两侧由此平滑张成翼部。
         local.Add(new Point(0.0, 0.0));
-        AppendArc(local, fr, 0.0, fr, 180.0, 90.0);
+        AppendArc(local, 0.0, fr, fr, 270.0, 360.0);
 
         // 主体左侧竖边，收到底部的常规圆角。
         local.Add(new Point(fr, localHeight - cr));
@@ -225,14 +232,14 @@ internal static class NotchGeometry
         local.Add(new Point(localWidth - fr - cr, localHeight));
         AppendArc(local, localWidth - fr - cr, localHeight - cr, cr, 90.0, 0.0);
 
-        // 主体右侧竖边，再沿右上反向圆角回到贴边线右端。
+        // 主体右侧竖边，再沿右外凹弧回到贴边线。
         local.Add(new Point(localWidth - fr, fr));
-        AppendArc(local, localWidth - fr, 0.0, fr, 90.0, 0.0);
+        AppendArc(local, localWidth, fr, fr, 180.0, 270.0);
 
         var geometry = new StreamGeometry();
         using (StreamGeometryContext context = geometry.Open())
         {
-            context.BeginFigure(Map(local[0], width, height, edge), isFilled: true, isClosed: true);
+            context.BeginFigure(Map(local[0], width, height, edge), isFilled: closed, isClosed: closed);
 
             var rest = new Point[local.Count - 1];
             for (int index = 1; index < local.Count; index++)

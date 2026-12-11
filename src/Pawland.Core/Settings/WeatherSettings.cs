@@ -14,6 +14,7 @@ public sealed class WeatherSettings
     public const int MaxRefreshIntervalMinutes = 60;
     public const int DefaultRefreshIntervalMinutes = 15;
 
+    public bool Enabled { get; set; } = true;
     public WeatherProviderKind Provider { get; set; } = WeatherProviderKind.OpenMeteo;
     public WeatherLocationMode LocationMode { get; set; } = WeatherLocationMode.Auto;
     public string LocationKey { get; set; } = string.Empty;

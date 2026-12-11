@@ -271,12 +271,12 @@ internal sealed class CapsuleCoordinator : IDisposable
         CancellationToken token = _lifetime.Token;
         var tasks = new List<Task>(2);
 
-        if (_settings.Island.WeatherCapsuleEnabled)
+        if (_settings.Island.Weather.Enabled)
         {
             tasks.Add(RefreshWeatherAsync(force: true, token));
         }
 
-        if (_settings.Island.AiQuotaCapsuleEnabled)
+        if (_settings.Island.AiQuota.Enabled)
         {
             _bridge?.RequestRefresh();
             tasks.Add(RefreshAiQuotaAsync(force: true, token));
@@ -452,18 +452,18 @@ internal sealed class CapsuleCoordinator : IDisposable
     // 同一会话内重复调用不会启动第二条。
     private void StartLoops(CancellationToken token)
     {
-        if (_settings.Island.WeatherCapsuleEnabled && _weatherTask is not { IsCompleted: false })
+        if (_settings.Island.Weather.Enabled && _weatherTask is not { IsCompleted: false })
         {
             _weatherTask = RunWeatherLoopAsync(token);
         }
 
-        if (_settings.Island.AiQuotaCapsuleEnabled && _quotaTask is not { IsCompleted: false })
+        if (_settings.Island.AiQuota.Enabled && _quotaTask is not { IsCompleted: false })
         {
             _quotaTask = RunAiQuotaLoopAsync(token);
         }
     }
 
-    // 只有自定义间隔模式需要外部时钟。
+    // 只有自定义间隔模式下的单源轮播需要外部时钟。
     private void UpdateCarouselTimer()
     {
         if (_disposed || !IsActive)
@@ -472,7 +472,9 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        bool needsTimer = _settings.Island.AiQuotaCapsuleEnabled
+        // 全部铺开或未在岛上展示时不轮播，停表保持静止零功耗。
+        bool needsTimer = _settings.Island.IsAiQuotaShownOnIsland
+            && _settings.Island.AiQuota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel
             && _settings.Island.AiQuota.CarouselMode == AiQuotaCarouselMode.Timed;
 
         _carouselTimer.Interval = CarouselInterval;
@@ -491,7 +493,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         => RunLoopAsync(
             WeatherPollInterval,
             () => _weather.IsRefreshDue(DateTimeOffset.Now),
-            () => _settings.Island.WeatherCapsuleEnabled,
+            () => _settings.Island.Weather.Enabled,
             t => RefreshWeatherAsync(force: false, t),
             "weather/loop",
             token);
@@ -500,7 +502,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         => RunLoopAsync(
             AiPollInterval,
             () => _quota.IsStaggeredDue(DateTimeOffset.Now),
-            () => _settings.Island.AiQuotaCapsuleEnabled,
+            () => _settings.Island.AiQuota.Enabled,
             RefreshStaggeredAsync,
             "quota/loop",
             token);
@@ -596,7 +598,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     // 天气关闭时不发起任何请求。
     private async Task ResetWeatherAndRefreshAsync(bool clearAutoLocation, CancellationToken cancellationToken)
     {
-        if (_disposed || cancellationToken.IsCancellationRequested || !_settings.Island.WeatherCapsuleEnabled)
+        if (_disposed || cancellationToken.IsCancellationRequested || !_settings.Island.Weather.Enabled)
         {
             return;
         }
@@ -624,7 +626,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         _dispatcher.BeginInvoke(
             new Action(() =>
             {
-                if (_disposed || !_settings.Island.WeatherCapsuleEnabled)
+                if (_disposed || !_settings.Island.Weather.Enabled)
                 {
                     return;
                 }
@@ -652,7 +654,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     // 仅自动模式需要，其余直接返回。
     private async Task EnsureAutoLocationAsync(CancellationToken token)
     {
-        if (!_settings.Island.WeatherCapsuleEnabled
+        if (!_settings.Island.Weather.Enabled
             || _settings.Island.Weather.LocationMode != WeatherLocationMode.Auto)
         {
             return;

@@ -11,12 +11,11 @@ using Pawland.Core.Forms;
 using Pawland.Core.Physics;
 using Pawland.Core.Settings;
 using Pawland.Native.Windowing;
-using Pawland.Pet;
 
 namespace Pawland.App.Shell;
 
 /// <summary>
-/// 灵动岛与小猫协调器
+/// 灵动岛窗口与交互协调器
 /// </summary>
 internal sealed class AppShellController : IDisposable
 {
@@ -31,7 +30,6 @@ internal sealed class AppShellController : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly CapsuleCoordinator _capsules;
 
-    private readonly PetFormMachine _machine = new(default);
     private readonly Spring2D _spring = new();
     private readonly HoverLatch _hover = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -39,6 +37,7 @@ internal sealed class AppShellController : IDisposable
     private readonly IslandCapsuleWindow _floatingCapsule;
     private readonly IslandNotchWindow _notchCapsule;
     private readonly IslandFlyoutWindow _flyout;
+    private readonly IslandGhostWindow _ghost;
     private readonly HwndSource _messageSource;
     private readonly DispatcherTimer _hoverTimer;
     private readonly ForegroundWindowWatcher _foreground = new();
@@ -49,24 +48,24 @@ internal sealed class AppShellController : IDisposable
     private IslandPositionMode _positionMode;
     private CapsuleFlyoutModel? _flyoutModel;
 
-    private PetWindow? _pet;
-
-    // 拖拽会话：按下时的指针与窗口原点。
-    private DragMode _dragMode;
+    // 拖拽会话：按下时的偏移、位置与起手形态。
+    private bool _isDragging;
     private PixelPoint _grabOffset;
-    private PixelPoint _dragOriginPointer;
     private PixelPoint _islandPosition;
     private PixelPoint _islandDragOrigin;
-    private PixelPoint _rememberedFreePosition;
-    private bool _magnetPreview;
-    private bool _islandPinned;
+    private IslandAppearance _dragOriginAppearance;
+    private IslandPositionMode _dragOriginPositionMode;
+    private IslandDockEdge _dragOriginDockEdge;
+
+    private PixelPoint _springTarget;
+    private bool _isSpringing;
+    private long _lastFrameTimestamp;
+
     private bool _suppressedByFullScreen;
     private bool _pointerOverCapsule;
     private bool _pointerOverFlyout;
     private bool _cancelKeyRegistered;
     private bool _settingsDirty;
-    private bool _springOnIsland;
-    private long _lastFrameTimestamp;
     private bool _disposed;
 
     public AppShellController(PawlandSettings settings, ISettingsStore? store, CapsuleCoordinator capsules)
@@ -79,9 +78,9 @@ internal sealed class AppShellController : IDisposable
         _capsules = capsules;
         _dispatcher = Dispatcher.CurrentDispatcher;
 
-        _appearance = settings.Island.Appearance;
-        _dockEdge = settings.Island.DockEdge;
         _positionMode = settings.Island.PositionMode;
+        _dockEdge = settings.Island.DockEdge;
+        _appearance = settings.Island.Appearance;
 
         _floatingCapsule = new IslandCapsuleWindow();
         _notchCapsule = new IslandNotchWindow();
@@ -94,6 +93,8 @@ internal sealed class AppShellController : IDisposable
         _flyout.PointerEntered += OnFlyoutEntered;
         _flyout.PointerLeft += OnFlyoutLeft;
         _flyout.RefreshRequested += OnRefreshRequested;
+
+        _ghost = new IslandGhostWindow();
 
         // 承接热键与跨线程投递，不显示。
         _messageSource = new HwndSource(new HwndSourceParameters("PawlandShellMessageWindow")
@@ -113,69 +114,24 @@ internal sealed class AppShellController : IDisposable
         _capsules.RefreshStateChanged += OnCapsuleRefreshStateChanged;
     }
 
-    public event EventHandler? PetVisibilityChanged;
-
-    public bool IsPetVisible => _settings.Pet.Visible && _pet is not null;
+    public event EventHandler? PlacementChanged;
 
     /// <summary>
-    /// 启动常驻态
+    /// 启动常驻灵动岛
     /// </summary>
     public void Start()
     {
         // 落点依赖按 DPI 换算的真实尺寸。
         _flyout.EnsureHandleCreated();
+        _ghost.EnsureHandleCreated();
         _capsule.EnsureHandleCreated();
         ApplyCapsuleLayout();
 
-        if (_settings.Pet.Visible)
-        {
-            EnsurePetWindow();
-        }
+        _islandPosition = ResolveRestoredIslandPosition();
 
-        PixelSize referenceSize = _pet?.PhysicalSize ?? _capsule.PhysicalSize;
-        PixelPoint position = ResolveRestoredPosition(referenceSize, out PetForm form);
-
-        RefreshDetachThreshold(_capsule.Handle);
-
-        _machine.Restore(form, position);
-        _rememberedFreePosition = form == PetForm.Free ? position : DefaultFreePosition(referenceSize);
-        _islandPosition = position;
-
-        // 常驻岛随小猫一起恢复。
-        _islandPinned = _settings.Island.Pinned && form == PetForm.Free;
-        if (form == PetForm.Islanded || _islandPinned)
-        {
-            _islandPosition = ResolveRestoredIslandPosition();
-        }
-
-        ApplyFormToWindows();
+        RefreshIslandVisibility();
         _foreground.Start();
         _capsules.Start();
-    }
-
-    /// <summary>
-    /// 切换小猫显隐
-    /// </summary>
-    public void SetPetVisible(bool visible)
-    {
-        if (_settings.Pet.Visible == visible)
-        {
-            return;
-        }
-
-        if (visible)
-        {
-            ShowPet();
-        }
-        else
-        {
-            ClosePet();
-        }
-
-        _settings.Pet.Visible = visible;
-        _settingsDirty = true;
-        Save();
-        PetVisibilityChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -188,40 +144,42 @@ internal sealed class AppShellController : IDisposable
             return;
         }
 
-        IslandAppearance appearance = _settings.Island.Appearance;
+        StopSpringAnimation();
+
         _positionMode = _settings.Island.PositionMode;
         _dockEdge = _settings.Island.DockEdge;
 
-        if (appearance != _appearance)
+        if (_positionMode == IslandPositionMode.Docked)
         {
             CloseFlyout();
-            _capsule.Hide();
-            _appearance = appearance;
-            _capsule = ChooseHost(appearance);
-            _capsule.EnsureHandleCreated();
+            SwitchHost(IslandAppearance.NotchAttached);
+            ApplyCapsuleLayout();
+            _islandPosition = ComputeDockedPosition(_dockEdge);
         }
-
-        ApplyCapsuleLayout();
-
-        if (IsIslandVisibleByForm() || _magnetPreview)
+        else
         {
-            if (_positionMode == IslandPositionMode.Docked)
-            {
-                _islandPosition = ComputeDockedPosition(_dockEdge);
-            }
+            // 切到自由移动时保留当前形态与位置（例如顶边刘海不强行变成悬浮岛），仅解除居中约束；
+            // 模块开关或展示模式改变宽度时按旧尺寸中心对齐，避免单侧偏移。
+            PixelSize previousSize = _capsule.PhysicalSize;
+            ApplyCapsuleLayout();
+            (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, previousSize));
+            PixelSize targetSize = HostSizeOn(_capsule, monitor);
 
-            ShowIsland(_islandPosition);
+            _islandPosition = _appearance == IslandAppearance.NotchAttached
+                ? IslandPlacement.FlushAlongHorizontalEdge(_islandPosition, previousSize, targetSize, workArea, _dockEdge)
+                : IslandPlacement.SwitchSizeCentered(_islandPosition, previousSize, targetSize, workArea);
         }
 
-        SyncMachineIslandPosition();
+        RefreshIslandVisibility();
         _capsules.ApplySettings();
         UpdateCapsuleContent();
         MarkPositionDirty();
         Save();
+        PlacementChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
-    /// 保存形态与位置
+    /// 保存定位与位置
     /// </summary>
     public void Save()
     {
@@ -230,22 +188,15 @@ internal sealed class AppShellController : IDisposable
             return;
         }
 
-        PixelPoint position = _machine.Form is PetForm.Islanded or PetForm.Free
-            ? _machine.Position
-            : CurrentWindowPosition();
+        PixelPoint savedPosition = _isSpringing ? _springTarget : _islandPosition;
 
-        _settings.Pet.Form = _machine.Form is PetForm.Islanded ? PetForm.Islanded : PetForm.Free;
-        _settings.Pet.X = position.X;
-        _settings.Pet.Y = position.Y;
-
-        // 常驻岛位置单独记忆，非常驻时清空。
-        _settings.Island.Pinned = _islandPinned;
+        _settings.Island.Appearance = _appearance;
         _settings.Island.PositionMode = _positionMode;
         _settings.Island.DockEdge = _dockEdge;
 
-        bool rememberIsland = _islandPinned || _positionMode == IslandPositionMode.Free;
-        _settings.Island.X = rememberIsland ? _islandPosition.X : null;
-        _settings.Island.Y = rememberIsland ? _islandPosition.Y : null;
+        bool rememberFree = _positionMode == IslandPositionMode.Free;
+        _settings.Island.X = rememberFree ? savedPosition.X : null;
+        _settings.Island.Y = rememberFree ? savedPosition.Y : null;
 
         try
         {
@@ -269,6 +220,8 @@ internal sealed class AppShellController : IDisposable
         _disposed = true;
 
         StopSpringAnimation();
+        _floatingCapsule.CancelPointerDrag();
+        _notchCapsule.CancelPointerDrag();
         _hoverTimer.Stop();
 
         _capsules.Updated -= OnCapsulesUpdated;
@@ -282,13 +235,13 @@ internal sealed class AppShellController : IDisposable
         _messageSource.RemoveHook(WndProc);
         _messageSource.Dispose();
 
+        _ghost.Close();
         _flyout.Close();
         _floatingCapsule.Close();
         _notchCapsule.Close();
-        ClosePetWindow();
     }
 
-    // ---------- 胶囊宿主 ----------
+    // ---------- 宿主装配 ----------
 
     private void AttachCapsule(IIslandCapsuleHost capsule)
     {
@@ -302,24 +255,58 @@ internal sealed class AppShellController : IDisposable
     private IIslandCapsuleHost ChooseHost(IslandAppearance appearance)
         => appearance == IslandAppearance.NotchAttached ? _notchCapsule : _floatingCapsule;
 
-    // 只在开关或外观变化时调用。
+    // 只在开关、展示模式或启用来源数量变化时调用。
     private void ApplyCapsuleLayout()
     {
-        bool weather = _settings.Island.WeatherCapsuleEnabled;
-        bool quota = _settings.Island.AiQuotaCapsuleEnabled;
+        bool weather = _settings.Island.IsWeatherShownOnIsland;
+        bool quota = _settings.Island.IsAiQuotaShownOnIsland;
 
-        _capsule.ApplyLayout(_appearance, weather, quota);
-        _capsule.ApplyDockEdge(_dockEdge);
+        AiQuotaSettings aiQuota = _settings.Island.AiQuota;
+        AiQuotaCapsuleDisplayMode displayMode = aiQuota.CapsuleDisplayMode;
+
+        int rings = quota ? aiQuota.CountEnabledProviders(balanceProviders: false) : 0;
+        int balances = quota ? aiQuota.CountEnabledProviders(balanceProviders: true) : 0;
+
+        // 两块宿主都刷，自动切换形态时不会先闪一帧旧尺寸。
+        IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
+        foreach (IIslandCapsuleHost host in hosts)
+        {
+            host.ApplyLayout(weather, quota, displayMode, rings, balances);
+            host.ApplyDockEdge(_dockEdge);
+        }
     }
 
-    // 隐藏的那块也刷，切换外观时无空档。
+    // 隐藏的那块也刷，切换形态时无空档。
     private void UpdateCapsuleContent()
     {
         WeatherSnapshot? weather = _capsules.CurrentWeather;
         AiQuotaSnapshot? quota = _capsules.CurrentAiSnapshot;
+        IReadOnlyList<QuotaSlotEntry> entries = BuildQuotaEntries();
 
-        _floatingCapsule.UpdateContent(weather, quota);
-        _notchCapsule.UpdateContent(weather, quota);
+        _floatingCapsule.UpdateContent(weather, quota, entries);
+        _notchCapsule.UpdateContent(weather, quota, entries);
+    }
+
+    // 全部铺开按展示顺序取已启用来源，与宽度统计同源。
+    private List<QuotaSlotEntry> BuildQuotaEntries()
+    {
+        if (!_settings.Island.IsAiQuotaShownOnIsland)
+        {
+            return [];
+        }
+
+        AiQuotaSettings aiQuota = _settings.Island.AiQuota;
+        var entries = new List<QuotaSlotEntry>(AiQuotaSettingsText.ProviderDisplayOrder.Count);
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        {
+            if (aiQuota.IsProviderEnabled(kind))
+            {
+                entries.Add(new QuotaSlotEntry(kind, _capsules.FindSnapshot(kind)));
+            }
+        }
+
+        return entries;
     }
 
     private void OnCapsulesUpdated(object? sender, EventArgs e)
@@ -345,8 +332,8 @@ internal sealed class AppShellController : IDisposable
         model.Update(
             _capsules.CurrentWeather,
             _capsules.CurrentSnapshots,
-            _settings.Island.WeatherCapsuleEnabled,
-            _settings.Island.AiQuotaCapsuleEnabled,
+            _settings.Island.IsWeatherShownOnIsland,
+            _settings.Island.IsAiQuotaShownOnIsland,
             aiConfigured,
             DateTimeOffset.Now);
         model.SetRefreshing(_capsules.IsRefreshing);
@@ -367,120 +354,17 @@ internal sealed class AppShellController : IDisposable
         }
     }
 
-    // ---------- 小猫窗口生命周期 ----------
+    // ---------- 显隐控制 ----------
 
-    private void ShowPet()
-    {
-        if (_machine.Form == PetForm.Islanded || _islandPinned)
-        {
-            // 岛继续留在屏幕上，小猫按记忆位置回到桌面。
-            _islandPinned = IsIslandVisibleByForm();
-            _machine.Restore(PetForm.Free, _rememberedFreePosition);
-        }
-
-        EnsurePetWindow();
-        ApplyFormToWindows();
-        _settingsDirty = true;
-    }
-
-    private void ClosePet()
-    {
-        StopSpringAnimation();
-
-        // 先回退到起始形态，避免停在中间态。
-        if (_machine.ActiveDrag is not null)
-        {
-            CancelDrag();
-        }
-
-        if (_machine.Form == PetForm.Islanded)
-        {
-            // 小猫解耦，岛继续显示。
-            _islandPinned = true;
-            _machine.Restore(PetForm.Free, _rememberedFreePosition);
-        }
-
-        _dragMode = DragMode.None;
-        EndCancelHotkey();
-        ClosePetWindow();
-        RefreshIslandVisibility();
-    }
-
-    private void EnsurePetWindow()
-    {
-        if (_pet is not null)
-        {
-            return;
-        }
-
-        _pet = new PetWindow(PetViewFactory.CreatePlaceholder());
-        _pet.EnsureHandleCreated();
-
-        _pet.PointerPressed += OnPetPressed;
-        _pet.PointerMoved += OnPetMoved;
-        _pet.PointerReleased += OnPetReleased;
-    }
-
-    private void ClosePetWindow()
-    {
-        if (_pet is null)
-        {
-            return;
-        }
-
-        _pet.PointerPressed -= OnPetPressed;
-        _pet.PointerMoved -= OnPetMoved;
-        _pet.PointerReleased -= OnPetReleased;
-
-        _pet.ReleaseView();
-        _pet.Close();
-        _pet = null;
-    }
-
-    private void HidePetWindow() => _pet?.Hide();
-
-    // ---------- 形态与显隐 ----------
-
-    private void ApplyFormToWindows()
-    {
-        switch (_machine.Form)
-        {
-            case PetForm.Islanded:
-                _islandPinned = false;
-                HidePetWindow();
-                ShowIsland(_machine.Position);
-                break;
-
-            case PetForm.Free:
-                _pet?.ShowAt(_machine.Position);
-                _rememberedFreePosition = _machine.Position;
-                RefreshIslandVisibility();
-                break;
-
-            default:
-                // 过渡由各自流程驱动。
-                break;
-        }
-    }
-
-    // 不看全屏避让。
-    private bool IsIslandVisibleByForm() => _machine.Form == PetForm.Islanded || _islandPinned;
-
-    // 全屏避让与预览优先于形态。
     private void RefreshIslandVisibility()
     {
-        if (_magnetPreview)
+        if (_suppressedByFullScreen)
         {
+            HideIsland();
             return;
         }
 
-        if (!_suppressedByFullScreen && IsIslandVisibleByForm())
-        {
-            ShowIsland(_islandPosition);
-            return;
-        }
-
-        HideIsland();
+        ShowIsland(_islandPosition);
     }
 
     private void ShowIsland(PixelPoint position)
@@ -498,386 +382,200 @@ internal sealed class AppShellController : IDisposable
         _capsules.SetActive(true);
     }
 
-    // 用于吸附过渡与全屏避让。
     private void HideIsland()
     {
         CloseFlyout();
+        _ghost.HidePreview();
         _floatingCapsule.Hide();
         _notchCapsule.Hide();
         _capsules.SetActive(false);
     }
 
-    // ---------- 指针与拖拽 ----------
-
-    private void OnPetPressed(object? sender, ShellPointerEventArgs e)
-    {
-        if (_settings.Pet.Visible is false || _machine.Form != PetForm.Free)
-        {
-            _dragMode = DragMode.None;
-            return;
-        }
-
-        if (!_machine.BeginDrag(e.Pointer))
-        {
-            _dragMode = DragMode.None;
-            return;
-        }
-
-        _dragMode = DragMode.Pet;
-        _dragOriginPointer = e.Pointer;
-        _grabOffset = new PixelPoint(e.Pointer.X - _machine.Position.X, e.Pointer.Y - _machine.Position.Y);
-        RefreshDetachThreshold(_pet?.Handle ?? IntPtr.Zero);
-        CloseFlyout();
-        BeginCancelHotkey();
-    }
-
-    private void OnPetMoved(object? sender, ShellPointerEventArgs e)
-    {
-        if (_dragMode != DragMode.Pet)
-        {
-            return;
-        }
-
-        PixelPoint windowPosition = new(e.Pointer.X - _grabOffset.X, e.Pointer.Y - _grabOffset.Y);
-
-        _machine.UpdateDrag(e.Pointer, windowPosition);
-        _pet?.MoveTo(windowPosition);
-        UpdateMagnetPreview(e.Pointer, windowPosition);
-    }
-
-    private void OnPetReleased(object? sender, ShellPointerEventArgs e)
-    {
-        if (_dragMode != DragMode.Pet)
-        {
-            return;
-        }
-
-        FinishDrag(e.Pointer);
-    }
+    // ---------- 拖拽与贴边吸附 ----------
 
     private void OnCapsulePressed(object? sender, ShellPointerEventArgs e)
     {
-        // 常驻岛也允许自由移动。
-        if (!IsIslandVisibleByForm() || _suppressedByFullScreen)
+        if (_suppressedByFullScreen)
         {
-            _dragMode = DragMode.None;
+            _isDragging = false;
             return;
         }
 
-        _dragMode = DragMode.Island;
-        _dragOriginPointer = e.Pointer;
+        StopSpringAnimation();
+
+        _isDragging = true;
         _islandDragOrigin = _islandPosition;
+        _dragOriginAppearance = _appearance;
+        _dragOriginPositionMode = _positionMode;
+        _dragOriginDockEdge = _dockEdge;
         _grabOffset = new PixelPoint(e.Pointer.X - _islandPosition.X, e.Pointer.Y - _islandPosition.Y);
-        RefreshDetachThreshold(_capsule.Handle);
-        CloseFlyout();
+
+        CloseFlyout(immediate: true);
         BeginCancelHotkey();
     }
 
     private void OnCapsuleMoved(object? sender, ShellPointerEventArgs e)
     {
-        if (_dragMode != DragMode.Island)
+        if (!_isDragging)
         {
             return;
         }
 
         PixelPoint windowPosition = new(e.Pointer.X - _grabOffset.X, e.Pointer.Y - _grabOffset.Y);
+        PixelSize currentSize = _capsule.PhysicalSize;
+        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(windowPosition, currentSize));
 
-        if (ShouldDetachToPet(e.Pointer))
+        _islandPosition = WorkAreaGeometry.ClampToWorkArea(windowPosition, currentSize, workArea);
+        _capsule.MoveTo(_islandPosition);
+
+        // 居中模式吸回正中，自由移动模式保留当前水平位置直接贴边。
+        double threshold = DpiConversion.ToPixels(_settings.Island.SnapThresholdDip, monitor.Dpi);
+        PixelSize notchSize = HostSizeOn(_notchCapsule, monitor);
+        IslandDockPlacement preview = IslandDocking.Resolve(
+            _islandPosition,
+            currentSize,
+            workArea,
+            threshold,
+            notchSize,
+            centerAlongEdge: _positionMode == IslandPositionMode.Docked);
+
+        if (preview.Mode == IslandPositionMode.Docked)
         {
-            DetachToPet(windowPosition);
-            return;
+            _ghost.ShowPreview(preview.Position, _notchCapsule.Width, _notchCapsule.Height, preview.Edge);
         }
-
-        MoveIslandFreely(windowPosition);
+        else
+        {
+            _ghost.HidePreview();
+        }
     }
 
     private void OnCapsuleReleased(object? sender, ShellPointerEventArgs e)
     {
-        if (_dragMode != DragMode.Island)
+        if (!_isDragging)
         {
             return;
         }
 
-        FinishIslandDrag(e.Pointer);
+        FinishIslandDrag();
     }
 
-    // 沿背离停靠边方向拖出阈值才脱岛。
-    private bool ShouldDetachToPet(PixelPoint pointer)
+    private void FinishIslandDrag()
     {
-        // 常驻岛只做移动，不脱岛。
-        if (!_settings.Pet.Visible
-            || _machine.Form != PetForm.Islanded
-            || _positionMode != IslandPositionMode.Docked)
-        {
-            return false;
-        }
-
-        double threshold = _machine.DetachThresholdPixels;
-        double deltaX = pointer.X - _dragOriginPointer.X;
-        double deltaY = pointer.Y - _dragOriginPointer.Y;
-
-        return _dockEdge switch
-        {
-            IslandDockEdge.Top => deltaY > threshold,
-            IslandDockEdge.Bottom => -deltaY > threshold,
-            IslandDockEdge.Left => deltaX > threshold,
-            _ => -deltaX > threshold,
-        };
-    }
-
-    private void DetachToPet(PixelPoint windowPosition)
-    {
-        // 先显示小猫再隐藏胶囊，否则丢捕获。
-        EnsurePetWindow();
-        _capsule.EndDragStateSilently();
-        _pet?.ShowAt(windowPosition);
-
-        if (_pet is null || !_pet.BeginPointerDrag())
-        {
-            // 捕获未交接成功，回退到按下落点。
-            _dragMode = DragMode.None;
-            EndCancelHotkey();
-            _capsule.CancelPointerDrag();
-            _islandPosition = _islandDragOrigin;
-            _capsule.MoveTo(_islandPosition);
-            return;
-        }
-
-        _dragMode = DragMode.Pet;
-        _islandPinned = false;
-
-        // 直接切到自由态拖拽会话。
-        _machine.Restore(PetForm.Free, windowPosition);
-        _machine.BeginDrag(_dragOriginPointer);
-        _machine.UpdateDrag(_dragOriginPointer, windowPosition);
-        HideIsland();
-    }
-
-    // 钳制在工作区内，松手才判停靠。
-    private void MoveIslandFreely(PixelPoint windowPosition)
-    {
-        PixelSize size = _capsule.PhysicalSize;
-        (_, PixelRect workArea) = MonitorAt(CenterOf(windowPosition, size));
-
-        _islandPosition = WorkAreaGeometry.ClampToWorkArea(windowPosition, size, workArea);
-        _capsule.MoveTo(_islandPosition);
-    }
-
-    // 未命中阈值则留在自由位置。
-    private void FinishIslandDrag(PixelPoint pointer)
-    {
-        _dragMode = DragMode.None;
+        _isDragging = false;
         EndCancelHotkey();
         _capsule.CancelPointerDrag();
+        _ghost.HidePreview();
 
-        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(pointer);
-        double margin = DpiConversion.ToPixels(_settings.Island.EdgeMarginDip, monitor.Dpi);
-        double threshold = DpiConversion.ToPixels(IslandDocking.DefaultSnapThresholdDip, monitor.Dpi);
+        PixelSize currentSize = _capsule.PhysicalSize;
+        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, currentSize));
+        double threshold = DpiConversion.ToPixels(_settings.Island.SnapThresholdDip, monitor.Dpi);
+        PixelSize notchSize = HostSizeOn(_notchCapsule, monitor);
 
+        bool centerAlongEdge = _positionMode == IslandPositionMode.Docked;
         IslandDockPlacement placement = IslandDocking.Resolve(
             _islandPosition,
-            _capsule.PhysicalSize,
+            currentSize,
             workArea,
-            _appearance,
-            margin,
-            threshold);
-
-        _positionMode = placement.Mode;
+            threshold,
+            notchSize,
+            centerAlongEdge: centerAlongEdge);
 
         if (placement.Mode == IslandPositionMode.Docked)
         {
+            _positionMode = centerAlongEdge ? IslandPositionMode.Docked : IslandPositionMode.Free;
             _dockEdge = placement.Edge;
-            _capsule.ApplyDockEdge(_dockEdge);
-
-            // 先取起点再改写目标，否则弹簧不动。
             PixelPoint from = _islandPosition;
-            StartSpringAnimation(placement.Position, onIsland: true, from);
-            _islandPosition = placement.Position;
+
+            if (_appearance != IslandAppearance.NotchAttached)
+            {
+                from = IslandPlacement.SwitchSizeCentered(_islandPosition, currentSize, notchSize, workArea);
+                SwitchHost(IslandAppearance.NotchAttached);
+            }
+
+            _capsule.ApplyDockEdge(_dockEdge);
+            ShowIsland(from);
+            StartSpringAnimation(placement.Position, from);
         }
         else
         {
-            _islandPosition = placement.Position;
-            _capsule.MoveTo(_islandPosition);
+            _positionMode = IslandPositionMode.Free;
+            PixelPoint freePosition = placement.Position;
+
+            if (_appearance != IslandAppearance.FloatingIsland)
+            {
+                PixelSize floatingSize = HostSizeOn(_floatingCapsule, monitor);
+                freePosition = IslandPlacement.SwitchSizeCentered(_islandPosition, currentSize, floatingSize, workArea);
+                SwitchHost(IslandAppearance.FloatingIsland);
+            }
+
+            ShowIsland(freePosition);
         }
 
-        SyncMachineIslandPosition();
         MarkPositionDirty();
         Save();
+        PlacementChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    // 命中边交给弹簧吸附成岛。
-    private void FinishDrag(PixelPoint pointer)
+    private void SwitchHost(IslandAppearance target)
     {
-        _dragMode = DragMode.None;
-        _pet?.CancelPointerDrag();
-        _capsule.CancelPointerDrag();
-        HideMagnetPreview();
-
-        PixelSize size = _pet?.PhysicalSize ?? _capsule.PhysicalSize;
-        PixelPoint windowPosition = new(pointer.X - _grabOffset.X, pointer.Y - _grabOffset.Y);
-        PixelRect bounds = new(windowPosition.X, windowPosition.Y, size.Width, size.Height);
-
-        SnapEvaluation evaluation = EvaluateSnap(pointer, bounds);
-
-        if (evaluation.FormsIsland)
-        {
-            // 四边都能成岛，左右边同样居中。
-            _dockEdge = MapEdge(evaluation.Edge);
-            _positionMode = IslandPositionMode.Docked;
-            _islandPosition = ComputeDockedPosition(_dockEdge, evaluation.Position);
-            evaluation = new SnapEvaluation(evaluation.Edge, _islandPosition);
-        }
-
-        if (!_machine.EndDrag(windowPosition, evaluation))
-        {
-            EndCancelHotkey();
-            ApplyFormToWindows();
-            return;
-        }
-
-        if (_machine.Form == PetForm.Snapping)
-        {
-            // 过渡期间保留 Esc 热键。
-            StartSpringAnimation(_machine.SnapTarget ?? evaluation.Position, onIsland: false);
-            return;
-        }
-
-        EndCancelHotkey();
-        ApplyFormToWindows();
-        MarkPositionDirty();
-        Save();
-    }
-
-    // 按指针所在显示器做吸附评估。
-    private SnapEvaluation EvaluateSnap(PixelPoint pointer, PixelRect windowBounds)
-    {
-        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(pointer);
-
-        SnapOptions options = SnapOptions.FromDip(SnapEdges.All, monitor.Scale);
-
-        // 按该显示器缩放换算岛宽。
-        return SnapEvaluator.Evaluate(pointer, windowBounds, workArea, options, CapsuleSizeOn(monitor));
-    }
-
-    // ---------- 磁吸预览 ----------
-
-    private void UpdateMagnetPreview(PixelPoint pointer, PixelPoint windowPosition)
-    {
-        PixelSize size = _pet?.PhysicalSize ?? _capsule.PhysicalSize;
-        PixelRect bounds = new(windowPosition.X, windowPosition.Y, size.Width, size.Height);
-
-        SnapEvaluation evaluation = EvaluateSnap(pointer, bounds);
-        if (!evaluation.FormsIsland)
-        {
-            HideMagnetPreview();
-            return;
-        }
-
-        CloseFlyout();
-
-        if (!_magnetPreview)
-        {
-            _magnetPreview = true;
-            _capsule.SetGhost(true);
-            _capsule.ApplyDockEdge(MapEdge(evaluation.Edge));
-        }
-
-        _capsule.ShowAt(evaluation.Position);
-    }
-
-    private void HideMagnetPreview()
-    {
-        if (!_magnetPreview)
+        if (_appearance == target)
         {
             return;
         }
 
-        _magnetPreview = false;
-        _capsule.SetGhost(false);
-        _capsule.ApplyDockEdge(_dockEdge);
-        RefreshIslandVisibility();
+        _capsule.Hide();
+        _appearance = target;
+        _capsule = ChooseHost(target);
+        _capsule.EnsureHandleCreated();
     }
 
     // ---------- 弹簧吸附 ----------
 
-    private void StartSpringAnimation(PixelPoint target, bool onIsland, PixelPoint? origin = null)
+    private void StartSpringAnimation(PixelPoint target, PixelPoint origin)
     {
-        PixelPoint from = onIsland ? origin ?? _islandPosition : origin ?? _machine.Position;
-        _springOnIsland = onIsland;
-        _spring.SnapTo(from.X, from.Y);
+        _springTarget = target;
+        _spring.SnapTo(origin.X, origin.Y);
         _spring.SetTarget(target.X, target.Y);
 
         if (_spring.IsSettled)
         {
-            if (onIsland)
-            {
-                _islandPosition = target;
-                _capsule.MoveTo(target);
-            }
-            else
-            {
-                CompleteSnap();
-            }
-
+            _isSpringing = false;
+            _islandPosition = target;
+            _capsule.MoveTo(target);
             return;
         }
 
+        _isSpringing = true;
         _lastFrameTimestamp = Stopwatch.GetTimestamp();
         CompositionTarget.Rendering += OnSpringFrame;
     }
 
-    private void StopSpringAnimation() => CompositionTarget.Rendering -= OnSpringFrame;
+    private void StopSpringAnimation()
+    {
+        if (_isSpringing)
+        {
+            _isSpringing = false;
+            CompositionTarget.Rendering -= OnSpringFrame;
+        }
+    }
 
     private void OnSpringFrame(object? sender, EventArgs e)
     {
         long now = Stopwatch.GetTimestamp();
-
-        // 首帧给稳妥间隔，避免把停顿当一帧。
         double delta = Math.Min((now - _lastFrameTimestamp) / (double)Stopwatch.Frequency, Spring.MaxFrameSeconds);
         _lastFrameTimestamp = now;
 
         bool settled = _spring.Step(delta);
         (double x, double y) = _spring.Position;
 
-        if (_springOnIsland)
+        _islandPosition = settled ? _springTarget : new PixelPoint(x, y);
+        _capsule.MoveTo(_islandPosition);
+
+        if (settled)
         {
-            _islandPosition = new PixelPoint(x, y);
-            _capsule.MoveTo(_islandPosition);
+            // 收敛当帧退订，静止后无帧回调。
+            StopSpringAnimation();
         }
-        else
-        {
-            _pet?.MoveTo(new PixelPoint(x, y));
-        }
-
-        if (!settled)
-        {
-            return;
-        }
-
-        // 收敛当帧退订，静止后无帧回调。
-        StopSpringAnimation();
-
-        if (_springOnIsland)
-        {
-            return;
-        }
-
-        CompleteSnap();
-    }
-
-    private void CompleteSnap()
-    {
-        EndCancelHotkey();
-
-        if (!_machine.CompleteSnap())
-        {
-            ApplyFormToWindows();
-            return;
-        }
-
-        ApplyFormToWindows();
-        MarkPositionDirty();
-        Save();
     }
 
     // ---------- 悬停展开 ----------
@@ -915,7 +613,7 @@ internal sealed class AppShellController : IDisposable
 
     private void OpenFlyout()
     {
-        if (_magnetPreview || _suppressedByFullScreen || !IsIslandVisibleByForm() || _dragMode != DragMode.None)
+        if (_isDragging || _suppressedByFullScreen)
         {
             return;
         }
@@ -937,7 +635,7 @@ internal sealed class AppShellController : IDisposable
             flyoutSize,
             workArea,
             gap,
-            _positionMode == IslandPositionMode.Docked ? _dockEdge : null);
+            _appearance == IslandAppearance.NotchAttached ? _dockEdge : null);
 
         _flyoutModel = BuildFlyoutModel();
         _flyout.SetModel(_flyoutModel);
@@ -945,8 +643,17 @@ internal sealed class AppShellController : IDisposable
         _hoverTimer.Start();
     }
 
-    private void CloseFlyout()
+    private void CloseFlyout(bool immediate = false)
     {
+        if (immediate)
+        {
+            _flyout.HideImmediate();
+            _hoverTimer.Stop();
+            _hover.Reset();
+            _pointerOverFlyout = false;
+            return;
+        }
+
         if (!_flyout.IsVisible)
         {
             _hoverTimer.Stop();
@@ -1005,17 +712,10 @@ internal sealed class AppShellController : IDisposable
         RefreshIslandVisibility();
     }
 
-    // 是否盖住岛所在显示器。
     private bool CoversIslandMonitor(PixelRect fullScreenMonitor)
-    {
-        PixelPoint probePoint = IsIslandVisibleByForm()
-            ? CenterOf(_islandPosition, _capsule.PhysicalSize)
-            : CenterOf(_machine.Position, _pet?.PhysicalSize ?? _capsule.PhysicalSize);
+        => MonitorQuery.FromPoint(CenterOf(_islandPosition, _capsule.PhysicalSize)).Monitor.IntersectsWith(fullScreenMonitor);
 
-        return MonitorQuery.FromPoint(probePoint).Monitor.IntersectsWith(fullScreenMonitor);
-    }
-
-    // ---------- 热键与消息 ----------
+    // ---------- 热键与取消 ----------
 
     private void BeginCancelHotkey()
     {
@@ -1045,68 +745,30 @@ internal sealed class AppShellController : IDisposable
         return IntPtr.Zero;
     }
 
-    // 回到拖拽前的形态与位置。
     private void CancelDrag()
     {
-        if (_dragMode == DragMode.None && _machine.ActiveDrag is null)
+        if (!_isDragging && !_isSpringing)
         {
             return;
         }
 
         StopSpringAnimation();
-        _dragMode = DragMode.None;
+        _isDragging = false;
         EndCancelHotkey();
-        HideMagnetPreview();
-        _pet?.CancelPointerDrag();
+        _ghost.HidePreview();
         _capsule.CancelPointerDrag();
 
-        if (_machine.CancelDrag())
-        {
-            _islandPosition = _machine.Position;
-            ApplyFormToWindows();
-            return;
-        }
-
-        // 岛体拖拽不经状态机，回到按下落点。
-        _islandPosition = _islandDragOrigin;
-        _capsule.MoveTo(_islandPosition);
-        RefreshIslandVisibility();
+        _positionMode = _dragOriginPositionMode;
+        _dockEdge = _dragOriginDockEdge;
+        SwitchHost(_dragOriginAppearance);
+        _capsule.ApplyDockEdge(_dockEdge);
+        ShowIsland(_islandDragOrigin);
     }
 
     // ---------- 位置与落点 ----------
 
-    // 坐标不完整落在工作区内则回主屏右下角。
-    private PixelPoint ResolveRestoredPosition(PixelSize size, out PetForm form)
-    {
-        form = _settings.Pet.Form is PetForm.Islanded ? PetForm.Islanded : PetForm.Free;
-
-        if (form == PetForm.Islanded)
-        {
-            return ResolveRestoredIslandPosition();
-        }
-
-        // 配置可能写入 NaN / Infinity，先拦截。
-        if (_settings.Pet.X is double x && _settings.Pet.Y is double y
-            && double.IsFinite(x) && double.IsFinite(y))
-        {
-            var remembered = new PixelPoint(x, y);
-            MonitorInfo monitor = MonitorQuery.FromPoint(CenterOf(remembered, size));
-
-            if (WorkAreaGeometry.FitsWithin(remembered, size, monitor.WorkArea))
-            {
-                return remembered;
-            }
-        }
-
-        form = PetForm.Free;
-        return DefaultFreePosition(size);
-    }
-
-    // 自由模式用记忆坐标。
     private PixelPoint ResolveRestoredIslandPosition()
     {
-        PixelPoint probe = DefaultProbe();
-
         if (_positionMode == IslandPositionMode.Free
             && _settings.Island.X is double x
             && _settings.Island.Y is double y
@@ -1116,24 +778,30 @@ internal sealed class AppShellController : IDisposable
             var remembered = new PixelPoint(x, y);
             MonitorInfo monitor = MonitorQuery.FromPoint(CenterOf(remembered, _capsule.PhysicalSize));
 
-            if (WorkAreaGeometry.FitsWithin(remembered, CapsuleSizeOn(monitor), monitor.WorkArea))
+            if (WorkAreaGeometry.FitsWithin(remembered, HostSizeOn(_capsule, monitor), monitor.WorkArea))
             {
                 return remembered;
             }
         }
 
-        return ComputeDockedPosition(_dockEdge, probe);
+        if (_positionMode == IslandPositionMode.Free)
+        {
+            SwitchHost(IslandAppearance.FloatingIsland);
+            MonitorInfo primary = MonitorQuery.Primary;
+            PixelRect workArea = MonitorQuery.PrimaryWorkArea;
+            double offset = DpiConversion.ToPixels(IslandSettings.DefaultSnapThresholdDip, primary.Dpi);
+            return IslandPlacement.CapsuleFor(HostSizeOn(_capsule, primary), workArea, IslandDockEdge.Top, IslandAppearance.FloatingIsland, offset);
+        }
+
+        return ComputeDockedPosition(_dockEdge, DefaultProbe());
     }
 
     private PixelPoint ComputeDockedPosition(IslandDockEdge edge, PixelPoint? probe = null)
     {
         (MonitorInfo monitor, PixelRect workArea) = MonitorAt(probe ?? _islandPosition);
-        double margin = DpiConversion.ToPixels(_settings.Island.EdgeMarginDip, monitor.Dpi);
-
-        return IslandPlacement.CapsuleFor(CapsuleSizeOn(monitor), workArea, edge, _appearance, margin);
+        return IslandPlacement.CapsuleFor(HostSizeOn(_capsule, monitor), workArea, edge, IslandAppearance.NotchAttached, 0.0);
     }
 
-    // 无位置时用主屏中心。
     private PixelPoint DefaultProbe()
     {
         if (_islandPosition.X != 0.0 || _islandPosition.Y != 0.0)
@@ -1145,69 +813,17 @@ internal sealed class AppShellController : IDisposable
         return new PixelPoint(primaryWorkArea.CenterX, primaryWorkArea.CenterY);
     }
 
-    // 阈值随 DPI 换算。
-    private void RefreshDetachThreshold(IntPtr handle)
-    {
-        _machine.DetachThresholdPixels = DpiConversion.ToPixels(
-            PetFormMachine.DefaultDetachThresholdDip,
-            MonitorQuery.DpiForWindow(handle));
-    }
-
-    // 留边距避免贴死任务栏。
-    private static PixelPoint DefaultFreePosition(PixelSize size)
-    {
-        PixelRect workArea = MonitorQuery.PrimaryWorkArea;
-        double margin = DpiConversion.ToPixels(16.0, MonitorQuery.Primary.Dpi);
-
-        return WorkAreaGeometry.DefaultFreePosition(size, workArea, margin);
-    }
-
-    private static IslandDockEdge MapEdge(SnapEdges edge) => edge switch
-    {
-        SnapEdges.Bottom => IslandDockEdge.Bottom,
-        SnapEdges.Left => IslandDockEdge.Left,
-        SnapEdges.Right => IslandDockEdge.Right,
-        _ => IslandDockEdge.Top,
-    };
-
-    // 用于按位置反查显示器。
     private static PixelPoint CenterOf(PixelPoint origin, PixelSize size)
         => new(origin.X + (size.Width / 2.0), origin.Y + (size.Height / 2.0));
 
-    // 工作区为空时回退主屏。
     private static (MonitorInfo Monitor, PixelRect WorkArea) MonitorAt(PixelPoint point)
     {
         MonitorInfo monitor = MonitorQuery.FromPoint(point);
-
         return (monitor, monitor.WorkArea.IsEmpty ? MonitorQuery.PrimaryWorkArea : monitor.WorkArea);
     }
 
-    // Width / Height 是 DIP，按缩放换算成像素。
-    private PixelSize CapsuleSizeOn(MonitorInfo monitor)
-        => new(_capsule.Width * monitor.Scale, _capsule.Height * monitor.Scale);
-
-    // 拖拽未结束时用于保存的当前位置。
-    private PixelPoint CurrentWindowPosition()
-        => IsIslandVisibleByForm() ? _islandPosition : _rememberedFreePosition;
-
-    // 同步状态机位置，避免退出时写旧坐标。
-    private void SyncMachineIslandPosition()
-    {
-        if (_machine.Form == PetForm.Islanded)
-        {
-            _machine.Restore(PetForm.Islanded, _islandPosition);
-        }
-    }
+    private static PixelSize HostSizeOn(IIslandCapsuleHost host, MonitorInfo monitor)
+        => new(host.Width * monitor.Scale, host.Height * monitor.Scale);
 
     private void MarkPositionDirty() => _settingsDirty = true;
-
-    // 指针事件交给哪条路径。
-    private enum DragMode
-    {
-        None,
-
-        Pet,
-
-        Island,
-    }
 }

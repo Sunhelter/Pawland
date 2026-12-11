@@ -13,6 +13,11 @@ internal static class QuotaTonePalette
     private const string DarkSource = "pack://application:,,,/Pawland;component/Shell/QuotaTonePalette.Dark.xaml";
 
     /// <summary>
+    /// 浅色与深色调色板已互换
+    /// </summary>
+    internal static event EventHandler? Changed;
+
+    /// <summary>
     /// 同步系统主题
     /// </summary>
     internal static void SyncWithSystem() => Apply(dark: WindowMaterial.IsDarkMode());
@@ -47,6 +52,7 @@ internal static class QuotaTonePalette
         }
 
         InvalidateSelfDrawnVisuals();
+        Changed?.Invoke(null, EventArgs.Empty);
     }
 
     // 浅底黄色需更深色值，文本与填充各一份键表。

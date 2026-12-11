@@ -23,11 +23,8 @@ internal interface ISettingsPage
 internal sealed class SettingsSession : IDisposable
 {
     private readonly Action? _onSettingsApplied;
-    private readonly Func<bool>? _readPetVisible;
-    private readonly Action<bool>? _writePetVisible;
     private readonly CancellationTokenSource _lifetime = new();
 
-    private bool _petVisible;
     private bool _disposed;
 
     public SettingsSession(
@@ -36,9 +33,7 @@ internal sealed class SettingsSession : IDisposable
         string? settingsFilePath = null,
         CapsuleComposition? composition = null,
         CapsuleCoordinator? coordinator = null,
-        Action? onSettingsApplied = null,
-        Func<bool>? readPetVisible = null,
-        Action<bool>? writePetVisible = null)
+        Action? onSettingsApplied = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
@@ -48,9 +43,6 @@ internal sealed class SettingsSession : IDisposable
         Composition = composition;
         Coordinator = coordinator;
         _onSettingsApplied = onSettingsApplied;
-        _readPetVisible = readPetVisible;
-        _writePetVisible = writePetVisible;
-        _petVisible = readPetVisible?.Invoke() ?? settings.Pet.Visible;
 
         if (coordinator is not null)
         {
@@ -63,7 +55,7 @@ internal sealed class SettingsSession : IDisposable
 
     public event EventHandler? RefreshStateChanged;
 
-    public event EventHandler? PetVisibilityChanged;
+    public event EventHandler? PlacementChanged;
 
     public PawlandSettings Settings { get; }
 
@@ -84,32 +76,15 @@ internal sealed class SettingsSession : IDisposable
 
     public bool IsClosed => _disposed;
 
-    public bool IsPetVisible => _readPetVisible?.Invoke() ?? _petVisible;
-
-    public void SetPetVisible(bool visible)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _writePetVisible?.Invoke(visible);
-        _petVisible = IsPetVisible;
-        PetVisibilityChanged?.Invoke(this, EventArgs.Empty);
-    }
-
     /// <summary>
-    /// 同步外部切换的小猫显隐状态
+    /// 通知灵动岛位置形态已在桌面拖拽中变更
     /// </summary>
-    public void NotifyPetVisibility(bool visible)
+    public void NotifyPlacementChanged()
     {
-        if (_disposed)
+        if (!_disposed)
         {
-            return;
+            PlacementChanged?.Invoke(this, EventArgs.Empty);
         }
-
-        _petVisible = visible;
-        PetVisibilityChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -225,7 +200,7 @@ internal sealed class SettingsSession : IDisposable
 
         Updated = null;
         RefreshStateChanged = null;
-        PetVisibilityChanged = null;
+        PlacementChanged = null;
 
         _lifetime.Cancel();
         _lifetime.Dispose();

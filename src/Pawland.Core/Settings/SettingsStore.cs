@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Pawland.Core.Forms;
 using Pawland.Core.Storage;
 
 namespace Pawland.Core.Settings;
@@ -148,6 +149,36 @@ public sealed class JsonSettingsStore : ISettingsStore
         Corrupt,
         Loaded,
     }
+}
+
+internal sealed class IslandAppearanceJsonConverter : JsonConverter<IslandAppearance>
+{
+    public override IslandAppearance Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+        {
+            string? text = reader.GetString();
+            if (string.Equals(text, "FloatingCapsule", StringComparison.OrdinalIgnoreCase))
+            {
+                return IslandAppearance.FloatingIsland;
+            }
+
+            return Enum.TryParse<IslandAppearance>(text, ignoreCase: true, out IslandAppearance parsed) &&
+                   Enum.IsDefined(parsed)
+                ? parsed
+                : IslandAppearance.NotchAttached;
+        }
+
+        if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int numeric))
+        {
+            return (IslandAppearance)numeric;
+        }
+
+        throw new JsonException("无法解析灵动岛外观枚举值。");
+    }
+
+    public override void Write(Utf8JsonWriter writer, IslandAppearance value, JsonSerializerOptions options)
+        => writer.WriteStringValue(Enum.IsDefined(value) ? value.ToString() : IslandAppearance.NotchAttached.ToString());
 }
 
 /// <summary>

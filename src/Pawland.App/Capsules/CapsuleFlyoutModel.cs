@@ -283,19 +283,8 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     // 优先在最紧分组内挑滚动与每周窗口。
     private static QuotaRingModel BuildRing(AiQuotaSnapshot snapshot, DateTimeOffset now)
     {
-        QuotaWindow? tightest = null;
-        foreach (QuotaWindow window in snapshot.Windows)
-        {
-            if (window?.RemainingPercent is double percent
-                && double.IsFinite(percent)
-                && (tightest is null || percent < tightest.RemainingPercent!.Value))
-            {
-                tightest = window;
-            }
-        }
-
         // 展示最紧的一组，避免满额组掩盖告急组。
-        IReadOnlyList<QuotaWindow> scope = SelectTightestGroup(snapshot.Windows, tightest);
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows, out QuotaWindow? tightest);
         RingWindows rings = QuotaWindowClassifier.SelectRingWindows(scope);
 
         return new QuotaRingModel
@@ -358,28 +347,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             Detail = string.Join(" · ", parts),
             Status = BuildSourceStatus(snapshot),
         };
-    }
-
-    // 没有分组时返回全部窗口。
-    private static IReadOnlyList<QuotaWindow> SelectTightestGroup(
-        IReadOnlyList<QuotaWindow> windows,
-        QuotaWindow? tightest)
-    {
-        if (tightest?.Group is not string group || group.Length == 0)
-        {
-            return windows;
-        }
-
-        var scope = new List<QuotaWindow>(windows.Count);
-        foreach (QuotaWindow window in windows)
-        {
-            if (window is not null && string.Equals(window.Group, group, StringComparison.Ordinal))
-            {
-                scope.Add(window);
-            }
-        }
-
-        return scope.Count == 0 ? windows : scope;
     }
 
     // 整体失败优先说明失败。

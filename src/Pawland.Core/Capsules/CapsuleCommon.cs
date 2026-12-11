@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -43,6 +44,12 @@ public static class CapsuleSummary
 
     public static string FormatWeatherTemperature(WeatherSnapshot? snapshot)
         => FormatTemperature(snapshot?.TemperatureCelsius);
+
+    /// <summary>
+    /// 格式化收起态温度并带摄氏度单位
+    /// </summary>
+    public static string FormatCapsuleTemperature(WeatherSnapshot? snapshot)
+        => string.Concat(FormatTemperature(snapshot?.TemperatureCelsius), "C");
 
     /// <summary>
     /// 格式化降水概率与降水量短文本
@@ -148,6 +155,83 @@ public static class CapsuleSummary
     }
 
     /// <summary>
+    /// 压缩来源快照为短周期与周两档摘要
+    /// </summary>
+    public static IReadOnlyList<CapsuleQuotaTier> FormatQuotaTiers(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return [];
+        }
+
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows);
+        RingWindows windows = QuotaWindowClassifier.SelectRingWindows(scope);
+        var tiers = new List<CapsuleQuotaTier>(2);
+
+        AppendTier(tiers, windows.Rolling);
+        AppendTier(tiers, windows.Weekly);
+
+        return tiers;
+    }
+
+    /// <summary>
+    /// 取双环的已用比例，缺失的一环返回 null
+    /// </summary>
+    public static (double? Outer, double? Inner) RingUsedPercents(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return (null, null);
+        }
+
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows);
+        RingWindows windows = QuotaWindowClassifier.SelectRingWindows(scope);
+
+        return (
+            UsedPercentOrNull(windows.Rolling),
+            UsedPercentOrNull(windows.Weekly));
+    }
+
+    /// <summary>
+    /// 生成迷你双环悬停提示文案
+    /// </summary>
+    public static string FormatQuotaRingTooltip(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return string.Empty;
+        }
+
+        string name = SnapshotDisplayName(snapshot);
+        if (!snapshot.Succeeded && snapshot.Windows.Count == 0)
+        {
+            return FormatFailureTooltip(name, snapshot);
+        }
+
+        IReadOnlyList<CapsuleQuotaTier> tiers = FormatQuotaTiers(snapshot);
+        if (tiers.Count == 0)
+        {
+            return string.Concat(name, FormatStatusSuffix(snapshot));
+        }
+
+        var parts = new StringBuilder(name);
+        parts.Append(" · ");
+
+        for (int index = 0; index < tiers.Count; index++)
+        {
+            if (index > 0)
+            {
+                parts.Append(" / ");
+            }
+
+            parts.Append(tiers[index].Label).Append(' ').Append(tiers[index].Value);
+        }
+
+        parts.Append(FormatStatusSuffix(snapshot));
+        return parts.ToString();
+    }
+
+    /// <summary>
     /// 生成槽位悬停提示文案
     /// </summary>
     public static string FormatAiTooltip(AiQuotaSnapshot? snapshot)
@@ -157,29 +241,14 @@ public static class CapsuleSummary
             return string.Empty;
         }
 
-        string name = string.IsNullOrWhiteSpace(snapshot.DisplayName)
-            ? DisplayNameOf(snapshot.Provider)
-            : snapshot.DisplayName;
-
+        string name = SnapshotDisplayName(snapshot);
         if (!snapshot.Succeeded && snapshot.Windows.Count == 0)
         {
-            string reason = string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-                ? "未连接，请在设置中确认该来源已启用"
-                : snapshot.ErrorMessage!.Trim().TrimEnd('。');
-
-            return string.Concat(name, "：", reason);
+            return FormatFailureTooltip(name, snapshot);
         }
 
         string value = FormatAiSlot(snapshot);
-        string updated = snapshot.FetchedAt == default
-            ? string.Empty
-            : string.Create(
-                CultureInfo.InvariantCulture,
-                $"（{snapshot.FetchedAt.ToLocalTime():HH:mm} 更新）");
-
-        return snapshot.IsStale
-            ? string.Concat(name, "：", value, updated, " · 数据已过期")
-            : string.Concat(name, "：", value, updated);
+        return string.Concat(name, "：", value, FormatStatusSuffix(snapshot));
     }
 
     /// <summary>
@@ -207,6 +276,56 @@ public static class CapsuleSummary
         };
     }
 
+    private static string SnapshotDisplayName(AiQuotaSnapshot snapshot)
+        => string.IsNullOrWhiteSpace(snapshot.DisplayName)
+            ? DisplayNameOf(snapshot.Provider)
+            : snapshot.DisplayName;
+
+    private static string FormatFailureTooltip(string name, AiQuotaSnapshot snapshot)
+    {
+        string reason = string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
+            ? "未连接，请在设置中确认该来源已启用"
+            : snapshot.ErrorMessage!.Trim().TrimEnd('。');
+
+        return string.Concat(name, "：", reason);
+    }
+
+    private static string FormatStatusSuffix(AiQuotaSnapshot snapshot)
+    {
+        string updated = snapshot.FetchedAt == default
+            ? string.Empty
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"（{snapshot.FetchedAt.ToLocalTime():HH:mm} 更新）");
+
+        return snapshot.IsStale
+            ? string.Concat(updated, " · 数据已过期")
+            : updated;
+    }
+
+    private static void AppendTier(List<CapsuleQuotaTier> tiers, QuotaWindow? window)
+    {
+        if (UsedPercentOrNull(window) is not double used)
+        {
+            return;
+        }
+
+        tiers.Add(new CapsuleQuotaTier(CompactLabel(window!), FormatPercent(used), QuotaUsage.FromUsed(used)));
+    }
+
+    private static double? UsedPercentOrNull(QuotaWindow? window)
+        => window?.RemainingPercent is double percent && double.IsFinite(percent)
+            ? Math.Clamp(QuotaUsage.UsedPercent(percent) ?? 0.0, 0.0, 100.0)
+            : null;
+
+    // 收起态只给一个短标签，按窗口周期角色取固定用字。
+    private static string CompactLabel(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
+    {
+        QuotaWindowRole.Weekly => "周",
+        QuotaWindowRole.Monthly => "月",
+        _ => "5h",
+    };
+
     private static QuotaWindow? FirstAmountWindow(AiQuotaSnapshot snapshot)
     {
         foreach (QuotaWindow window in snapshot.Windows)
@@ -220,6 +339,11 @@ public static class CapsuleSummary
         return null;
     }
 }
+
+/// <summary>
+/// 收起态额度单档摘要
+/// </summary>
+public readonly record struct CapsuleQuotaTier(string Label, string Value, QuotaUsageTone Tone);
 
 /// <summary>
 /// 后台刷新指数退避计算

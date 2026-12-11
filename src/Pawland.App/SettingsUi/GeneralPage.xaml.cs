@@ -25,7 +25,6 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         InitializeComponent();
 
         _session = session;
-        _session.PetVisibilityChanged += OnPetVisibilityChanged;
 
         // 展示数据根目录：配置、缓存、凭据与日志均位于此目录下。
         ConfigPathText.Text = PawlandPaths.SettingsDirectory;
@@ -46,12 +45,6 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         bool wasLoading = _loading;
         _loading = true;
 
-        bool visible = _session.IsPetVisible;
-        PetStateText.Text = visible
-            ? "显示中：拖动小猫到屏幕边缘可吸附成灵动岛。"
-            : "已隐藏：灵动岛与托盘仍在运行，可随时从这里的按钮或托盘菜单恢复。";
-        PetToggleButton.Content = visible ? "隐藏小猫" : "显示小猫";
-
         DiagnosticsSettings diagnostics = _session.Settings.Diagnostics;
 
         if (!SettingsWindow.SelectComboItemByTag(LogLevelBox, diagnostics.MinimumLevel))
@@ -69,14 +62,8 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         _loading = wasLoading;
     }
 
-    public void Detach() => _session.PetVisibilityChanged -= OnPetVisibilityChanged;
-
-    private void OnPetVisibilityChanged(object? sender, EventArgs e) => Refresh();
-
-    private void OnPetToggleClick(object sender, RoutedEventArgs e)
+    public void Detach()
     {
-        _session.SetPetVisible(!_session.IsPetVisible);
-        Refresh();
     }
 
     private void OnOpenDataDirectoryClick(object sender, RoutedEventArgs e)

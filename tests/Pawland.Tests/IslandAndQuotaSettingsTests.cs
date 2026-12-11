@@ -47,18 +47,158 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
         Assert.Equal(AiQuotaCarouselMode.OnLatestRefresh, quota.CarouselMode);
         Assert.Equal(AiQuotaSettings.DefaultCarouselIntervalSeconds, quota.CarouselIntervalSeconds);
         Assert.Equal(AiQuotaProviderKind.GeminiWeb, quota.FixedCarouselProvider);
+
+        // 收起态默认单源轮播：全部铺开需要用户显式切换。
+        Assert.Equal(AiQuotaCapsuleDisplayMode.SingleCarousel, quota.CapsuleDisplayMode);
     }
 
     [Fact]
-    public void CreateDefault_UsesFloatingCapsuleOnTopEdge()
+    public void Save_ThenLoad_RoundTripsCapsuleDisplayMode()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        var expected = new PawlandSettings
+        {
+            Island = new IslandSettings
+            {
+                AiQuota = new AiQuotaSettings { CapsuleDisplayMode = AiQuotaCapsuleDisplayMode.AllSpread },
+            },
+        };
+
+        store.Save(expected);
+        PawlandSettings actual = store.Load();
+
+        Assert.Equal(AiQuotaCapsuleDisplayMode.AllSpread, actual.Island.AiQuota.CapsuleDisplayMode);
+    }
+
+    [Fact]
+    public void Normalize_UndefinedCapsuleDisplayMode_FallsBackToSingleCarousel()
+    {
+        var quota = new AiQuotaSettings { CapsuleDisplayMode = (AiQuotaCapsuleDisplayMode)42 };
+
+        InvokeNormalize(quota);
+
+        Assert.Equal(AiQuotaCapsuleDisplayMode.SingleCarousel, quota.CapsuleDisplayMode);
+    }
+
+    [Fact]
+    public void Load_UndefinedCapsuleDisplayModeNumber_FallsBackToSingleCarousel()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": { "aiQuota": { "capsuleDisplayMode": 77 } }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        AiQuotaSettings quota = store.Load().Island.AiQuota;
+
+        Assert.Equal(AiQuotaCapsuleDisplayMode.SingleCarousel, quota.CapsuleDisplayMode);
+        Assert.False(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void CountEnabledProviders_SplitsQuotaAndBalanceSources()
+    {
+        var quota = new AiQuotaSettings
+        {
+            GeminiWebEnabled = true,
+            AntigravityWebEnabled = true,
+            WorkBuddyEnabled = true,
+        };
+
+        Assert.Equal(2, quota.CountEnabledProviders(balanceProviders: false));
+        Assert.Equal(1, quota.CountEnabledProviders(balanceProviders: true));
+
+        quota.DeepSeekWebEnabled = true;
+        quota.GeminiWebEnabled = false;
+
+        Assert.Equal(1, quota.CountEnabledProviders(balanceProviders: false));
+        Assert.Equal(2, quota.CountEnabledProviders(balanceProviders: true));
+
+        Assert.Equal(0, new AiQuotaSettings().CountEnabledProviders(balanceProviders: false));
+    }
+
+    [Fact]
+    public void CreateDefault_DefaultsToNotchDockedOnTopEdge()
     {
         IslandSettings island = PawlandSettings.CreateDefault().Island;
 
-        Assert.Equal(IslandAppearance.FloatingCapsule, island.Appearance);
         Assert.Equal(IslandPositionMode.Docked, island.PositionMode);
+        Assert.Equal(IslandAppearance.NotchAttached, island.Appearance);
         Assert.Equal(IslandDockEdge.Top, island.DockEdge);
-        Assert.Equal(IslandSettings.DefaultEdgeMarginDip, island.EdgeMarginDip);
-        Assert.Equal(8.0, island.EdgeMarginDip);
+        Assert.Equal(IslandSettings.DefaultSnapThresholdDip, island.SnapThresholdDip);
+        Assert.Equal(8.0, island.SnapThresholdDip);
+    }
+
+    [Fact]
+    public void Appearance_Normalize_DockedAlwaysForcesNotchAttached()
+    {
+        var docked = new IslandSettings
+        {
+            PositionMode = IslandPositionMode.Docked,
+            Appearance = IslandAppearance.FloatingIsland,
+        };
+        InvokeNormalize(docked);
+        Assert.Equal(IslandAppearance.NotchAttached, docked.Appearance);
+
+        // 自由移动可停在桌面中段（悬浮岛），也可停在顶/底边任意横向位置（刘海）。
+        var freeNotch = new IslandSettings
+        {
+            PositionMode = IslandPositionMode.Free,
+            Appearance = IslandAppearance.NotchAttached,
+        };
+        InvokeNormalize(freeNotch);
+        Assert.Equal(IslandAppearance.NotchAttached, freeNotch.Appearance);
+
+        var freeInvalid = new IslandSettings
+        {
+            PositionMode = IslandPositionMode.Free,
+            Appearance = (IslandAppearance)88,
+        };
+        InvokeNormalize(freeInvalid);
+        Assert.Equal(IslandAppearance.FloatingIsland, freeInvalid.Appearance);
+    }
+
+    [Fact]
+    public void IslandDisplayVisibility_RequiresBothServiceAndCapsuleSwitches()
+    {
+        var island = new IslandSettings();
+        Assert.True(island.Weather.Enabled);
+        Assert.True(island.AiQuota.Enabled);
+        Assert.True(island.IsWeatherShownOnIsland);
+        Assert.True(island.IsAiQuotaShownOnIsland);
+
+        // 仅关闭灵动岛展示时，服务总开关保持启用。
+        island.WeatherCapsuleEnabled = false;
+        island.AiQuotaCapsuleEnabled = false;
+        Assert.True(island.Weather.Enabled);
+        Assert.True(island.AiQuota.Enabled);
+        Assert.False(island.IsWeatherShownOnIsland);
+        Assert.False(island.IsAiQuotaShownOnIsland);
+
+        // 服务总开关关闭时，灵动岛同步隐藏且不改变内容模块开关记忆。
+        island.WeatherCapsuleEnabled = true;
+        island.AiQuotaCapsuleEnabled = true;
+        island.Weather.Enabled = false;
+        island.AiQuota.Enabled = false;
+        Assert.False(island.IsWeatherShownOnIsland);
+        Assert.False(island.IsAiQuotaShownOnIsland);
+    }
+
+    [Fact]
+    public void Normalize_LeftOrRightDockEdge_FallsBackToTop()
+    {
+        var left = new IslandSettings { DockEdge = IslandDockEdge.Left };
+        InvokeNormalize(left);
+        Assert.Equal(IslandDockEdge.Top, left.DockEdge);
+
+        var right = new IslandSettings { DockEdge = IslandDockEdge.Right };
+        InvokeNormalize(right);
+        Assert.Equal(IslandDockEdge.Top, right.DockEdge);
     }
 
     [Fact]
@@ -69,12 +209,14 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
         {
             Island = new IslandSettings
             {
-                Appearance = IslandAppearance.NotchAttached,
+                Appearance = IslandAppearance.FloatingIsland,
                 PositionMode = IslandPositionMode.Free,
-                DockEdge = IslandDockEdge.Left,
-                EdgeMarginDip = 24.5,
+                DockEdge = IslandDockEdge.Bottom,
+                SnapThresholdDip = 24.5,
+                Weather = new WeatherSettings { Enabled = false },
                 AiQuota = new AiQuotaSettings
                 {
+                    Enabled = false,
                     DeepSeekWebEnabled = true,
                     StaggeredPollIntervalMinutes = 9,
                     CarouselMode = AiQuotaCarouselMode.Timed,
@@ -87,10 +229,12 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
         store.Save(expected);
         PawlandSettings actual = store.Load();
 
-        Assert.Equal(IslandAppearance.NotchAttached, actual.Island.Appearance);
+        Assert.Equal(IslandAppearance.FloatingIsland, actual.Island.Appearance);
         Assert.Equal(IslandPositionMode.Free, actual.Island.PositionMode);
-        Assert.Equal(IslandDockEdge.Left, actual.Island.DockEdge);
-        Assert.Equal(24.5, actual.Island.EdgeMarginDip);
+        Assert.Equal(IslandDockEdge.Bottom, actual.Island.DockEdge);
+        Assert.Equal(24.5, actual.Island.SnapThresholdDip);
+        Assert.False(actual.Island.Weather.Enabled);
+        Assert.False(actual.Island.AiQuota.Enabled);
         Assert.True(actual.Island.AiQuota.DeepSeekWebEnabled);
         Assert.Equal(9, actual.Island.AiQuota.StaggeredPollIntervalMinutes);
         Assert.Equal(AiQuotaCarouselMode.Timed, actual.Island.AiQuota.CarouselMode);
@@ -110,7 +254,7 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
                 "appearance": 88,
                 "positionMode": 99,
                 "dockEdge": 77,
-                "edgeMarginDip": -12,
+                "snapThresholdDip": -12,
                 "aiQuota": {
                   "carouselMode": 66,
                   "fixedCarouselProvider": 55,
@@ -126,10 +270,10 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
         IslandSettings island = settings.Island;
         AiQuotaSettings quota = island.AiQuota;
 
-        Assert.Equal(IslandAppearance.FloatingCapsule, island.Appearance);
         Assert.Equal(IslandPositionMode.Docked, island.PositionMode);
+        Assert.Equal(IslandAppearance.NotchAttached, island.Appearance);
         Assert.Equal(IslandDockEdge.Top, island.DockEdge);
-        Assert.Equal(IslandSettings.MinEdgeMarginDip, island.EdgeMarginDip);
+        Assert.Equal(IslandSettings.MinSnapThresholdDip, island.SnapThresholdDip);
         Assert.Equal(AiQuotaCarouselMode.OnLatestRefresh, quota.CarouselMode);
         Assert.Equal(AiQuotaProviderKind.GeminiWeb, quota.FixedCarouselProvider);
         Assert.Equal(AiQuotaSettings.MaxStaggeredPollIntervalMinutes, quota.StaggeredPollIntervalMinutes);
@@ -141,7 +285,7 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
     {
         var island = new IslandSettings
         {
-            EdgeMarginDip = double.NaN,
+            SnapThresholdDip = double.NaN,
             X = double.PositiveInfinity,
             Y = double.NegativeInfinity,
             AiQuota = new AiQuotaSettings
@@ -153,7 +297,7 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
 
         InvokeNormalize(island);
 
-        Assert.Equal(IslandSettings.DefaultEdgeMarginDip, island.EdgeMarginDip);
+        Assert.Equal(IslandSettings.DefaultSnapThresholdDip, island.SnapThresholdDip);
         Assert.Null(island.X);
         Assert.Null(island.Y);
         Assert.Equal(AiQuotaSettings.MinStaggeredPollIntervalMinutes, island.AiQuota.StaggeredPollIntervalMinutes);
@@ -177,6 +321,11 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
 
     private static void InvokeNormalize(IslandSettings settings)
         => typeof(IslandSettings)
+            .GetMethod("Normalize", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(settings, null);
+
+    private static void InvokeNormalize(AiQuotaSettings settings)
+        => typeof(AiQuotaSettings)
             .GetMethod("Normalize", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(settings, null);
 }

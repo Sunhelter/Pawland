@@ -30,7 +30,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Pawland.Core\Pawland.Core.csproj" />
     <ProjectReference Include="..\Pawland.Native\Pawland.Native.csproj" />
-    <ProjectReference Include="..\Pawland.Pet\Pawland.Pet.csproj" />
   </ItemGroup>
 
 </Project>

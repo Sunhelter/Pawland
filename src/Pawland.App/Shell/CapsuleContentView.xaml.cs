@@ -1,9 +1,14 @@
 using System.Globalization;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using Pawland.App.Capsules;
 using Pawland.Core.Capsules;
+using Pawland.Core.Forms;
 
 namespace Pawland.App.Shell;
 
@@ -12,61 +17,563 @@ namespace Pawland.App.Shell;
 /// </summary>
 internal sealed partial class CapsuleContentView : UserControl
 {
-    public CapsuleContentView() => InitializeComponent();
+    // 过期降级只压不透明度，不用红色打扰。
+    private const double StaleOpacity = 0.55;
 
-    // 宽度档位由宿主窗口统一设置，这里只处理显隐。
-    public void ApplySlots(bool weatherEnabled, bool quotaEnabled)
+    private const string AccentBrushKey = "AccentFillColorDefaultBrush";
+
+    private const string PrimaryTextBrushKey = "TextFillColorPrimaryBrush";
+
+    private const string SecondaryTextBrushKey = "TextFillColorSecondaryBrush";
+
+    private const string MonoFontKey = "AppMonoFontFamily";
+
+    private static readonly Uri LogoUri =
+        new("pack://application:,,,/Pawland;component/Assets/pawland-logo.png", UriKind.Absolute);
+
+    // 深浅两份标识按需生成一次，两块窗口共用。
+    private static BitmapImage? _lightLogo;
+    private static BitmapSource? _darkLogo;
+
+    private readonly List<SpreadItem> _spreadItems = [];
+
+    private AiQuotaCapsuleDisplayMode _displayMode = AiQuotaCapsuleDisplayMode.SingleCarousel;
+    private string _spreadSignature = string.Empty;
+    private bool _showsDarkLogo;
+
+    public CapsuleContentView()
     {
+        InitializeComponent();
+
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+        ApplyTheme();
+    }
+
+    /// <summary>
+    /// 应用槽位开关与展示模式
+    /// </summary>
+    public void ApplySlots(
+        bool weatherEnabled,
+        bool quotaEnabled,
+        IslandAppearance appearance,
+        AiQuotaCapsuleDisplayMode displayMode,
+        int ringCount,
+        int balanceCount)
+    {
+        // 附着态两侧各留 8 px 反向圆角安全内边距，避免内容侵入翼部。
+        double inset = appearance == IslandAppearance.NotchAttached
+            ? CapsuleLayout.ContentPadding + CapsuleLayout.NotchHorizontalFlareDip
+            : CapsuleLayout.ContentPadding;
+
+        SlotPanel.Margin = new Thickness(inset, 0, inset, 0);
+
+        WeatherSlot.Width = CapsuleLayout.WeatherSlotWidth;
         WeatherSlot.Visibility = weatherEnabled ? Visibility.Visible : Visibility.Collapsed;
+        AiDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        AiSlot.Width = CapsuleLayout.AiSlotWidthFor(displayMode, ringCount, balanceCount);
         AiSlot.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
-        // 两者都出现时才有分割线。
-        AiDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    public void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota)
-    {
-        WeatherGlyphPath.Data = WeatherIcons.For(weather?.Condition ?? WeatherCondition.Unknown);
-        WeatherTemperatureText.Text = CapsuleSummary.FormatWeatherTemperature(weather);
-        WeatherSlot.ToolTip = BuildWeatherTooltip(weather);
-
-        // 没有可用来源时收起图标。
-        if (aiQuota is null)
+        if (_displayMode != displayMode)
         {
-            AiIconPath.Visibility = Visibility.Collapsed;
-            AiQuotaText.Margin = new Thickness(0);
-        }
-        else
-        {
-            AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(aiQuota.Provider));
-            AiIconPath.Visibility = Visibility.Visible;
-            AiQuotaText.Margin = new Thickness(5, 0, 0, 0);
+            _displayMode = displayMode;
+            _spreadSignature = string.Empty;
+            SpreadSlot.Children.Clear();
+            _spreadItems.Clear();
         }
 
-        AiQuotaText.Text = CapsuleSummary.FormatAiSlot(aiQuota);
-        AiQuotaText.ToolTip = CapsuleSummary.FormatAiTooltip(aiQuota);
-        AiSlot.ToolTip = AiQuotaText.ToolTip;
-        ApplyQuotaTone(aiQuota);
+        bool carousel = displayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
+        CarouselSlot.Visibility = carousel ? Visibility.Visible : Visibility.Collapsed;
+        SpreadSlot.Visibility = carousel ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    // 余额类与缺失数据用主文本色。
-    private void ApplyQuotaTone(AiQuotaSnapshot? snapshot)
+    /// <summary>
+    /// 刷新天气与模型用量内容
+    /// </summary>
+    public void UpdateContent(
+        WeatherSnapshot? weather,
+        AiQuotaSnapshot? carouselQuota,
+        IReadOnlyList<QuotaSlotEntry> entries)
     {
-        if (snapshot?.TightestRemainingPercent() is not double remaining)
+        UpdateWeather(weather);
+
+        if (_displayMode == AiQuotaCapsuleDisplayMode.SingleCarousel)
         {
-            AiQuotaText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
+            UpdateCarouselSlot(carouselQuota);
             return;
         }
 
-        AiQuotaText.SetResourceReference(
-            TextBlock.ForegroundProperty,
-            QuotaTonePalette.TextBrushKey(QuotaUsage.FromRemaining(remaining)));
+        UpdateSpreadSlot(entries);
     }
 
-    public void SetGhost(bool isGhost)
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        GhostFrame.Visibility = isGhost ? Visibility.Visible : Visibility.Collapsed;
-        SlotPanel.Opacity = isGhost ? 0.72 : 1.0;
+        ApplyTheme();
+        QuotaTonePalette.Changed += OnPaletteChanged;
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e) => QuotaTonePalette.Changed -= OnPaletteChanged;
+
+    private void OnPaletteChanged(object? sender, EventArgs e) => ApplyTheme();
+
+    // 深色模式下把黑线稿母版反色成白线稿，随主题切换即时替换。
+    private void ApplyTheme()
+    {
+        bool dark = WindowMaterial.IsDarkMode();
+        if (_showsDarkLogo == dark && LogoImage.Source is not null)
+        {
+            return;
+        }
+
+        _showsDarkLogo = dark;
+        LogoImage.Source = dark ? DarkLogo() : LightLogo();
+    }
+
+    private static BitmapImage? LightLogo()
+    {
+        if (_lightLogo is null)
+        {
+            _lightLogo = LoadLogo();
+        }
+
+        return _lightLogo;
+    }
+
+    private static BitmapSource? DarkLogo()
+    {
+        if (_darkLogo is null && LightLogo() is BitmapSource source)
+        {
+            _darkLogo = InvertRgb(source);
+        }
+
+        return _darkLogo;
+    }
+
+    // 只解码到展示尺寸的两倍，避免为 20 px 图标载入整张母版。
+    private static BitmapImage? LoadLogo()
+    {
+        try
+        {
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.UriSource = LogoUri;
+            image.DecodePixelWidth = (int)(CapsuleLayout.LogoSize * 2.0);
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or NotSupportedException or ArgumentException)
+        {
+            // 资源缺失时保持空白标识，胶囊其余槽位照常显示。
+            return null;
+        }
+    }
+
+    // 保留 Alpha 只反色 RGB，黑线稿即变白线稿。
+    private static BitmapSource InvertRgb(BitmapSource source)
+    {
+        var converted = new FormatConvertedBitmap(source, PixelFormats.Bgra32, destinationPalette: null, alphaThreshold: 0.0);
+
+        int stride = converted.PixelWidth * 4;
+        var pixels = new byte[stride * converted.PixelHeight];
+        converted.CopyPixels(pixels, stride, 0);
+
+        for (int index = 0; index < pixels.Length; index += 4)
+        {
+            pixels[index] = (byte)(255 - pixels[index]);
+            pixels[index + 1] = (byte)(255 - pixels[index + 1]);
+            pixels[index + 2] = (byte)(255 - pixels[index + 2]);
+        }
+
+        BitmapSource inverted = BitmapSource.Create(
+            converted.PixelWidth,
+            converted.PixelHeight,
+            converted.DpiX,
+            converted.DpiY,
+            PixelFormats.Bgra32,
+            palette: null,
+            pixels,
+            stride);
+
+        inverted.Freeze();
+        return inverted;
+    }
+
+    private void UpdateWeather(WeatherSnapshot? weather)
+    {
+        WeatherGlyphPath.Data = WeatherIcons.For(weather?.Condition ?? WeatherCondition.Unknown);
+        WeatherTemperatureText.Text = CapsuleSummary.FormatCapsuleTemperature(weather);
+        WeatherSlot.ToolTip = BuildWeatherTooltip(weather);
+
+        bool stale = weather is null || weather.IsStale || !string.IsNullOrWhiteSpace(weather.ErrorMessage);
+        WeatherSlot.Opacity = stale ? StaleOpacity : 1.0;
+        WeatherStaleDot.Visibility = stale ? Visibility.Visible : Visibility.Hidden;
+    }
+
+    private void UpdateCarouselSlot(AiQuotaSnapshot? snapshot)
+    {
+        AiSlot.ToolTip = snapshot is null ? null : CapsuleSummary.FormatAiTooltip(snapshot);
+
+        if (snapshot is null)
+        {
+            SetCarouselPlaceholder(CapsuleSummary.AiPlaceholder);
+            return;
+        }
+
+        AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(snapshot.Provider));
+        AiIconPath.Visibility = Visibility.Visible;
+
+        // 余额类来源只有一个数字，用强调色区分于额度百分比。
+        if (CapsuleSummary.IsBalanceProvider(snapshot.Provider))
+        {
+            QuotaTierGroup.Visibility = Visibility.Collapsed;
+            BalanceText.Text = CapsuleSummary.FormatAiSlot(snapshot);
+            BalanceText.Visibility = Visibility.Visible;
+            AiIconPath.SetResourceReference(Shape.FillProperty, AccentBrushKey);
+            BalanceText.SetResourceReference(TextBlock.ForegroundProperty, AccentBrushKey);
+        }
+        else
+        {
+            IReadOnlyList<CapsuleQuotaTier> tiers = CapsuleSummary.FormatQuotaTiers(snapshot);
+            if (tiers.Count == 0)
+            {
+                // 有快照但没有可用百分比时只留占位，图标保持可见以标识来源。
+                QuotaTierGroup.Visibility = Visibility.Collapsed;
+                BalanceText.Text = snapshot.Succeeded ? CapsuleSummary.AiPlaceholder : CapsuleSummary.AiUnavailable;
+                BalanceText.Visibility = Visibility.Visible;
+                BalanceText.SetResourceReference(TextBlock.ForegroundProperty, SecondaryTextBrushKey);
+                AiIconPath.SetResourceReference(Shape.FillProperty, PrimaryTextBrushKey);
+            }
+            else
+            {
+                ApplyTiers(tiers);
+                BalanceText.Visibility = Visibility.Collapsed;
+                QuotaTierGroup.Visibility = Visibility.Visible;
+
+                // 平台图标跟随最紧一档的语义色。
+                AiIconPath.SetResourceReference(
+                    Shape.FillProperty,
+                    QuotaTonePalette.TextBrushKey(TightestTone(tiers)));
+            }
+        }
+
+        AiSlot.Opacity = snapshot.IsStale ? StaleOpacity : 1.0;
+        AiStaleDot.Visibility = snapshot.IsStale ? Visibility.Visible : Visibility.Hidden;
+    }
+
+    private void SetCarouselPlaceholder(string text)
+    {
+        AiIconPath.Visibility = Visibility.Collapsed;
+        QuotaTierGroup.Visibility = Visibility.Collapsed;
+        BalanceText.Text = text;
+        BalanceText.Visibility = Visibility.Visible;
+        BalanceText.SetResourceReference(TextBlock.ForegroundProperty, SecondaryTextBrushKey);
+        AiSlot.Opacity = 1.0;
+        AiStaleDot.Visibility = Visibility.Hidden;
+    }
+
+    private void ApplyTiers(IReadOnlyList<CapsuleQuotaTier> tiers)
+    {
+        CapsuleQuotaTier first = tiers[0];
+        TierShortLabel.Text = first.Label;
+        TierShortValue.Text = first.Value;
+        TierShortValue.SetResourceReference(TextBlock.ForegroundProperty, QuotaTonePalette.TextBrushKey(first.Tone));
+
+        // 只有一个窗口时只显示该档。
+        bool hasSecond = tiers.Count > 1;
+        Visibility secondVisibility = hasSecond ? Visibility.Visible : Visibility.Collapsed;
+        TierSeparator.Visibility = secondVisibility;
+        TierWeeklyLabel.Visibility = secondVisibility;
+        TierWeeklyValue.Visibility = secondVisibility;
+
+        if (!hasSecond)
+        {
+            return;
+        }
+
+        TierWeeklyLabel.Text = tiers[1].Label;
+        TierWeeklyValue.Text = tiers[1].Value;
+        TierWeeklyValue.SetResourceReference(TextBlock.ForegroundProperty, QuotaTonePalette.TextBrushKey(tiers[1].Tone));
+    }
+
+    private void UpdateSpreadSlot(IReadOnlyList<QuotaSlotEntry> entries)
+    {
+        string signature = BuildSpreadSignature(entries);
+        if (!string.Equals(signature, _spreadSignature, StringComparison.Ordinal))
+        {
+            _spreadSignature = signature;
+            BuildSpreadItems(entries);
+        }
+
+        bool anyStale = false;
+
+        foreach (SpreadItem item in _spreadItems)
+        {
+            AiQuotaSnapshot? snapshot = FindSnapshot(entries, item.Kind);
+            ApplySpreadItem(item, snapshot);
+            anyStale |= snapshot?.IsStale == true;
+        }
+
+        // 全部铺开按来源逐个降级，不整体压暗。
+        AiSlot.Opacity = 1.0;
+        AiStaleDot.Visibility = anyStale ? Visibility.Visible : Visibility.Hidden;
+        AiSlot.ToolTip = entries.Count == 0 ? "尚未启用模型用量来源" : null;
+    }
+
+    private void BuildSpreadItems(IReadOnlyList<QuotaSlotEntry> entries)
+    {
+        SpreadSlot.Children.Clear();
+        _spreadItems.Clear();
+
+        if (entries.Count == 0)
+        {
+            SpreadSlot.Children.Add(CreatePlaceholderText());
+            return;
+        }
+
+        var ringGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var balanceGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+        int ringCount = 0;
+        int balanceCount = 0;
+
+        foreach (QuotaSlotEntry entry in entries)
+        {
+            if (CapsuleSummary.IsBalanceProvider(entry.Kind))
+            {
+                balanceCount++;
+            }
+            else
+            {
+                ringCount++;
+            }
+        }
+
+        int ringIndex = 0;
+        int balanceIndex = 0;
+
+        foreach (QuotaSlotEntry entry in entries)
+        {
+            bool isBalance = CapsuleSummary.IsBalanceProvider(entry.Kind);
+            SpreadItem item = isBalance ? CreateBalanceItem(entry.Kind) : CreateRingItem(entry.Kind);
+
+            // 组内间距与组间间距按 CapsuleLayout 的常量对齐，宽度才能与窗口档位吻合。
+            item.Root.Margin = new Thickness(0, 0, isBalance
+                ? (++balanceIndex < balanceCount ? CapsuleLayout.AiSpreadBalanceGap : 0.0)
+                : (++ringIndex < ringCount ? CapsuleLayout.AiSpreadRingGap
+                    : balanceCount > 0 ? CapsuleLayout.AiSpreadGroupGap : 0.0), 0);
+
+            _spreadItems.Add(item);
+            (isBalance ? balanceGroup : ringGroup).Children.Add(item.Root);
+        }
+
+        if (ringGroup.Children.Count > 0)
+        {
+            SpreadSlot.Children.Add(ringGroup);
+        }
+
+        if (balanceGroup.Children.Count > 0)
+        {
+            SpreadSlot.Children.Add(balanceGroup);
+        }
+    }
+
+    private TextBlock CreatePlaceholderText()
+    {
+        var text = new TextBlock
+        {
+            Text = CapsuleSummary.AiPlaceholder,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        ApplyMonoFont(text, 12.0);
+        text.SetResourceReference(TextBlock.ForegroundProperty, SecondaryTextBrushKey);
+        return text;
+    }
+
+    private static SpreadItem CreateRingItem(AiQuotaProviderKind kind)
+    {
+        var root = new Grid
+        {
+            Width = CapsuleLayout.AiSpreadRingWidth,
+            Height = CapsuleLayout.AiSpreadRingWidth,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent,
+        };
+
+        // 24 px 双环：外环短周期、内环每周，环心放 10 px 平台图标。
+        var gauge = new DualRingGauge { RingThickness = 2.2 };
+        var icon = new Path
+        {
+            Data = Geometry.Parse(ProviderIcons.Of(kind)),
+            Width = 10,
+            Height = 10,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        root.Children.Add(gauge);
+        root.Children.Add(icon);
+
+        return new SpreadItem { Kind = kind, Root = root, Gauge = gauge, Icon = icon };
+    }
+
+    private SpreadItem CreateBalanceItem(AiQuotaProviderKind kind)
+    {
+        var root = new Grid
+        {
+            Width = CapsuleLayout.AiSpreadBalanceWidth,
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent,
+        };
+
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var icon = new Path
+        {
+            Data = Geometry.Parse(ProviderIcons.Of(kind)),
+            Width = 12,
+            Height = 12,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var value = new TextBlock
+        {
+            Margin = new Thickness(4, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        ApplyMonoFont(value, 12.0);
+        value.FontWeight = FontWeights.SemiBold;
+        icon.SetResourceReference(Shape.FillProperty, AccentBrushKey);
+        value.SetResourceReference(TextBlock.ForegroundProperty, AccentBrushKey);
+
+        content.Children.Add(icon);
+        content.Children.Add(value);
+        root.Children.Add(content);
+
+        return new SpreadItem { Kind = kind, Root = root, Icon = icon, Value = value };
+    }
+
+    private static void ApplySpreadItem(SpreadItem item, AiQuotaSnapshot? snapshot)
+    {
+        item.Root.Opacity = snapshot?.IsStale == true ? StaleOpacity : 1.0;
+
+        if (item.Value is TextBlock value)
+        {
+            value.Text = snapshot is null
+                ? CapsuleSummary.AiPlaceholder
+                : CapsuleSummary.FormatAiSlot(snapshot);
+
+            item.Root.ToolTip = snapshot is null
+                ? CapsuleSummary.DisplayNameOf(item.Kind)
+                : CapsuleSummary.FormatAiTooltip(snapshot);
+
+            return;
+        }
+
+        (double? outer, double? inner) = CapsuleSummary.RingUsedPercents(snapshot);
+
+        if (item.Gauge is DualRingGauge gauge)
+        {
+            gauge.HasOuter = outer.HasValue;
+            gauge.HasInner = inner.HasValue;
+            gauge.OuterPercent = outer ?? 0.0;
+            gauge.InnerPercent = inner ?? 0.0;
+        }
+
+        item.Root.ToolTip = snapshot is null
+            ? CapsuleSummary.DisplayNameOf(item.Kind)
+            : CapsuleSummary.FormatQuotaRingTooltip(snapshot);
+
+        item.Icon?.SetResourceReference(Shape.FillProperty, TightestRingBrushKey(outer, inner));
+    }
+
+    private void ApplyMonoFont(TextBlock text, double fontSize)
+    {
+        text.FontSize = fontSize;
+        Typography.SetNumeralAlignment(text, FontNumeralAlignment.Tabular);
+
+        if (TryFindResource(MonoFontKey) is FontFamily mono)
+        {
+            text.FontFamily = mono;
+        }
+    }
+
+    private static AiQuotaSnapshot? FindSnapshot(IReadOnlyList<QuotaSlotEntry> entries, AiQuotaProviderKind kind)
+    {
+        foreach (QuotaSlotEntry entry in entries)
+        {
+            if (entry.Kind == kind)
+            {
+                return entry.Snapshot;
+            }
+        }
+
+        return null;
+    }
+
+    // 槽位集合变化才重建子元素，数值刷新只改内容。
+    private static string BuildSpreadSignature(IReadOnlyList<QuotaSlotEntry> entries)
+    {
+        var builder = new StringBuilder(entries.Count * 2);
+
+        foreach (QuotaSlotEntry entry in entries)
+        {
+            builder.Append((int)entry.Kind).Append(',');
+        }
+
+        return builder.ToString();
+    }
+
+    private static string TightestRingBrushKey(double? outer, double? inner)
+    {
+        if (!outer.HasValue && !inner.HasValue)
+        {
+            return PrimaryTextBrushKey;
+        }
+
+        QuotaUsageTone tone = QuotaUsageTone.Success;
+
+        if (outer is double outerUsed)
+        {
+            tone = QuotaUsage.FromUsed(outerUsed);
+        }
+
+        if (inner is double innerUsed)
+        {
+            QuotaUsageTone innerTone = QuotaUsage.FromUsed(innerUsed);
+            if (innerTone > tone)
+            {
+                tone = innerTone;
+            }
+        }
+
+        return QuotaTonePalette.TextBrushKey(tone);
+    }
+
+    private static QuotaUsageTone TightestTone(IReadOnlyList<CapsuleQuotaTier> tiers)
+    {
+        QuotaUsageTone tone = QuotaUsageTone.Success;
+
+        foreach (CapsuleQuotaTier tier in tiers)
+        {
+            if (tier.Tone > tone)
+            {
+                tone = tier.Tone;
+            }
+        }
+
+        return tone;
     }
 
     // 城市取末级地名，过期补缓存时间。
@@ -79,7 +586,7 @@ internal sealed partial class CapsuleContentView : UserControl
 
         string city = string.IsNullOrWhiteSpace(weather.CityName) ? "当前位置" : weather.CityName;
         string condition = string.IsNullOrWhiteSpace(weather.ConditionText) ? string.Empty : weather.ConditionText;
-        string temperature = CapsuleSummary.FormatWeatherTemperature(weather);
+        string temperature = CapsuleSummary.FormatCapsuleTemperature(weather);
 
         string head = condition.Length == 0
             ? string.Concat(city, " ", temperature)
@@ -98,4 +605,23 @@ internal sealed partial class CapsuleContentView : UserControl
 
         return head;
     }
+
+    // 全部铺开的单个用量元素，重建时保留引用供数值刷新。
+    private sealed class SpreadItem
+    {
+        public required AiQuotaProviderKind Kind { get; init; }
+
+        public required FrameworkElement Root { get; init; }
+
+        public DualRingGauge? Gauge { get; init; }
+
+        public Path? Icon { get; init; }
+
+        public TextBlock? Value { get; init; }
+    }
 }
+
+/// <summary>
+/// 收起态用量槽位条目
+/// </summary>
+internal readonly record struct QuotaSlotEntry(AiQuotaProviderKind Kind, AiQuotaSnapshot? Snapshot);

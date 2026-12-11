@@ -23,7 +23,7 @@
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- 左侧导航：应用身份头 + 5 个分组，不铺底色，直接浮在 Mica 底板上 -->
+        <!-- 左侧导航：应用身份头 + 4 个分组，不铺底色，直接浮在 Mica 底板上 -->
         <Grid Grid.Column="0" Margin="12,12,12,16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />

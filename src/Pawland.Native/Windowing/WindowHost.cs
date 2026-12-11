@@ -23,6 +23,8 @@ public static class ExtendedWindowStyle
 {
     public const int ToolWindow = 0x0000_0080;
 
+    public const int Transparent = 0x0000_0020;
+
     public const int NoActivate = 0x0800_0000;
 
     // WS_EX_TOPMOST 仅用于查询样式位，置顶实际通过 SetWindowPos 设置。
@@ -72,6 +74,39 @@ public static class WindowHost
         }
 
         // Z 序、位置、尺寸全部保持不变，只让系统重算非客户区样式。
+        return WindowingInterop.SetWindowPos(
+            handle,
+            IntPtr.Zero,
+            0,
+            0,
+            0,
+            0,
+            WindowingInterop.SWP_NOMOVE
+                | WindowingInterop.SWP_NOSIZE
+                | WindowingInterop.SWP_NOZORDER
+                | WindowingInterop.SWP_NOACTIVATE
+                | WindowingInterop.SWP_FRAMECHANGED);
+    }
+
+    public static bool TryApplyClickThrough(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        int? current = ReadStyle(handle, WindowingInterop.GWL_EXSTYLE);
+        if (current is null)
+        {
+            return false;
+        }
+
+        int updated = current.Value | ExtendedWindowStyle.Transparent;
+        if (updated != current.Value && !WriteExtendedStyle(handle, updated))
+        {
+            return false;
+        }
+
         return WindowingInterop.SetWindowPos(
             handle,
             IntPtr.Zero,

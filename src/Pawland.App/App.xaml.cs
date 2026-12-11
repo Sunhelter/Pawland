@@ -46,17 +46,15 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
 
         _tray = new TrayIconHost(Path.Combine(AppContext.BaseDirectory, "Assets", "pawland.ico"));
-        _tray.TogglePetRequested += OnTogglePetRequested;
         _tray.OpenSettingsRequested += OnOpenSettingsRequested;
         _tray.ExitRequested += OnExitRequested;
         _tray.Show();
 
         _shell = new AppShellController(_settings, _settingsStore, _capsuleCoordinator);
-        _shell.PetVisibilityChanged += OnPetVisibilityChanged;
+        _shell.PlacementChanged += (_, _) => _settingsWindow?.UpdateIslandPlacement();
 
-        // 恢复上次的形态与位置。
+        // 恢复上次的定位与位置。
         _shell.Start();
-        _tray.UpdatePetVisibility(_shell.IsPetVisible);
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -69,8 +67,6 @@ public partial class App : Application
 
         base.OnExit(e);
     }
-
-    private void OnTogglePetRequested(object? sender, EventArgs e) => _shell?.SetPetVisible(!(_shell?.IsPetVisible ?? false));
 
     // 先写日志，再交给默认处理。
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
@@ -92,14 +88,6 @@ public partial class App : Application
         }
     }
 
-    private void OnPetVisibilityChanged(object? sender, EventArgs e)
-    {
-        bool visible = _shell?.IsPetVisible ?? false;
-
-        _tray?.UpdatePetVisibility(visible);
-        _settingsWindow?.UpdatePetState(visible);
-    }
-
     private void OnOpenSettingsRequested(object? sender, EventArgs e)
     {
         if (_settingsWindow is null)
@@ -111,9 +99,7 @@ public partial class App : Application
                 _settingsStore?.FilePath,
                 _capsuleComposition,
                 _capsuleCoordinator,
-                () => _shell?.ApplySettings(),
-                () => _shell?.IsPetVisible ?? _settings.Pet.Visible,
-                visible => _shell?.SetPetVisible(visible));
+                () => _shell?.ApplySettings());
 
             _settingsWindow = new SettingsWindow(session);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;

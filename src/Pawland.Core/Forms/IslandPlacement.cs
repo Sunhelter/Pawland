@@ -5,7 +5,7 @@ namespace Pawland.Core.Forms;
 /// </summary>
 public enum IslandAppearance
 {
-    FloatingCapsule = 0,
+    FloatingIsland = 0,
     NotchAttached = 1,
 }
 
@@ -58,17 +58,16 @@ public readonly record struct IslandDockPlacement(
 /// </summary>
 public static class IslandDocking
 {
-    public const double DefaultSnapThresholdDip = 24.0;
+    public const double DefaultSnapThresholdDip = 8.0;
 
     public static IslandDockPlacement Resolve(
         PixelPoint windowPosition,
         PixelSize windowSize,
         PixelRect workArea,
-        IslandAppearance appearance,
-        double edgeMarginPixels,
-        double snapThresholdPixels)
+        double snapThresholdPixels,
+        PixelSize? dockedSize = null,
+        bool centerAlongEdge = true)
     {
-        NumericGuard.NonNegative(edgeMarginPixels, nameof(edgeMarginPixels));
         NumericGuard.NonNegative(snapThresholdPixels, nameof(snapThresholdPixels));
 
         PixelPoint free = WorkAreaGeometry.ClampToWorkArea(windowPosition, windowSize, workArea);
@@ -78,32 +77,23 @@ public static class IslandDocking
             return new IslandDockPlacement(IslandPositionMode.Free, IslandDockEdge.Top, free);
         }
 
-        (IslandDockEdge Edge, double Distance)[] candidates =
-        [
-            (IslandDockEdge.Top, Math.Abs(windowPosition.Y - workArea.Top)),
-            (IslandDockEdge.Bottom, Math.Abs(workArea.Bottom - (windowPosition.Y + windowSize.Height))),
-            (IslandDockEdge.Left, Math.Abs(windowPosition.X - workArea.Left)),
-            (IslandDockEdge.Right, Math.Abs(workArea.Right - (windowPosition.X + windowSize.Width))),
-        ];
+        double topDistance = Math.Abs(windowPosition.Y - workArea.Top);
+        double bottomDistance = Math.Abs(workArea.Bottom - (windowPosition.Y + windowSize.Height));
 
-        IslandDockEdge nearest = IslandDockEdge.Top;
-        double nearestDistance = double.PositiveInfinity;
-
-        foreach ((IslandDockEdge edge, double distance) in candidates)
-        {
-            if (distance < nearestDistance)
-            {
-                nearest = edge;
-                nearestDistance = distance;
-            }
-        }
+        // 竖排形态未设计前仅吸附工作区顶边与底边，避免拖到左右侧边吸成横条。
+        IslandDockEdge nearest = topDistance <= bottomDistance ? IslandDockEdge.Top : IslandDockEdge.Bottom;
+        double nearestDistance = Math.Min(topDistance, bottomDistance);
 
         if (nearestDistance > snapThresholdPixels)
         {
             return new IslandDockPlacement(IslandPositionMode.Free, IslandDockEdge.Top, free);
         }
 
-        PixelPoint docked = IslandPlacement.CapsuleFor(windowSize, workArea, nearest, appearance, edgeMarginPixels);
+        // 进入贴边阈值即切换为刘海形态；居中模式固定水平居中，自由移动保留当前水平位置。
+        PixelSize targetSize = dockedSize is { IsEmpty: false } s ? s : windowSize;
+        PixelPoint docked = centerAlongEdge
+            ? IslandPlacement.CapsuleFor(targetSize, workArea, nearest, IslandAppearance.NotchAttached, 0.0)
+            : IslandPlacement.FlushAlongHorizontalEdge(windowPosition, windowSize, targetSize, workArea, nearest);
         return new IslandDockPlacement(IslandPositionMode.Docked, nearest, docked);
     }
 }
@@ -135,7 +125,7 @@ public static class IslandPlacement
     }
 
     /// <summary>
-    /// 按外观与停靠边计算胶囊落点
+    /// 按外观与停靠边计算灵动岛落点
     /// </summary>
     public static PixelPoint CapsuleFor(
         PixelSize capsuleSize,
@@ -166,6 +156,35 @@ public static class IslandPlacement
         };
 
         return WorkAreaGeometry.ClampToWorkArea(target, capsuleSize, workArea);
+    }
+
+    /// <summary>
+    /// 按中心对齐换算切换形态后的自由位置
+    /// </summary>
+    public static PixelPoint SwitchSizeCentered(
+        PixelPoint currentPosition,
+        PixelSize currentSize,
+        PixelSize targetSize,
+        PixelRect workArea)
+    {
+        double x = currentPosition.X + ((currentSize.Width - targetSize.Width) / 2.0);
+        double y = currentPosition.Y + ((currentSize.Height - targetSize.Height) / 2.0);
+        return WorkAreaGeometry.ClampToWorkArea(new PixelPoint(x, y), targetSize, workArea);
+    }
+
+    /// <summary>
+    /// 保持当前水平位置并平齐贴紧顶边或底边
+    /// </summary>
+    public static PixelPoint FlushAlongHorizontalEdge(
+        PixelPoint currentPosition,
+        PixelSize currentSize,
+        PixelSize targetSize,
+        PixelRect workArea,
+        IslandDockEdge edge)
+    {
+        double x = currentPosition.X + ((currentSize.Width - targetSize.Width) / 2.0);
+        double y = edge == IslandDockEdge.Bottom ? workArea.Bottom - targetSize.Height : workArea.Top;
+        return WorkAreaGeometry.ClampToWorkArea(new PixelPoint(x, y), targetSize, workArea);
     }
 
     /// <summary>

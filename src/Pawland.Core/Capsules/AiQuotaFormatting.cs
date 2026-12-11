@@ -133,6 +133,47 @@ public static class QuotaWindowClassifier
     }
 
     /// <summary>
+    /// 选取剩余额度最紧的分组窗口
+    /// </summary>
+    public static IReadOnlyList<QuotaWindow> SelectTightestGroup(IReadOnlyList<QuotaWindow> windows)
+        => SelectTightestGroup(windows, out _);
+
+    /// <summary>
+    /// 选取剩余额度最紧的分组窗口并返回最紧窗口
+    /// </summary>
+    public static IReadOnlyList<QuotaWindow> SelectTightestGroup(IReadOnlyList<QuotaWindow> windows, out QuotaWindow? tightest)
+    {
+        ArgumentNullException.ThrowIfNull(windows);
+
+        tightest = null;
+        foreach (QuotaWindow window in windows)
+        {
+            if (window?.RemainingPercent is double percent
+                && double.IsFinite(percent)
+                && (tightest is null || percent < tightest.RemainingPercent!.Value))
+            {
+                tightest = window;
+            }
+        }
+
+        if (tightest?.Group is not string group || group.Length == 0)
+        {
+            return windows;
+        }
+
+        var scope = new List<QuotaWindow>(windows.Count);
+        foreach (QuotaWindow window in windows)
+        {
+            if (window is not null && string.Equals(window.Group, group, StringComparison.Ordinal))
+            {
+                scope.Add(window);
+            }
+        }
+
+        return scope.Count == 0 ? windows : scope;
+    }
+
+    /// <summary>
     /// 选取外环与内环窗口
     /// </summary>
     public static RingWindows SelectRingWindows(IReadOnlyList<QuotaWindow> windows)

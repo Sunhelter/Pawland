@@ -22,9 +22,11 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock VerticalAlignment="Center"
-                               Style="{StaticResource SettingsRowTitleStyle}"
-                               Text="显示天气" />
+                    <StackPanel Margin="0,0,16,0">
+                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="启用天气服务" />
+                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                   Text="开启后自动更新天气数据，并可在「灵动岛」页选择是否展示" />
+                    </StackPanel>
 
                     <ToggleButton x:Name="WeatherCapsuleSwitch"
                                   Grid.Column="1"

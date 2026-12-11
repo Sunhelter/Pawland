@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
-using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
 using Pawland.Core.Settings;
 
@@ -24,9 +23,9 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
 
         InitializeComponent();
 
-        FillFixedProviderBox();
-
         _session = session;
+        _session.PlacementChanged += OnPlacementChanged;
+
         _applyTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromMilliseconds(240),
@@ -44,34 +43,21 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         _loading = true;
 
         IslandSettings island = _session.Settings.Island;
-        AiQuotaSettings quota = island.AiQuota;
 
-        FloatingCapsuleOption.IsChecked = island.Appearance == IslandAppearance.FloatingCapsule;
-        NotchOption.IsChecked = island.Appearance == IslandAppearance.NotchAttached;
+        TopDockOption.IsChecked = island.PositionMode == IslandPositionMode.Docked && island.DockEdge == IslandDockEdge.Top;
+        BottomDockOption.IsChecked = island.PositionMode == IslandPositionMode.Docked && island.DockEdge == IslandDockEdge.Bottom;
+        FreeModeOption.IsChecked = island.PositionMode == IslandPositionMode.Free;
 
-        DockedOption.IsChecked = island.PositionMode == IslandPositionMode.Docked;
-        FreeOption.IsChecked = island.PositionMode == IslandPositionMode.Free;
-        SelectDockEdge(island.DockEdge);
-
-        EdgeMarginSlider.Value = Math.Clamp(
-            island.EdgeMarginDip,
-            IslandSettings.MinEdgeMarginDip,
-            IslandSettings.MaxEdgeMarginDip);
+        SnapThresholdSlider.Value = Math.Clamp(
+            island.SnapThresholdDip,
+            IslandSettings.MinSnapThresholdDip,
+            IslandSettings.MaxSnapThresholdDip);
 
         WeatherCapsuleCheck.IsChecked = island.WeatherCapsuleEnabled;
         AiQuotaCapsuleCheck.IsChecked = island.AiQuotaCapsuleEnabled;
 
-        SettingsWindow.SelectComboItemByTag(CarouselModeBox, quota.CarouselMode);
-
-        CarouselIntervalSlider.Value = Math.Clamp(
-            quota.CarouselIntervalSeconds,
-            AiQuotaSettings.MinCarouselIntervalSeconds,
-            AiQuotaSettings.MaxCarouselIntervalSeconds);
-
-        SettingsWindow.SelectComboItemByTag(FixedProviderBox, quota.FixedCarouselProvider);
-
-        UpdateEdgeMarginText();
-        UpdateIntervalText();
+        UpdateModuleRows(island);
+        UpdateSnapThresholdText();
 
         _loading = wasLoading;
         UpdateDependentState();
@@ -79,46 +65,43 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
 
     public void Detach()
     {
+        _session.PlacementChanged -= OnPlacementChanged;
         _applyTimer.Stop();
         _applyTimer.Tick -= OnApplyTimerTick;
     }
 
-    private void OnAppearanceChecked(object sender, RoutedEventArgs e)
+    private void OnPlacementChanged(object? sender, EventArgs e) => Refresh();
+
+    private void OnPlacementChecked(object sender, RoutedEventArgs e)
     {
-        if (_loading || !SettingsWindow.TryParseTag(sender, out IslandAppearance appearance))
+        if (_loading || !SettingsWindow.TryReadTag(sender, out string tag))
         {
             return;
         }
 
-        _session.Settings.Island.Appearance = appearance;
-        UpdateDependentState();
-        ApplyNow();
-    }
+        IslandSettings island = _session.Settings.Island;
 
-    private void OnPositionModeChecked(object sender, RoutedEventArgs e)
-    {
-        if (_loading || !SettingsWindow.TryParseTag(sender, out IslandPositionMode mode))
+        switch (tag)
         {
-            return;
+            case "Top":
+                island.PositionMode = IslandPositionMode.Docked;
+                island.DockEdge = IslandDockEdge.Top;
+                break;
+            case "Bottom":
+                island.PositionMode = IslandPositionMode.Docked;
+                island.DockEdge = IslandDockEdge.Bottom;
+                break;
+            case "Free":
+                island.PositionMode = IslandPositionMode.Free;
+                break;
+            default:
+                return;
         }
 
-        _session.Settings.Island.PositionMode = mode;
-        UpdateDependentState();
         ApplyNow();
     }
 
-    private void OnDockEdgeChecked(object sender, RoutedEventArgs e)
-    {
-        if (_loading || !SettingsWindow.TryParseTag(sender, out IslandDockEdge edge))
-        {
-            return;
-        }
-
-        _session.Settings.Island.DockEdge = edge;
-        ApplyNow();
-    }
-
-    private void OnEdgeMarginChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void OnSnapThresholdChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         // XAML 初始化阶段会触发一次值变更，此时跳过待 Refresh 统一回填。
         if (_loading)
@@ -126,15 +109,15 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
             return;
         }
 
-        UpdateEdgeMarginText();
-        _session.Settings.Island.EdgeMarginDip = Math.Clamp(
+        UpdateSnapThresholdText();
+        _session.Settings.Island.SnapThresholdDip = Math.Clamp(
             Math.Round(e.NewValue),
-            IslandSettings.MinEdgeMarginDip,
-            IslandSettings.MaxEdgeMarginDip);
+            IslandSettings.MinSnapThresholdDip,
+            IslandSettings.MaxSnapThresholdDip);
         ScheduleApply();
     }
 
-    private void OnCapsuleToggleChanged(object sender, RoutedEventArgs e)
+    private void OnContentModuleToggleChanged(object sender, RoutedEventArgs e)
     {
         if (_loading)
         {
@@ -147,112 +130,34 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         ApplyNow();
     }
 
-    private void OnCarouselModeChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading || !SettingsWindow.TryParseTag(CarouselModeBox.SelectedItem, out AiQuotaCarouselMode mode))
-        {
-            return;
-        }
-
-        _session.Settings.Island.AiQuota.CarouselMode = mode;
-        UpdateDependentState();
-        ApplyNow();
-    }
-
-    private void OnCarouselIntervalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_loading)
-        {
-            return;
-        }
-
-        UpdateIntervalText();
-        _session.Settings.Island.AiQuota.CarouselIntervalSeconds = (int)Math.Round(e.NewValue);
-        ScheduleApply();
-    }
-
-    private void OnFixedProviderChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading || !SettingsWindow.TryParseTag(FixedProviderBox.SelectedItem, out AiQuotaProviderKind kind))
-        {
-            return;
-        }
-
-        _session.Settings.Island.AiQuota.FixedCarouselProvider = kind;
-        ApplyNow();
-    }
-
     private void OnApplyTimerTick(object? sender, EventArgs e)
     {
         _applyTimer.Stop();
         ApplyNow();
     }
 
+    private void UpdateModuleRows(IslandSettings island)
+    {
+        bool weatherEnabled = island.Weather.Enabled;
+        bool quotaEnabled = island.AiQuota.Enabled;
+
+        WeatherModuleRow.Visibility = weatherEnabled ? Visibility.Visible : Visibility.Collapsed;
+        AiQuotaModuleRow.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ModuleDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+        NoModulesRow.Visibility = !weatherEnabled && !quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void UpdateDependentState()
     {
-        IslandSettings island = _session.Settings.Island;
-        bool notch = island.Appearance == IslandAppearance.NotchAttached;
-
-        EdgeMarginSlider.IsEnabled = !notch;
-        EdgeMarginHint.Text = notch
-            ? "刘海附着态固定平齐贴边（0 px），留白设置仅在悬浮胶囊态生效"
-            : string.Create(
-                CultureInfo.InvariantCulture,
-                $"可调范围 {IslandSettings.MinEdgeMarginDip:0}–{IslandSettings.MaxEdgeMarginDip:0} px，默认 {IslandSettings.DefaultEdgeMarginDip:0} px");
-
-        DockEdgeHost.IsEnabled = island.PositionMode == IslandPositionMode.Docked;
-
-        bool timed = island.AiQuota.CarouselMode == AiQuotaCarouselMode.Timed;
-        CarouselIntervalSlider.IsEnabled = timed;
-        CarouselIntervalText.Opacity = timed ? 1.0 : 0.5;
-
-        FixedProviderBox.IsEnabled = island.AiQuota.CarouselMode == AiQuotaCarouselMode.Fixed;
-    }
-
-    private void UpdateEdgeMarginText()
-    {
-        double value = Math.Round(EdgeMarginSlider.Value);
-        EdgeMarginText.Text = _session.Settings.Island.Appearance == IslandAppearance.NotchAttached
-            ? "0 px"
-            : string.Create(CultureInfo.InvariantCulture, $"{(int)value} px");
-    }
-
-    private void UpdateIntervalText()
-    {
-        CarouselIntervalText.Text = string.Create(
+        SnapThresholdHint.Text = string.Create(
             CultureInfo.InvariantCulture,
-            $"{(int)Math.Round(CarouselIntervalSlider.Value)} 秒");
+            $"可调范围 {IslandSettings.MinSnapThresholdDip:0}–{IslandSettings.MaxSnapThresholdDip:0} px，默认 {IslandSettings.DefaultSnapThresholdDip:0} px；拖动到阈值内显示贴边虚影，松手后自动切换为刘海");
     }
 
-    private void SelectDockEdge(IslandDockEdge edge)
+    private void UpdateSnapThresholdText()
     {
-        if (DockEdgeHost.Child is not Panel panel)
-        {
-            return;
-        }
-
-        foreach (UIElement child in panel.Children)
-        {
-            if (child is RadioButton radio)
-            {
-                radio.IsChecked = SettingsWindow.TryParseTag(radio, out IslandDockEdge candidate)
-                    && candidate == edge;
-            }
-        }
-    }
-
-    private void FillFixedProviderBox()
-    {
-        FixedProviderBox.Items.Clear();
-
-        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
-        {
-            FixedProviderBox.Items.Add(new ComboBoxItem
-            {
-                Content = AiQuotaSettingsText.ProviderName(kind),
-                Tag = kind.ToString(),
-            });
-        }
+        double value = Math.Round(SnapThresholdSlider.Value);
+        SnapThresholdText.Text = string.Create(CultureInfo.InvariantCulture, $"{(int)value} px");
     }
 
     private void ScheduleApply()
@@ -264,7 +169,11 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
     private void ApplyNow()
     {
         _applyTimer.Stop();
-        StatusText.Text = _session.SaveAndApply() ?? string.Empty;
-        StatusText.Visibility = StatusText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+
+        string? error = _session.SaveAndApply();
+        if (!string.IsNullOrEmpty(error))
+        {
+            SettingsWindow.TryShowHint(this, error.TrimEnd('。'));
+        }
     }
 }
