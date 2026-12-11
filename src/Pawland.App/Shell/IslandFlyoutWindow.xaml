@@ -460,22 +460,16 @@
                 </Grid>
             </Grid>
 
-            <!-- 底栏：当前页标签 · 页码指示点 · 页码 -->
+            <!-- 底栏：当前页标签 · 页码指示点 · 页码（单列叠加避免 Auto 列宽缓存裁切页标签，同时让指示点严格居中） -->
             <Grid x:Name="FooterPanel" Grid.Row="2" Margin="0,10,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
                 <TextBlock x:Name="PageCaptionText"
+                           HorizontalAlignment="Left"
                            VerticalAlignment="Center"
                            FontSize="10"
                            Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                            Text="天气" />
 
-                <StackPanel Grid.Column="1"
-                            HorizontalAlignment="Center"
+                <StackPanel HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Orientation="Horizontal"
                             Visibility="{Binding ShowPager, Converter={StaticResource BoolToVisibility}}">
@@ -501,7 +495,7 @@
                 </StackPanel>
 
                 <TextBlock x:Name="PageNumberText"
-                           Grid.Column="2"
+                           HorizontalAlignment="Right"
                            VerticalAlignment="Center"
                            FontFamily="{StaticResource AppMonoFontFamily}"
                            FontSize="10"

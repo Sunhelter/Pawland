@@ -81,7 +81,7 @@ public sealed class DiagnosticsSettings
 /// </summary>
 public sealed class IslandSettings
 {
-    public const double DefaultSnapThresholdDip = 8.0;
+    public const double DefaultSnapThresholdDip = IslandDocking.DefaultSnapThresholdDip;
     public const double MinSnapThresholdDip = 0.0;
     public const double MaxSnapThresholdDip = 64.0;
 

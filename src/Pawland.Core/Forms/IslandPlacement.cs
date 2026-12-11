@@ -58,7 +58,7 @@ public readonly record struct IslandDockPlacement(
 /// </summary>
 public static class IslandDocking
 {
-    public const double DefaultSnapThresholdDip = 8.0;
+    public const double DefaultSnapThresholdDip = 25.0;
 
     public static IslandDockPlacement Resolve(
         PixelPoint windowPosition,
@@ -212,7 +212,7 @@ public static class IslandPlacement
             [FlyoutDirection.Left] = capsuleBounds.Left - workArea.Left - gapPixels,
         };
 
-        List<FlyoutDirection> ordered = DirectionsByPreference(dockEdge, space);
+        List<FlyoutDirection> ordered = DirectionsByPreference(dockEdge, capsuleBounds, workArea, space);
         FlyoutDirection direction = ordered.FirstOrDefault(
             candidate => space[candidate] >= RequiredExtent(candidate, flyoutSize),
             ordered[0]);
@@ -223,22 +223,21 @@ public static class IslandPlacement
 
     private static List<FlyoutDirection> DirectionsByPreference(
         IslandDockEdge? dockEdge,
+        PixelRect capsuleBounds,
+        PixelRect workArea,
         Dictionary<FlyoutDirection, double> space)
     {
-        FlyoutDirection? preferred = dockEdge switch
+        // 自由位置按屏幕上下半区决定默认展开方向：上半屏向下、下半屏向上。
+        FlyoutDirection preferred = dockEdge switch
         {
             IslandDockEdge.Top => FlyoutDirection.Down,
             IslandDockEdge.Bottom => FlyoutDirection.Up,
             IslandDockEdge.Left => FlyoutDirection.Right,
             IslandDockEdge.Right => FlyoutDirection.Left,
-            _ => null,
+            _ => capsuleBounds.CenterY <= workArea.CenterY ? FlyoutDirection.Down : FlyoutDirection.Up,
         };
 
-        List<FlyoutDirection> directions = new(4);
-        if (preferred is FlyoutDirection first)
-        {
-            directions.Add(first);
-        }
+        List<FlyoutDirection> directions = new(4) { preferred };
 
         directions.AddRange(
             Enum.GetValues<FlyoutDirection>()

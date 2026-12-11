@@ -12,8 +12,8 @@ public sealed class IslandDockingTests
     private static readonly PixelSize NotchSize = new(298.0, 40.0);
 
     [Fact]
-    public void DefaultSnapThresholdDip_IsEight()
-        => Assert.Equal(8.0, IslandDocking.DefaultSnapThresholdDip);
+    public void DefaultSnapThresholdDip_IsTwentyFive()
+        => Assert.Equal(25.0, IslandDocking.DefaultSnapThresholdDip);
 
     [Fact]
     public void Resolve_ReleasedNearLeftOrRightEdge_StaysFreeUntilVerticalLayoutExists()

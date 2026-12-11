@@ -200,7 +200,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="开机自启动" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="注册到当前用户的启动项，登录 Windows 后自动出现在桌面" />
@@ -219,7 +219,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="主题" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="界面始终跟随 Windows 深浅色与强调色，浅色 / 深色手动切换即将推出" />

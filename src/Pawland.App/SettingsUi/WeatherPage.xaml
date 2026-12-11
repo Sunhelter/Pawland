@@ -22,7 +22,7 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <StackPanel Margin="0,0,16,0">
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                         <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="启用天气服务" />
                         <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                    Text="开启后自动更新天气数据，并可在「灵动岛」页选择是否展示" />
@@ -48,7 +48,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="数据来源" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="Open-Meteo 无需 API Key；和风天气需填写专属 Host 与 API Key" />
@@ -166,7 +166,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="城市" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="自动定位当前城市，或手动指定所在地区" />
@@ -260,6 +260,7 @@
                                       IsEditable="True"
                                       IsTextSearchEnabled="False"
                                       MaxDropDownHeight="320"
+                                      PreviewKeyDown="OnCityPreviewKeyDown"
                                       SelectionChanged="OnCitySelectionChanged"
                                       StaysOpenOnEdit="True" />
                         </Grid>
@@ -277,7 +278,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="更新间隔" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="定时自动拉取最新天气数据的频率" />
@@ -302,7 +303,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="当前数据" />
                                 <TextBlock x:Name="CacheStatusText" Style="{StaticResource SettingsRowDescriptionStyle}" />
                             </StackPanel>

@@ -284,6 +284,11 @@ internal sealed partial class IslandFlyoutWindow : Window
 
         content.Measure(new Size(contentWidth, double.PositiveInfinity));
 
+        // 手动 Measure 后显式失效排列，避免父容器尺寸未变时子列沿用旧宽度裁切文本。
+        HeaderPanel.InvalidateArrange();
+        FooterPanel.InvalidateArrange();
+        content.InvalidateArrange();
+
         // FooterPanel.DesiredSize.Height 已含其 Margin.Top = 10，不再重复相加。
         double height = (WindowBorder * 2.0) + (WindowPadding * 2.0)
             + HeaderPanel.DesiredSize.Height

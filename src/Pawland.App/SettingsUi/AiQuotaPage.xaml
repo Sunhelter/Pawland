@@ -23,7 +23,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <StackPanel Margin="0,0,16,0">
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="启用模型用量" />
                             <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                        Text="开启后同步已接入来源的额度或余额，并可在「灵动岛」页选择是否展示" />
@@ -47,7 +47,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <StackPanel Margin="0,0,16,0">
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="额度展示风格" />
                             <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                        Text="灵动岛展开态仅显示双环，进度条见下方分项明细" />
@@ -102,7 +102,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="展示模式" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="单源轮播逐条轮换；全部铺开并排显示所有已启用来源" />
@@ -136,7 +136,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="收起态轮播模式" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="按最新更新切换最省电；自定义间隔会在多个来源间定时轮播" />
@@ -165,7 +165,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="自定义轮播间隔" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="仅「自定义间隔轮播」模式生效" />
@@ -200,7 +200,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="固定来源" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="仅「固定单源」模式生效；该来源不可用时会自动回退到其他来源" />
@@ -248,7 +248,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="更新间隔" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="轮流更新已启用模型额度的间隔时间" />
@@ -416,7 +416,9 @@
             <!-- 空状态：尚未接入任何来源 -->
             <Border x:Name="EmptyStateCard" Style="{StaticResource SettingsCardStyle}">
                 <Border Style="{StaticResource SettingsRowStyle}">
-                    <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="尚未接入账号" />
+                    <TextBlock VerticalAlignment="Center"
+                               Style="{StaticResource SettingsRowTitleStyle}"
+                               Text="尚未接入账号" />
                 </Border>
             </Border>
         </StackPanel>

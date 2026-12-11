@@ -14,46 +14,43 @@
         <!-- 贴边吸附阈值 -->
         <Border Margin="0,20,0,0" Style="{StaticResource SettingsCardStyle}">
             <Border Style="{StaticResource SettingsRowStyle}">
-                <StackPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="120" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="120" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                        <StackPanel Margin="0,0,16,0">
-                            <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="贴边吸附阈值" />
-                            <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                       Text="拖动悬浮岛靠近屏幕顶边或底边时触发自动吸附成刘海的距离" />
-                        </StackPanel>
+                    <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="贴边吸附阈值" />
+                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                   Text="靠近顶边或底边时自动吸附为刘海，默认 25 px" />
+                    </StackPanel>
 
-                        <Slider x:Name="SnapThresholdSlider"
-                                Grid.Column="1"
-                                Margin="0,0,12,0"
-                                VerticalAlignment="Center"
-                                IsSnapToTickEnabled="True"
-                                Maximum="64"
-                                Minimum="0"
-                                TickFrequency="1"
-                                ValueChanged="OnSnapThresholdChanged" />
-                        <TextBlock x:Name="SnapThresholdText"
-                                   Grid.Column="2"
-                                   MinWidth="48"
-                                   VerticalAlignment="Center"
-                                   Style="{StaticResource SettingsNumeralStyle}"
-                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                   Text="8 px"
-                                   TextAlignment="Right" />
-                    </Grid>
-                    <TextBlock x:Name="SnapThresholdHint" Style="{StaticResource SettingsHintStyle}" />
-                </StackPanel>
+                    <Slider x:Name="SnapThresholdSlider"
+                            Grid.Column="1"
+                            Margin="0,0,12,0"
+                            VerticalAlignment="Center"
+                            IsSnapToTickEnabled="True"
+                            Maximum="64"
+                            Minimum="0"
+                            TickFrequency="1"
+                            ValueChanged="OnSnapThresholdChanged" />
+                    <TextBlock x:Name="SnapThresholdText"
+                               Grid.Column="2"
+                               MinWidth="48"
+                               VerticalAlignment="Center"
+                               Style="{StaticResource SettingsNumeralStyle}"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                               Text="25 px"
+                               TextAlignment="Right" />
+                </Grid>
             </Border>
         </Border>
 
         <!-- 内容模块：仅当对应服务已开启时显示，关闭只控制不在灵动岛展示，不影响服务自身配置 -->
         <StackPanel Style="{StaticResource SettingsSectionStyle}">
-            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="内容模块" />
+            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="显示内容" />
             <Border Style="{StaticResource SettingsCardStyle}">
                 <StackPanel>
                     <Border x:Name="WeatherModuleRow" Style="{StaticResource SettingsRowStyle}">
@@ -63,10 +60,8 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="天气服务" />
-                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="在灵动岛中显示当前城市温度与天气状态" />
                             </StackPanel>
 
                             <ToggleButton x:Name="WeatherCapsuleCheck"
@@ -88,10 +83,8 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0">
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="模型用量" />
-                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="在灵动岛中显示模型用量双环与余额概览" />
                             </StackPanel>
 
                             <ToggleButton x:Name="AiQuotaCapsuleCheck"
@@ -105,8 +98,9 @@
                     <Border x:Name="NoModulesRow"
                             Style="{StaticResource SettingsRowStyle}"
                             Visibility="Collapsed">
-                        <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="暂无已开启的内容服务，请先在「天气服务」或「模型用量」中开启" />
+                        <TextBlock VerticalAlignment="Center"
+                                   Style="{StaticResource SettingsRowDescriptionStyle}"
+                                   Text="请先开启「天气服务」或「模型用量」" />
                     </Border>
                 </StackPanel>
             </Border>
@@ -123,10 +117,10 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
-                        <StackPanel Margin="0,0,16,0">
+                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="位置与吸附" />
                             <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                       Text="贴边自动变为刘海，拖离变为悬浮岛；自由移动可吸附在边缘任意横向位置" />
+                                       Text="贴边为刘海，拖离为悬浮岛" />
                         </StackPanel>
 
                         <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">

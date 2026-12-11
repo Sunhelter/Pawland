@@ -15,8 +15,9 @@
         <Setter Property="CornerRadius" Value="{DynamicResource OverlayCornerRadius}" />
     </Style>
 
-    <!-- 卡片内的一行：上下 14、左右 16（对齐 03-1 的 px-4 py-3.5） -->
+    <!-- 卡片内的一行：上下 14、左右 16（对齐 03-1 的 px-4 py-3.5），统一最小高度 66 以免无说明行偏矮 -->
     <Style x:Key="SettingsRowStyle" TargetType="Border">
+        <Setter Property="MinHeight" Value="66" />
         <Setter Property="Padding" Value="16,14" />
     </Style>
 

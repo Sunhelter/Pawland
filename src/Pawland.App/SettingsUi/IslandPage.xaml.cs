@@ -34,7 +34,6 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
 
         Refresh();
         _loading = false;
-        UpdateDependentState();
     }
 
     public void Refresh()
@@ -60,7 +59,6 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         UpdateSnapThresholdText();
 
         _loading = wasLoading;
-        UpdateDependentState();
     }
 
     public void Detach()
@@ -145,13 +143,6 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         AiQuotaModuleRow.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
         ModuleDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
         NoModulesRow.Visibility = !weatherEnabled && !quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void UpdateDependentState()
-    {
-        SnapThresholdHint.Text = string.Create(
-            CultureInfo.InvariantCulture,
-            $"可调范围 {IslandSettings.MinSnapThresholdDip:0}–{IslandSettings.MaxSnapThresholdDip:0} px，默认 {IslandSettings.DefaultSnapThresholdDip:0} px；拖动到阈值内显示贴边虚影，松手后自动切换为刘海");
     }
 
     private void UpdateSnapThresholdText()

@@ -131,7 +131,7 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
         Assert.Equal(IslandAppearance.NotchAttached, island.Appearance);
         Assert.Equal(IslandDockEdge.Top, island.DockEdge);
         Assert.Equal(IslandSettings.DefaultSnapThresholdDip, island.SnapThresholdDip);
-        Assert.Equal(8.0, island.SnapThresholdDip);
+        Assert.Equal(25.0, island.SnapThresholdDip);
     }
 
     [Fact]
