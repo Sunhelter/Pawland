@@ -193,7 +193,8 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         bool weatherEnabled,
         bool quotaEnabled,
         bool aiSourcesConfigured,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        AiQuotaDisplayStyle displayStyle = AiQuotaDisplayStyle.DualRing)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
@@ -204,7 +205,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
 
         UpdateWeather(weather);
 
-        BentoItems = quotaEnabled ? BuildBento(snapshots, now) : [];
+        BentoItems = quotaEnabled ? BuildBento(snapshots, now, displayStyle) : [];
 
         // 没配来源引导去设置，配了未回来说明正在采集。
         SourcesEmptyVisible = quotaEnabled && !aiSourcesConfigured;
@@ -284,7 +285,10 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     }
 
     // 按设置页展示顺序取已启用来源，跨度与卡片内容同源生成。
-    private static List<BentoCardModel> BuildBento(IReadOnlyList<AiQuotaSnapshot> snapshots, DateTimeOffset now)
+    private static List<BentoCardModel> BuildBento(
+        IReadOnlyList<AiQuotaSnapshot> snapshots,
+        DateTimeOffset now,
+        AiQuotaDisplayStyle displayStyle)
     {
         var byProvider = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>(AiQuotaSettingsText.ProviderDisplayOrder.Count);
 
@@ -321,14 +325,18 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             AiQuotaSnapshot snapshot = ordered[index];
             cards.Add(balanceFlags[index]
                 ? BuildBalanceCard(snapshot, spans[index])
-                : BuildRingCard(snapshot, spans[index], now));
+                : BuildQuotaCard(snapshot, spans[index], now, displayStyle));
         }
 
         return cards;
     }
 
-    // 外环短周期、内环每周，各叠一条按周期折算的时间刻度。
-    private static BentoCardModel BuildRingCard(AiQuotaSnapshot snapshot, int span, DateTimeOffset now)
+    // 外环短周期、内环每周，各叠一条按周期折算的时间刻度；数值模式直接显示「已用% / 周期进度%」。
+    private static BentoCardModel BuildQuotaCard(
+        AiQuotaSnapshot snapshot,
+        int span,
+        DateTimeOffset now,
+        AiQuotaDisplayStyle displayStyle)
     {
         // 展示最紧的一组，避免满额组掩盖告急组。
         IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows);
@@ -342,25 +350,49 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         double? outerPace = hasOuter && rolling is not null ? QuotaCyclePace.ElapsedPercent(rolling, now) : null;
         double? innerPace = hasInner && weekly is not null ? QuotaCyclePace.ElapsedPercent(weekly, now) : null;
 
+        double outerUsed = QuotaUsage.FillPercent(rolling?.RemainingPercent);
+        double innerUsed = QuotaUsage.FillPercent(weekly?.RemainingPercent);
+
+        QuotaUsageTone outerTone = QuotaUsage.FromUsed(outerUsed);
+        QuotaUsageTone innerTone = QuotaUsage.FromUsed(innerUsed);
+        QuotaUsageTone headerTone = QuotaUsage.FromUsed(Math.Max(hasOuter ? outerUsed : 0.0, hasInner ? innerUsed : 0.0));
+
+        bool numeric = displayStyle == AiQuotaDisplayStyle.Numeric;
+
         return new BentoCardModel
         {
             Span = span,
-            IsQuota = true,
+            IsQuota = !numeric,
+            IsNumericQuota = numeric,
             Icon = Geometry.Parse(ProviderIcons.Of(snapshot.Provider)),
             Title = TitleOf(snapshot),
             Alias = AliasOf(snapshot),
+            HeaderTone = headerTone,
             HasOuter = hasOuter,
-            OuterPercent = QuotaUsage.FillPercent(rolling?.RemainingPercent),
+            OuterPercent = outerUsed,
             OuterPacePercent = outerPace,
+            OuterLabel = rolling is null ? string.Empty : CapsuleSummary.CompactLabel(rolling),
+            OuterValueText = CapsuleSummary.FormatPercent(hasOuter ? outerUsed : null),
+            OuterPaceText = FormatPaceSuffix(outerPace),
+            OuterTone = outerTone,
             HasInner = hasInner,
-            InnerPercent = QuotaUsage.FillPercent(weekly?.RemainingPercent),
+            InnerPercent = innerUsed,
             InnerPacePercent = innerPace,
+            InnerLabel = weekly is null ? string.Empty : CapsuleSummary.CompactLabel(weekly),
+            InnerValueText = CapsuleSummary.FormatPercent(hasInner ? innerUsed : null),
+            InnerPaceText = FormatPaceSuffix(innerPace),
+            InnerTone = innerTone,
             PercentText = FormatRingPercent(rolling, weekly),
             Status = BuildRingStatus(snapshot, hasOuter, hasInner, outerPace, innerPace),
             CardOpacity = snapshot.IsStale ? StaleOpacity : 1.0,
             ToolTip = CapsuleSummary.FormatQuotaRingTooltip(snapshot),
         };
     }
+
+    private static string FormatPaceSuffix(double? pacePercent)
+        => pacePercent is double pace && double.IsFinite(pace)
+            ? string.Concat("/", CapsuleSummary.FormatPercent(pace))
+            : string.Empty;
 
     // 主指标取第一个数值窗口，余额提示沿用窗口标签。
     private static BentoCardModel BuildBalanceCard(AiQuotaSnapshot snapshot, int span)
@@ -523,6 +555,8 @@ internal sealed class BentoCardModel
 
     public bool IsQuota { get; init; }
 
+    public bool IsNumericQuota { get; init; }
+
     public bool IsBalance { get; init; }
 
     public Geometry? Icon { get; init; }
@@ -533,17 +567,41 @@ internal sealed class BentoCardModel
 
     public bool HasAlias => Alias.Length > 0;
 
+    public QuotaUsageTone HeaderTone { get; init; } = QuotaUsageTone.Success;
+
     public bool HasOuter { get; init; }
 
     public double OuterPercent { get; init; }
 
     public double? OuterPacePercent { get; init; }
 
+    public string OuterLabel { get; init; } = string.Empty;
+
+    public string OuterValueText { get; init; } = CapsuleSummary.PercentPlaceholder;
+
+    public string OuterPaceText { get; init; } = string.Empty;
+
+    public bool HasOuterPace => OuterPaceText.Length > 0;
+
+    public QuotaUsageTone OuterTone { get; init; } = QuotaUsageTone.Success;
+
     public bool HasInner { get; init; }
 
     public double InnerPercent { get; init; }
 
     public double? InnerPacePercent { get; init; }
+
+    public string InnerLabel { get; init; } = string.Empty;
+
+    public string InnerValueText { get; init; } = CapsuleSummary.PercentPlaceholder;
+
+    public string InnerPaceText { get; init; } = string.Empty;
+
+    public bool HasInnerPace => InnerPaceText.Length > 0;
+
+    public QuotaUsageTone InnerTone { get; init; } = QuotaUsageTone.Success;
+
+    public bool HasNoQuotaWindows => !HasOuter && !HasInner;
 
     public string PercentText { get; init; } = CapsuleSummary.PercentPlaceholder;
 

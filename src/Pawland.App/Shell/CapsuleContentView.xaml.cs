@@ -38,6 +38,7 @@ internal sealed partial class CapsuleContentView : UserControl
     private readonly List<SpreadItem> _spreadItems = [];
 
     private AiQuotaCapsuleDisplayMode _displayMode = AiQuotaCapsuleDisplayMode.SingleCarousel;
+    private AiQuotaDisplayStyle _displayStyle = AiQuotaDisplayStyle.DualRing;
     private string _spreadSignature = string.Empty;
     private bool _showsDarkLogo;
 
@@ -58,6 +59,7 @@ internal sealed partial class CapsuleContentView : UserControl
         bool quotaEnabled,
         IslandAppearance appearance,
         AiQuotaCapsuleDisplayMode displayMode,
+        AiQuotaDisplayStyle displayStyle,
         int ringCount,
         int balanceCount)
     {
@@ -72,7 +74,8 @@ internal sealed partial class CapsuleContentView : UserControl
         WeatherSlot.Visibility = weatherEnabled ? Visibility.Visible : Visibility.Collapsed;
         AiDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
-        AiSlot.Width = CapsuleLayout.AiSlotWidthFor(displayMode, ringCount, balanceCount);
+        _displayStyle = displayStyle;
+        AiSlot.Width = CapsuleLayout.AiSlotWidthFor(displayMode, ringCount, balanceCount, displayStyle);
         AiSlot.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
         if (_displayMode != displayMode)
@@ -222,20 +225,32 @@ internal sealed partial class CapsuleContentView : UserControl
             return;
         }
 
-        AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(snapshot.Provider));
-        AiIconPath.Visibility = Visibility.Visible;
-
         // 余额类来源只有一个数字，用强调色区分于额度百分比。
         if (CapsuleSummary.IsBalanceProvider(snapshot.Provider))
         {
+            CarouselRingHost.Visibility = Visibility.Collapsed;
+            AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(snapshot.Provider));
+            AiIconPath.Visibility = Visibility.Visible;
             QuotaTierGroup.Visibility = Visibility.Collapsed;
             BalanceText.Text = CapsuleSummary.FormatAiSlot(snapshot);
             BalanceText.Visibility = Visibility.Visible;
             AiIconPath.SetResourceReference(Shape.FillProperty, AccentBrushKey);
             BalanceText.SetResourceReference(TextBlock.ForegroundProperty, AccentBrushKey);
         }
+        else if (_displayStyle == AiQuotaDisplayStyle.DualRing)
+        {
+            AiIconPath.Visibility = Visibility.Collapsed;
+            QuotaTierGroup.Visibility = Visibility.Collapsed;
+            BalanceText.Visibility = Visibility.Collapsed;
+            CarouselRingHost.Visibility = Visibility.Visible;
+            ApplyRingVisual(CarouselRingGauge, CarouselRingIcon, AiSlot, snapshot.Provider, snapshot);
+        }
         else
         {
+            CarouselRingHost.Visibility = Visibility.Collapsed;
+            AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(snapshot.Provider));
+            AiIconPath.Visibility = Visibility.Visible;
+
             IReadOnlyList<CapsuleQuotaTier> tiers = CapsuleSummary.FormatQuotaTiers(snapshot);
             if (tiers.Count == 0)
             {
@@ -265,6 +280,7 @@ internal sealed partial class CapsuleContentView : UserControl
 
     private void SetCarouselPlaceholder(string text)
     {
+        CarouselRingHost.Visibility = Visibility.Collapsed;
         AiIconPath.Visibility = Visibility.Collapsed;
         QuotaTierGroup.Visibility = Visibility.Collapsed;
         BalanceText.Text = text;
@@ -481,9 +497,19 @@ internal sealed partial class CapsuleContentView : UserControl
             return;
         }
 
+        ApplyRingVisual(item.Gauge, item.Icon, item.Root, item.Kind, snapshot);
+    }
+
+    private static void ApplyRingVisual(
+        DualRingGauge? gauge,
+        Path? icon,
+        FrameworkElement tooltipTarget,
+        AiQuotaProviderKind kind,
+        AiQuotaSnapshot? snapshot)
+    {
         (double? outer, double? inner) = CapsuleSummary.RingUsedPercents(snapshot);
 
-        if (item.Gauge is DualRingGauge gauge)
+        if (gauge is not null)
         {
             gauge.HasOuter = outer.HasValue;
             gauge.HasInner = inner.HasValue;
@@ -491,11 +517,15 @@ internal sealed partial class CapsuleContentView : UserControl
             gauge.InnerPercent = inner ?? 0.0;
         }
 
-        item.Root.ToolTip = snapshot is null
-            ? CapsuleSummary.DisplayNameOf(item.Kind)
-            : CapsuleSummary.FormatQuotaRingTooltip(snapshot);
+        if (icon is not null)
+        {
+            icon.Data = Geometry.Parse(ProviderIcons.Of(kind));
+            icon.SetResourceReference(Shape.FillProperty, TightestRingBrushKey(outer, inner));
+        }
 
-        item.Icon?.SetResourceReference(Shape.FillProperty, TightestRingBrushKey(outer, inner));
+        tooltipTarget.ToolTip = snapshot is null
+            ? CapsuleSummary.DisplayNameOf(kind)
+            : CapsuleSummary.FormatQuotaRingTooltip(snapshot);
     }
 
     private void ApplyMonoFont(TextBlock text, double fontSize)

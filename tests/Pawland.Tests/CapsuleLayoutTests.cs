@@ -83,6 +83,41 @@ public sealed class CapsuleLayoutTests
         => Assert.Equal(130.0, CapsuleLayout.AiSlotWidthFor(AiQuotaCapsuleDisplayMode.SingleCarousel, 4, 2));
 
     [Fact]
+    public void AiSlotWidthFor_CarouselDualRingUsesCompactFixedTier()
+    {
+        Assert.Equal(
+            CapsuleLayout.AiCarouselDualRingSlotWidth,
+            CapsuleLayout.AiSlotWidthFor(
+                AiQuotaCapsuleDisplayMode.SingleCarousel,
+                4,
+                2,
+                AiQuotaDisplayStyle.DualRing));
+    }
+
+    [Theory]
+    [InlineData(IslandAppearance.FloatingIsland, false, true, 142.0)]
+    [InlineData(IslandAppearance.FloatingIsland, true, true, 236.0)]
+    [InlineData(IslandAppearance.NotchAttached, true, true, 252.0)]
+    public void WidthFor_CarouselDualRingIsEvenAndIgnoresSourceCounts(
+        IslandAppearance appearance,
+        bool weather,
+        bool quota,
+        double expected)
+    {
+        double width = CapsuleLayout.WidthFor(
+            appearance,
+            weather,
+            quota,
+            AiQuotaCapsuleDisplayMode.SingleCarousel,
+            ringCount: 3,
+            balanceCount: 2,
+            AiQuotaDisplayStyle.DualRing);
+
+        Assert.Equal(expected, width);
+        Assert.Equal(0.0, width % 2.0);
+    }
+
+    [Fact]
     public void AiSlotWidthFor_NegativeCountsAreTreatedAsEmpty()
     {
         // 计数来自配置统计，异常值不能把宽度算成负数。

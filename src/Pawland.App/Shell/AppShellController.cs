@@ -265,7 +265,9 @@ internal sealed class AppShellController : IDisposable
         bool quota = _settings.Island.IsAiQuotaShownOnIsland;
 
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        AiQuotaCapsuleDisplayMode displayMode = aiQuota.CapsuleDisplayMode;
+        AiQuotaCapsuleDisplayMode displayMode = aiQuota.DisplayStyle == AiQuotaDisplayStyle.Numeric
+            ? AiQuotaCapsuleDisplayMode.SingleCarousel
+            : aiQuota.CapsuleDisplayMode;
 
         int rings = quota ? aiQuota.CountEnabledProviders(balanceProviders: false) : 0;
         int balances = quota ? aiQuota.CountEnabledProviders(balanceProviders: true) : 0;
@@ -274,7 +276,7 @@ internal sealed class AppShellController : IDisposable
         IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
         foreach (IIslandCapsuleHost host in hosts)
         {
-            host.ApplyLayout(weather, quota, displayMode, rings, balances);
+            host.ApplyLayout(weather, quota, displayMode, aiQuota.DisplayStyle, rings, balances);
             host.ApplyDockEdge(_dockEdge);
         }
     }
@@ -356,7 +358,8 @@ internal sealed class AppShellController : IDisposable
             _settings.Island.IsWeatherShownOnIsland,
             _settings.Island.IsAiQuotaShownOnIsland,
             aiConfigured,
-            DateTimeOffset.Now);
+            DateTimeOffset.Now,
+            _settings.Island.AiQuota.DisplayStyle);
         model.SetRefreshing(_capsules.IsRefreshing);
 
         return model;

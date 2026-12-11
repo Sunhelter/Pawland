@@ -75,15 +75,16 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         bool weatherEnabled,
         bool quotaEnabled,
         AiQuotaCapsuleDisplayMode displayMode,
+        AiQuotaDisplayStyle displayStyle,
         int ringCount,
         int balanceCount)
     {
         const IslandAppearance appearance = IslandAppearance.NotchAttached;
 
-        CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled, appearance, displayMode, ringCount, balanceCount);
+        CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled, appearance, displayMode, displayStyle, ringCount, balanceCount);
 
         bool resized = false;
-        double width = CapsuleLayout.WidthFor(appearance, weatherEnabled, quotaEnabled, displayMode, ringCount, balanceCount);
+        double width = CapsuleLayout.WidthFor(appearance, weatherEnabled, quotaEnabled, displayMode, ringCount, balanceCount, displayStyle);
         if (Math.Abs(Width - width) >= 0.01)
         {
             Width = width;
