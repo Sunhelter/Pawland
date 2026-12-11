@@ -82,6 +82,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
+        DisplayStyleRingsOption.IsChecked = quota.DisplayStyle == AiQuotaDisplayStyle.DualRing;
+        DisplayStyleNumericOption.IsChecked = quota.DisplayStyle == AiQuotaDisplayStyle.Numeric;
+
         DisplayModeCarouselOption.IsChecked = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
         DisplayModeSpreadOption.IsChecked = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.AllSpread;
 
@@ -136,15 +139,44 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     {
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
-        // 全部铺开不轮播，轮播模式、间隔与固定来源三行随之禁用。
-        bool carousel = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
+        // 数值风格固定走单源轮播并隐藏展示模式行，直接露出轮播模式配置。
+        bool showDisplayMode = quota.DisplayStyle == AiQuotaDisplayStyle.DualRing;
+        bool carousel = !showDisplayMode || quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
         bool timed = carousel && quota.CarouselMode == AiQuotaCarouselMode.Timed;
+        bool fixedSource = carousel && quota.CarouselMode == AiQuotaCarouselMode.Fixed;
 
-        CarouselModeBox.IsEnabled = carousel;
-        CarouselIntervalSlider.IsEnabled = timed;
-        CarouselIntervalText.Opacity = timed ? 1.0 : 0.5;
+        DisplayModeRow.Visibility = showDisplayMode ? Visibility.Visible : Visibility.Collapsed;
+        CarouselModeDivider.Visibility = showDisplayMode && carousel ? Visibility.Visible : Visibility.Collapsed;
+        CarouselModeRow.Visibility = carousel ? Visibility.Visible : Visibility.Collapsed;
+        CarouselIntervalDivider.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
+        CarouselIntervalRow.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
+        FixedProviderDivider.Visibility = fixedSource ? Visibility.Visible : Visibility.Collapsed;
+        FixedProviderRow.Visibility = fixedSource ? Visibility.Visible : Visibility.Collapsed;
+    }
 
-        FixedProviderBox.IsEnabled = carousel && quota.CarouselMode == AiQuotaCarouselMode.Fixed;
+    private void OnDisplayStyleChecked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !SettingsWindow.TryParseTag(sender, out AiQuotaDisplayStyle style))
+        {
+            return;
+        }
+
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        quota.DisplayStyle = style;
+
+        if (style == AiQuotaDisplayStyle.Numeric)
+        {
+            quota.CapsuleDisplayMode = AiQuotaCapsuleDisplayMode.SingleCarousel;
+
+            bool wasLoading = _loading;
+            _loading = true;
+            DisplayModeCarouselOption.IsChecked = true;
+            DisplayModeSpreadOption.IsChecked = false;
+            _loading = wasLoading;
+        }
+
+        UpdateCarouselDependentState();
+        ShowBridgeAction(_session.SaveAndApply());
     }
 
     private void OnDisplayModeChecked(object sender, RoutedEventArgs e)
@@ -301,23 +333,13 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private void OnUpdateIntervalTick(object? sender, EventArgs e)
     {
         _updateIntervalTimer.Stop();
-
-        string? error = _session.SaveAndApply();
-        UpdateIntervalHint.Text = string.IsNullOrEmpty(error) ? BuildUpdateIntervalHint() : error;
+        ShowBridgeAction(_session.SaveAndApply());
     }
 
     private void UpdateUpdateIntervalText()
-    {
-        UpdateIntervalText.Text = string.Create(
+        => UpdateIntervalText.Text = string.Create(
             CultureInfo.InvariantCulture,
             $"{(int)Math.Round(UpdateIntervalSlider.Value)} 分钟");
-
-        UpdateIntervalHint.Text = BuildUpdateIntervalHint();
-    }
-
-    private static string BuildUpdateIntervalHint() => string.Create(
-        CultureInfo.InvariantCulture,
-        $"可调范围 {AiQuotaSettings.MinStaggeredPollIntervalMinutes}–{AiQuotaSettings.MaxStaggeredPollIntervalMinutes} 分钟，默认 {AiQuotaSettings.DefaultStaggeredPollIntervalMinutes} 分钟；修改后立即生效");
 
     private void OnPairingActionClick(object sender, RoutedEventArgs e)
     {

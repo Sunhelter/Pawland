@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
@@ -44,9 +45,6 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     private int _refreshCooldownRemaining;
     private int _citySearchSequence;
     private CancellationTokenSource? _citySearchCancellation;
-
-    // 已回填到检索框的地名；文本等于该值表示程序回填而非用户输入。
-    private string _cityTextFromFill = string.Empty;
 
     public WeatherPage(SettingsSession session)
     {
@@ -428,25 +426,37 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
     private void OnCityTextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_loading || _suppressCityTextChange || _detached)
+        if (_loading || _suppressCityTextChange || _detached || !CityBox.IsLoaded)
+        {
+            return;
+        }
+
+        // 模板首次初始化与程序写回 Text 会触发 UndoAction.Clear，只有用户编辑才进入检索。
+        if (e.UndoAction is UndoAction.Clear or UndoAction.None)
         {
             return;
         }
 
         string query = CityBox.Text.Trim();
+
+        // 点选候选或方向键浏览时，ComboBox 会同步把文本框改成选中项全名，不能当作新检索词重置列表。
+        if (CityBox.SelectedItem is LocationPlace selected
+            && string.Equals(query, selected.FullName, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (CityBox.SelectedItem is not null)
+        {
+            UpdateCityBoxPreservingCaret(() => CityBox.SelectedItem = null);
+        }
+
         if (query.Length == 0)
         {
             ResetPendingCitySearch();
             ClearCityCandidates();
             return;
         }
-
-        if (string.Equals(query, _cityTextFromFill, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        _cityTextFromFill = string.Empty;
 
         List<LocationPlace> local = SearchMainlandPlaces(query);
         if (local.Count > 0)
@@ -466,6 +476,30 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     {
         _citySearchTimer.Stop();
         _ = SearchOtherRegionsAsync();
+    }
+
+    private void OnCityPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || _loading || _detached)
+        {
+            return;
+        }
+
+        if (!CityBox.IsDropDownOpen)
+        {
+            TryCommitSelectedCity();
+            e.Handled = true;
+            return;
+        }
+
+        if (CityBox.SelectedItem is null && CityBox.Items.Count > 0 && CityBox.Items[0] is LocationPlace first)
+        {
+            CityBox.SelectedItem = first;
+        }
+
+        // 关闭下拉即统一触发 OnCityDropDownClosed 完成提交，避免重复落盘。
+        CityBox.IsDropDownOpen = false;
+        e.Handled = true;
     }
 
     private void OnCitySelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -514,12 +548,12 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         _autoLocation?.Reset();
         _manualSelected = true;
 
-        // 保留当前 ItemsSource，避免事件返回后控件按新选中项重新覆写文本。
-        _cityTextFromFill = place.FullName;
         RunWithSuppressedCityChange(() =>
         {
-            CityBox.Text = place.FullName;
+            CityBox.SelectedItem = null;
+            CityBox.ItemsSource = null;
             CityBox.IsDropDownOpen = false;
+            CityBox.Text = place.FullName;
         });
 
         ManualCityHintText.Text = CitySearchHint;
@@ -757,16 +791,43 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             return;
         }
 
-        string text = CityBox.Text;
-
-        RunWithSuppressedCityChange(() =>
+        UpdateCityBoxPreservingCaret(() =>
         {
+            CityBox.SelectedItem = null;
             CityBox.ItemsSource = places.Count == 0 ? null : places;
-            CityBox.Text = text;
             CityBox.IsDropDownOpen = places.Count > 0;
         });
 
         ManualCityHintText.Text = places.Count == 0 ? CitySearchEmptyHint : CitySearchHint;
+    }
+
+    // 展开下拉或清除选中项时，可编辑文本框容易全选或重置文本，统一保留原文与光标位置。
+    private void UpdateCityBoxPreservingCaret(Action update)
+    {
+        string rawText = CityBox.Text;
+        TextBox? editor = CityBox.Template?.FindName("PART_EditableTextBox", CityBox) as TextBox;
+        int caretIndex = editor?.CaretIndex ?? rawText.Length;
+
+        RunWithSuppressedCityChange(() =>
+        {
+            update();
+
+            if (!string.Equals(CityBox.Text, rawText, StringComparison.Ordinal))
+            {
+                CityBox.Text = rawText;
+            }
+
+            if (editor is not null)
+            {
+                if (!string.Equals(editor.Text, rawText, StringComparison.Ordinal))
+                {
+                    editor.Text = rawText;
+                }
+
+                editor.CaretIndex = Math.Clamp(caretIndex, 0, editor.Text.Length);
+                editor.SelectionLength = 0;
+            }
+        });
     }
 
     private void ClearCityCandidates()
@@ -776,10 +837,9 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             return;
         }
 
-        _cityTextFromFill = string.Empty;
-
         RunWithSuppressedCityChange(() =>
         {
+            CityBox.SelectedItem = null;
             CityBox.ItemsSource = null;
             CityBox.IsDropDownOpen = false;
         });
@@ -788,10 +848,11 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     }
 
     private void SetCityText(string text)
-    {
-        _cityTextFromFill = text;
-        RunWithSuppressedCityChange(() => CityBox.Text = text);
-    }
+        => RunWithSuppressedCityChange(() =>
+        {
+            CityBox.SelectedItem = null;
+            CityBox.Text = text;
+        });
 
     private void RunWithSuppressedCityChange(Action update)
     {

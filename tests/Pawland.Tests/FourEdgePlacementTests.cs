@@ -133,15 +133,24 @@ public sealed class FourEdgePlacementTests
     }
 
     [Fact]
-    public void ResolveFlyout_WithoutDockEdge_ChoosesDirectionBySpace()
+    public void ResolveFlyout_WithoutDockEdge_OpensDownInUpperHalfAndUpInLowerHalf()
     {
-        var capsule = new PixelRect(892.0, 700.0, CapsuleSize.Width, CapsuleSize.Height);
+        var upper = new PixelRect(892.0, 300.0, CapsuleSize.Width, CapsuleSize.Height);
+        var center = new PixelRect(892.0, 502.0, CapsuleSize.Width, CapsuleSize.Height);
+        var lower = new PixelRect(892.0, 700.0, CapsuleSize.Width, CapsuleSize.Height);
 
-        FlyoutPlacement placement = IslandPlacement.ResolveFlyout(capsule, FlyoutSize, WorkArea, 8.0);
+        FlyoutPlacement upperPlacement = IslandPlacement.ResolveFlyout(upper, FlyoutSize, WorkArea, 8.0);
+        FlyoutPlacement centerPlacement = IslandPlacement.ResolveFlyout(center, FlyoutSize, WorkArea, 8.0);
+        FlyoutPlacement lowerPlacement = IslandPlacement.ResolveFlyout(lower, FlyoutSize, WorkArea, 8.0);
 
-        // 没有停靠边时按剩余空间从大到小选：左右两侧都比上下更宽裕。
-        Assert.Equal(FlyoutDirection.Right, placement.Direction);
-        Assert.Equal(new PixelPoint(1036.0, 602.0), placement.Position);
+        Assert.Equal(FlyoutDirection.Down, upperPlacement.Direction);
+        Assert.Equal(new PixelPoint(780.0, 344.0), upperPlacement.Position);
+
+        Assert.Equal(FlyoutDirection.Down, centerPlacement.Direction);
+        Assert.Equal(new PixelPoint(780.0, 546.0), centerPlacement.Position);
+
+        Assert.Equal(FlyoutDirection.Up, lowerPlacement.Direction);
+        Assert.Equal(new PixelPoint(780.0, 460.0), lowerPlacement.Position);
     }
 
     [Fact]

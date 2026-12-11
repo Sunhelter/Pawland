@@ -3,17 +3,20 @@
     <!--
         深色模式的额度语义色与灵动岛专用材质色。深底上统一抬高亮度，
         保证在 Acrylic 与 Mica 表面上都能一眼分辨；同样不跟随系统强调色。
-        深色叠色底用 24 灰压住 Acrylic，避免亮色壁纸透出后整块发白。
+        深色叠色底与刘海附着态底色统一使用纯黑 #000000。
     -->
     <SolidColorBrush x:Key="QuotaToneSuccessBrush" Color="#4ADE80" />
     <SolidColorBrush x:Key="QuotaToneCautionBrush" Color="#FACC15" />
     <SolidColorBrush x:Key="QuotaToneCautionTextBrush" Color="#FACC15" />
     <SolidColorBrush x:Key="QuotaToneCriticalBrush" Color="#F87171" />
 
-    <SolidColorBrush x:Key="CapsuleSurfaceTintBrush" Color="#D4242424" />
-    <SolidColorBrush x:Key="CapsuleNotchSurfaceBrush" Color="#F52C2C2C" />
+    <SolidColorBrush x:Key="CapsuleSurfaceTintBrush" Color="#000000" />
+    <SolidColorBrush x:Key="CapsuleNotchSurfaceBrush" Color="#000000" />
     <SolidColorBrush x:Key="CapsuleInnerStrokeBrush" Color="#1AFFFFFF" />
     <SolidColorBrush x:Key="CapsuleDividerBrush" Color="#24FFFFFF" />
     <SolidColorBrush x:Key="CapsuleWeatherGlyphBrush" Color="#A3C9FF" />
     <SolidColorBrush x:Key="CapsuleStaleDotBrush" Color="#FACC15" />
+
+    <!-- 展开态双环时间刻度：深底用浅灰半透明，避免与高亮圆弧混为一段。 -->
+    <SolidColorBrush x:Key="QuotaPaceTickBrush" Color="#A6FFFFFF" />
 </ResourceDictionary>

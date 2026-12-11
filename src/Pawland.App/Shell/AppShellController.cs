@@ -93,6 +93,7 @@ internal sealed class AppShellController : IDisposable
         _flyout.PointerEntered += OnFlyoutEntered;
         _flyout.PointerLeft += OnFlyoutLeft;
         _flyout.RefreshRequested += OnRefreshRequested;
+        _flyout.PreferredSizeChanged += OnFlyoutPreferredSizeChanged;
 
         _ghost = new IslandGhostWindow();
 
@@ -173,6 +174,7 @@ internal sealed class AppShellController : IDisposable
         RefreshIslandVisibility();
         _capsules.ApplySettings();
         UpdateCapsuleContent();
+        RefreshFlyoutIfVisible();
         MarkPositionDirty();
         Save();
         PlacementChanged?.Invoke(this, EventArgs.Empty);
@@ -226,6 +228,7 @@ internal sealed class AppShellController : IDisposable
 
         _capsules.Updated -= OnCapsulesUpdated;
         _capsules.RefreshStateChanged -= OnCapsuleRefreshStateChanged;
+        _flyout.PreferredSizeChanged -= OnFlyoutPreferredSizeChanged;
         _capsules.SetActive(false);
 
         _foreground.ForegroundWindowChanged -= OnForegroundWindowChanged;
@@ -262,7 +265,9 @@ internal sealed class AppShellController : IDisposable
         bool quota = _settings.Island.IsAiQuotaShownOnIsland;
 
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        AiQuotaCapsuleDisplayMode displayMode = aiQuota.CapsuleDisplayMode;
+        AiQuotaCapsuleDisplayMode displayMode = aiQuota.DisplayStyle == AiQuotaDisplayStyle.Numeric
+            ? AiQuotaCapsuleDisplayMode.SingleCarousel
+            : aiQuota.CapsuleDisplayMode;
 
         int rings = quota ? aiQuota.CountEnabledProviders(balanceProviders: false) : 0;
         int balances = quota ? aiQuota.CountEnabledProviders(balanceProviders: true) : 0;
@@ -271,7 +276,7 @@ internal sealed class AppShellController : IDisposable
         IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
         foreach (IIslandCapsuleHost host in hosts)
         {
-            host.ApplyLayout(weather, quota, displayMode, rings, balances);
+            host.ApplyLayout(weather, quota, displayMode, aiQuota.DisplayStyle, rings, balances);
             host.ApplyDockEdge(_dockEdge);
         }
     }
@@ -312,12 +317,30 @@ internal sealed class AppShellController : IDisposable
     private void OnCapsulesUpdated(object? sender, EventArgs e)
     {
         UpdateCapsuleContent();
+        RefreshFlyoutIfVisible();
+    }
 
-        if (_flyout.IsVisible)
+    // 模块开关或展示模式变化后，展开卡片按最新可见页重建，避免停留在已关闭的页。
+    private void RefreshFlyoutIfVisible()
+    {
+        if (!_flyout.IsVisible)
         {
-            _flyoutModel = BuildFlyoutModel();
-            _flyout.SetModel(_flyoutModel);
+            return;
         }
+
+        _flyoutModel = BuildFlyoutModel();
+        _flyout.SetModel(_flyoutModel);
+        _flyout.MoveTo(ResolveFlyoutPlacement().Position);
+    }
+
+    private void OnFlyoutPreferredSizeChanged(object? sender, EventArgs e)
+    {
+        if (!_flyout.IsVisible || _isDragging)
+        {
+            return;
+        }
+
+        _flyout.MoveTo(ResolveFlyoutPlacement().Position);
     }
 
     private void OnCapsuleRefreshStateChanged(object? sender, EventArgs e)
@@ -335,7 +358,8 @@ internal sealed class AppShellController : IDisposable
             _settings.Island.IsWeatherShownOnIsland,
             _settings.Island.IsAiQuotaShownOnIsland,
             aiConfigured,
-            DateTimeOffset.Now);
+            DateTimeOffset.Now,
+            _settings.Island.AiQuota.DisplayStyle);
         model.SetRefreshing(_capsules.IsRefreshing);
 
         return model;
@@ -618,6 +642,18 @@ internal sealed class AppShellController : IDisposable
             return;
         }
 
+        // 先按内容定高，落点再按新高度计算。
+        _flyoutModel = BuildFlyoutModel();
+        _flyout.SetModel(_flyoutModel);
+
+        FlyoutPlacement placement = ResolveFlyoutPlacement();
+        _flyout.ShowAt(placement.Position, placement.Direction);
+        _hoverTimer.Start();
+    }
+
+    // 卡片高度随页面内容变化，落点必须按当前高度重算。
+    private FlyoutPlacement ResolveFlyoutPlacement()
+    {
         (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, _capsule.PhysicalSize));
 
         var capsuleBounds = new PixelRect(
@@ -630,17 +666,12 @@ internal sealed class AppShellController : IDisposable
         var flyoutSize = new PixelSize(_flyout.Width * monitor.Scale, _flyout.Height * monitor.Scale);
         double gap = DpiConversion.ToPixels(CapsuleLayout.FlyoutGapDipFor(_appearance), monitor.Dpi);
 
-        FlyoutPlacement placement = IslandPlacement.ResolveFlyout(
+        return IslandPlacement.ResolveFlyout(
             capsuleBounds,
             flyoutSize,
             workArea,
             gap,
             _appearance == IslandAppearance.NotchAttached ? _dockEdge : null);
-
-        _flyoutModel = BuildFlyoutModel();
-        _flyout.SetModel(_flyoutModel);
-        _flyout.ShowAt(placement.Position, placement.Direction);
-        _hoverTimer.Start();
     }
 
     private void CloseFlyout(bool immediate = false)

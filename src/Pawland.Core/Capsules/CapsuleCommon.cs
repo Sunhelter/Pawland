@@ -319,7 +319,7 @@ public static class CapsuleSummary
             : null;
 
     // 收起态只给一个短标签，按窗口周期角色取固定用字。
-    private static string CompactLabel(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
+    public static string CompactLabel(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
     {
         QuotaWindowRole.Weekly => "周",
         QuotaWindowRole.Monthly => "月",

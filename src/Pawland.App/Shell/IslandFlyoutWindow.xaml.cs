@@ -1,9 +1,11 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Pawland.App.Capsules;
+using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
 using Pawland.Native.Windowing;
 
@@ -16,12 +18,43 @@ internal sealed partial class IslandFlyoutWindow : Window
 {
     private static readonly Duration EnterDuration = new(TimeSpan.FromMilliseconds(140));
     private static readonly Duration ExitDuration = new(TimeSpan.FromMilliseconds(90));
+    private static readonly Duration PageFadeDuration = new(TimeSpan.FromMilliseconds(70));
+    private static readonly Duration PageEnterDuration = new(TimeSpan.FromMilliseconds(130));
 
     // 入场位移起始偏移。
     private const double EnterSlideOffset = 8.0;
 
+    // 切页位移幅度，仅作用在内容层。
+    private const double PageSlideOffset = 14.0;
+
+    // 窗口内边距与描边，配合内容高度一次性定高。
+    private const double WindowPadding = 16.0;
+
+    private const double WindowBorder = 1.0;
+
+    // SlideHost 左右边距各 6 px；双页时两侧各再占一个 28 px 切页按钮。
+    private const double SlideHostHorizontalMargin = 12.0;
+
+    private const double PagerButtonsWidth = 56.0;
+
+    private const double MinWindowHeight = 260.0;
+
+    private const double MaxWindowHeight = 440.0;
+
+    private const string AccentBrushKey = "AccentFillColorDefaultBrush";
+
+    private const string DotIdleBrushKey = "ControlStrokeColorDefaultBrush";
+
     // 代次未变才隐藏，避免迟到的 Completed 误关闭。
     private int _transitionId;
+
+    // 切页代次，连续点击时只让最后一次动画生效。
+    private int _pageTransitionId;
+
+    // 会话内记忆的当前页，模块关闭后由模型可用性回退。
+    private FlyoutPage _currentPage = FlyoutPage.Weather;
+
+    private CapsuleFlyoutModel? _model;
 
     public IslandFlyoutWindow()
     {
@@ -38,6 +71,8 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     public event EventHandler? RefreshRequested;
 
+    public event EventHandler? PreferredSizeChanged;
+
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
     public double Scale { get; private set; } = 1.0;
@@ -47,7 +82,24 @@ internal sealed partial class IslandFlyoutWindow : Window
     // 提前建句柄，反复显隐不重建。
     public void EnsureHandleCreated() => _ = new WindowInteropHelper(this).EnsureHandle();
 
-    public void SetModel(CapsuleFlyoutModel model) => DataContext = model;
+    public void SetModel(CapsuleFlyoutModel model)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+
+        _model = model;
+        DataContext = model;
+
+        // 模块关闭后不停留在空白页，直接回退到仍可展示的一页。
+        if (FlyoutPager.Resolve(model.HasWeatherPage, model.HasQuotaPage, _currentPage) is FlyoutPage resolved)
+        {
+            _currentPage = resolved;
+        }
+
+        // 数据刷新可能落在切页动画中途，先归位再加新状态。
+        ResetPageAnimation();
+        ApplyPageState();
+        UpdatePreferredHeight();
+    }
 
     public void ShowAt(PixelPoint position, FlyoutDirection direction)
     {
@@ -85,6 +137,7 @@ internal sealed partial class IslandFlyoutWindow : Window
                 return;
             }
 
+            ResetPageAnimation();
             Hide();
         };
 
@@ -99,6 +152,7 @@ internal sealed partial class IslandFlyoutWindow : Window
         _transitionId++;
         RootPanel.BeginAnimation(UIElement.OpacityProperty, null);
         RootPanel.Opacity = 0.0;
+        ResetPageAnimation();
 
         if (IsVisible)
         {
@@ -135,6 +189,7 @@ internal sealed partial class IslandFlyoutWindow : Window
     {
         _transitionId++;
         ResetSlide(direction);
+        ResetPageAnimation();
 
         RootPanel.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, EnterDuration)
         {
@@ -169,6 +224,202 @@ internal sealed partial class IslandFlyoutWindow : Window
         SlideTransform.X = x;
         SlideTransform.Y = y;
     }
+
+    private void ResetPageAnimation()
+    {
+        _pageTransitionId++;
+        SlideHost.BeginAnimation(UIElement.OpacityProperty, null);
+        SlideHost.Opacity = 1.0;
+        PageSlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
+        PageSlideTransform.X = 0.0;
+    }
+
+    // 内容层切换后重建可见性与页码，动画在切换前完成。
+    private void ApplyPageState()
+    {
+        bool weather = _model?.HasWeatherPage == true;
+        bool quota = _model?.HasQuotaPage == true;
+        bool showPager = _model?.ShowPager == true;
+
+        WeatherPage.Visibility = weather && _currentPage == FlyoutPage.Weather ? Visibility.Visible : Visibility.Collapsed;
+        QuotaPage.Visibility = quota && _currentPage == FlyoutPage.Quota ? Visibility.Visible : Visibility.Collapsed;
+
+        string number = FlyoutPager.FormatPageNumber(_currentPage, weather, quota);
+        PageNumberText.Text = number;
+        PageNumberText.Visibility = showPager && number.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // 双模块全关闭时不留页标签，也不占底栏边距。
+        bool hasAnyModule = weather || quota;
+        FooterPanel.Visibility = hasAnyModule ? Visibility.Visible : Visibility.Collapsed;
+        PageCaptionText.Text = hasAnyModule
+            ? _currentPage == FlyoutPage.Quota ? "模型用量" : "天气"
+            : string.Empty;
+        PageCaptionText.Visibility = hasAnyModule ? Visibility.Visible : Visibility.Collapsed;
+
+        bool weatherActive = _currentPage == FlyoutPage.Weather;
+        WeatherDot.Width = weatherActive ? 16.0 : 6.0;
+        QuotaDot.Width = weatherActive ? 6.0 : 16.0;
+        WeatherDot.SetResourceReference(Border.BackgroundProperty, weatherActive ? AccentBrushKey : DotIdleBrushKey);
+        QuotaDot.SetResourceReference(Border.BackgroundProperty, weatherActive ? DotIdleBrushKey : AccentBrushKey);
+    }
+
+    // 高度按当前页内容一次性贴合，减少卡片空白，且不在动画帧内改尺寸。
+    private void UpdatePreferredHeight()
+    {
+        if (_model is null)
+        {
+            return;
+        }
+
+        double chromeWidth = Math.Max(Width - (WindowBorder * 2.0) - (WindowPadding * 2.0), 1.0);
+        double contentWidth = Math.Max(
+            chromeWidth - SlideHostHorizontalMargin - (_model.ShowPager ? PagerButtonsWidth : 0.0),
+            1.0);
+
+        HeaderPanel.Measure(new Size(chromeWidth, double.PositiveInfinity));
+        FooterPanel.Measure(new Size(chromeWidth, double.PositiveInfinity));
+
+        FrameworkElement content = _currentPage switch
+        {
+            FlyoutPage.Weather when _model.HasWeatherPage => WeatherPage,
+            FlyoutPage.Quota when _model.HasQuotaPage => QuotaContent,
+            _ => EmptyStateText,
+        };
+
+        content.Measure(new Size(contentWidth, double.PositiveInfinity));
+
+        // 手动 Measure 后显式失效排列，避免父容器尺寸未变时子列沿用旧宽度裁切文本。
+        HeaderPanel.InvalidateArrange();
+        FooterPanel.InvalidateArrange();
+        content.InvalidateArrange();
+
+        // FooterPanel.DesiredSize.Height 已含其 Margin.Top = 10，不再重复相加。
+        double height = (WindowBorder * 2.0) + (WindowPadding * 2.0)
+            + HeaderPanel.DesiredSize.Height
+            + 12.0 + 1.0 + 10.0
+            + content.DesiredSize.Height
+            + FooterPanel.DesiredSize.Height;
+
+        double target = Math.Clamp(Math.Ceiling(height), MinWindowHeight, MaxWindowHeight);
+        if (Math.Abs(target - Height) < 0.5)
+        {
+            return;
+        }
+
+        Height = target;
+        PreferredSizeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void GoToPage(FlyoutPage target, bool animate)
+    {
+        if (_model is null || !FlyoutPager.IsAvailable(target, _model.HasWeatherPage, _model.HasQuotaPage))
+        {
+            return;
+        }
+
+        if (target == _currentPage)
+        {
+            return;
+        }
+
+        bool forward = target == FlyoutPage.Quota;
+
+        if (!animate || !IsVisible)
+        {
+            _currentPage = target;
+            ApplyPageState();
+            UpdatePreferredHeight();
+            return;
+        }
+
+        int transition = ++_pageTransitionId;
+
+        var fade = new DoubleAnimation(0.0, PageFadeDuration)
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
+        };
+
+        fade.Completed += (_, _) =>
+        {
+            // 期间又切了页或卡片已隐藏，放弃这次动画。
+            if (transition != _pageTransitionId || !IsVisible)
+            {
+                return;
+            }
+
+            _currentPage = target;
+            ApplyPageState();
+            UpdatePreferredHeight();
+
+            PageSlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            PageSlideTransform.X = forward ? PageSlideOffset : -PageSlideOffset;
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            PageSlideTransform.BeginAnimation(
+                TranslateTransform.XProperty,
+                new DoubleAnimation(0.0, PageEnterDuration) { EasingFunction = ease });
+            SlideHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, PageEnterDuration)
+            {
+                EasingFunction = ease,
+            });
+        };
+
+        SlideHost.BeginAnimation(UIElement.OpacityProperty, fade);
+    }
+
+    // 仅两页，前后切换互为对方的唯一有效页。
+    private void StepPage()
+    {
+        if (_model is not CapsuleFlyoutModel model
+            || FlyoutPager.Step(_currentPage, 1, model.HasWeatherPage, model.HasQuotaPage) is not FlyoutPage target)
+        {
+            return;
+        }
+
+        GoToPage(target, animate: true);
+    }
+
+    // 内容可滚动时滚轮留给内容，不再触发切页。
+    private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_model?.ShowPager != true || e.Delta == 0 || IsPointerOverScrollableContent(e.OriginalSource))
+        {
+            return;
+        }
+
+        StepPage();
+        e.Handled = true;
+    }
+
+    private static bool IsPointerOverScrollableContent(object? source)
+    {
+        DependencyObject? node = source as DependencyObject;
+
+        while (node is not null)
+        {
+            if (node is ScrollViewer viewer)
+            {
+                return viewer.ScrollableHeight > 0.0;
+            }
+
+            node = node switch
+            {
+                Visual or System.Windows.Media.Media3D.Visual3D => VisualTreeHelper.GetParent(node),
+                ContentElement => LogicalTreeHelper.GetParent(node),
+                _ => null,
+            };
+        }
+
+        return false;
+    }
+
+    private void OnPreviousClick(object sender, RoutedEventArgs e) => StepPage();
+
+    private void OnNextClick(object sender, RoutedEventArgs e) => StepPage();
+
+    private void OnWeatherDotClick(object sender, MouseButtonEventArgs e) => GoToPage(FlyoutPage.Weather, animate: true);
+
+    private void OnQuotaDotClick(object sender, MouseButtonEventArgs e) => GoToPage(FlyoutPage.Quota, animate: true);
 
     private void OnRefreshClick(object sender, RoutedEventArgs e)
         => RefreshRequested?.Invoke(this, EventArgs.Empty);

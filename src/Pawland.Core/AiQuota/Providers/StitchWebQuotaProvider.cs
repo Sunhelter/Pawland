@@ -22,6 +22,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
 
     private const int UsedIndex = 8;
     private const int TotalIndex = 9;
+    private const double DefaultDailyCreditsLimit = 400.0;
 
     private const int MaxChunkDepth = 3;
 
@@ -303,7 +304,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
     {
         if (string.IsNullOrWhiteSpace(payload))
         {
-            return Unusable(StructureMessage);
+            return DefaultZeroCredits();
         }
 
         try
@@ -319,19 +320,38 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
                 data = data[0];
             }
 
-            if (data.ValueKind != JsonValueKind.Array || data.GetArrayLength() <= TotalIndex)
+            if (data.ValueKind != JsonValueKind.Array)
             {
                 return Unusable(StructureMessage);
             }
 
-            if (ReadCount(data[UsedIndex]) is not double used || ReadCount(data[TotalIndex]) is not double total)
+            // 今日使用量为 0 时接口可能返回空数组或把已用/上限省略为 null，按 0/400 回退。
+            if (data.GetArrayLength() == 0)
+            {
+                return DefaultZeroCredits();
+            }
+
+            if (data.GetArrayLength() <= TotalIndex)
             {
                 return Unusable(StructureMessage);
             }
 
-            return used < 0.0 || total <= 0.0
+            double? used = data[UsedIndex].ValueKind == JsonValueKind.Null
+                ? 0.0
+                : ReadCount(data[UsedIndex]);
+
+            double? total = data[TotalIndex].ValueKind == JsonValueKind.Null
+                ? DefaultDailyCreditsLimit
+                : ReadCount(data[TotalIndex]);
+
+            if (used is not double usedValue || total is not double totalValue)
+            {
+                return Unusable(StructureMessage);
+            }
+
+            return usedValue < 0.0 || totalValue <= 0.0
                 ? Unusable(StructureMessage)
-                : new StitchCredits(true, used, total, null);
+                : new StitchCredits(true, usedValue, totalValue, null);
         }
         catch (JsonException)
         {
@@ -362,6 +382,8 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
 
     private static bool IsLengthMarker(string line)
         => line.Length > 0 && line.All(char.IsAsciiDigit);
+
+    private static StitchCredits DefaultZeroCredits() => new(true, 0.0, DefaultDailyCreditsLimit, null);
 
     private static StitchCredits Unusable(string failure) => new(true, 0.0, 0.0, failure);
 

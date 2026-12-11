@@ -44,6 +44,7 @@ public sealed class AiQuotaSettings
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
     public int StaggeredPollIntervalMinutes { get; set; } = DefaultStaggeredPollIntervalMinutes;
     public AiQuotaCapsuleDisplayMode CapsuleDisplayMode { get; set; } = AiQuotaCapsuleDisplayMode.SingleCarousel;
+    public AiQuotaDisplayStyle DisplayStyle { get; set; } = AiQuotaDisplayStyle.DualRing;
     public AiQuotaCarouselMode CarouselMode { get; set; } = AiQuotaCarouselMode.OnLatestRefresh;
     public int CarouselIntervalSeconds { get; set; } = DefaultCarouselIntervalSeconds;
     public AiQuotaProviderKind FixedCarouselProvider { get; set; } = AiQuotaProviderKind.GeminiWeb;
@@ -185,6 +186,17 @@ public sealed class AiQuotaSettings
     internal void Normalize()
     {
         if (!Enum.IsDefined(CapsuleDisplayMode))
+        {
+            CapsuleDisplayMode = AiQuotaCapsuleDisplayMode.SingleCarousel;
+        }
+
+        if (!Enum.IsDefined(DisplayStyle))
+        {
+            DisplayStyle = AiQuotaDisplayStyle.DualRing;
+        }
+
+        // 数值风格只采用单源轮播展示，不启用双环全铺。
+        if (DisplayStyle == AiQuotaDisplayStyle.Numeric)
         {
             CapsuleDisplayMode = AiQuotaCapsuleDisplayMode.SingleCarousel;
         }

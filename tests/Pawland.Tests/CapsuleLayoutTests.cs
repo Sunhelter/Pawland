@@ -83,6 +83,41 @@ public sealed class CapsuleLayoutTests
         => Assert.Equal(130.0, CapsuleLayout.AiSlotWidthFor(AiQuotaCapsuleDisplayMode.SingleCarousel, 4, 2));
 
     [Fact]
+    public void AiSlotWidthFor_CarouselDualRingUsesCompactFixedTier()
+    {
+        Assert.Equal(
+            CapsuleLayout.AiCarouselDualRingSlotWidth,
+            CapsuleLayout.AiSlotWidthFor(
+                AiQuotaCapsuleDisplayMode.SingleCarousel,
+                4,
+                2,
+                AiQuotaDisplayStyle.DualRing));
+    }
+
+    [Theory]
+    [InlineData(IslandAppearance.FloatingIsland, false, true, 142.0)]
+    [InlineData(IslandAppearance.FloatingIsland, true, true, 236.0)]
+    [InlineData(IslandAppearance.NotchAttached, true, true, 252.0)]
+    public void WidthFor_CarouselDualRingIsEvenAndIgnoresSourceCounts(
+        IslandAppearance appearance,
+        bool weather,
+        bool quota,
+        double expected)
+    {
+        double width = CapsuleLayout.WidthFor(
+            appearance,
+            weather,
+            quota,
+            AiQuotaCapsuleDisplayMode.SingleCarousel,
+            ringCount: 3,
+            balanceCount: 2,
+            AiQuotaDisplayStyle.DualRing);
+
+        Assert.Equal(expected, width);
+        Assert.Equal(0.0, width % 2.0);
+    }
+
+    [Fact]
     public void AiSlotWidthFor_NegativeCountsAreTreatedAsEmpty()
     {
         // 计数来自配置统计，异常值不能把宽度算成负数。
@@ -213,10 +248,11 @@ public sealed class CapsuleLayoutTests
     }
 
     [Fact]
-    public void FlyoutGap_IsZeroForNotchAndEightForFloating()
+    public void FlyoutGap_SeparatesCardFromBothAppearances()
     {
-        Assert.Equal(0.0, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.NotchAttached));
-        Assert.Equal(8.0, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.FloatingIsland));
+        // 刘海附着态同样留出间距，卡片顶边不与岛体圆角贴成一片。
+        Assert.Equal(IslandPlacement.DefaultFlyoutGapDip, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.NotchAttached));
+        Assert.Equal(IslandPlacement.DefaultFlyoutGapDip, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.FloatingIsland));
     }
 
     [Theory]

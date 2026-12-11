@@ -15,6 +15,8 @@ internal sealed class DualRingGauge : FrameworkElement
     // 两环间距，与线宽同量级。
     private const double RingGapRatio = 0.55;
 
+    private const string PaceTickBrushKey = "QuotaPaceTickBrush";
+
     public static readonly DependencyProperty OuterPercentProperty = Register(
         nameof(OuterPercent),
         0.0,
@@ -31,6 +33,19 @@ internal sealed class DualRingGauge : FrameworkElement
 
     public static readonly DependencyProperty RingThicknessProperty = Register(nameof(RingThickness), 5.0);
 
+    // 周期已流逝比例，空值表示缺少重置时刻而不绘制刻度。
+    public static readonly DependencyProperty OuterPacePercentProperty = DependencyProperty.Register(
+        nameof(OuterPacePercent),
+        typeof(double?),
+        typeof(DualRingGauge),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty InnerPacePercentProperty = DependencyProperty.Register(
+        nameof(InnerPacePercent),
+        typeof(double?),
+        typeof(DualRingGauge),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
     // OnRender 只读动画中的数值。
     private static readonly DependencyProperty OuterDisplayProperty = RegisterDouble(nameof(OuterDisplay));
 
@@ -42,6 +57,8 @@ internal sealed class DualRingGauge : FrameworkElement
     private static readonly Brush CautionFallback = Freeze(new SolidColorBrush(Color.FromRgb(0xEA, 0xB3, 0x08)));
 
     private static readonly Brush CriticalFallback = Freeze(new SolidColorBrush(Color.FromRgb(0xBA, 0x1A, 0x1A)));
+
+    private static readonly Brush PaceTickFallback = Freeze(new SolidColorBrush(Color.FromArgb(0x8C, 0x80, 0x80, 0x80)));
 
     public double OuterPercent
     {
@@ -71,6 +88,18 @@ internal sealed class DualRingGauge : FrameworkElement
     {
         get => (double)GetValue(RingThicknessProperty);
         set => SetValue(RingThicknessProperty, value);
+    }
+
+    public double? OuterPacePercent
+    {
+        get => (double?)GetValue(OuterPacePercentProperty);
+        set => SetValue(OuterPacePercentProperty, value);
+    }
+
+    public double? InnerPacePercent
+    {
+        get => (double?)GetValue(InnerPacePercentProperty);
+        set => SetValue(InnerPacePercentProperty, value);
     }
 
     private double OuterDisplay
@@ -106,6 +135,7 @@ internal sealed class DualRingGauge : FrameworkElement
             Brush outerBrush = ResolveFill(QuotaUsage.FromUsed(OuterPercent));
             drawingContext.DrawEllipse(null, RoundPen(ResolveTrack(outerBrush), thickness), center, outerRadius, outerRadius);
             DrawArc(drawingContext, center, outerRadius, OuterDisplay, outerBrush, thickness);
+            DrawPaceTick(drawingContext, center, outerRadius, OuterPacePercent, thickness);
         }
 
         double innerRadius = outerRadius - thickness - (thickness * RingGapRatio);
@@ -114,9 +144,11 @@ internal sealed class DualRingGauge : FrameworkElement
             return;
         }
 
+        double innerThickness = thickness * 0.85;
         Brush innerBrush = ResolveFill(QuotaUsage.FromUsed(InnerPercent));
-        drawingContext.DrawEllipse(null, RoundPen(ResolveTrack(innerBrush), thickness), center, innerRadius, innerRadius);
-        DrawArc(drawingContext, center, innerRadius, InnerDisplay, innerBrush, thickness * 0.85);
+        drawingContext.DrawEllipse(null, RoundPen(ResolveTrack(innerBrush), innerThickness), center, innerRadius, innerRadius);
+        DrawArc(drawingContext, center, innerRadius, InnerDisplay, innerBrush, innerThickness);
+        DrawPaceTick(drawingContext, center, innerRadius, InnerPacePercent, innerThickness);
     }
 
     // 优先取语义色，缺失回退。
@@ -192,6 +224,33 @@ internal sealed class DualRingGauge : FrameworkElement
         geometry.Freeze();
         drawingContext.DrawGeometry(null, pen, geometry);
     }
+
+    // 时间刻度跨骑在圆环上，按周期已流逝比例定位。
+    private void DrawPaceTick(
+        DrawingContext drawingContext,
+        Point center,
+        double radius,
+        double? pacePercent,
+        double thickness)
+    {
+        if (pacePercent is not double pace || !double.IsFinite(pace))
+        {
+            return;
+        }
+
+        double angle = Math.Clamp(pace, 0.0, 100.0) / 100.0 * 360.0;
+        double inner = Math.Max(radius - (thickness * 0.8), 0.0);
+        double outer = radius + (thickness * 0.8);
+
+        Pen pen = RoundPen(ResolvePaceTick(), Math.Max(thickness * 0.4, 1.0));
+        drawingContext.DrawLine(
+            pen,
+            PointOnCircle(center, inner, -90.0 + angle),
+            PointOnCircle(center, outer, -90.0 + angle));
+    }
+
+    private Brush ResolvePaceTick()
+        => TryFindResource(PaceTickBrushKey) is Brush brush ? brush : PaceTickFallback;
 
     private static Pen RoundPen(Brush brush, double thickness)
     {

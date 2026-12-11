@@ -64,6 +64,29 @@ public sealed class StitchWebQuotaProviderTests
         Assert.Equal(expected, Assert.Single(snapshot.Windows).RemainingPercent!.Value, 6);
     }
 
+    [Theory]
+    [InlineData("[]", 400.0)]
+    [InlineData("[[]]", 400.0)]
+    [InlineData("", 400.0)]
+    [InlineData("[null,null,null,null,null,null,null,null,null,400,null,10000000,null,null,null,null,1,1]", 400.0)]
+    [InlineData("[null,null,null,null,null,null,null,null,null,500,null,10000000,null,null,null,null,1,1]", 500.0)]
+    [InlineData("[null,null,null,null,null,null,null,null,null,null,null,10000000,null,null,null,null,1,1]", 400.0)]
+    public void Parse_ZeroUsageWithoutData_FallsBackToZeroUsed(string payload, double expectedTotal)
+    {
+        AiQuotaSnapshot snapshot = StitchWebQuotaProvider.ParseBatchExecuteResponse(
+            BatchExecute(payload),
+            HttpStatusCode.OK,
+            Now);
+
+        Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
+
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal(0.0, window.UsedAmount!.Value, 6);
+        Assert.Equal(expectedTotal, window.TotalAmount!.Value, 6);
+        Assert.Equal(expectedTotal, window.RemainingAmount!.Value, 6);
+        Assert.Equal(100.0, window.RemainingPercent!.Value, 6);
+    }
+
     [Fact]
     public void Parse_UsedAboveLimit_ClampsPercentAndRemainingAmount()
     {
