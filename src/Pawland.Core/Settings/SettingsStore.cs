@@ -174,7 +174,7 @@ internal sealed class IslandAppearanceJsonConverter : JsonConverter<IslandAppear
             return (IslandAppearance)numeric;
         }
 
-        throw new JsonException("无法解析灵动岛外观枚举值");
+        throw new JsonException("无法解析灵动岛外观枚举值。");
     }
 
     public override void Write(Utf8JsonWriter writer, IslandAppearance value, JsonSerializerOptions options)

@@ -5,7 +5,7 @@
              xmlns:ui="clr-namespace:Pawland.App.SettingsUi"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        分组五：模型用量（ADR-0006、ADR-0007、ADR-0008）。对照 docs/design/03-5-settings-model-usage.html：
+        分组四：模型用量。对照 docs/design/03-5-settings-model-usage.html：
         总开关置顶，关闭时整块配置隐藏（与天气页同一口径）；下面是收起态「灵动岛展示」、
         「更新节奏」、「浏览器同步脚本」卡片、「已接入账号」列表与添加账号入口。
         网页源的数据由篡改猴脚本经本机 127.0.0.1 桥接推送，页面上只留安装/配对/端口与结果，不留任何调试入口。
@@ -280,7 +280,7 @@
                 </Border>
             </Border>
 
-            <!-- 模块三：浏览器同步脚本（ADR-0008） -->
+            <!-- 模块三：浏览器同步脚本 -->
             <Grid Margin="2,20,2,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />

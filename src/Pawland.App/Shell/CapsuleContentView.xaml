@@ -142,7 +142,7 @@
                              Margin="6,0,0,0"
                              VerticalAlignment="Center"
                              Fill="{DynamicResource CapsuleStaleDotBrush}"
-                             Visibility="Collapsed" />
+                             Visibility="Hidden" />
                 </StackPanel>
             </Grid>
         </StackPanel>

@@ -14,7 +14,7 @@
 
 ## 当前已实现能力
 
-- **原生 Fluent 2 灵动岛**：支持物理刘海附着态（自绘抗锯齿反向圆角）与悬浮岛形态（原生 Acrylic）按位置自动切换、四边停靠与工作区自由移动、可调贴边吸附阈值（拖拽进阈值显示贴边虚影）；`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` 置顶不抢焦点，悬停展开卡片，切窗自动收起、全屏应用覆盖自动避让。
+- **原生 Fluent 2 灵动岛**：支持物理刘海附着态（自绘抗锯齿反向圆角）与悬浮岛形态（原生 Acrylic）按位置自动切换、顶 / 底边居中吸附与工作区自由移动、可调贴边吸附阈值（拖拽进阈值显示贴边虚影）；`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` 置顶不抢焦点，悬停展开卡片，切窗自动收起、全屏应用覆盖自动避让。
 - **模型用量监控**：支持 **Gemini / Antigravity / Stitch / WorkBuddy / DeepSeek / OpenCode Go** 6 个来源。OpenCode Go 通过个人 API Key（Windows DPAPI 加密）直连；其余 5 个网页源由[篡改猴桥接脚本](./script/README.md)在浏览器内原位采集并经本机 `127.0.0.1` 回环推送（Cookie 不离开浏览器），支持统一「Google 账号」聚合卡片与本机 `/settings` 可视化脚本控制台。
 - **天气服务与双路径定位**：支持 **Open-Meteo**（免 Key）与 **和风天气**（专属 Host + DPAPI Key + 官方错误码熔断）；Core 层已内置 2,849 条中国大陆区县级 `WGS-84` 坐标与拼音对照表，其他地区接入免 Key 公共服务与独立自动定位服务。
 - **设置窗口与工程基建**：Windows 11 原生 Mica 设置窗口，配置原子写入 `%APPDATA%\Pawland\settings.json`（不存任何明文凭据），支持按天诊断日志与自动容量/期限清理。

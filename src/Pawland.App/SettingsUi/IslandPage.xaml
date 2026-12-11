@@ -4,7 +4,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        分组二：灵动岛（ADR-0006、ADR-0007）。
+        分组二：灵动岛。
         包含贴边吸附阈值、内容模块显隐（仅展示已启用的服务）与定位停靠方式。
         改动即时写盘并通过 ApplySettings() 驱动岛体生效。
     -->

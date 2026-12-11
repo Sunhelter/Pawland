@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!--
-        深色模式的额度语义色与灵动岛专用材质色（ADR-0006）。深底上统一抬高亮度，
+        深色模式的额度语义色与灵动岛专用材质色。深底上统一抬高亮度，
         保证在 Acrylic 与 Mica 表面上都能一眼分辨；同样不跟随系统强调色。
         深色叠色底用 24 灰压住 Acrylic，避免亮色壁纸透出后整块发白。
     -->

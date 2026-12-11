@@ -16,7 +16,7 @@
         UseLayoutRounding="True"
         WindowStyle="None">
     <!--
-        悬浮岛形态：固定 36 px 高度的原生 Acrylic 窗口（ADR-0006）。
+        悬浮岛形态：固定 36 px 高度的原生 Acrylic 窗口。
         窗口自身全透明让 DWM 材质与 8 px 系统圆角透出来，外层 Border 再叠一层主题色调底与
         1 px 内描边，压住暗色壁纸透出后背景发灰的问题。
         宽度只按槽位开关与展示模式切静态档位，绝不随文本或每帧变化。

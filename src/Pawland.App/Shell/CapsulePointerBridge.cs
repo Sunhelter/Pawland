@@ -109,6 +109,11 @@ internal sealed class CapsulePointerBridge
             return;
         }
 
+        if (_isDragging)
+        {
+            StopDragSession();
+        }
+
         // 非激活窗口在预览窗弹出或跨应用拖拽时可能丢失 WPF 捕获，按物理按键状态驱动跟手位移。
         _isDragging = true;
         _lastPointer = pointer;
@@ -162,10 +167,8 @@ internal sealed class CapsulePointerBridge
     {
         StopDragSession();
 
-        if (CursorQuery.TryGetPosition() is PixelPoint pointer)
-        {
-            Released?.Invoke(this, new ShellPointerEventArgs(pointer));
-        }
+        PixelPoint pointer = CursorQuery.TryGetPosition() ?? _lastPointer;
+        Released?.Invoke(this, new ShellPointerEventArgs(pointer));
     }
 
     private void StopDragSession()

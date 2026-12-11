@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!--
-        浅色模式的额度语义色与灵动岛专用材质色（ADR-0006）。刻意与系统强调色解耦：
+        浅色模式的额度语义色与灵动岛专用材质色。刻意与系统强调色解耦：
         用户把强调色设成红或绿时，额度与告警状态仍然无歧义。
         进度条与圆弧用 Success / Caution / Critical；黄色数值在浅底上对比度不足，
         单独给一个更深的 CautionText。

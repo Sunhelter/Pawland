@@ -258,6 +258,34 @@ public sealed class JsonSettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void Load_WhenLegacyFloatingCapsuleInFreeMode_MapsToFloatingIsland()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": {
+                "positionMode": "Free",
+                "appearance": "FloatingCapsule",
+                "x": 240.0,
+                "y": 160.0
+              }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(IslandPositionMode.Free, settings.Island.PositionMode);
+        Assert.Equal(IslandAppearance.FloatingIsland, settings.Island.Appearance);
+        Assert.Equal(240.0, settings.Island.X);
+        Assert.Equal(160.0, settings.Island.Y);
+        Assert.False(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
     public void Load_WhenSectionsAreNull_ProducesDefaultSections()
     {
         Directory.CreateDirectory(_directory);

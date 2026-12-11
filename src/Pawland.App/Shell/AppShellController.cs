@@ -158,15 +158,16 @@ internal sealed class AppShellController : IDisposable
         }
         else
         {
-            // 切到自由移动时保留当前形态与位置（例如顶边刘海不强行变成悬浮岛），仅解除居中约束。
+            // 切到自由移动时保留当前形态与位置（例如顶边刘海不强行变成悬浮岛），仅解除居中约束；
+            // 模块开关或展示模式改变宽度时按旧尺寸中心对齐，避免单侧偏移。
+            PixelSize previousSize = _capsule.PhysicalSize;
             ApplyCapsuleLayout();
-            PixelSize currentSize = _capsule.PhysicalSize;
-            (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, currentSize));
+            (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, previousSize));
             PixelSize targetSize = HostSizeOn(_capsule, monitor);
 
             _islandPosition = _appearance == IslandAppearance.NotchAttached
-                ? IslandPlacement.FlushAlongHorizontalEdge(_islandPosition, currentSize, targetSize, workArea, _dockEdge)
-                : WorkAreaGeometry.ClampToWorkArea(_islandPosition, targetSize, workArea);
+                ? IslandPlacement.FlushAlongHorizontalEdge(_islandPosition, previousSize, targetSize, workArea, _dockEdge)
+                : IslandPlacement.SwitchSizeCentered(_islandPosition, previousSize, targetSize, workArea);
         }
 
         RefreshIslandVisibility();
@@ -219,6 +220,8 @@ internal sealed class AppShellController : IDisposable
         _disposed = true;
 
         StopSpringAnimation();
+        _floatingCapsule.CancelPointerDrag();
+        _notchCapsule.CancelPointerDrag();
         _hoverTimer.Stop();
 
         _capsules.Updated -= OnCapsulesUpdated;
