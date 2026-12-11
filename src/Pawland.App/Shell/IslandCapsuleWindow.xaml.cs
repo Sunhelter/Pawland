@@ -69,14 +69,14 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
     }
 
     public void ApplyLayout(
-        IslandAppearance appearance,
         bool weatherEnabled,
         bool quotaEnabled,
         AiQuotaCapsuleDisplayMode displayMode,
         int ringCount,
         int balanceCount)
     {
-        // 外观由协调器决定，这里只管尺寸与槽位。
+        const IslandAppearance appearance = IslandAppearance.FloatingCapsule;
+
         CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled, appearance, displayMode, ringCount, balanceCount);
 
         double width = CapsuleLayout.WidthFor(appearance, weatherEnabled, quotaEnabled, displayMode, ringCount, balanceCount);

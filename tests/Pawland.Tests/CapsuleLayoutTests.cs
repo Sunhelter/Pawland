@@ -29,9 +29,9 @@ public sealed class CapsuleLayoutTests
 
     [Theory]
     [InlineData(false, false, 48.0)]
-    [InlineData(true, false, 120.0)]
+    [InlineData(true, false, 130.0)]
     [InlineData(false, true, 188.0)]
-    [InlineData(true, true, 272.0)]
+    [InlineData(true, true, 282.0)]
     public void WidthFor_CarouselUsesPresetTier(bool weather, bool quota, double expected)
         => Assert.Equal(
             expected,
@@ -52,7 +52,7 @@ public sealed class CapsuleLayoutTests
             foreach (int balances in new[] { 0, 1, 3 })
             {
                 Assert.Equal(
-                    272.0,
+                    282.0,
                     CapsuleLayout.WidthFor(
                         IslandAppearance.FloatingCapsule,
                         weatherEnabled: true,
@@ -69,10 +69,10 @@ public sealed class CapsuleLayoutTests
     [InlineData(1, 0, 36.0)]
     [InlineData(2, 0, 66.0)]
     [InlineData(3, 0, 96.0)]
-    [InlineData(0, 1, 74.0)]
-    [InlineData(0, 2, 144.0)]
-    [InlineData(1, 1, 108.0)]
-    [InlineData(2, 2, 208.0)]
+    [InlineData(0, 1, 84.0)]
+    [InlineData(0, 2, 164.0)]
+    [InlineData(1, 1, 118.0)]
+    [InlineData(2, 2, 228.0)]
     public void AiSlotWidthFor_SpreadFollowsEnabledCounts(int rings, int balances, double expected)
         => Assert.Equal(
             expected,
@@ -94,8 +94,8 @@ public sealed class CapsuleLayoutTests
     [Theory]
     [InlineData(false, false, 0, 0, 48.0)]
     [InlineData(false, true, 1, 0, 94.0)]
-    [InlineData(true, true, 1, 1, 250.0)]
-    [InlineData(true, true, 2, 2, 350.0)]
+    [InlineData(true, true, 1, 1, 270.0)]
+    [InlineData(true, true, 2, 2, 380.0)]
     public void WidthFor_SpreadUsesEnabledCounts(bool weather, bool quota, int rings, int balances, double expected)
         => Assert.Equal(
             expected,

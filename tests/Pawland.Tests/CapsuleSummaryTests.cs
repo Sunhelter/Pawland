@@ -120,7 +120,8 @@ public sealed class CapsuleSummaryTests
     }
 
     [Fact]
-    public void FormatAiSlot_StaleSnapshot_StillShowsLastKnownValue()    {
+    public void FormatAiSlot_StaleSnapshot_StillShowsLastKnownValue()
+    {
         var snapshot = new AiQuotaSnapshot
         {
             Provider = AiQuotaProviderKind.OpenCodeGo,
@@ -216,6 +217,32 @@ public sealed class CapsuleSummaryTests
     }
 
     [Fact]
+    public void FormatQuotaTiers_AndRingUsedPercents_SelectTightestGroup()
+    {
+        var snapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AntigravityWeb,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow { Group = "Gemini Pro", Label = "5h", RemainingPercent = 100.0 },
+                new QuotaWindow { Group = "Gemini Pro", Label = "Weekly", RemainingPercent = 95.0 },
+                new QuotaWindow { Group = "Claude", Label = "5h", RemainingPercent = 10.0 },
+                new QuotaWindow { Group = "Claude", Label = "Weekly", RemainingPercent = 40.0 },
+            ],
+        };
+
+        IReadOnlyList<CapsuleQuotaTier> tiers = CapsuleSummary.FormatQuotaTiers(snapshot);
+        (double? outer, double? inner) = CapsuleSummary.RingUsedPercents(snapshot);
+
+        Assert.Equal(2, tiers.Count);
+        Assert.Equal("90%", tiers[0].Value);
+        Assert.Equal("60%", tiers[1].Value);
+        Assert.Equal(90.0, outer!.Value, 6);
+        Assert.Equal(60.0, inner!.Value, 6);
+    }
+
+    [Fact]
     public void FormatQuotaRingTooltip_JoinsProviderAndTiers()
     {
         var snapshot = new AiQuotaSnapshot
@@ -231,6 +258,35 @@ public sealed class CapsuleSummaryTests
         };
 
         Assert.Equal("Gemini · 5h 64% / 周 92%", CapsuleSummary.FormatQuotaRingTooltip(snapshot));
+    }
+
+    [Fact]
+    public void FormatQuotaRingTooltip_IncludesStaleAndFailureDetails()
+    {
+        var stale = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            DisplayName = "Gemini",
+            Succeeded = true,
+            IsStale = true,
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "5h", RemainingPercent = 25.0 }],
+        };
+
+        string staleTooltip = CapsuleSummary.FormatQuotaRingTooltip(stale);
+        Assert.Contains("Gemini · 5h 75%", staleTooltip, StringComparison.Ordinal);
+        Assert.Contains("更新）", staleTooltip, StringComparison.Ordinal);
+        Assert.Contains("数据已过期", staleTooltip, StringComparison.Ordinal);
+
+        var failed = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.OpenCodeGo,
+            DisplayName = "OpenCode Go",
+            Succeeded = false,
+            ErrorMessage = "登录已失效。",
+        };
+
+        Assert.Equal("OpenCode Go：登录已失效", CapsuleSummary.FormatQuotaRingTooltip(failed));
     }
 
     [Fact]

@@ -318,7 +318,7 @@ internal sealed class AppShellController : IDisposable
         IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
         foreach (IIslandCapsuleHost host in hosts)
         {
-            host.ApplyLayout(_appearance, weather, quota, displayMode, rings, balances);
+            host.ApplyLayout(weather, quota, displayMode, rings, balances);
             host.ApplyDockEdge(_dockEdge);
         }
     }

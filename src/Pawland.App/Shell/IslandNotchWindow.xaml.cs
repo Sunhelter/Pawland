@@ -72,28 +72,35 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
     }
 
     public void ApplyLayout(
-        IslandAppearance appearance,
         bool weatherEnabled,
         bool quotaEnabled,
         AiQuotaCapsuleDisplayMode displayMode,
         int ringCount,
         int balanceCount)
     {
+        const IslandAppearance appearance = IslandAppearance.NotchAttached;
+
         CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled, appearance, displayMode, ringCount, balanceCount);
 
+        bool resized = false;
         double width = CapsuleLayout.WidthFor(appearance, weatherEnabled, quotaEnabled, displayMode, ringCount, balanceCount);
         if (Math.Abs(Width - width) >= 0.01)
         {
             Width = width;
+            resized = true;
         }
 
         double height = CapsuleLayout.HeightFor(appearance);
         if (Math.Abs(Height - height) >= 0.01)
         {
             Height = height;
+            resized = true;
         }
 
-        RebuildSurface();
+        if (!resized)
+        {
+            RebuildSurface();
+        }
     }
 
     public void ApplyDockEdge(IslandDockEdge edge)

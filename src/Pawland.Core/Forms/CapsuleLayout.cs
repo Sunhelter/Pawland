@@ -36,8 +36,8 @@ public static class CapsuleLayout
 
     public const double DividerTrail = 10.0;
 
-    // 14 px 图标 + 等宽温度 + 6 px 过期圆点的固定占位。
-    public const double WeatherSlotWidth = 62.0;
+    // 14 px 图标 + 等宽温度（含负两位数） + 6 px 过期圆点的固定占位。
+    public const double WeatherSlotWidth = 72.0;
 
     // 单源轮播内容：14 px 图标 + 「5h 100% · 周 100%」两档最宽文本。
     public const double AiCarouselContentWidth = 118.0;
@@ -52,7 +52,7 @@ public static class CapsuleLayout
 
     public const double AiSpreadRingGap = 6.0;
 
-    public const double AiSpreadBalanceWidth = 62.0;
+    public const double AiSpreadBalanceWidth = 72.0;
 
     public const double AiSpreadBalanceGap = 8.0;
 

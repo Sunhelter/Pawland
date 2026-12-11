@@ -164,7 +164,8 @@ public static class CapsuleSummary
             return [];
         }
 
-        RingWindows windows = QuotaWindowClassifier.SelectRingWindows(snapshot.Windows);
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows);
+        RingWindows windows = QuotaWindowClassifier.SelectRingWindows(scope);
         var tiers = new List<CapsuleQuotaTier>(2);
 
         AppendTier(tiers, windows.Rolling);
@@ -183,7 +184,8 @@ public static class CapsuleSummary
             return (null, null);
         }
 
-        RingWindows windows = QuotaWindowClassifier.SelectRingWindows(snapshot.Windows);
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows);
+        RingWindows windows = QuotaWindowClassifier.SelectRingWindows(scope);
 
         return (
             UsedPercentOrNull(windows.Rolling),
@@ -200,14 +202,16 @@ public static class CapsuleSummary
             return string.Empty;
         }
 
-        string name = string.IsNullOrWhiteSpace(snapshot.DisplayName)
-            ? DisplayNameOf(snapshot.Provider)
-            : snapshot.DisplayName;
+        string name = SnapshotDisplayName(snapshot);
+        if (!snapshot.Succeeded && snapshot.Windows.Count == 0)
+        {
+            return FormatFailureTooltip(name, snapshot);
+        }
 
         IReadOnlyList<CapsuleQuotaTier> tiers = FormatQuotaTiers(snapshot);
         if (tiers.Count == 0)
         {
-            return name;
+            return string.Concat(name, FormatStatusSuffix(snapshot));
         }
 
         var parts = new StringBuilder(name);
@@ -223,6 +227,7 @@ public static class CapsuleSummary
             parts.Append(tiers[index].Label).Append(' ').Append(tiers[index].Value);
         }
 
+        parts.Append(FormatStatusSuffix(snapshot));
         return parts.ToString();
     }
 
@@ -236,29 +241,14 @@ public static class CapsuleSummary
             return string.Empty;
         }
 
-        string name = string.IsNullOrWhiteSpace(snapshot.DisplayName)
-            ? DisplayNameOf(snapshot.Provider)
-            : snapshot.DisplayName;
-
+        string name = SnapshotDisplayName(snapshot);
         if (!snapshot.Succeeded && snapshot.Windows.Count == 0)
         {
-            string reason = string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-                ? "未连接，请在设置中确认该来源已启用"
-                : snapshot.ErrorMessage!.Trim().TrimEnd('。');
-
-            return string.Concat(name, "：", reason);
+            return FormatFailureTooltip(name, snapshot);
         }
 
         string value = FormatAiSlot(snapshot);
-        string updated = snapshot.FetchedAt == default
-            ? string.Empty
-            : string.Create(
-                CultureInfo.InvariantCulture,
-                $"（{snapshot.FetchedAt.ToLocalTime():HH:mm} 更新）");
-
-        return snapshot.IsStale
-            ? string.Concat(name, "：", value, updated, " · 数据已过期")
-            : string.Concat(name, "：", value, updated);
+        return string.Concat(name, "：", value, FormatStatusSuffix(snapshot));
     }
 
     /// <summary>
@@ -284,6 +274,33 @@ public static class CapsuleSummary
             "" => number,
             _ => string.Concat(number, " ", unit),
         };
+    }
+
+    private static string SnapshotDisplayName(AiQuotaSnapshot snapshot)
+        => string.IsNullOrWhiteSpace(snapshot.DisplayName)
+            ? DisplayNameOf(snapshot.Provider)
+            : snapshot.DisplayName;
+
+    private static string FormatFailureTooltip(string name, AiQuotaSnapshot snapshot)
+    {
+        string reason = string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
+            ? "未连接，请在设置中确认该来源已启用"
+            : snapshot.ErrorMessage!.Trim().TrimEnd('。');
+
+        return string.Concat(name, "：", reason);
+    }
+
+    private static string FormatStatusSuffix(AiQuotaSnapshot snapshot)
+    {
+        string updated = snapshot.FetchedAt == default
+            ? string.Empty
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"（{snapshot.FetchedAt.ToLocalTime():HH:mm} 更新）");
+
+        return snapshot.IsStale
+            ? string.Concat(updated, " · 数据已过期")
+            : updated;
     }
 
     private static void AppendTier(List<CapsuleQuotaTier> tiers, QuotaWindow? window)

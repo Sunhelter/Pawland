@@ -220,7 +220,7 @@ internal sealed partial class CapsuleContentView : UserControl
 
     private void UpdateCarouselSlot(AiQuotaSnapshot? snapshot)
     {
-        AiSlot.ToolTip = CapsuleSummary.FormatAiTooltip(snapshot);
+        AiSlot.ToolTip = snapshot is null ? null : CapsuleSummary.FormatAiTooltip(snapshot);
 
         if (snapshot is null)
         {
@@ -406,6 +406,7 @@ internal sealed partial class CapsuleContentView : UserControl
             Width = CapsuleLayout.AiSpreadRingWidth,
             Height = CapsuleLayout.AiSpreadRingWidth,
             VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent,
         };
 
         // 24 px 双环：外环短周期、内环每周，环心放 10 px 平台图标。
@@ -432,6 +433,7 @@ internal sealed partial class CapsuleContentView : UserControl
         {
             Width = CapsuleLayout.AiSpreadBalanceWidth,
             VerticalAlignment = VerticalAlignment.Center,
+            Background = Brushes.Transparent,
         };
 
         var content = new StackPanel
@@ -499,9 +501,7 @@ internal sealed partial class CapsuleContentView : UserControl
             ? CapsuleSummary.DisplayNameOf(item.Kind)
             : CapsuleSummary.FormatQuotaRingTooltip(snapshot);
 
-        item.Icon?.SetResourceReference(
-            Shape.FillProperty,
-            outer is double used ? QuotaTonePalette.TextBrushKey(QuotaUsage.FromUsed(used)) : PrimaryTextBrushKey);
+        item.Icon?.SetResourceReference(Shape.FillProperty, TightestRingBrushKey(outer, inner));
     }
 
     private void ApplyMonoFont(TextBlock text, double fontSize)
@@ -535,10 +535,36 @@ internal sealed partial class CapsuleContentView : UserControl
 
         foreach (QuotaSlotEntry entry in entries)
         {
-            builder.Append((int)entry.Kind);
+            builder.Append((int)entry.Kind).Append(',');
         }
 
         return builder.ToString();
+    }
+
+    private static string TightestRingBrushKey(double? outer, double? inner)
+    {
+        if (!outer.HasValue && !inner.HasValue)
+        {
+            return PrimaryTextBrushKey;
+        }
+
+        QuotaUsageTone tone = QuotaUsageTone.Success;
+
+        if (outer is double outerUsed)
+        {
+            tone = QuotaUsage.FromUsed(outerUsed);
+        }
+
+        if (inner is double innerUsed)
+        {
+            QuotaUsageTone innerTone = QuotaUsage.FromUsed(innerUsed);
+            if (innerTone > tone)
+            {
+                tone = innerTone;
+            }
+        }
+
+        return QuotaTonePalette.TextBrushKey(tone);
     }
 
     private static QuotaUsageTone TightestTone(IReadOnlyList<CapsuleQuotaTier> tiers)

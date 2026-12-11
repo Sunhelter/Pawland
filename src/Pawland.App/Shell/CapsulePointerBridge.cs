@@ -37,7 +37,6 @@ internal interface IIslandCapsuleHost
 
     // 不参与每帧布局。
     void ApplyLayout(
-        IslandAppearance appearance,
         bool weatherEnabled,
         bool quotaEnabled,
         AiQuotaCapsuleDisplayMode displayMode,

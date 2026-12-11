@@ -4,7 +4,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:Pawland.App.Shell"
         Title="Pawland 灵动岛"
-        Width="272"
+        Width="282"
         Height="36"
         AllowsTransparency="False"
         Background="Transparent"
