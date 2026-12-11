@@ -32,8 +32,10 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     private const double WindowBorder = 1.0;
 
-    // 两侧切页箭头占位：28 px 按钮 + 两侧各 6 px 间距。
-    private const double PagerWidth = 68.0;
+    // SlideHost 左右边距各 6 px；双页时两侧各再占一个 28 px 切页按钮。
+    private const double SlideHostHorizontalMargin = 12.0;
+
+    private const double PagerButtonsWidth = 56.0;
 
     private const double MinWindowHeight = 260.0;
 
@@ -270,7 +272,9 @@ internal sealed partial class IslandFlyoutWindow : Window
         }
 
         double chromeWidth = Math.Max(Width - (WindowBorder * 2.0) - (WindowPadding * 2.0), 1.0);
-        double contentWidth = Math.Max(chromeWidth - (_model.ShowPager ? PagerWidth : 0.0), 1.0);
+        double contentWidth = Math.Max(
+            chromeWidth - SlideHostHorizontalMargin - (_model.ShowPager ? PagerButtonsWidth : 0.0),
+            1.0);
 
         HeaderPanel.Measure(new Size(chromeWidth, double.PositiveInfinity));
         FooterPanel.Measure(new Size(chromeWidth, double.PositiveInfinity));

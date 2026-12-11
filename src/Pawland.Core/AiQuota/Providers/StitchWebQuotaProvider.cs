@@ -325,7 +325,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
                 return Unusable(StructureMessage);
             }
 
-            // 今日使用量为 0 时接口可能返回空数组或把已用/上限省略为 null，按 0/400 兜底。
+            // 今日使用量为 0 时接口可能返回空数组或把已用/上限省略为 null，按 0/400 回退。
             if (data.GetArrayLength() == 0)
             {
                 return DefaultZeroCredits();
