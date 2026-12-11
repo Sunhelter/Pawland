@@ -41,6 +41,7 @@ public sealed class AiQuotaSettings
 
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
     public int StaggeredPollIntervalMinutes { get; set; } = DefaultStaggeredPollIntervalMinutes;
+    public AiQuotaCapsuleDisplayMode CapsuleDisplayMode { get; set; } = AiQuotaCapsuleDisplayMode.SingleCarousel;
     public AiQuotaCarouselMode CarouselMode { get; set; } = AiQuotaCarouselMode.OnLatestRefresh;
     public int CarouselIntervalSeconds { get; set; } = DefaultCarouselIntervalSeconds;
     public AiQuotaProviderKind FixedCarouselProvider { get; set; } = AiQuotaProviderKind.GeminiWeb;
@@ -56,6 +57,13 @@ public sealed class AiQuotaSettings
         AiQuotaProviderKind.StitchWeb => StitchWebEnabled,
         _ => false,
     };
+
+    /// <summary>
+    /// 统计已启用的同类来源数量
+    /// </summary>
+    public int CountEnabledProviders(bool balanceProviders)
+        => AiQuotaSettingsText.ProviderDisplayOrder.Count(
+            kind => IsProviderEnabled(kind) && CapsuleSummary.IsBalanceProvider(kind) == balanceProviders);
 
     public bool SetProviderEnabled(AiQuotaProviderKind kind, bool enabled)
     {
@@ -174,6 +182,11 @@ public sealed class AiQuotaSettings
 
     internal void Normalize()
     {
+        if (!Enum.IsDefined(CapsuleDisplayMode))
+        {
+            CapsuleDisplayMode = AiQuotaCapsuleDisplayMode.SingleCarousel;
+        }
+
         if (!Enum.IsDefined(CarouselMode))
         {
             CarouselMode = AiQuotaCarouselMode.OnLatestRefresh;

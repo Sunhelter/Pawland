@@ -36,11 +36,17 @@ internal interface IIslandCapsuleHost
     void EnsureHandleCreated();
 
     // 不参与每帧布局。
-    void ApplyLayout(IslandAppearance appearance, bool weatherEnabled, bool quotaEnabled);
+    void ApplyLayout(
+        IslandAppearance appearance,
+        bool weatherEnabled,
+        bool quotaEnabled,
+        AiQuotaCapsuleDisplayMode displayMode,
+        int ringCount,
+        int balanceCount);
 
     void ApplyDockEdge(IslandDockEdge edge);
 
-    void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota);
+    void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota, IReadOnlyList<QuotaSlotEntry> entries);
 
     void ShowAt(PixelPoint position);
 

@@ -463,7 +463,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    // 只有自定义间隔模式需要外部时钟。
+    // 只有自定义间隔模式下的单源轮播需要外部时钟。
     private void UpdateCarouselTimer()
     {
         if (_disposed || !IsActive)
@@ -472,7 +472,9 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
+        // 全部铺开不轮播，停表保持静止零功耗。
         bool needsTimer = _settings.Island.AiQuotaCapsuleEnabled
+            && _settings.Island.AiQuota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel
             && _settings.Island.AiQuota.CarouselMode == AiQuotaCarouselMode.Timed;
 
         _carouselTimer.Interval = CarouselInterval;

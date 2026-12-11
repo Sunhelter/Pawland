@@ -47,6 +47,79 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
         Assert.Equal(AiQuotaCarouselMode.OnLatestRefresh, quota.CarouselMode);
         Assert.Equal(AiQuotaSettings.DefaultCarouselIntervalSeconds, quota.CarouselIntervalSeconds);
         Assert.Equal(AiQuotaProviderKind.GeminiWeb, quota.FixedCarouselProvider);
+
+        // 收起态默认单源轮播：全部铺开需要用户显式切换。
+        Assert.Equal(AiQuotaCapsuleDisplayMode.SingleCarousel, quota.CapsuleDisplayMode);
+    }
+
+    [Fact]
+    public void Save_ThenLoad_RoundTripsCapsuleDisplayMode()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        var expected = new PawlandSettings
+        {
+            Island = new IslandSettings
+            {
+                AiQuota = new AiQuotaSettings { CapsuleDisplayMode = AiQuotaCapsuleDisplayMode.AllSpread },
+            },
+        };
+
+        store.Save(expected);
+        PawlandSettings actual = store.Load();
+
+        Assert.Equal(AiQuotaCapsuleDisplayMode.AllSpread, actual.Island.AiQuota.CapsuleDisplayMode);
+    }
+
+    [Fact]
+    public void Normalize_UndefinedCapsuleDisplayMode_FallsBackToSingleCarousel()
+    {
+        var quota = new AiQuotaSettings { CapsuleDisplayMode = (AiQuotaCapsuleDisplayMode)42 };
+
+        InvokeNormalize(quota);
+
+        Assert.Equal(AiQuotaCapsuleDisplayMode.SingleCarousel, quota.CapsuleDisplayMode);
+    }
+
+    [Fact]
+    public void Load_UndefinedCapsuleDisplayModeNumber_FallsBackToSingleCarousel()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": { "aiQuota": { "capsuleDisplayMode": 77 } }
+            }
+            """);
+        var store = new JsonSettingsStore(_settingsPath);
+
+        AiQuotaSettings quota = store.Load().Island.AiQuota;
+
+        Assert.Equal(AiQuotaCapsuleDisplayMode.SingleCarousel, quota.CapsuleDisplayMode);
+        Assert.False(File.Exists(store.CorruptFilePath));
+    }
+
+    [Fact]
+    public void CountEnabledProviders_SplitsQuotaAndBalanceSources()
+    {
+        var quota = new AiQuotaSettings
+        {
+            GeminiWebEnabled = true,
+            AntigravityWebEnabled = true,
+            WorkBuddyEnabled = true,
+        };
+
+        Assert.Equal(2, quota.CountEnabledProviders(balanceProviders: false));
+        Assert.Equal(1, quota.CountEnabledProviders(balanceProviders: true));
+
+        quota.DeepSeekWebEnabled = true;
+        quota.GeminiWebEnabled = false;
+
+        Assert.Equal(1, quota.CountEnabledProviders(balanceProviders: false));
+        Assert.Equal(2, quota.CountEnabledProviders(balanceProviders: true));
+
+        Assert.Equal(0, new AiQuotaSettings().CountEnabledProviders(balanceProviders: false));
     }
 
     [Fact]
@@ -177,6 +250,11 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
 
     private static void InvokeNormalize(IslandSettings settings)
         => typeof(IslandSettings)
+            .GetMethod("Normalize", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(settings, null);
+
+    private static void InvokeNormalize(AiQuotaSettings settings)
+        => typeof(AiQuotaSettings)
             .GetMethod("Normalize", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(settings, null);
 }

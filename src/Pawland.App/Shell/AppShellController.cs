@@ -302,14 +302,25 @@ internal sealed class AppShellController : IDisposable
     private IIslandCapsuleHost ChooseHost(IslandAppearance appearance)
         => appearance == IslandAppearance.NotchAttached ? _notchCapsule : _floatingCapsule;
 
-    // 只在开关或外观变化时调用。
+    // 只在开关、展示模式或启用来源数量变化时调用。
     private void ApplyCapsuleLayout()
     {
         bool weather = _settings.Island.WeatherCapsuleEnabled;
         bool quota = _settings.Island.AiQuotaCapsuleEnabled;
 
-        _capsule.ApplyLayout(_appearance, weather, quota);
-        _capsule.ApplyDockEdge(_dockEdge);
+        AiQuotaSettings aiQuota = _settings.Island.AiQuota;
+        AiQuotaCapsuleDisplayMode displayMode = aiQuota.CapsuleDisplayMode;
+
+        int rings = quota ? aiQuota.CountEnabledProviders(balanceProviders: false) : 0;
+        int balances = quota ? aiQuota.CountEnabledProviders(balanceProviders: true) : 0;
+
+        // 两块宿主都刷，切换外观时不会先闪一帧旧尺寸。
+        IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
+        foreach (IIslandCapsuleHost host in hosts)
+        {
+            host.ApplyLayout(_appearance, weather, quota, displayMode, rings, balances);
+            host.ApplyDockEdge(_dockEdge);
+        }
     }
 
     // 隐藏的那块也刷，切换外观时无空档。
@@ -317,9 +328,32 @@ internal sealed class AppShellController : IDisposable
     {
         WeatherSnapshot? weather = _capsules.CurrentWeather;
         AiQuotaSnapshot? quota = _capsules.CurrentAiSnapshot;
+        IReadOnlyList<QuotaSlotEntry> entries = BuildQuotaEntries();
 
-        _floatingCapsule.UpdateContent(weather, quota);
-        _notchCapsule.UpdateContent(weather, quota);
+        _floatingCapsule.UpdateContent(weather, quota, entries);
+        _notchCapsule.UpdateContent(weather, quota, entries);
+    }
+
+    // 全部铺开按展示顺序取已启用来源，与宽度统计同源。
+    private List<QuotaSlotEntry> BuildQuotaEntries()
+    {
+        if (!_settings.Island.AiQuotaCapsuleEnabled)
+        {
+            return [];
+        }
+
+        AiQuotaSettings aiQuota = _settings.Island.AiQuota;
+        var entries = new List<QuotaSlotEntry>(AiQuotaSettingsText.ProviderDisplayOrder.Count);
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        {
+            if (aiQuota.IsProviderEnabled(kind))
+            {
+                entries.Add(new QuotaSlotEntry(kind, _capsules.FindSnapshot(kind)));
+            }
+        }
+
+        return entries;
     }
 
     private void OnCapsulesUpdated(object? sender, EventArgs e)

@@ -61,6 +61,9 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         WeatherCapsuleCheck.IsChecked = island.WeatherCapsuleEnabled;
         AiQuotaCapsuleCheck.IsChecked = island.AiQuotaCapsuleEnabled;
 
+        CarouselDisplayOption.IsChecked = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
+        SpreadDisplayOption.IsChecked = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.AllSpread;
+
         SettingsWindow.SelectComboItemByTag(CarouselModeBox, quota.CarouselMode);
 
         CarouselIntervalSlider.Value = Math.Clamp(
@@ -147,6 +150,20 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         ApplyNow();
     }
 
+    private void OnDisplayModeChecked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !SettingsWindow.TryParseTag(sender, out AiQuotaCapsuleDisplayMode mode))
+        {
+            return;
+        }
+
+        _session.Settings.Island.AiQuota.CapsuleDisplayMode = mode;
+        UpdateDependentState();
+
+        // 展示模式直接改变岛体宽度，立即重排而不是等防抖。
+        ApplyNow();
+    }
+
     private void OnCarouselModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || !SettingsWindow.TryParseTag(CarouselModeBox.SelectedItem, out AiQuotaCarouselMode mode))
@@ -202,11 +219,15 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
 
         DockEdgeHost.IsEnabled = island.PositionMode == IslandPositionMode.Docked;
 
-        bool timed = island.AiQuota.CarouselMode == AiQuotaCarouselMode.Timed;
+        // 全部铺开不轮播，轮播模式、间隔与固定来源三行随之禁用。
+        bool carousel = island.AiQuota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
+        bool timed = carousel && island.AiQuota.CarouselMode == AiQuotaCarouselMode.Timed;
+
+        CarouselModeBox.IsEnabled = carousel;
         CarouselIntervalSlider.IsEnabled = timed;
         CarouselIntervalText.Opacity = timed ? 1.0 : 0.5;
 
-        FixedProviderBox.IsEnabled = island.AiQuota.CarouselMode == AiQuotaCarouselMode.Fixed;
+        FixedProviderBox.IsEnabled = carousel && island.AiQuota.CarouselMode == AiQuotaCarouselMode.Fixed;
     }
 
     private void UpdateEdgeMarginText()

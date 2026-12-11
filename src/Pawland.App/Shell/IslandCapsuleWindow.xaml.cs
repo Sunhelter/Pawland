@@ -68,12 +68,18 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
         _ = new WindowInteropHelper(this).EnsureHandle();
     }
 
-    public void ApplyLayout(IslandAppearance appearance, bool weatherEnabled, bool quotaEnabled)
+    public void ApplyLayout(
+        IslandAppearance appearance,
+        bool weatherEnabled,
+        bool quotaEnabled,
+        AiQuotaCapsuleDisplayMode displayMode,
+        int ringCount,
+        int balanceCount)
     {
         // 外观由协调器决定，这里只管尺寸与槽位。
-        CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled);
+        CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled, appearance, displayMode, ringCount, balanceCount);
 
-        double width = CapsuleLayout.WidthFor(weatherEnabled, quotaEnabled);
+        double width = CapsuleLayout.WidthFor(appearance, weatherEnabled, quotaEnabled, displayMode, ringCount, balanceCount);
         if (!AreClose(Width, width))
         {
             Width = width;
@@ -89,8 +95,8 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
     // 系统圆角，不随停靠边变化。
     public void ApplyDockEdge(IslandDockEdge edge) => _ = edge;
 
-    public void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota)
-        => CapsuleContent.UpdateContent(weather, aiQuota);
+    public void UpdateContent(WeatherSnapshot? weather, AiQuotaSnapshot? aiQuota, IReadOnlyList<QuotaSlotEntry> entries)
+        => CapsuleContent.UpdateContent(weather, aiQuota, entries);
 
     public void ShowAt(PixelPoint position)
     {

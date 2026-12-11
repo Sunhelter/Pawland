@@ -223,11 +223,45 @@
             </Border>
         </StackPanel>
 
-        <!-- 用量轮播 -->
+        <!-- 模型用量展示 -->
         <StackPanel Style="{StaticResource SettingsSectionStyle}">
-            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="用量轮播" />
+            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="模型用量展示" />
             <Border Style="{StaticResource SettingsCardStyle}">
                 <StackPanel>
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="展示模式" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="单源轮播逐条轮换；全部铺开并排显示所有已启用来源" />
+                            </StackPanel>
+
+                            <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="CarouselDisplayOption"
+                                                 Checked="OnDisplayModeChecked"
+                                                 Content="单源轮播"
+                                                 GroupName="CapsuleDisplayMode"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="SingleCarousel" />
+                                    <RadioButton x:Name="SpreadDisplayOption"
+                                                 Checked="OnDisplayModeChecked"
+                                                 Content="全部铺开"
+                                                 GroupName="CapsuleDisplayMode"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="AllSpread" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
+
                     <Border Style="{StaticResource SettingsRowStyle}">
                         <Grid>
                             <Grid.ColumnDefinitions>

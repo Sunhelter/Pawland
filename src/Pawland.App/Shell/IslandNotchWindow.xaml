@@ -4,7 +4,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:Pawland.App.Shell"
         Title="Pawland 灵动岛"
-        Width="238"
+        Width="272"
         Height="40"
         AllowsTransparency="True"
         Background="{x:Null}"
@@ -17,18 +17,23 @@
         WindowStyle="None">
     <!--
         物理刘海附着态：分层透明窗口自绘矢量轮廓（ADR-0006）。原生 DWM Acrylic 与分层透明互斥，
-        因此这里用高不透明度的实体感背景层，贴边一侧画反向圆角，随四边停靠自动翻转方向。
+        因此用高不透明度的实体底，贴边一侧画 8 px 反向圆角，随四边停靠自动翻转方向。
+        填充与描边分两条几何：贴屏一侧不描边，避免在屏幕边缘拉出一条发亮的线。
         窗口本身透明，鼠标落在轮廓之外时由 WPF 的透明命中测试直接穿透。
     -->
     <Grid>
         <Path x:Name="SurfacePath"
               HorizontalAlignment="Left"
               VerticalAlignment="Top"
-              Fill="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-              Opacity="0.96"
-              Stretch="None"
-              Stroke="{DynamicResource ControlStrokeColorDefaultBrush}"
-              StrokeThickness="1" />
+              Fill="{DynamicResource CapsuleNotchSurfaceBrush}"
+              Stretch="None" />
+
+        <Path x:Name="OutlinePath"
+              HorizontalAlignment="Left"
+              VerticalAlignment="Top"
+              Stroke="{DynamicResource CapsuleInnerStrokeBrush}"
+              StrokeThickness="1"
+              Stretch="None" />
 
         <shell:CapsuleContentView x:Name="CapsuleContent" />
     </Grid>
