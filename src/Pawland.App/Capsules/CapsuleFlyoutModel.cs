@@ -13,32 +13,58 @@ namespace Pawland.App.Capsules;
 /// </summary>
 internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
 {
-    private bool _weatherVisible;
+    // 过期数据只压不透明度，保留布局与可读性。
+    private const double StaleOpacity = 0.72;
+
+    private bool _hasWeatherPage;
+    private bool _hasQuotaPage;
+    private bool _showPager;
+    private bool _emptyStateVisible;
     private Geometry _weatherIcon = WeatherIcons.For(WeatherKind.Unknown);
     private string _weatherTemperature = CapsuleSummary.TemperaturePlaceholder;
     private string _weatherCondition = string.Empty;
     private string _weatherCity = string.Empty;
     private string _weatherRange = string.Empty;
-    private string _weatherDetail = string.Empty;
+    private bool _weatherRangeVisible;
     private string _weatherStatus = string.Empty;
     private bool _weatherStatusVisible;
-    private bool _aiQuotaVisible;
-    private IReadOnlyList<QuotaRingModel> _rings = [];
-    private IReadOnlyList<QuotaBalanceModel> _balances = [];
+    private double _weatherOpacity = 1.0;
+    private string _precipitationValue = CapsuleSummary.MetricPlaceholder;
+    private string _windValue = CapsuleSummary.MetricPlaceholder;
+    private string _humidityValue = CapsuleSummary.MetricPlaceholder;
+    private IReadOnlyList<BentoCardModel> _bentoItems = [];
     private bool _sourcesEmptyVisible;
     private bool _sourcesLoadingVisible;
-    private bool _emptyStateVisible;
     private string _updatedText = string.Empty;
+    private bool _updatedTextVisible;
     private bool _isRefreshing;
     private string _refreshButtonText = "刷新";
     private bool _refreshEnabled = true;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public bool WeatherVisible
+    public bool HasWeatherPage
     {
-        get => _weatherVisible;
-        private set => SetProperty(ref _weatherVisible, value);
+        get => _hasWeatherPage;
+        private set => SetProperty(ref _hasWeatherPage, value);
+    }
+
+    public bool HasQuotaPage
+    {
+        get => _hasQuotaPage;
+        private set => SetProperty(ref _hasQuotaPage, value);
+    }
+
+    public bool ShowPager
+    {
+        get => _showPager;
+        private set => SetProperty(ref _showPager, value);
+    }
+
+    public bool EmptyStateVisible
+    {
+        get => _emptyStateVisible;
+        private set => SetProperty(ref _emptyStateVisible, value);
     }
 
     public Geometry WeatherIcon
@@ -71,10 +97,10 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         private set => SetProperty(ref _weatherRange, value);
     }
 
-    public string WeatherDetail
+    public bool WeatherRangeVisible
     {
-        get => _weatherDetail;
-        private set => SetProperty(ref _weatherDetail, value);
+        get => _weatherRangeVisible;
+        private set => SetProperty(ref _weatherRangeVisible, value);
     }
 
     public string WeatherStatus
@@ -89,22 +115,34 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         private set => SetProperty(ref _weatherStatusVisible, value);
     }
 
-    public bool AiQuotaVisible
+    public double WeatherOpacity
     {
-        get => _aiQuotaVisible;
-        private set => SetProperty(ref _aiQuotaVisible, value);
+        get => _weatherOpacity;
+        private set => SetProperty(ref _weatherOpacity, value);
     }
 
-    public IReadOnlyList<QuotaRingModel> Rings
+    public string PrecipitationValue
     {
-        get => _rings;
-        private set => SetProperty(ref _rings, value);
+        get => _precipitationValue;
+        private set => SetProperty(ref _precipitationValue, value);
     }
 
-    public IReadOnlyList<QuotaBalanceModel> Balances
+    public string WindValue
     {
-        get => _balances;
-        private set => SetProperty(ref _balances, value);
+        get => _windValue;
+        private set => SetProperty(ref _windValue, value);
+    }
+
+    public string HumidityValue
+    {
+        get => _humidityValue;
+        private set => SetProperty(ref _humidityValue, value);
+    }
+
+    public IReadOnlyList<BentoCardModel> BentoItems
+    {
+        get => _bentoItems;
+        private set => SetProperty(ref _bentoItems, value);
     }
 
     public bool SourcesEmptyVisible
@@ -119,16 +157,16 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         private set => SetProperty(ref _sourcesLoadingVisible, value);
     }
 
-    public bool EmptyStateVisible
-    {
-        get => _emptyStateVisible;
-        private set => SetProperty(ref _emptyStateVisible, value);
-    }
-
     public string UpdatedText
     {
         get => _updatedText;
         private set => SetProperty(ref _updatedText, value);
+    }
+
+    public bool UpdatedTextVisible
+    {
+        get => _updatedTextVisible;
+        private set => SetProperty(ref _updatedTextVisible, value);
     }
 
     public bool IsRefreshing
@@ -159,39 +197,21 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
-        WeatherVisible = weatherEnabled;
-        AiQuotaVisible = quotaEnabled;
+        HasWeatherPage = weatherEnabled;
+        HasQuotaPage = quotaEnabled;
+        ShowPager = FlyoutPager.ShowsPager(weatherEnabled, quotaEnabled);
         EmptyStateVisible = !weatherEnabled && !quotaEnabled;
 
         UpdateWeather(weather);
 
-        var rings = new List<QuotaRingModel>(3);
-        var balances = new List<QuotaBalanceModel>(2);
-
-        foreach (AiQuotaSnapshot snapshot in snapshots)
-        {
-            if (snapshot is null)
-            {
-                continue;
-            }
-
-            if (CapsuleSummary.IsBalanceProvider(snapshot.Provider))
-            {
-                balances.Add(BuildBalance(snapshot));
-            }
-            else
-            {
-                rings.Add(BuildRing(snapshot, now));
-            }
-        }
-
-        Rings = rings;
-        Balances = balances;
+        BentoItems = quotaEnabled ? BuildBento(snapshots, now) : [];
 
         // 没配来源引导去设置，配了未回来说明正在采集。
         SourcesEmptyVisible = quotaEnabled && !aiSourcesConfigured;
-        SourcesLoadingVisible = quotaEnabled && aiSourcesConfigured && rings.Count + balances.Count == 0;
-        UpdatedText = BuildUpdatedText(weather, snapshots);
+        SourcesLoadingVisible = quotaEnabled && aiSourcesConfigured && BentoItems.Count == 0;
+        string updatedText = BuildUpdatedText(weatherEnabled ? weather : null, quotaEnabled ? snapshots : []);
+        UpdatedText = updatedText;
+        UpdatedTextVisible = updatedText.Length > 0;
     }
 
     /// <summary>
@@ -213,18 +233,29 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             WeatherCondition = "正在获取天气…";
             WeatherCity = string.Empty;
             WeatherRange = string.Empty;
-            WeatherDetail = string.Empty;
+            WeatherRangeVisible = false;
             WeatherStatus = string.Empty;
             WeatherStatusVisible = false;
+            WeatherOpacity = 1.0;
+            PrecipitationValue = CapsuleSummary.MetricPlaceholder;
+            WindValue = CapsuleSummary.MetricPlaceholder;
+            HumidityValue = CapsuleSummary.MetricPlaceholder;
             return;
         }
+
+        bool degraded = weather.IsStale || !string.IsNullOrWhiteSpace(weather.ErrorMessage);
 
         WeatherIcon = WeatherIcons.For(weather.Condition);
         WeatherTemperature = CapsuleSummary.FormatWeatherTemperature(weather);
         WeatherCondition = weather.ConditionText;
         WeatherCity = string.IsNullOrWhiteSpace(weather.CityName) ? "当前位置" : weather.CityName;
-        WeatherRange = BuildRange(weather);
-        WeatherDetail = BuildDetail(weather);
+        string range = BuildRange(weather);
+        WeatherRange = range;
+        WeatherRangeVisible = range.Length > 0;
+        PrecipitationValue = CapsuleSummary.FormatPrecipitation(weather);
+        WindValue = CapsuleSummary.FormatWind(weather);
+        HumidityValue = CapsuleSummary.FormatHumidity(weather);
+        WeatherOpacity = degraded ? StaleOpacity : 1.0;
 
         string status = StatusText(weather.FetchedAt, weather.IsStale, weather.ErrorMessage);
         WeatherStatus = status;
@@ -241,70 +272,98 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         {
             return string.Create(
                 CultureInfo.InvariantCulture,
-                $"今日 {CapsuleSummary.FormatTemperature(weather.TodayHighCelsius)} / {CapsuleSummary.FormatTemperature(weather.TodayLowCelsius)}");
+                $"最高 {CapsuleSummary.FormatTemperature(weather.TodayHighCelsius)} · 最低 {CapsuleSummary.FormatTemperature(weather.TodayLowCelsius)}");
         }
 
         if (hasHigh)
         {
-            return $"今日最高 {CapsuleSummary.FormatTemperature(weather.TodayHighCelsius)}";
+            return $"最高 {CapsuleSummary.FormatTemperature(weather.TodayHighCelsius)}";
         }
 
-        return hasLow ? $"今日最低 {CapsuleSummary.FormatTemperature(weather.TodayLowCelsius)}" : string.Empty;
+        return hasLow ? $"最低 {CapsuleSummary.FormatTemperature(weather.TodayLowCelsius)}" : string.Empty;
     }
 
-    // 有概率用概率，否则用降水量。
-    private static string BuildDetail(WeatherSnapshot weather)
+    // 按设置页展示顺序取已启用来源，跨度与卡片内容同源生成。
+    private static List<BentoCardModel> BuildBento(IReadOnlyList<AiQuotaSnapshot> snapshots, DateTimeOffset now)
     {
-        var parts = new List<string>(2);
+        var byProvider = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>(AiQuotaSettingsText.ProviderDisplayOrder.Count);
 
-        if (weather.PrecipitationProbabilityPercent is double probability)
+        foreach (AiQuotaSnapshot snapshot in snapshots)
         {
-            parts.Add($"降水 {CapsuleSummary.FormatPercent(probability)}");
-        }
-        else if (weather.PrecipitationMillimeters is double millimeters)
-        {
-            parts.Add(string.Create(CultureInfo.InvariantCulture, $"降水 {millimeters:0.#} 毫米"));
-        }
-
-        if (weather.WindSpeedKilometersPerHour is double speed)
-        {
-            string direction = string.IsNullOrWhiteSpace(weather.WindDirectionText)
-                ? string.Empty
-                : weather.WindDirectionText + "风";
-
-            parts.Add(string.IsNullOrEmpty(direction)
-                ? string.Create(CultureInfo.InvariantCulture, $"风速 {speed:0.#} km/h")
-                : string.Create(CultureInfo.InvariantCulture, $"{direction} {speed:0.#} km/h"));
+            if (snapshot is not null)
+            {
+                byProvider[snapshot.Provider] = snapshot;
+            }
         }
 
-        return string.Join(" · ", parts);
+        var ordered = new List<AiQuotaSnapshot>(byProvider.Count);
+        var balanceFlags = new List<bool>(byProvider.Count);
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        {
+            if (byProvider.TryGetValue(kind, out AiQuotaSnapshot? snapshot))
+            {
+                ordered.Add(snapshot);
+                balanceFlags.Add(CapsuleSummary.IsBalanceProvider(kind));
+            }
+        }
+
+        if (ordered.Count == 0)
+        {
+            return [];
+        }
+
+        int[] spans = BentoLayout.ComputeSpans(balanceFlags);
+        var cards = new List<BentoCardModel>(ordered.Count);
+
+        for (int index = 0; index < ordered.Count; index++)
+        {
+            AiQuotaSnapshot snapshot = ordered[index];
+            cards.Add(balanceFlags[index]
+                ? BuildBalanceCard(snapshot, spans[index])
+                : BuildRingCard(snapshot, spans[index], now));
+        }
+
+        return cards;
     }
 
-    // 优先在最紧分组内挑滚动与每周窗口。
-    private static QuotaRingModel BuildRing(AiQuotaSnapshot snapshot, DateTimeOffset now)
+    // 外环短周期、内环每周，各叠一条按周期折算的时间刻度。
+    private static BentoCardModel BuildRingCard(AiQuotaSnapshot snapshot, int span, DateTimeOffset now)
     {
         // 展示最紧的一组，避免满额组掩盖告急组。
-        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows, out QuotaWindow? tightest);
-        RingWindows rings = QuotaWindowClassifier.SelectRingWindows(scope);
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows);
+        RingWindows windows = QuotaWindowClassifier.SelectRingWindows(scope);
 
-        return new QuotaRingModel
+        QuotaWindow? rolling = windows.Rolling;
+        QuotaWindow? weekly = windows.Weekly;
+        bool hasOuter = rolling?.RemainingPercent is double;
+        bool hasInner = weekly?.RemainingPercent is double;
+
+        double? outerPace = hasOuter && rolling is not null ? QuotaCyclePace.ElapsedPercent(rolling, now) : null;
+        double? innerPace = hasInner && weekly is not null ? QuotaCyclePace.ElapsedPercent(weekly, now) : null;
+
+        return new BentoCardModel
         {
-            Provider = snapshot.Provider,
+            Span = span,
+            IsQuota = true,
+            Icon = Geometry.Parse(ProviderIcons.Of(snapshot.Provider)),
             Title = TitleOf(snapshot),
-            Monogram = CapsuleSummary.MonogramOf(snapshot.Provider),
-            // 外环滚动窗口，内环每周窗口。
-            HasOuter = rings.Rolling?.RemainingPercent is double,
-            OuterPercent = QuotaUsage.FillPercent(rings.Rolling?.RemainingPercent),
-            HasInner = rings.Weekly?.RemainingPercent is double,
-            InnerPercent = QuotaUsage.FillPercent(rings.Weekly?.RemainingPercent),
-            ValueText = CapsuleSummary.FormatAiSlot(snapshot),
-            Countdown = tightest is null ? string.Empty : QuotaResetFormatter.FormatCountdown(tightest, now),
-            Status = BuildSourceStatus(snapshot),
+            Alias = AliasOf(snapshot),
+            HasOuter = hasOuter,
+            OuterPercent = QuotaUsage.FillPercent(rolling?.RemainingPercent),
+            OuterPacePercent = outerPace,
+            HasInner = hasInner,
+            InnerPercent = QuotaUsage.FillPercent(weekly?.RemainingPercent),
+            InnerPacePercent = innerPace,
+            PercentText = FormatRingPercent(rolling, weekly),
+            Status = BuildRingStatus(snapshot, hasOuter, hasInner, outerPace, innerPace),
+            CardOpacity = snapshot.IsStale ? StaleOpacity : 1.0,
+            ToolTip = CapsuleSummary.FormatQuotaRingTooltip(snapshot),
         };
     }
 
-    // 主指标取第一个数值窗口。
-    private static QuotaBalanceModel BuildBalance(AiQuotaSnapshot snapshot)
+    // 主指标取第一个数值窗口，余额提示沿用窗口标签。
+    private static BentoCardModel BuildBalanceCard(AiQuotaSnapshot snapshot, int span)
     {
         QuotaWindow? primary = null;
         foreach (QuotaWindow window in snapshot.Windows)
@@ -316,58 +375,97 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             }
         }
 
-        var parts = new List<string>(2);
-        foreach (QuotaWindow window in snapshot.Windows)
+        return new BentoCardModel
         {
-            if (ReferenceEquals(window, primary) || window?.RemainingAmount is not double amount)
-            {
-                continue;
-            }
-
-            if (parts.Count == 2)
-            {
-                break;
-            }
-
-            parts.Add(string.Concat(
-                string.IsNullOrWhiteSpace(window.Label) ? "用量" : window.Label,
-                " ",
-                CapsuleSummary.FormatAmount(amount, window.Unit)));
-        }
-
-        return new QuotaBalanceModel
-        {
-            Provider = snapshot.Provider,
+            Span = span,
+            IsBalance = true,
+            Icon = Geometry.Parse(ProviderIcons.Of(snapshot.Provider)),
             Title = TitleOf(snapshot),
-            Monogram = CapsuleSummary.MonogramOf(snapshot.Provider),
-            PrimaryValue = primary is null
+            Alias = AliasOf(snapshot),
+            ValueText = primary is null
                 ? CapsuleSummary.AiPlaceholder
                 : CapsuleSummary.FormatAmount(primary.RemainingAmount!.Value, primary.Unit),
-            PrimaryLabel = primary?.Label ?? "账户余额",
-            Detail = string.Join(" · ", parts),
+            ValueLabel = string.IsNullOrWhiteSpace(primary?.Label) ? "账户余额" : primary!.Label,
             Status = BuildSourceStatus(snapshot),
+            CardOpacity = snapshot.IsStale ? StaleOpacity : 1.0,
+            ToolTip = CapsuleSummary.FormatAiTooltip(snapshot),
         };
     }
 
-    // 整体失败优先说明失败。
+    // 两档并列展示，缺失的一档不占位。
+    private static string FormatRingPercent(QuotaWindow? rolling, QuotaWindow? weekly)
+    {
+        double? outer = rolling?.RemainingPercent is double outerRemaining ? QuotaUsage.UsedPercent(outerRemaining) : null;
+        double? inner = weekly?.RemainingPercent is double innerRemaining ? QuotaUsage.UsedPercent(innerRemaining) : null;
+
+        if (outer is null)
+        {
+            return inner is null ? CapsuleSummary.PercentPlaceholder : CapsuleSummary.FormatPercent(inner);
+        }
+
+        if (inner is null)
+        {
+            return CapsuleSummary.FormatPercent(outer);
+        }
+
+        return string.Concat(CapsuleSummary.FormatPercent(outer), " · ", CapsuleSummary.FormatPercent(inner));
+    }
+
+    // 缺少重置时刻时无法绘制时间刻度，在存在有效时间戳时降级为缓存时刻提示。
+    private static string BuildRingStatus(
+        AiQuotaSnapshot snapshot,
+        bool hasOuter,
+        bool hasInner,
+        double? outerPace,
+        double? innerPace)
+    {
+        if (!snapshot.Succeeded || snapshot.IsStale || !string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
+        {
+            return BuildSourceStatus(snapshot);
+        }
+
+        return ((hasOuter && outerPace is null) || (hasInner && innerPace is null)) && snapshot.FetchedAt != default
+            ? $"缓存于 {FormatTime(snapshot.FetchedAt)}"
+            : string.Empty;
+    }
+
+    // 整体失败优先说明失败；无有效采集时刻时不输出「缓存于 --:--」。
     private static string BuildSourceStatus(AiQuotaSnapshot snapshot)
-        => snapshot.Succeeded
-            ? StatusText(snapshot.FetchedAt, snapshot.IsStale, snapshot.ErrorMessage)
-            : string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-                ? $"同步失败（缓存于 {FormatTime(snapshot.FetchedAt)}），请稍后重试。"
-                : snapshot.ErrorMessage;
+    {
+        if (snapshot.Succeeded)
+        {
+            return StatusText(snapshot.FetchedAt, snapshot.IsStale, snapshot.ErrorMessage);
+        }
+
+        if (!string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
+        {
+            return snapshot.ErrorMessage!;
+        }
+
+        return snapshot.FetchedAt != default
+            ? $"同步失败（缓存于 {FormatTime(snapshot.FetchedAt)}），请稍后重试。"
+            : "同步失败，请稍后重试。";
+    }
 
     // 提示带上次更新时间，避免误认新数据。
     private static string StatusText(DateTimeOffset fetchedAt, bool isStale, string? errorMessage)
     {
-        string time = FormatTime(fetchedAt);
+        bool hasTime = fetchedAt != default;
+        string time = hasTime ? FormatTime(fetchedAt) : string.Empty;
 
         if (!string.IsNullOrWhiteSpace(errorMessage))
         {
-            return isStale ? $"{errorMessage.TrimEnd('。')}（缓存于 {time}）。" : errorMessage;
+            return isStale && hasTime
+                ? $"{errorMessage.TrimEnd('。')}（缓存于 {time}）。"
+                : errorMessage;
         }
 
-        return isStale ? $"缓存于 {time}" : string.Empty;
+        if (!isStale)
+        {
+            return string.Empty;
+        }
+
+        return hasTime ? $"缓存于 {time}" : "数据已过期";
     }
 
     // 返回空串表示没有数据。
@@ -394,6 +492,10 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             ? CapsuleSummary.DisplayNameOf(snapshot.Provider)
             : snapshot.DisplayName;
 
+    // 账号备注为空时不占卡片空间。
+    private static string AliasOf(AiQuotaSnapshot snapshot)
+        => string.IsNullOrWhiteSpace(snapshot.AccountLabel) ? string.Empty : snapshot.AccountLabel.Trim();
+
     private static string FormatTime(DateTimeOffset at)
         => at == default ? "--:--" : at.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
 
@@ -413,55 +515,47 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
 }
 
 /// <summary>
-/// 双环卡片数据
+/// Bento 积木卡片数据
 /// </summary>
-internal sealed class QuotaRingModel
+internal sealed class BentoCardModel
 {
-    public AiQuotaProviderKind Provider { get; init; }
+    public int Span { get; init; } = BentoLayout.DefaultSpan;
+
+    public bool IsQuota { get; init; }
+
+    public bool IsBalance { get; init; }
+
+    public Geometry? Icon { get; init; }
 
     public string Title { get; init; } = string.Empty;
 
-    public string Monogram { get; init; } = string.Empty;
+    public string Alias { get; init; } = string.Empty;
+
+    public bool HasAlias => Alias.Length > 0;
 
     public bool HasOuter { get; init; }
 
     public double OuterPercent { get; init; }
 
+    public double? OuterPacePercent { get; init; }
+
     public bool HasInner { get; init; }
 
     public double InnerPercent { get; init; }
 
-    public string ValueText { get; init; } = CapsuleSummary.PercentPlaceholder;
+    public double? InnerPacePercent { get; init; }
 
-    public string Countdown { get; init; } = string.Empty;
+    public string PercentText { get; init; } = CapsuleSummary.PercentPlaceholder;
 
-    public bool HasCountdown => Countdown.Length > 0;
+    public string ValueText { get; init; } = CapsuleSummary.AiPlaceholder;
 
-    public string Status { get; init; } = string.Empty;
-
-    public bool HasStatus => Status.Length > 0;
-}
-
-/// <summary>
-/// 余额卡片数据
-/// </summary>
-internal sealed class QuotaBalanceModel
-{
-    public AiQuotaProviderKind Provider { get; init; }
-
-    public string Title { get; init; } = string.Empty;
-
-    public string Monogram { get; init; } = string.Empty;
-
-    public string PrimaryValue { get; init; } = CapsuleSummary.AiPlaceholder;
-
-    public string PrimaryLabel { get; init; } = string.Empty;
-
-    public string Detail { get; init; } = string.Empty;
-
-    public bool HasDetail => Detail.Length > 0;
+    public string ValueLabel { get; init; } = string.Empty;
 
     public string Status { get; init; } = string.Empty;
 
     public bool HasStatus => Status.Length > 0;
+
+    public double CardOpacity { get; init; } = 1.0;
+
+    public string ToolTip { get; init; } = string.Empty;
 }

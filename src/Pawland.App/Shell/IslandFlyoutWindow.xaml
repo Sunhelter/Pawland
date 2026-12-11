@@ -5,10 +5,11 @@
         xmlns:shell="clr-namespace:Pawland.App.Shell"
         Title="Pawland 灵动岛展开卡片"
         Width="400"
-        Height="436"
+        Height="380"
         AllowsTransparency="False"
         Background="Transparent"
         FontFamily="{StaticResource AppFontFamily}"
+        PreviewMouseWheel="OnPreviewMouseWheel"
         ResizeMode="NoResize"
         ShowActivated="False"
         ShowInTaskbar="False"
@@ -16,289 +17,499 @@
         UseLayoutRounding="True"
         WindowStyle="None">
     <!--
-        展开态 Flyout：固定规整尺寸的原生 Acrylic 卡片（ADR-0006），总高度不超过 440px。
-        展开与收起只做内容淡入与轻量位移，不改窗口尺寸，避免 DWM 亚克力重绘闪烁。
+        展开态 Flyout：原生 Acrylic 卡片，宽度固定 400 px、高度按当前页内容一次性取 260–440 px，
+        来源增多时由页内滚动承接，不在动画帧内修改窗口尺寸。
+        窗口自身全透明让 DWM 材质与 8 px 系统圆角透出来，外层 Border 叠一层与悬浮岛一致的
+        主题色调底与 1 px 内描边，压住深浅壁纸透出后边缘发灰的问题。
+        两页幻灯片只切换内容层的淡入与位移，窗口尺寸在切页或数据源变更时按页贴合一次。
     -->
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
     </Window.Resources>
 
-    <Grid x:Name="RootPanel" Background="Transparent" Opacity="0">
-        <Grid.RenderTransform>
+    <Border x:Name="RootPanel"
+            Background="{DynamicResource CapsuleSurfaceTintBrush}"
+            BorderBrush="{DynamicResource CapsuleInnerStrokeBrush}"
+            BorderThickness="1"
+            CornerRadius="8"
+            Opacity="0"
+            SnapsToDevicePixels="True">
+        <Border.RenderTransform>
             <TranslateTransform x:Name="SlideTransform" />
-        </Grid.RenderTransform>
+        </Border.RenderTransform>
 
         <Grid Margin="16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <!-- 标题行：标题 · 更新时间 · 手动刷新 -->
-            <Grid Grid.Row="0">
+            <!-- 标题行：爪爪岛标识 · 更新状态 · 手动刷新 -->
+            <Grid x:Name="HeaderPanel" Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock FontFamily="{StaticResource AppDisplayFontFamily}"
+                               FontSize="15"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                               Text="爪爪岛" />
+                    <TextBlock Margin="0,1,0,0"
+                               FontSize="11"
+                               Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                               Text="{Binding UpdatedText}"
+                               Typography.NumeralAlignment="Tabular"
+                               Visibility="{Binding UpdatedTextVisible, Converter={StaticResource BoolToVisibility}}" />
+                </StackPanel>
+
+                <Button Grid.Column="1"
+                        Padding="12,3"
+                        VerticalAlignment="Center"
+                        Click="OnRefreshClick"
+                        Content="{Binding RefreshButtonText}"
+                        IsEnabled="{Binding RefreshEnabled}" />
+            </Grid>
+
+            <!-- 幻灯片：左右箭头夹住内容层，切页控件由模型的双页状态决定显隐 -->
+            <Grid Grid.Row="1" Margin="0,12,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0"
+                        Height="1"
+                        Background="{DynamicResource CapsuleDividerBrush}" />
+
+                <Grid Grid.Row="1" Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button Width="28"
+                            Height="28"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="上一页"
+                            Click="OnPreviousClick"
+                            ToolTip="上一页"
+                            Visibility="{Binding ShowPager, Converter={StaticResource BoolToVisibility}}">
+                        <Path Width="7"
+                              Height="10"
+                              Data="M6,0.8 L2,5 L6,9.2"
+                              Stroke="{DynamicResource TextFillColorSecondaryBrush}"
+                              StrokeEndLineCap="Round"
+                              StrokeStartLineCap="Round"
+                              StrokeThickness="1.4" />
+                    </Button>
+
+                    <Grid x:Name="SlideHost" Grid.Column="1" Margin="6,0">
+                        <Grid.RenderTransform>
+                            <TranslateTransform x:Name="PageSlideTransform" />
+                        </Grid.RenderTransform>
+
+                        <!-- 第 1 页：天气主卡与三列指标 -->
+                        <StackPanel x:Name="WeatherPage"
+                                    VerticalAlignment="Center"
+                                    Opacity="{Binding WeatherOpacity}"
+                                    Visibility="Collapsed">
+                            <Border Padding="12,10"
+                                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- 与收起态共用矢量天气图标，避免小字号文字符号渲染失真。 -->
+                                    <Path Width="30"
+                                          Height="30"
+                                          VerticalAlignment="Center"
+                                          Data="{Binding WeatherIcon}"
+                                          Fill="{DynamicResource CapsuleWeatherGlyphBrush}"
+                                          Stretch="Uniform" />
+
+                                    <StackPanel Grid.Column="1"
+                                                Margin="10,0,6,0"
+                                                VerticalAlignment="Center">
+                                        <TextBlock FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                   Text="{Binding WeatherCity}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Margin="0,1,0,0"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="{Binding WeatherCondition}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+
+                                    <TextBlock Grid.Column="2"
+                                               VerticalAlignment="Center"
+                                               FontFamily="{StaticResource AppMonoFontFamily}"
+                                               FontSize="26"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                               Text="{Binding WeatherTemperature}"
+                                               Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                            </Border>
+
+                            <TextBlock Margin="2,6,0,0"
+                                       FontSize="11"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       Text="{Binding WeatherRange}"
+                                       Typography.NumeralAlignment="Tabular"
+                                       Visibility="{Binding WeatherRangeVisible, Converter={StaticResource BoolToVisibility}}" />
+
+                            <Grid Margin="0,8,0,0">
+                                <!-- 风向风力文案更长，中列按比例加宽，单页与双页宽度下都不截断。 -->
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="0.9*" />
+                                    <ColumnDefinition Width="1.2*" />
+                                    <ColumnDefinition Width="0.9*" />
+                                </Grid.ColumnDefinitions>
+
+                                <Border Margin="0,0,8,0"
+                                        Padding="8,6"
+                                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6">
+                                    <StackPanel>
+                                        <TextBlock FontSize="10"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="降水概率" />
+                                        <TextBlock Margin="0,1,0,0"
+                                                   FontFamily="{StaticResource AppMonoFontFamily}"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                   Text="{Binding PrecipitationValue}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Typography.NumeralAlignment="Tabular" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Grid.Column="1"
+                                        Margin="0,0,8,0"
+                                        Padding="8,6"
+                                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6">
+                                    <StackPanel>
+                                        <TextBlock FontSize="10"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="风向风力" />
+                                        <TextBlock Margin="0,1,0,0"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                   Text="{Binding WindValue}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Grid.Column="2"
+                                        Padding="8,6"
+                                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="6">
+                                    <StackPanel>
+                                        <TextBlock FontSize="10"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="相对湿度" />
+                                        <TextBlock Margin="0,1,0,0"
+                                                   FontFamily="{StaticResource AppMonoFontFamily}"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                   Text="{Binding HumidityValue}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Typography.NumeralAlignment="Tabular" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+
+                            <!-- 过期与失败提示：柔和降级，不改变卡片高度 -->
+                            <TextBlock Margin="2,8,0,0"
+                                       FontSize="10"
+                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                       Text="{Binding WeatherStatus}"
+                                       TextWrapping="Wrap"
+                                       Visibility="{Binding WeatherStatusVisible, Converter={StaticResource BoolToVisibility}}" />
+                        </StackPanel>
+
+                        <!-- 第 2 页：6 列 Bento 模型用量网格 -->
+                        <Grid x:Name="QuotaPage" Visibility="Collapsed">
+                            <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                                          VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="QuotaContent">
+                                    <ItemsControl ItemsSource="{Binding BentoItems}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <shell:BentoPanel Spacing="6" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid>
+                                                    <!-- 额度百分比卡：40 px 双环 + 环心平台图标 + 时间刻度 -->
+                                                    <Border Padding="6,8"
+                                                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="8"
+                                                            Opacity="{Binding CardOpacity}"
+                                                            ToolTip="{Binding ToolTip}"
+                                                            Visibility="{Binding IsQuota, Converter={StaticResource BoolToVisibility}}">
+                                                        <StackPanel>
+                                                            <Grid Width="40"
+                                                                  Height="40"
+                                                                  HorizontalAlignment="Center">
+                                                                <shell:DualRingGauge Width="40"
+                                                                                     Height="40"
+                                                                                     HasInner="{Binding HasInner}"
+                                                                                     HasOuter="{Binding HasOuter}"
+                                                                                     InnerPacePercent="{Binding InnerPacePercent}"
+                                                                                     InnerPercent="{Binding InnerPercent}"
+                                                                                     IsHitTestVisible="False"
+                                                                                     OuterPacePercent="{Binding OuterPacePercent}"
+                                                                                     OuterPercent="{Binding OuterPercent}"
+                                                                                     RingThickness="3.4" />
+                                                                <Path Width="12"
+                                                                      Height="12"
+                                                                      HorizontalAlignment="Center"
+                                                                      VerticalAlignment="Center"
+                                                                      Data="{Binding Icon}"
+                                                                      Fill="{DynamicResource TextFillColorPrimaryBrush}"
+                                                                      IsHitTestVisible="False"
+                                                                      Stretch="Uniform" />
+                                                            </Grid>
+
+                                                            <Grid Margin="0,4,0,0" HorizontalAlignment="Center">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+
+                                                                <TextBlock VerticalAlignment="Center"
+                                                                           FontSize="11"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                                           Text="{Binding Title}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <Border Grid.Column="1"
+                                                                        Margin="3,0,0,0"
+                                                                        Padding="3,0"
+                                                                        VerticalAlignment="Center"
+                                                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                                                        CornerRadius="3"
+                                                                        Visibility="{Binding HasAlias, Converter={StaticResource BoolToVisibility}}">
+                                                                    <TextBlock FontSize="9"
+                                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                               Text="{Binding Alias}" />
+                                                                </Border>
+                                                            </Grid>
+
+                                                            <TextBlock Margin="0,1,0,0"
+                                                                       HorizontalAlignment="Center"
+                                                                       FontFamily="{StaticResource AppMonoFontFamily}"
+                                                                       FontSize="10"
+                                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                       Text="{Binding PercentText}"
+                                                                       Typography.NumeralAlignment="Tabular" />
+
+                                                            <TextBlock Margin="0,2,0,0"
+                                                                       HorizontalAlignment="Center"
+                                                                       FontSize="9"
+                                                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                                                       Text="{Binding Status}"
+                                                                       TextAlignment="Center"
+                                                                       TextWrapping="Wrap"
+                                                                       Visibility="{Binding HasStatus, Converter={StaticResource BoolToVisibility}}" />
+                                                        </StackPanel>
+                                                    </Border>
+
+                                                    <!-- 余额卡：平台图标 + 余额数值与状态提示 -->
+                                                    <Border Padding="8,8"
+                                                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="8"
+                                                            Opacity="{Binding CardOpacity}"
+                                                            ToolTip="{Binding ToolTip}"
+                                                            Visibility="{Binding IsBalance, Converter={StaticResource BoolToVisibility}}">
+                                                        <StackPanel>
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                    <ColumnDefinition Width="*" />
+                                                                    <ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+
+                                                                <Path Width="12"
+                                                                      Height="12"
+                                                                      VerticalAlignment="Center"
+                                                                      Data="{Binding Icon}"
+                                                                      Fill="{DynamicResource AccentFillColorDefaultBrush}"
+                                                                      Stretch="Uniform" />
+                                                                <TextBlock Grid.Column="1"
+                                                                           Margin="4,0,0,0"
+                                                                           VerticalAlignment="Center"
+                                                                           FontSize="11"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                                           Text="{Binding Title}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <Border Grid.Column="2"
+                                                                        Margin="3,0,0,0"
+                                                                        Padding="3,0"
+                                                                        VerticalAlignment="Center"
+                                                                        Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                                                        CornerRadius="3"
+                                                                        Visibility="{Binding HasAlias, Converter={StaticResource BoolToVisibility}}">
+                                                                    <TextBlock FontSize="9"
+                                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                               Text="{Binding Alias}" />
+                                                                </Border>
+                                                            </Grid>
+
+                                                            <TextBlock Margin="0,4,0,0"
+                                                                       FontFamily="{StaticResource AppMonoFontFamily}"
+                                                                       FontSize="16"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{DynamicResource AccentFillColorDefaultBrush}"
+                                                                       Text="{Binding ValueText}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Typography.NumeralAlignment="Tabular" />
+                                                            <TextBlock FontSize="10"
+                                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                       Text="{Binding ValueLabel}"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Margin="0,2,0,0"
+                                                                       FontSize="9"
+                                                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                                                       Text="{Binding Status}"
+                                                                       TextWrapping="Wrap"
+                                                                       Visibility="{Binding HasStatus, Converter={StaticResource BoolToVisibility}}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock Margin="0,8,0,0"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               Text="尚未启用任何模型用量来源，在设置中开启后会在此显示。"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding SourcesEmptyVisible, Converter={StaticResource BoolToVisibility}}" />
+
+                                    <TextBlock Margin="0,8,0,0"
+                                               FontSize="11"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               Text="正在同步模型用量，稍后会自动显示…"
+                                               TextWrapping="Wrap"
+                                               Visibility="{Binding SourcesLoadingVisible, Converter={StaticResource BoolToVisibility}}" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+
+                        <TextBlock x:Name="EmptyStateText"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Text="天气与模型用量模块均已关闭，可在设置中重新开启。"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Visibility="{Binding EmptyStateVisible, Converter={StaticResource BoolToVisibility}}" />
+                    </Grid>
+
+                    <Button Grid.Column="2"
+                            Width="28"
+                            Height="28"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            AutomationProperties.Name="下一页"
+                            Click="OnNextClick"
+                            ToolTip="下一页"
+                            Visibility="{Binding ShowPager, Converter={StaticResource BoolToVisibility}}">
+                        <Path Width="7"
+                              Height="10"
+                              Data="M1.5,0.8 L5.5,5 L1.5,9.2"
+                              Stroke="{DynamicResource TextFillColorSecondaryBrush}"
+                              StrokeEndLineCap="Round"
+                              StrokeStartLineCap="Round"
+                              StrokeThickness="1.4" />
+                    </Button>
+                </Grid>
+            </Grid>
+
+            <!-- 底栏：当前页标签 · 页码指示点 · 页码 -->
+            <Grid x:Name="FooterPanel" Grid.Row="2" Margin="0,10,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock VerticalAlignment="Center"
-                           FontFamily="{StaticResource AppDisplayFontFamily}"
-                           FontSize="17"
-                           FontWeight="SemiBold"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                           Text="爪爪岛" />
-
-                <TextBlock Grid.Column="1"
-                           Margin="8,0,0,0"
+                <TextBlock x:Name="PageCaptionText"
                            VerticalAlignment="Center"
-                           FontSize="11"
+                           FontSize="10"
                            Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                           Text="{Binding UpdatedText}"
-                           Typography.NumeralAlignment="Tabular" />
+                           Text="天气" />
 
-                <Button Grid.Column="2"
-                        Padding="12,3"
-                        Click="OnRefreshClick"
-                        Content="{Binding RefreshButtonText}"
-                        IsEnabled="{Binding RefreshEnabled}" />
-            </Grid>
-
-            <ScrollViewer Grid.Row="1"
-                          Margin="0,12,0,0"
-                          HorizontalScrollBarVisibility="Disabled"
-                          VerticalScrollBarVisibility="Auto">
-                <StackPanel>
-                    <!-- 天气卡片 -->
-                    <Border Padding="14,12"
-                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="{DynamicResource OverlayCornerRadius}"
-                            Visibility="{Binding WeatherVisible, Converter={StaticResource BoolToVisibility}}">
-                        <StackPanel>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <!-- 与收起态共用矢量天气图标，避免小字号文字符号渲染失真。 -->
-                                    <Path Width="28"
-                                          Height="28"
-                                          VerticalAlignment="Center"
-                                          Data="{Binding WeatherIcon}"
-                                          Fill="{DynamicResource TextFillColorPrimaryBrush}"
-                                          Stretch="Uniform" />
-                                    <TextBlock Margin="6,0,0,0"
-                                               VerticalAlignment="Center"
-                                               FontSize="30"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                               Text="{Binding WeatherTemperature}"
-                                               Typography.NumeralAlignment="Tabular" />
-                                </StackPanel>
-
-                                <StackPanel Grid.Column="1"
-                                            Margin="14,0,0,0"
-                                            VerticalAlignment="Center">
-                                    <TextBlock HorizontalAlignment="Right"
-                                               FontSize="13"
-                                               FontWeight="SemiBold"
-                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                               Text="{Binding WeatherCity}" />
-                                    <TextBlock Margin="0,2,0,0"
-                                               HorizontalAlignment="Right"
-                                               FontSize="12"
-                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                               Text="{Binding WeatherCondition}" />
-                                </StackPanel>
-                            </Grid>
-
-                            <TextBlock Margin="0,8,0,0"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       Text="{Binding WeatherRange}"
-                                       Typography.NumeralAlignment="Tabular" />
-                            <TextBlock Margin="0,2,0,0"
-                                       FontSize="12"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       Text="{Binding WeatherDetail}"
-                                       Typography.NumeralAlignment="Tabular" />
-                            <TextBlock Margin="0,6,0,0"
-                                       FontSize="11"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                       Text="{Binding WeatherStatus}"
-                                       TextWrapping="Wrap"
-                                       Visibility="{Binding WeatherStatusVisible, Converter={StaticResource BoolToVisibility}}" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- 模型用量区域 -->
-                    <StackPanel Visibility="{Binding AiQuotaVisible, Converter={StaticResource BoolToVisibility}}">
-                        <TextBlock Margin="0,14,0,8"
-                                   FontSize="12"
-                                   FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="模型用量" />
-
-                        <!-- 额度百分比类：双环卡片 -->
-                        <ItemsControl ItemsSource="{Binding Rings}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Width="112"
-                                            Margin="2,0"
-                                            Padding="6,8"
-                                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="{DynamicResource OverlayCornerRadius}">
-                                        <StackPanel>
-                                            <Grid Width="76"
-                                                  Height="76"
-                                                  HorizontalAlignment="Center">
-                                                <shell:DualRingGauge Width="76"
-                                                                     Height="76"
-                                                                     HasInner="{Binding HasInner}"
-                                                                     HasOuter="{Binding HasOuter}"
-                                                                     InnerPercent="{Binding InnerPercent}"
-                                                                     IsHitTestVisible="False"
-                                                                     OuterPercent="{Binding OuterPercent}" />
-                                                <TextBlock HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center"
-                                                           FontSize="14"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                                           Text="{Binding Monogram}" />
-                                            </Grid>
-
-                                            <TextBlock Margin="0,4,0,0"
-                                                       HorizontalAlignment="Center"
-                                                       FontSize="12"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                                       Text="{Binding Title}" />
-                                            <TextBlock HorizontalAlignment="Center"
-                                                       FontSize="15"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                                       Text="{Binding ValueText}"
-                                                       Typography.NumeralAlignment="Tabular" />
-                                            <TextBlock HorizontalAlignment="Center"
-                                                       FontSize="10"
-                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                       Text="{Binding Countdown}"
-                                                       TextAlignment="Center"
-                                                       TextWrapping="Wrap"
-                                                       Typography.NumeralAlignment="Tabular"
-                                                       Visibility="{Binding HasCountdown, Converter={StaticResource BoolToVisibility}}" />
-                                            <TextBlock Margin="0,4,0,0"
-                                                       HorizontalAlignment="Center"
-                                                       FontSize="10"
-                                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                                       Text="{Binding Status}"
-                                                       TextAlignment="Center"
-                                                       TextWrapping="Wrap"
-                                                       Visibility="{Binding HasStatus, Converter={StaticResource BoolToVisibility}}" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <!-- 余额 / 积分类：紧凑卡片 -->
-                        <ItemsControl Margin="0,6,0,0" ItemsSource="{Binding Balances}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Width="174"
-                                            Margin="2,0"
-                                            Padding="12,10"
-                                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                                            BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
-                                            BorderThickness="1"
-                                            CornerRadius="{DynamicResource OverlayCornerRadius}">
-                                        <StackPanel>
-                                            <StackPanel Orientation="Horizontal">
-                                                <Grid Width="22" Height="22">
-                                                    <Border Background="{DynamicResource AccentFillColorDefaultBrush}"
-                                                            CornerRadius="11"
-                                                            Opacity="0.16" />
-                                                    <TextBlock HorizontalAlignment="Center"
-                                                               VerticalAlignment="Center"
-                                                               FontSize="9"
-                                                               FontWeight="SemiBold"
-                                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                                               Text="{Binding Monogram}" />
-                                                </Grid>
-                                                <TextBlock Margin="6,0,0,0"
-                                                           VerticalAlignment="Center"
-                                                           FontSize="12"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                                           Text="{Binding Title}" />
-                                            </StackPanel>
-
-                                            <TextBlock Margin="0,6,0,0"
-                                                       FontSize="20"
-                                                       FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                                       Text="{Binding PrimaryValue}"
-                                                       Typography.NumeralAlignment="Tabular" />
-                                            <TextBlock FontSize="11"
-                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                       Text="{Binding PrimaryLabel}" />
-                                            <TextBlock Margin="0,2,0,0"
-                                                       FontSize="10"
-                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                       Text="{Binding Detail}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}" />
-                                            <TextBlock Margin="0,4,0,0"
-                                                       FontSize="10"
-                                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                                       Text="{Binding Status}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       Visibility="{Binding HasStatus, Converter={StaticResource BoolToVisibility}}" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <TextBlock Margin="0,10,0,0"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="尚未启用任何模型用量来源，在设置中开启后会在此显示。"
-                                   TextWrapping="Wrap"
-                                   Visibility="{Binding SourcesEmptyVisible, Converter={StaticResource BoolToVisibility}}" />
-
-                        <TextBlock Margin="0,10,0,0"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Text="正在同步模型用量，稍后会自动显示…"
-                                   TextWrapping="Wrap"
-                                   Visibility="{Binding SourcesLoadingVisible, Converter={StaticResource BoolToVisibility}}" />
-                    </StackPanel>
-
-                    <TextBlock Margin="0,16,0,0"
-                               FontSize="12"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                               Text="天气与模型用量模块均已关闭，可在设置中重新开启。"
-                               TextWrapping="Wrap"
-                               Visibility="{Binding EmptyStateVisible, Converter={StaticResource BoolToVisibility}}" />
+                <StackPanel Grid.Column="1"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Orientation="Horizontal"
+                            Visibility="{Binding ShowPager, Converter={StaticResource BoolToVisibility}}">
+                    <Border x:Name="WeatherDot"
+                            Width="16"
+                            Height="6"
+                            AutomationProperties.Name="第 1 页：天气"
+                            Background="{DynamicResource AccentFillColorDefaultBrush}"
+                            CornerRadius="3"
+                            Cursor="Hand"
+                            MouseLeftButtonDown="OnWeatherDotClick"
+                            ToolTip="第 1 页：天气" />
+                    <Border x:Name="QuotaDot"
+                            Width="6"
+                            Height="6"
+                            Margin="6,0,0,0"
+                            AutomationProperties.Name="第 2 页：模型用量"
+                            Background="{DynamicResource ControlStrokeColorDefaultBrush}"
+                            CornerRadius="3"
+                            Cursor="Hand"
+                            MouseLeftButtonDown="OnQuotaDotClick"
+                            ToolTip="第 2 页：模型用量" />
                 </StackPanel>
-            </ScrollViewer>
+
+                <TextBlock x:Name="PageNumberText"
+                           Grid.Column="2"
+                           VerticalAlignment="Center"
+                           FontFamily="{StaticResource AppMonoFontFamily}"
+                           FontSize="10"
+                           Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                           Text="1 / 2"
+                           Typography.NumeralAlignment="Tabular"
+                           Visibility="Collapsed" />
+            </Grid>
         </Grid>
-    </Grid>
+    </Border>
 </Window>

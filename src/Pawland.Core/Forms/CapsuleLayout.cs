@@ -153,8 +153,9 @@ public static class CapsuleLayout
             : width;
     }
 
+    // 刘海附着态同样保留间距，避免卡片顶边与岛体圆角贴成一片。
     public static double FlyoutGapDipFor(IslandAppearance appearance)
-        => appearance == IslandAppearance.NotchAttached ? 0.0 : IslandPlacement.DefaultFlyoutGapDip;
+        => IslandPlacement.DefaultFlyoutGapDip;
 }
 
 /// <summary>

@@ -213,10 +213,11 @@ public sealed class CapsuleLayoutTests
     }
 
     [Fact]
-    public void FlyoutGap_IsZeroForNotchAndEightForFloating()
+    public void FlyoutGap_SeparatesCardFromBothAppearances()
     {
-        Assert.Equal(0.0, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.NotchAttached));
-        Assert.Equal(8.0, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.FloatingIsland));
+        // 刘海附着态同样留出间距，卡片顶边不与岛体圆角贴成一片。
+        Assert.Equal(IslandPlacement.DefaultFlyoutGapDip, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.NotchAttached));
+        Assert.Equal(IslandPlacement.DefaultFlyoutGapDip, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.FloatingIsland));
     }
 
     [Theory]

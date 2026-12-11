@@ -22,4 +22,7 @@
     <SolidColorBrush x:Key="CapsuleDividerBrush" Color="#1A000000" />
     <SolidColorBrush x:Key="CapsuleWeatherGlyphBrush" Color="#0060AB" />
     <SolidColorBrush x:Key="CapsuleStaleDotBrush" Color="#BC4B09" />
+
+    <!-- 展开态双环时间刻度：浅底用深灰半透明，压在任意语义色圆弧上都可辨。 -->
+    <SolidColorBrush x:Key="QuotaPaceTickBrush" Color="#8C1B1B1B" />
 </ResourceDictionary>

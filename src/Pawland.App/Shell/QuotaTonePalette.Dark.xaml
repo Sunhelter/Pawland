@@ -16,4 +16,7 @@
     <SolidColorBrush x:Key="CapsuleDividerBrush" Color="#24FFFFFF" />
     <SolidColorBrush x:Key="CapsuleWeatherGlyphBrush" Color="#A3C9FF" />
     <SolidColorBrush x:Key="CapsuleStaleDotBrush" Color="#FACC15" />
+
+    <!-- 展开态双环时间刻度：深底用浅灰半透明，避免与高亮圆弧混为一段。 -->
+    <SolidColorBrush x:Key="QuotaPaceTickBrush" Color="#A6FFFFFF" />
 </ResourceDictionary>
