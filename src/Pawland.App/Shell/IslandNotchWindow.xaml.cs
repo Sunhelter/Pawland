@@ -138,10 +138,6 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         }
     }
 
-    public void SetGhost(bool isGhost) => CapsuleContent.SetGhost(isGhost);
-
-    public void EndDragStateSilently() => _pointer.EndDragSilently();
-
     public void CancelPointerDrag() => _pointer.CancelDrag();
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)

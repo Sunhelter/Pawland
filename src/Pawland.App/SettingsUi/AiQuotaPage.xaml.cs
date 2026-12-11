@@ -18,6 +18,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private readonly SettingsSession _session;
     private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
     private readonly DispatcherTimer _updateIntervalTimer;
+    private readonly DispatcherTimer _carouselIntervalTimer;
 
     private GoogleAccountCard? _googleCard;
     private bool _loading = true;
@@ -37,11 +38,22 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         UpdateIntervalSlider.Minimum = AiQuotaSettings.MinStaggeredPollIntervalMinutes;
         UpdateIntervalSlider.Maximum = AiQuotaSettings.MaxStaggeredPollIntervalMinutes;
 
+        CarouselIntervalSlider.Minimum = AiQuotaSettings.MinCarouselIntervalSeconds;
+        CarouselIntervalSlider.Maximum = AiQuotaSettings.MaxCarouselIntervalSeconds;
+
+        FillFixedProviderBox();
+
         _updateIntervalTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromMilliseconds(240),
         };
         _updateIntervalTimer.Tick += OnUpdateIntervalTick;
+
+        _carouselIntervalTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(240),
+        };
+        _carouselIntervalTimer.Tick += OnCarouselIntervalTick;
 
         Refresh();
         _loading = false;
@@ -52,7 +64,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         bool wasLoading = _loading;
         _loading = true;
 
-        AiQuotaCapsuleSwitch.IsChecked = _session.Settings.Island.AiQuotaCapsuleEnabled;
+        AiQuotaCapsuleSwitch.IsChecked = _session.Settings.Island.AiQuota.Enabled;
 
         // 脚本推送频繁触发重绘，避免覆盖用户正在编辑的端口输入。
         if (!BridgePortBox.IsKeyboardFocusWithin)
@@ -68,11 +80,29 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
                 AiQuotaSettings.MaxStaggeredPollIntervalMinutes);
         }
 
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+
+        DisplayModeCarouselOption.IsChecked = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
+        DisplayModeSpreadOption.IsChecked = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.AllSpread;
+
+        SettingsWindow.SelectComboItemByTag(CarouselModeBox, quota.CarouselMode);
+        SettingsWindow.SelectComboItemByTag(FixedProviderBox, quota.FixedCarouselProvider);
+
+        if (!CarouselIntervalSlider.IsMouseCaptureWithin)
+        {
+            CarouselIntervalSlider.Value = Math.Clamp(
+                quota.CarouselIntervalSeconds,
+                AiQuotaSettings.MinCarouselIntervalSeconds,
+                AiQuotaSettings.MaxCarouselIntervalSeconds);
+        }
+
+        UpdateCarouselIntervalText();
         UpdateUpdateIntervalText();
 
         _loading = wasLoading;
 
         UpdateVisibility();
+        UpdateCarouselDependentState();
         UpdateBridgeStatus();
         RebuildCards();
     }
@@ -84,6 +114,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         _updateIntervalTimer.Stop();
         _updateIntervalTimer.Tick -= OnUpdateIntervalTick;
 
+        _carouselIntervalTimer.Stop();
+        _carouselIntervalTimer.Tick -= OnCarouselIntervalTick;
+
         foreach (ProviderCard card in _cards.Values)
         {
             DetachCard(card);
@@ -94,9 +127,102 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
     private void UpdateVisibility()
     {
-        UsageConfigGroup.Visibility = _session.Settings.Island.AiQuotaCapsuleEnabled
+        UsageConfigGroup.Visibility = _session.Settings.Island.AiQuota.Enabled
             ? Visibility.Visible
             : Visibility.Collapsed;
+    }
+
+    private void UpdateCarouselDependentState()
+    {
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+
+        // 全部铺开不轮播，轮播模式、间隔与固定来源三行随之禁用。
+        bool carousel = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
+        bool timed = carousel && quota.CarouselMode == AiQuotaCarouselMode.Timed;
+
+        CarouselModeBox.IsEnabled = carousel;
+        CarouselIntervalSlider.IsEnabled = timed;
+        CarouselIntervalText.Opacity = timed ? 1.0 : 0.5;
+
+        FixedProviderBox.IsEnabled = carousel && quota.CarouselMode == AiQuotaCarouselMode.Fixed;
+    }
+
+    private void OnDisplayModeChecked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !SettingsWindow.TryParseTag(sender, out AiQuotaCapsuleDisplayMode mode))
+        {
+            return;
+        }
+
+        _session.Settings.Island.AiQuota.CapsuleDisplayMode = mode;
+        UpdateCarouselDependentState();
+
+        // 展示模式直接改变岛体宽度，立即保存重排而不是等防抖。
+        ShowBridgeAction(_session.SaveAndApply());
+    }
+
+    private void OnCarouselModeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || !SettingsWindow.TryParseTag(CarouselModeBox.SelectedItem, out AiQuotaCarouselMode mode))
+        {
+            return;
+        }
+
+        _session.Settings.Island.AiQuota.CarouselMode = mode;
+        UpdateCarouselDependentState();
+        ShowBridgeAction(_session.SaveAndApply());
+    }
+
+    private void OnCarouselIntervalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        UpdateCarouselIntervalText();
+        _session.Settings.Island.AiQuota.CarouselIntervalSeconds = (int)Math.Round(e.NewValue);
+
+        _carouselIntervalTimer.Stop();
+        _carouselIntervalTimer.Start();
+    }
+
+    private void OnCarouselIntervalTick(object? sender, EventArgs e)
+    {
+        _carouselIntervalTimer.Stop();
+        ShowBridgeAction(_session.SaveAndApply());
+    }
+
+    private void OnFixedProviderChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || !SettingsWindow.TryParseTag(FixedProviderBox.SelectedItem, out AiQuotaProviderKind kind))
+        {
+            return;
+        }
+
+        _session.Settings.Island.AiQuota.FixedCarouselProvider = kind;
+        ShowBridgeAction(_session.SaveAndApply());
+    }
+
+    private void UpdateCarouselIntervalText()
+    {
+        CarouselIntervalText.Text = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{(int)Math.Round(CarouselIntervalSlider.Value)} 秒");
+    }
+
+    private void FillFixedProviderBox()
+    {
+        FixedProviderBox.Items.Clear();
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        {
+            FixedProviderBox.Items.Add(new ComboBoxItem
+            {
+                Content = AiQuotaSettingsText.ProviderName(kind),
+                Tag = kind.ToString(),
+            });
+        }
     }
 
     private void UpdateBridgeStatus()
@@ -440,9 +566,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             return;
         }
 
-        _session.Settings.Island.AiQuotaCapsuleEnabled = AiQuotaCapsuleSwitch.IsChecked == true;
+        _session.Settings.Island.AiQuota.Enabled = AiQuotaCapsuleSwitch.IsChecked == true;
         _session.SaveAndApply();
         UpdateVisibility();
+        UpdateCarouselDependentState();
     }
 
     private void OnAddAccountClick(object sender, RoutedEventArgs e)

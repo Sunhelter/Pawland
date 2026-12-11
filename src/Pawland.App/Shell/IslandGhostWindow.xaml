@@ -1,0 +1,33 @@
+<Window x:Class="Pawland.App.Shell.IslandGhostWindow"
+        x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pawland 贴边虚影"
+        Width="298"
+        Height="40"
+        AllowsTransparency="True"
+        Background="{x:Null}"
+        IsHitTestVisible="False"
+        ResizeMode="NoResize"
+        ShowActivated="False"
+        ShowInTaskbar="False"
+        Topmost="True"
+        WindowStyle="None">
+    <!-- 拖拽进入贴边阈值时展示刘海目标轮廓虚影，全程穿透不参与命中测试。 -->
+    <Grid IsHitTestVisible="False">
+        <Path x:Name="FillPath"
+              HorizontalAlignment="Left"
+              VerticalAlignment="Top"
+              Fill="{DynamicResource AccentFillColorDefaultBrush}"
+              Opacity="0.16"
+              Stretch="None" />
+
+        <Path x:Name="OutlinePath"
+              HorizontalAlignment="Left"
+              VerticalAlignment="Top"
+              Opacity="0.88"
+              Stretch="None"
+              Stroke="{DynamicResource AccentFillColorDefaultBrush}"
+              StrokeThickness="1.5" />
+    </Grid>
+</Window>

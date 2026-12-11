@@ -173,6 +173,11 @@ internal static unsafe partial class WindowingInterop
     internal const uint MOD_NOREPEAT = 0x4000;
     internal const uint VK_ESCAPE = 0x1B;
 
+    // 物理鼠标主键状态查询（兼容左右键交换）。
+    internal const int SM_SWAPBUTTON = 23;
+    internal const int VK_LBUTTON = 0x01;
+    internal const int VK_RBUTTON = 0x02;
+
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     internal static partial IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
 
@@ -235,6 +240,9 @@ internal static unsafe partial class WindowingInterop
     [LibraryImport("user32.dll", EntryPoint = "GetCursorPos", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetCursorPos(out POINT lpPoint);
+
+    [LibraryImport("user32.dll")]
+    internal static partial short GetAsyncKeyState(int vKey);
 
     [LibraryImport("user32.dll", EntryPoint = "RegisterHotKey", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

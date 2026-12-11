@@ -7,7 +7,7 @@ using Pawland.Native.Windowing;
 namespace Pawland.App.Shell;
 
 /// <summary>
-/// 悬浮胶囊态窗口
+/// 悬浮岛窗口
 /// </summary>
 internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
 {
@@ -75,7 +75,7 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
         int ringCount,
         int balanceCount)
     {
-        const IslandAppearance appearance = IslandAppearance.FloatingCapsule;
+        const IslandAppearance appearance = IslandAppearance.FloatingIsland;
 
         CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled, appearance, displayMode, ringCount, balanceCount);
 
@@ -118,10 +118,6 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
             WindowHost.TryMoveTo(Handle, position);
         }
     }
-
-    public void SetGhost(bool isGhost) => CapsuleContent.SetGhost(isGhost);
-
-    public void EndDragStateSilently() => _pointer.EndDragSilently();
 
     public void CancelPointerDrag() => _pointer.CancelDrag();
 

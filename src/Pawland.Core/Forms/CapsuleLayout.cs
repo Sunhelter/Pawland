@@ -17,7 +17,7 @@ public enum CapsuleSlot
 /// </summary>
 public static class CapsuleLayout
 {
-    public const double FloatingCapsuleHeight = 36.0;
+    public const double FloatingIslandHeight = 36.0;
 
     // 多出 4 DIP 用于刘海附着态的反向圆角过渡。
     public const double NotchAttachedHeight = 40.0;
@@ -65,7 +65,7 @@ public static class CapsuleLayout
     public const double NotchHorizontalFlareDip = 8.0;
 
     public static double HeightFor(IslandAppearance appearance)
-        => appearance == IslandAppearance.NotchAttached ? NotchAttachedHeight : FloatingCapsuleHeight;
+        => appearance == IslandAppearance.NotchAttached ? NotchAttachedHeight : FloatingIslandHeight;
 
     public static IReadOnlyList<CapsuleSlot> SlotsFor(bool weatherEnabled, bool quotaEnabled)
     {

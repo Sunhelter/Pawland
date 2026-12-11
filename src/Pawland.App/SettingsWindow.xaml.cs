@@ -35,12 +35,11 @@ internal sealed partial class SettingsWindow : Window
         };
         _hintTimer.Tick += OnHintTimerTick;
 
-        NavVersionText.Text = $"桌面伴侣 · v{Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1"}";
+        NavVersionText.Text = $"桌面灵动岛 · v{Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1"}";
 
         var entries = new List<NavEntry>
         {
             AddPage("通用设置", NavIcons.General, new GeneralPage(session)),
-            AddPage("陪伴外观", NavIcons.Pet, new PetPage()),
             AddPage("灵动岛", NavIcons.Island, new IslandPage(session)),
             AddPage("天气服务", NavIcons.Weather, new WeatherPage(session)),
             AddPage("模型用量", NavIcons.AiQuota, new AiQuotaPage(session)),
@@ -53,9 +52,9 @@ internal sealed partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// 同步小猫可见状态
+    /// 同步灵动岛拖拽后的定位形态
     /// </summary>
-    public void UpdatePetState(bool visible) => _session.NotifyPetVisibility(visible);
+    public void UpdateIslandPlacement() => _session.NotifyPlacementChanged();
 
     /// <summary>
     /// 在窗口顶部显示非模态提示
@@ -217,15 +216,6 @@ internal static class NavIcons
         "M 9 9.9 A 2.1 2.1 0 1 0 9 14.1 A 2.1 2.1 0 1 0 9 9.9 Z " +
         "M 3.5 18 H 12.9 M 17.1 18 H 20.5 " +
         "M 15 15.9 A 2.1 2.1 0 1 0 15 20.1 A 2.1 2.1 0 1 0 15 15.9 Z");
-
-    public static readonly Geometry Pet = Geometry.Parse(
-        "M 4.8 9 A 1.7 2.2 0 1 0 4.8 13.4 A 1.7 2.2 0 1 0 4.8 9 Z " +
-        "M 9.2 4.5 A 1.8 2.3 0 1 0 9.2 9.1 A 1.8 2.3 0 1 0 9.2 4.5 Z " +
-        "M 14.8 4.5 A 1.8 2.3 0 1 0 14.8 9.1 A 1.8 2.3 0 1 0 14.8 4.5 Z " +
-        "M 19.2 9 A 1.7 2.2 0 1 0 19.2 13.4 A 1.7 2.2 0 1 0 19.2 9 Z " +
-        "M 12 11.4 C 9.3 11.4 6.6 14.1 6.6 16.9 C 6.6 18.7 8.0 19.8 9.7 19.8 " +
-        "C 10.6 19.8 11.3 19.3 12 19.3 C 12.7 19.3 13.4 19.8 14.3 19.8 " +
-        "C 16.0 19.8 17.4 18.7 17.4 16.9 C 17.4 14.1 14.7 11.4 12 11.4 Z");
 
     public static readonly Geometry Island = Geometry.Parse(
         "M 6 4 H 18 A 2.5 2.5 0 0 1 20.5 6.5 V 17.5 A 2.5 2.5 0 0 1 18 20 " +

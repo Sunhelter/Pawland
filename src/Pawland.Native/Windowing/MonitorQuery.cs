@@ -58,6 +58,18 @@ public static class CursorQuery
 
         return new PixelPoint(point.X, point.Y);
     }
+
+    /// <summary>
+    /// 检查物理鼠标主键是否仍处于按下状态
+    /// </summary>
+    public static bool IsPrimaryButtonDown()
+    {
+        int button = NativeMethods.GetSystemMetrics(WindowingInterop.SM_SWAPBUTTON) != 0
+            ? WindowingInterop.VK_RBUTTON
+            : WindowingInterop.VK_LBUTTON;
+
+        return (WindowingInterop.GetAsyncKeyState(button) & 0x8000) != 0;
+    }
 }
 
 /// <summary>
@@ -76,7 +88,7 @@ public static class MonitorQuery
     public static MonitorInfo Primary
         => Describe(WindowingInterop.MonitorFromWindow(IntPtr.Zero, WindowingInterop.MONITOR_DEFAULTTOPRIMARY), dpi: 0);
 
-    // 小猫首次出现与显示器变化时的回退落点。
+    // 首次出现与显示器变化时的回退工作区。
     public static PixelRect PrimaryWorkArea => Primary.WorkArea;
 
     public static PixelRect PrimaryMonitorArea => Primary.Monitor;

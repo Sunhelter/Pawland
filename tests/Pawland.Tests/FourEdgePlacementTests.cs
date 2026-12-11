@@ -15,7 +15,7 @@ public sealed class FourEdgePlacementTests
     public void CapsuleFor_TopFloating_UsesConfiguredMargin()
     {
         PixelPoint position = IslandPlacement.CapsuleFor(
-            CapsuleSize, WorkArea, IslandDockEdge.Top, IslandAppearance.FloatingCapsule, 8.0);
+            CapsuleSize, WorkArea, IslandDockEdge.Top, IslandAppearance.FloatingIsland, 8.0);
 
         Assert.Equal(new PixelPoint(892.0, 8.0), position);
     }
@@ -24,7 +24,7 @@ public sealed class FourEdgePlacementTests
     public void CapsuleFor_BottomFloating_StaysInsideWorkArea()
     {
         PixelPoint position = IslandPlacement.CapsuleFor(
-            CapsuleSize, WorkArea, IslandDockEdge.Bottom, IslandAppearance.FloatingCapsule, 8.0);
+            CapsuleSize, WorkArea, IslandDockEdge.Bottom, IslandAppearance.FloatingIsland, 8.0);
 
         Assert.Equal(new PixelPoint(892.0, 996.0), position);
     }
@@ -33,9 +33,9 @@ public sealed class FourEdgePlacementTests
     public void CapsuleFor_LeftAndRightFloating_CenterVertically()
     {
         PixelPoint left = IslandPlacement.CapsuleFor(
-            CapsuleSize, WorkArea, IslandDockEdge.Left, IslandAppearance.FloatingCapsule, 8.0);
+            CapsuleSize, WorkArea, IslandDockEdge.Left, IslandAppearance.FloatingIsland, 8.0);
         PixelPoint right = IslandPlacement.CapsuleFor(
-            CapsuleSize, WorkArea, IslandDockEdge.Right, IslandAppearance.FloatingCapsule, 8.0);
+            CapsuleSize, WorkArea, IslandDockEdge.Right, IslandAppearance.FloatingIsland, 8.0);
 
         Assert.Equal(new PixelPoint(8.0, 502.0), left);
         Assert.Equal(new PixelPoint(1776.0, 502.0), right);
@@ -60,7 +60,7 @@ public sealed class FourEdgePlacementTests
     public void CapsuleFor_RejectsInvalidMargin(double margin)
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => IslandPlacement.CapsuleFor(
-            CapsuleSize, WorkArea, IslandDockEdge.Top, IslandAppearance.FloatingCapsule, margin));
+            CapsuleSize, WorkArea, IslandDockEdge.Top, IslandAppearance.FloatingIsland, margin));
     }
 
     [Fact]
@@ -154,43 +154,50 @@ public sealed class FourEdgePlacementTests
     }
 
     [Fact]
-    public void BottomEdgeHit_FormsIslandAndCentersOnWorkArea()
+    public void SwitchSizeCentered_PreservesCenterAndClampsToWorkArea()
     {
-        var window = new PixelRect(300.0, 1000.0, 200.0, 200.0);
+        var notchSize = new PixelSize(298.0, 40.0);
+        var floatingSize = new PixelSize(282.0, 36.0);
 
-        var options = new SnapOptions(SnapEdges.Bottom, SnapOptions.DefaultThresholdDip);
-        SnapEvaluation result = SnapEvaluator.Evaluate(
-            new PixelPoint(400.0, 1040.0),
-            window,
+        PixelPoint switched = IslandPlacement.SwitchSizeCentered(
+            new PixelPoint(811.0, 500.0),
+            notchSize,
+            floatingSize,
+            WorkArea);
+
+        Assert.Equal(new PixelPoint(819.0, 502.0), switched);
+
+        PixelPoint clamped = IslandPlacement.SwitchSizeCentered(
+            new PixelPoint(1900.0, 1020.0),
+            floatingSize,
+            notchSize,
+            WorkArea);
+
+        Assert.True(WorkAreaGeometry.FitsWithin(clamped, notchSize, WorkArea));
+    }
+
+    [Fact]
+    public void FlushAlongHorizontalEdge_KeepsHorizontalCenterAndClamps()
+    {
+        var notchSize = new PixelSize(298.0, 40.0);
+        var floatingSize = new PixelSize(282.0, 36.0);
+
+        PixelPoint top = IslandPlacement.FlushAlongHorizontalEdge(
+            new PixelPoint(300.0, 5.0),
+            floatingSize,
+            notchSize,
             WorkArea,
-            options,
-            new PixelSize(120.0, 36.0));
+            IslandDockEdge.Top);
 
-        Assert.Equal(SnapEdges.Bottom, result.Edge);
-        Assert.True(result.FormsIsland);
-        Assert.Equal(new PixelPoint(900.0, 1004.0), result.Position);
-    }
+        Assert.Equal(new PixelPoint(292.0, 0.0), top);
 
-    [Fact]
-    public void BottomEdgeBeyondThreshold_Misses()
-    {
-        var window = new PixelRect(300.0, 1065.0, 200.0, 200.0);
+        PixelPoint clampedBottom = IslandPlacement.FlushAlongHorizontalEdge(
+            new PixelPoint(1900.0, 1000.0),
+            floatingSize,
+            notchSize,
+            WorkArea,
+            IslandDockEdge.Bottom);
 
-        var options = new SnapOptions(SnapEdges.Bottom, SnapOptions.DefaultThresholdDip);
-        SnapEvaluation result = SnapEvaluator.Evaluate(
-            new PixelPoint(400.0, 1065.0), window, WorkArea, options);
-
-        Assert.Equal(SnapEvaluation.Miss, result);
-    }
-
-    [Fact]
-    public void SnapEdges_Bottom_IsOptInUntilAppAdapts()
-    {
-        SnapOptions options = SnapOptions.Default;
-
-        // 默认拖拽不会突然在底边成岛，符合 App 当前仅适配顶边 Flyout 的现状。
-        Assert.False(options.Allows(SnapEdges.Bottom));
-        Assert.True(options.Allows(SnapEdges.All));
-        Assert.True(new SnapOptions(SnapEdges.Bottom, SnapOptions.DefaultThresholdDip).Allows(SnapEdges.Bottom));
+        Assert.Equal(new PixelPoint(1622.0, 1000.0), clampedBottom);
     }
 }

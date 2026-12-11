@@ -4,23 +4,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="Transparent">
     <!--
-        收起态内容层：悬浮胶囊与物理刘海共用，槽位顺序固定为 Pawland 标识 · 天气 · 模型用量。
+        收起态内容层：悬浮岛与物理刘海共用，槽位顺序固定为 Pawland 标识 · 天气 · 模型用量。
         每个槽位宽度由 Core 的档位常量给定，内部内容居中，因此数值长度变化既不推开边界，
         也不会让分隔线左右跳动；窗口宽度只在槽位开关与展示模式变化时更新一次。
         天气与额度图标一律使用矢量，避免小字号下文字符号笔画粘连失真。
     -->
     <Grid>
-        <!-- 磁吸预览层：非分层窗口的窗口级透明度不会淡化 DWM 材质，用轻强调色填充表达落点。 -->
-        <Border x:Name="GhostFrame"
-                Margin="1"
-                Background="{DynamicResource AccentFillColorDefaultBrush}"
-                BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
-                BorderThickness="1.5"
-                CornerRadius="8"
-                IsHitTestVisible="False"
-                Opacity="0.18"
-                Visibility="Collapsed" />
-
         <StackPanel x:Name="SlotPanel"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"

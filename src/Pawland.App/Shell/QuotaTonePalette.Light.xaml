@@ -12,7 +12,7 @@
     <SolidColorBrush x:Key="QuotaToneCautionTextBrush" Color="#B45309" />
     <SolidColorBrush x:Key="QuotaToneCriticalBrush" Color="#BA1A1A" />
 
-    <!-- 悬浮胶囊：高通透白压在 Acrylic 之上。 -->
+    <!-- 悬浮岛：高通透白压在 Acrylic 之上。 -->
     <SolidColorBrush x:Key="CapsuleSurfaceTintBrush" Color="#E8FFFFFF" />
 
     <!-- 刘海附着态：分层透明窗口不吃 Acrylic，用高不透明实体底。 -->

@@ -29,6 +29,8 @@ public sealed class AiQuotaSettings
 
     public const int MaxBridgePort = 65535;
 
+    public bool Enabled { get; set; } = true;
+
     public bool GeminiWebEnabled { get; set; }
     public bool WorkBuddyEnabled { get; set; }
     public bool OpenCodeGoEnabled { get; set; }

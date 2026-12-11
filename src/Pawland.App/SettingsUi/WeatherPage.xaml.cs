@@ -123,7 +123,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         SelectInterval(weather.RefreshIntervalMinutes);
 
         QWeatherKeyBox.Clear();
-        WeatherCapsuleSwitch.IsChecked = _session.Settings.Island.WeatherCapsuleEnabled;
+        WeatherCapsuleSwitch.IsChecked = _session.Settings.Island.Weather.Enabled;
 
         CityBox.ItemsSource = null;
         CityBox.IsDropDownOpen = false;
@@ -546,7 +546,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         WeatherSettings weather = _session.Settings.Island.Weather;
         bool qweather = weather.Provider == WeatherProviderKind.QWeather;
 
-        WeatherConfigGroup.Visibility = _session.Settings.Island.WeatherCapsuleEnabled
+        WeatherConfigGroup.Visibility = _session.Settings.Island.Weather.Enabled
             ? Visibility.Visible
             : Visibility.Collapsed;
 
@@ -840,8 +840,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             return;
         }
 
-        // 天气模块关闭时保持网络静默，不触发自动定位请求。
-        if (!_session.Settings.Island.WeatherCapsuleEnabled
+        // 天气服务关闭时保持网络静默，不触发自动定位请求。
+        if (!_session.Settings.Island.Weather.Enabled
             || _session.Settings.Island.Weather.LocationMode != WeatherLocationMode.Auto)
         {
             return;
@@ -978,7 +978,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             return;
         }
 
-        _session.Settings.Island.WeatherCapsuleEnabled = WeatherCapsuleSwitch.IsChecked == true;
+        _session.Settings.Island.Weather.Enabled = WeatherCapsuleSwitch.IsChecked == true;
         Apply();
         EnsureAutoLocationProbe();
     }

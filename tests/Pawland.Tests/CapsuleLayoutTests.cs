@@ -12,7 +12,7 @@ public sealed class CapsuleLayoutTests
     [Fact]
     public void HeightFor_DependsOnAppearance()
     {
-        Assert.Equal(36.0, CapsuleLayout.HeightFor(IslandAppearance.FloatingCapsule));
+        Assert.Equal(36.0, CapsuleLayout.HeightFor(IslandAppearance.FloatingIsland));
         Assert.Equal(40.0, CapsuleLayout.HeightFor(IslandAppearance.NotchAttached));
     }
 
@@ -36,7 +36,7 @@ public sealed class CapsuleLayoutTests
         => Assert.Equal(
             expected,
             CapsuleLayout.WidthFor(
-                IslandAppearance.FloatingCapsule,
+                IslandAppearance.FloatingIsland,
                 weather,
                 quota,
                 AiQuotaCapsuleDisplayMode.SingleCarousel,
@@ -54,7 +54,7 @@ public sealed class CapsuleLayoutTests
                 Assert.Equal(
                     282.0,
                     CapsuleLayout.WidthFor(
-                        IslandAppearance.FloatingCapsule,
+                        IslandAppearance.FloatingIsland,
                         weatherEnabled: true,
                         quotaEnabled: true,
                         AiQuotaCapsuleDisplayMode.SingleCarousel,
@@ -100,7 +100,7 @@ public sealed class CapsuleLayoutTests
         => Assert.Equal(
             expected,
             CapsuleLayout.WidthFor(
-                IslandAppearance.FloatingCapsule,
+                IslandAppearance.FloatingIsland,
                 weather,
                 quota,
                 AiQuotaCapsuleDisplayMode.AllSpread,
@@ -117,7 +117,7 @@ public sealed class CapsuleLayoutTests
         foreach (AiQuotaCapsuleDisplayMode mode in Enum.GetValues<AiQuotaCapsuleDisplayMode>())
         {
             double capsule = CapsuleLayout.WidthFor(
-                IslandAppearance.FloatingCapsule,
+                IslandAppearance.FloatingIsland,
                 weather,
                 quota,
                 mode,
@@ -204,7 +204,7 @@ public sealed class CapsuleLayoutTests
         Assert.Equal(
             expected,
             CapsuleLayout.WidthFor(
-                IslandAppearance.FloatingCapsule,
+                IslandAppearance.FloatingIsland,
                 weatherEnabled: true,
                 quotaEnabled: true,
                 AiQuotaCapsuleDisplayMode.SingleCarousel,
@@ -216,7 +216,7 @@ public sealed class CapsuleLayoutTests
     public void FlyoutGap_IsZeroForNotchAndEightForFloating()
     {
         Assert.Equal(0.0, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.NotchAttached));
-        Assert.Equal(8.0, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.FloatingCapsule));
+        Assert.Equal(8.0, CapsuleLayout.FlyoutGapDipFor(IslandAppearance.FloatingIsland));
     }
 
     [Theory]

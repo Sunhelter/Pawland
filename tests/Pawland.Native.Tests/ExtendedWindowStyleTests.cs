@@ -14,6 +14,7 @@ public sealed class ExtendedWindowStyleTests
     public void Masks_MatchWin32Values()
     {
         Assert.Equal(0x0000_0080, ExtendedWindowStyle.ToolWindow);
+        Assert.Equal(0x0000_0020, ExtendedWindowStyle.Transparent);
         Assert.Equal(0x0800_0000, ExtendedWindowStyle.NoActivate);
         Assert.Equal(0x0000_0008, ExtendedWindowStyle.TopMost);
         Assert.Equal(0x0004_0000, ExtendedWindowStyle.AppWindow);

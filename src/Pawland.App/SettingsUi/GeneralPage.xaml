@@ -5,39 +5,13 @@
              xmlns:ui="clr-namespace:Pawland.App.SettingsUi"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        通用设置，对照 docs/design/03-1-settings-general.html：
-        标题下先给「桌面小猫」单张卡片，再按数据与日志、启动与主题、关于分成三组。
+        通用设置：按数据与日志、启动与主题、关于分成三组。
         开机自启动与主题手动切换暂未开放，统一标注为「即将推出」，不提供无效开关。
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="通用设置" />
 
-        <Border Margin="0,20,0,0" Style="{StaticResource SettingsCardStyle}">
-            <Border Style="{StaticResource SettingsRowStyle}">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Margin="0,0,16,0">
-                        <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="桌面小猫" />
-                        <TextBlock x:Name="PetStateText" Style="{StaticResource SettingsRowDescriptionStyle}" />
-                    </StackPanel>
-
-                    <Button x:Name="PetToggleButton"
-                            Grid.Column="1"
-                            Height="34"
-                            MinWidth="88"
-                            Padding="12,3"
-                            VerticalAlignment="Center"
-                            Click="OnPetToggleClick"
-                            Content="隐藏小猫" />
-                </Grid>
-            </Border>
-        </Border>
-
-        <StackPanel Style="{StaticResource SettingsSectionStyle}">
+        <StackPanel Margin="0,20,0,0">
             <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="数据与日志" />
             <Border Style="{StaticResource SettingsCardStyle}">
                 <StackPanel>
@@ -278,7 +252,7 @@
                         </Grid>
                         <TextBlock Margin="0,6,0,0"
                                    Style="{StaticResource SettingsRowDescriptionStyle}"
-                                   Text="Windows 11 桌面伴侣：桌面小猫与灵动岛自由切换，岛态承载天气与模型用量模块。" />
+                                   Text="Windows 11 桌面灵动岛：自动切换贴边刘海与悬浮岛，承载天气与模型用量模块。" />
                         <TextBlock Margin="0,4,0,0"
                                    Style="{StaticResource SettingsRowDescriptionStyle}"
                                    Text="以 MIT 许可开源。参考与移植说明见仓库根目录的 THIRD_PARTY_NOTICES.md；本程序不收集、不上传任何使用数据。" />

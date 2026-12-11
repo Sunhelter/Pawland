@@ -107,12 +107,6 @@ internal sealed partial class CapsuleContentView : UserControl
         UpdateSpreadSlot(entries);
     }
 
-    public void SetGhost(bool isGhost)
-    {
-        GhostFrame.Visibility = isGhost ? Visibility.Visible : Visibility.Collapsed;
-        SlotPanel.Opacity = isGhost ? 0.72 : 1.0;
-    }
-
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ApplyTheme();

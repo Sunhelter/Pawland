@@ -18,7 +18,6 @@ internal sealed class TrayIconHost : IDisposable
     private readonly HwndSource _messageSource;
     private readonly TrayIcon _icon;
 
-    private bool _petVisible = true;
     private bool _isMenuOpen;
     private bool _disposed;
 
@@ -36,15 +35,11 @@ internal sealed class TrayIconHost : IDisposable
         _icon.Clicked += OnIconClicked;
     }
 
-    public event EventHandler? TogglePetRequested;
-
     public event EventHandler? OpenSettingsRequested;
 
     public event EventHandler? ExitRequested;
 
     public void Show() => _icon.Show();
-
-    public void UpdatePetVisibility(bool visible) => _petVisible = visible;
 
     public void Dispose()
     {
@@ -86,7 +81,7 @@ internal sealed class TrayIconHost : IDisposable
 
         if (e.Kind == TrayIconClickKind.Left)
         {
-            Dispatch(() => TogglePetRequested?.Invoke(this, EventArgs.Empty));
+            Dispatch(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
             return;
         }
 
@@ -110,13 +105,11 @@ internal sealed class TrayIconHost : IDisposable
     private void ShowMenu(int screenX, int screenY)
     {
         uint selected;
-        uint toggleCommand;
         uint settingsCommand;
         uint exitCommand;
 
         using (var menu = new TrayContextMenu())
         {
-            toggleCommand = menu.AddItem(_petVisible ? "隐藏小猫" : "显示小猫");
             settingsCommand = menu.AddItem("设置…");
             menu.AddSeparator();
             exitCommand = menu.AddItem("退出 Pawland");
@@ -130,11 +123,7 @@ internal sealed class TrayIconHost : IDisposable
             return;
         }
 
-        if (selected == toggleCommand)
-        {
-            Dispatch(() => TogglePetRequested?.Invoke(this, EventArgs.Empty));
-        }
-        else if (selected == settingsCommand)
+        if (selected == settingsCommand)
         {
             Dispatch(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
         }

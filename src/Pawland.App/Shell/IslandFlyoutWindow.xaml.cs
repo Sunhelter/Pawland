@@ -91,6 +91,21 @@ internal sealed partial class IslandFlyoutWindow : Window
         RootPanel.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 
+    /// <summary>
+    /// 立即关闭展开卡片而不播放淡出动画
+    /// </summary>
+    public void HideImmediate()
+    {
+        _transitionId++;
+        RootPanel.BeginAnimation(UIElement.OpacityProperty, null);
+        RootPanel.Opacity = 0.0;
+
+        if (IsVisible)
+        {
+            Hide();
+        }
+    }
+
     public void MoveTo(PixelPoint position)
     {
         if (Handle != IntPtr.Zero)
