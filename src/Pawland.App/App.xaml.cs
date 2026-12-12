@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
@@ -27,6 +28,7 @@ public partial class App : Application
     private CapsuleComposition? _capsuleComposition;
     private CapsuleCoordinator? _capsuleCoordinator;
     private ISettingsStore? _settingsStore;
+    private PawlandStorageLocator? _storageLocator;
     private SingleInstanceGuard? _singleInstance;
     private PawlandSettings _settings = PawlandSettings.CreateDefault();
 
@@ -48,6 +50,10 @@ public partial class App : Application
         }
 
         _singleInstance.ActivationRequested += OnActivationRequested;
+
+        _storageLocator = CreateStorageLocator();
+        StorageLocationResolution storageResolution = _storageLocator.Resolve();
+        PawlandPaths.ConfigureSettingsDirectory(storageResolution.ActiveDirectory);
 
         // 配置读取失败时回退默认值，启动流程不中断。
         _settingsStore = CreateSettingsStore();
@@ -126,10 +132,19 @@ public partial class App : Application
                 _settingsStore?.FilePath,
                 _capsuleComposition,
                 _capsuleCoordinator,
-                ApplySettingsFromSession);
+                ApplySettingsFromSession,
+                _storageLocator,
+                TryRestartApplication);
 
             _settingsWindow = new SettingsWindow(session);
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            _settingsWindow.Closed += (_, _) =>
+            {
+                _settingsWindow = null;
+                if (_tray is null)
+                {
+                    Shutdown();
+                }
+            };
         }
 
         if (_settingsWindow.WindowState == WindowState.Minimized)
@@ -172,6 +187,65 @@ public partial class App : Application
 
     [SuppressMessage("Performance", "CA1859:Use concrete types when possible for improved performance", Justification = "组合根有意按 ISettingsStore 取用，保留替换实现与测试替身的接缝。")]
     private static ISettingsStore CreateSettingsStore() => new JsonSettingsStore(PawlandPaths.SettingsFile);
+
+    private static PawlandStorageLocator CreateStorageLocator() => new(
+        PawlandPaths.DefaultSettingsDirectory,
+        AppContext.BaseDirectory,
+        StartupRegistration.IsPackagedEnvironment());
+
+    private string? TryRestartApplication()
+    {
+        string? processPath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(processPath) || !File.Exists(processPath))
+        {
+            return "无法自动重启，请手动退出后重新启动 Pawland。";
+        }
+
+        if (_singleInstance is not null)
+        {
+            _singleInstance.ActivationRequested -= OnActivationRequested;
+        }
+
+        _shell?.Save();
+        _shell?.Dispose();
+        _shell = null;
+
+        _capsuleCoordinator?.DisposeSynchronously();
+        _capsuleCoordinator = null;
+
+        _capsuleComposition?.Dispose();
+        _capsuleComposition = null;
+
+        _tray?.Dispose();
+        _tray = null;
+
+        _singleInstance?.Dispose();
+        _singleInstance = null;
+
+        try
+        {
+            var startInfo = new ProcessStartInfo(processPath)
+            {
+                UseShellExecute = false,
+                WorkingDirectory = AppContext.BaseDirectory,
+            };
+
+            using Process? started = Process.Start(startInfo);
+            if (started is null)
+            {
+                return "无法自动重启，请手动退出后重新启动 Pawland。";
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
+            or IOException or NotSupportedException)
+        {
+            return "无法自动重启，请手动退出后重新启动 Pawland。";
+        }
+
+        _settingsWindow?.Close();
+        Shutdown();
+        return null;
+    }
 
     // 后台线程写入，切回界面线程写盘。
     private void PersistCurrentPlace(LocationPlace place, PlaceOrigin origin, DateTimeOffset? resolvedAt)

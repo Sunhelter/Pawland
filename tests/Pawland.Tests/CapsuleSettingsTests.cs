@@ -8,6 +8,7 @@ namespace Pawland.Tests;
 /// 胶囊相关配置的默认值、往返序列化、旧版兼容与边界裁剪（ADR-0005 / ADR-0007）。
 /// 每个测试使用独立临时目录，不触碰用户的 `%APPDATA%`。
 /// </summary>
+[Collection("PawlandPaths")]
 public sealed class CapsuleSettingsTests : IDisposable
 {
     private readonly string _directory;

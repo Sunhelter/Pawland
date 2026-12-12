@@ -195,6 +195,7 @@ internal sealed class IslandAppearanceJsonConverter : JsonConverter<IslandAppear
 [JsonSerializable(typeof(WeatherSettings))]
 [JsonSerializable(typeof(AiQuotaSettings))]
 [JsonSerializable(typeof(DiagnosticsSettings))]
+[JsonSerializable(typeof(StoragePointerConfig))]
 internal sealed partial class SettingsJsonContext : JsonSerializerContext
 {
 }
@@ -204,18 +205,60 @@ internal sealed partial class SettingsJsonContext : JsonSerializerContext
 /// </summary>
 public static class PawlandPaths
 {
+    private static readonly Lock DirectoryGate = new();
+    private static string? _configuredSettingsDirectory;
+
     public static string AppFolderName => AppBuildProfile.Current.AppFolderName;
     public const string SettingsFileName = "settings.json";
     public const string CredentialsFolderName = "credentials";
     public const string CacheFolderName = "cache";
     public const string LogsFolderName = "logs";
 
-    public static string SettingsDirectory => Path.Combine(
+    public static string DefaultSettingsDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         AppFolderName);
+
+    public static string SettingsDirectory
+    {
+        get
+        {
+            lock (DirectoryGate)
+            {
+                return _configuredSettingsDirectory ?? DefaultSettingsDirectory;
+            }
+        }
+    }
+
+    public static bool IsCustomSettingsDirectory
+        => !StoragePathRules.AreSameDirectory(SettingsDirectory, DefaultSettingsDirectory);
 
     public static string SettingsFile => Path.Combine(SettingsDirectory, SettingsFileName);
     public static string CredentialsDirectory => Path.Combine(SettingsDirectory, CredentialsFolderName);
     public static string CacheDirectory => Path.Combine(SettingsDirectory, CacheFolderName);
     public static string LogsDirectory => Path.Combine(SettingsDirectory, LogsFolderName);
+
+    /// <summary>
+    /// 设置当前进程生效的数据根目录
+    /// </summary>
+    public static void ConfigureSettingsDirectory(string directory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+
+        string normalized = StoragePathRules.NormalizeDirectoryPath(directory);
+        lock (DirectoryGate)
+        {
+            _configuredSettingsDirectory = normalized;
+        }
+    }
+
+    /// <summary>
+    /// 恢复使用默认数据根目录
+    /// </summary>
+    public static void ResetSettingsDirectory()
+    {
+        lock (DirectoryGate)
+        {
+            _configuredSettingsDirectory = null;
+        }
+    }
 }

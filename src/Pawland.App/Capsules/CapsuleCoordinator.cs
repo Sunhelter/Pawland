@@ -358,7 +358,14 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    public void Dispose()
+    public void Dispose() => DisposeCore(waitForBridge: false);
+
+    /// <summary>
+    /// 同步释放协调器并等待桥接监听完全关闭
+    /// </summary>
+    public void DisposeSynchronously() => DisposeCore(waitForBridge: true);
+
+    private void DisposeCore(bool waitForBridge)
     {
         if (_disposed)
         {
@@ -370,7 +377,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         // 先退订，避免释放后仍有回调。
         _composition.CurrentPlace.Changed -= OnCurrentPlaceChanged;
 
-        // 先解绑事件，再把释放交给后台线程。
+        // 先解绑事件，再停止桥接监听。
         QuotaBridgeServer? bridge = _bridge;
         _bridge = null;
         if (bridge is not null)
@@ -378,7 +385,15 @@ internal sealed class CapsuleCoordinator : IDisposable
             bridge.SnapshotIngested -= OnBridgeSnapshotIngested;
             bridge.Paired -= OnBridgeStateChanged;
             bridge.PlanChecked -= OnBridgeStateChanged;
-            _ = Task.Run(() => DisposeBridgeServer(bridge));
+
+            if (waitForBridge)
+            {
+                DisposeBridgeServer(bridge);
+            }
+            else
+            {
+                _ = Task.Run(() => DisposeBridgeServer(bridge));
+            }
         }
 
         // 先取消，在途等待与请求立即返回。

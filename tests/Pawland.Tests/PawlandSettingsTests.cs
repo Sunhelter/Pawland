@@ -7,6 +7,7 @@ namespace Pawland.Tests;
 /// <summary>
 /// 配置模型本身的约束：默认值、实例独立性与「不出现敏感字段」这条红线（ADR-0005）。
 /// </summary>
+[Collection("PawlandPaths")]
 public sealed class PawlandSettingsTests
 {
     [Fact]

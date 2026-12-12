@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using Microsoft.Win32;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 using Pawland.Native.Hosting;
@@ -16,11 +17,13 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 {
     private readonly SettingsSession _session;
     private readonly StartupRegistration _startupRegistration;
+    private readonly PawlandStorageLocator _storageLocator;
 
     private CancellationTokenSource? _startupOperationCts;
     private bool _loading = true;
     private bool _cleanupRunning;
     private bool _startupUpdating;
+    private bool _storageUpdating;
 
     public GeneralPage(SettingsSession session)
     {
@@ -32,15 +35,10 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
         AppBuildProfile profile = AppBuildProfile.Current;
         _startupRegistration = new StartupRegistration(profile.StartupTaskId, profile.StartupRegistryValueName);
-
-        // 展示数据根目录：配置、缓存、凭据与日志均位于此目录下。
-        ConfigPathText.Text = PawlandPaths.SettingsDirectory;
-
-        bool persisted = !string.IsNullOrEmpty(session.SettingsFilePath);
-        ConfigPathHint.Text = persisted
-            ? string.Empty
-            : "本次会话未启用配置存储，改动只在本次运行内生效。";
-        ConfigPathHint.Visibility = persisted ? Visibility.Collapsed : Visibility.Visible;
+        _storageLocator = session.StorageLocator ?? new PawlandStorageLocator(
+            PawlandPaths.DefaultSettingsDirectory,
+            AppContext.BaseDirectory,
+            StartupRegistration.IsPackagedEnvironment());
 
         string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1";
         VersionText.Text = AppBuildProfile.Current.IsDebug
@@ -54,6 +52,8 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
     {
         bool wasLoading = _loading;
         _loading = true;
+
+        UpdateStorageLocationUi();
 
         DiagnosticsSettings diagnostics = _session.Settings.Diagnostics;
 
@@ -83,6 +83,189 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
     private void OnOpenDataDirectoryClick(object sender, RoutedEventArgs e)
         => ShowError(SettingsSession.TryOpenDirectory(PawlandPaths.SettingsDirectory));
+
+    private async void OnChangeDataDirectoryClick(object sender, RoutedEventArgs e)
+    {
+        if (_storageUpdating)
+        {
+            return;
+        }
+
+        string activeDirectory = PawlandPaths.SettingsDirectory;
+        string initialDirectory = Directory.Exists(activeDirectory)
+            ? activeDirectory
+            : Directory.Exists(_storageLocator.DefaultDirectory)
+                ? _storageLocator.DefaultDirectory
+                : AppContext.BaseDirectory;
+
+        var dialog = new OpenFolderDialog
+        {
+            Title = "选择数据存储目录",
+            InitialDirectory = initialDirectory,
+            Multiselect = false,
+        };
+
+        Window? owner = Window.GetWindow(this);
+        bool? selected = owner is not null ? dialog.ShowDialog(owner) : dialog.ShowDialog();
+        if (selected != true)
+        {
+            return;
+        }
+
+        await SwitchStorageDirectoryAsync(dialog.FolderName, isRestoringDefault: false);
+    }
+
+    private async void OnRestoreDefaultDirectoryClick(object sender, RoutedEventArgs e)
+    {
+        if (_storageUpdating)
+        {
+            return;
+        }
+
+        await SwitchStorageDirectoryAsync(_storageLocator.DefaultDirectory, isRestoringDefault: true);
+    }
+
+    private async Task SwitchStorageDirectoryAsync(string targetDirectory, bool isRestoringDefault)
+    {
+        string sourceDirectory = PawlandPaths.SettingsDirectory;
+
+        if (isRestoringDefault && AreSamePath(sourceDirectory, _storageLocator.DefaultDirectory))
+        {
+            StoragePointerWriteResult resetResult = _storageLocator.ResetToDefault();
+            if (!resetResult.Succeeded)
+            {
+                ShowError(resetResult.ErrorMessage);
+                return;
+            }
+
+            _session.PendingStorageDirectory = null;
+            UpdateStorageLocationUi();
+            SettingsWindow.TryShowHint(this, "已恢复默认存储目录");
+            return;
+        }
+
+        StorageMigrationValidation validation = StorageDirectoryMigrator.ValidateTarget(sourceDirectory, targetDirectory);
+        if (!validation.IsValid || string.IsNullOrEmpty(validation.NormalizedTargetDirectory))
+        {
+            ShowError(validation.ErrorMessage);
+            return;
+        }
+
+        string normalizedTarget = validation.NormalizedTargetDirectory;
+        bool targetIsDefault = isRestoringDefault || AreSamePath(normalizedTarget, _storageLocator.DefaultDirectory);
+
+        ExistingTargetConfigPolicy policy = ExistingTargetConfigPolicy.OverwriteWithCurrent;
+        Window? owner = Window.GetWindow(this);
+        if (validation.TargetHasExistingSettings)
+        {
+            ExistingTargetConfigPolicy? choice = StoragePromptDialog.PromptConflict(owner, normalizedTarget);
+            if (choice is null)
+            {
+                return;
+            }
+
+            policy = choice.Value;
+        }
+
+        _storageUpdating = true;
+        SetStorageButtonsEnabled(false);
+
+        StorageMigrationResult migration;
+        try
+        {
+            migration = await Task.Run(
+                () => StorageDirectoryMigrator.Migrate(sourceDirectory, normalizedTarget, policy),
+                _session.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        finally
+        {
+            _storageUpdating = false;
+            if (!_session.IsClosed && IsLoaded)
+            {
+                SetStorageButtonsEnabled(true);
+            }
+        }
+
+        if (!migration.Succeeded)
+        {
+            ShowError(migration.ErrorMessage);
+            return;
+        }
+
+        StoragePointerWriteResult pointerResult = targetIsDefault
+            ? _storageLocator.ResetToDefault()
+            : _storageLocator.SaveTargetDirectory(normalizedTarget);
+
+        if (!pointerResult.Succeeded)
+        {
+            ShowError(pointerResult.ErrorMessage);
+            return;
+        }
+
+        _session.PendingStorageDirectory = normalizedTarget;
+        UpdateStorageLocationUi();
+
+        string restartMessage = targetIsDefault
+            ? $"已恢复默认存储目录「{normalizedTarget}」。需要重启 Pawland，全部功能才会切换到默认目录。"
+            : $"数据已迁移至「{normalizedTarget}」。需要重启 Pawland，全部功能才会切换到新目录。";
+
+        if (StoragePromptDialog.PromptRestart(owner, restartMessage))
+        {
+            ShowError(_session.TryRestartApplication());
+        }
+    }
+
+    private void UpdateStorageLocationUi()
+    {
+        string activeDirectory = PawlandPaths.SettingsDirectory;
+        ConfigPathText.Text = activeDirectory;
+
+        bool persisted = !string.IsNullOrEmpty(_session.SettingsFilePath);
+        string? pending = _session.PendingStorageDirectory;
+        bool hasPending = !string.IsNullOrWhiteSpace(pending) && !AreSamePath(pending, activeDirectory);
+
+        if (!persisted)
+        {
+            ConfigPathHint.Text = "本次会话未启用配置存储，改动只在本次运行内生效。";
+            ConfigPathHint.Visibility = Visibility.Visible;
+        }
+        else if (hasPending)
+        {
+            ConfigPathHint.Text = $"已准备迁移至「{pending}」，重启 Pawland 后生效";
+            ConfigPathHint.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ConfigPathHint.Text = string.Empty;
+            ConfigPathHint.Visibility = Visibility.Collapsed;
+        }
+
+        bool isActiveCustom = !AreSamePath(activeDirectory, _storageLocator.DefaultDirectory);
+        bool isPendingCustom = !string.IsNullOrWhiteSpace(pending)
+            && !AreSamePath(pending, _storageLocator.DefaultDirectory);
+        bool canRestoreDefault = hasPending ? isPendingCustom : isActiveCustom;
+
+        RestoreDefaultDirectoryButton.Visibility = canRestoreDefault
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void SetStorageButtonsEnabled(bool enabled)
+    {
+        RestoreDefaultDirectoryButton.IsEnabled = enabled;
+        ChangeDataDirectoryButton.IsEnabled = enabled;
+        OpenDataDirectoryButton.IsEnabled = enabled;
+    }
+
+    private static bool AreSamePath(string first, string second)
+        => string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(first)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(second)),
+            StringComparison.OrdinalIgnoreCase);
 
     private void OnLogLevelChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -412,6 +595,9 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         if (!_session.IsClosed)
         {
             CleanupResultText.Text = text;
+            CleanupResultText.Visibility = string.IsNullOrWhiteSpace(text)
+                ? Visibility.Collapsed
+                : Visibility.Visible;
         }
     }
 
