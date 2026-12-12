@@ -256,6 +256,12 @@ internal sealed class DailyLogFile
     {
         List<LogFileEntry> entries = [];
 
+        // 首次启动时日志目录尚未创建，提前返回可避免触发 DirectoryNotFoundException 异常路径。
+        if (!Directory.Exists(_directory))
+        {
+            return entries;
+        }
+
         try
         {
             foreach (string path in Directory.EnumerateFiles(_directory, FilePattern))

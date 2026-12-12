@@ -43,6 +43,13 @@ public sealed class WindowHostTests
         Assert.False(WindowHost.TryMoveTo(IntPtr.Zero, new PixelPoint(10, 20)));
     }
 
+    [Fact]
+    public void TryBringToFront_WithZeroOrBogusHandle_ReturnsFalse()
+    {
+        Assert.False(WindowHost.TryBringToFront(IntPtr.Zero));
+        Assert.False(WindowHost.TryBringToFront(new IntPtr(0x1234)));
+    }
+
     [Theory]
     [InlineData(double.NaN, 0.0)]
     [InlineData(0.0, double.PositiveInfinity)]

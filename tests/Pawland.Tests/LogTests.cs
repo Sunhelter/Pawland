@@ -122,6 +122,16 @@ public sealed class LogTests : IDisposable
     }
 
     [Fact]
+    public void Constructor_WhenDirectoryMissing_DoesNotThrowFirstChanceDirectoryNotFound()
+    {
+        IReadOnlyList<Exception> thrown = FirstChanceWatcher.Capture<DirectoryNotFoundException>(
+            () => _ = new Log(_directory, LogLevel.Error, RetentionPolicy.Default));
+
+        Assert.Empty(thrown);
+        Assert.False(Directory.Exists(_directory));
+    }
+
+    [Fact]
     public void Write_SwallowsDiskFailures()
     {
         Directory.CreateDirectory(_directory);

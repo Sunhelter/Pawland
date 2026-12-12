@@ -35,7 +35,10 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
             : "本次会话未启用配置存储，改动只在本次运行内生效。";
         ConfigPathHint.Visibility = persisted ? Visibility.Collapsed : Visibility.Visible;
 
-        VersionText.Text = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1";
+        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1";
+        VersionText.Text = AppBuildProfile.Current.IsDebug
+            ? $"{version} · 开发版"
+            : version;
         Refresh();
         _loading = false;
     }

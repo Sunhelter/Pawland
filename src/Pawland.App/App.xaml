@@ -4,7 +4,7 @@
              ShutdownMode="OnExplicitShutdown"
              ThemeMode="System">
     <!--
-        启用 .NET 10 WPF 原生 Fluent 主题（ADR-0006）：
+        启用 .NET 10 WPF 原生 Fluent 主题：
         支持跟随系统、浅色与深色三档外观（强调色始终跟随系统），不引入第三方 UI 库。
         这里只补字体资源、设置窗口的排版样式，以及独立于系统强调色的额度三档语义色；
         启动及切换主题时由 WindowMaterial 按当前配置同步 ThemeMode 与 QuotaTonePalette。

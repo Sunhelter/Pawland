@@ -10,7 +10,7 @@ internal static class QuotaBridgePages
 {
     public const string InstallUrl = "https://greasyfork.org/zh-CN/scripts/608986";
 
-    private const int DefaultPort = Settings.AiQuotaSettings.DefaultBridgePort;
+    private static int DefaultPort => Settings.AiQuotaSettings.DefaultBridgePort;
 
     // 两页共用的文档骨架与版式，各页只补充自身特有的规则。
     private const string BaseCss = """

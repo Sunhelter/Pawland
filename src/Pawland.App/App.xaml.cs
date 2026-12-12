@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Pawland.App.Capsules;
 using Pawland.App.SettingsUi;
@@ -9,6 +10,8 @@ using Pawland.App.Tray;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Location;
 using Pawland.Core.Settings;
+using Pawland.Native.Hosting;
+using Pawland.Native.Windowing;
 
 namespace Pawland.App;
 
@@ -24,11 +27,27 @@ public partial class App : Application
     private CapsuleComposition? _capsuleComposition;
     private CapsuleCoordinator? _capsuleCoordinator;
     private ISettingsStore? _settingsStore;
+    private SingleInstanceGuard? _singleInstance;
     private PawlandSettings _settings = PawlandSettings.CreateDefault();
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        AppBuildProfile profile = AppBuildProfile.Current;
+        _singleInstance = SingleInstanceGuard.Acquire(
+            profile.SingleInstanceMutexName,
+            profile.SingleInstanceActivationEventName);
+
+        if (!_singleInstance.IsPrimaryInstance)
+        {
+            _singleInstance.Dispose();
+            _singleInstance = null;
+            Shutdown();
+            return;
+        }
+
+        _singleInstance.ActivationRequested += OnActivationRequested;
 
         // 配置读取失败时回退默认值，启动流程不中断。
         _settingsStore = CreateSettingsStore();
@@ -59,6 +78,13 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (_singleInstance is not null)
+        {
+            _singleInstance.ActivationRequested -= OnActivationRequested;
+            _singleInstance.Dispose();
+            _singleInstance = null;
+        }
+
         _shell?.Save();
         _shell?.Dispose();
         _capsuleCoordinator?.Dispose();
@@ -105,8 +131,30 @@ public partial class App : Application
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 
+        if (_settingsWindow.WindowState == WindowState.Minimized)
+        {
+            _settingsWindow.WindowState = WindowState.Normal;
+        }
+
         _settingsWindow.Show();
         _settingsWindow.Activate();
+        WindowHost.TryBringToFront(new WindowInteropHelper(_settingsWindow).Handle);
+    }
+
+    private void OnActivationRequested(object? sender, EventArgs e)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+            {
+                OnOpenSettingsRequested(this, EventArgs.Empty);
+            }
+        });
     }
 
     private void ApplySettingsFromSession()

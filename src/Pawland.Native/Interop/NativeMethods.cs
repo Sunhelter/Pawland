@@ -173,6 +173,9 @@ internal static unsafe partial class WindowingInterop
     internal const uint MOD_NOREPEAT = 0x4000;
     internal const uint VK_ESCAPE = 0x1B;
 
+    // ShowWindow 还原最小化窗口命令。
+    internal const int SW_RESTORE = 9;
+
     // 物理鼠标主键状态查询（兼容左右键交换）。
     internal const int SM_SWAPBUTTON = 23;
     internal const int VK_LBUTTON = 0x01;
@@ -251,6 +254,18 @@ internal static unsafe partial class WindowingInterop
     [LibraryImport("user32.dll", EntryPoint = "UnregisterHotKey", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool IsIconic(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetForegroundWindow(IntPtr hWnd);
 }
 
 /// <summary>

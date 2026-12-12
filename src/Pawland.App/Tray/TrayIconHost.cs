@@ -1,4 +1,5 @@
 using System.Windows.Interop;
+using Pawland.Core.Settings;
 using Pawland.Native.Menu;
 using Pawland.Native.Tray;
 
@@ -31,7 +32,10 @@ internal sealed class TrayIconHost : IDisposable
         });
         _messageSource.AddHook(WndProc);
 
-        _icon = new TrayIcon(_messageSource.Handle, TrayCallbackMessage, iconPath, "Pawland · 爪爪岛");
+        string tooltip = AppBuildProfile.Current.IsDebug
+            ? "Pawland · 爪爪岛（开发版）"
+            : "Pawland · 爪爪岛";
+        _icon = new TrayIcon(_messageSource.Handle, TrayCallbackMessage, iconPath, tooltip);
         _icon.Clicked += OnIconClicked;
     }
 
