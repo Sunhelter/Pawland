@@ -109,12 +109,15 @@ public sealed class PawlandStorageTests : IDisposable
                         var info = new DirectoryInfo(protectedDir);
                         DirectorySecurity security = info.GetAccessControl();
                         security.SetAccessRuleProtection(isProtected: false, preserveInheritance: true);
-                        var identity = WindowsIdentity.GetCurrent().User!;
-                        security.RemoveAccessRuleAll(new FileSystemAccessRule(
-                            identity,
-                            FileSystemRights.WriteData | FileSystemRights.CreateFiles,
-                            AccessControlType.Deny));
-                        info.SetAccessControl(security);
+                        SecurityIdentifier? identity = WindowsIdentity.GetCurrent().User;
+                        if (identity is not null)
+                        {
+                            security.RemoveAccessRuleAll(new FileSystemAccessRule(
+                                identity,
+                                FileSystemRights.WriteData | FileSystemRights.CreateFiles,
+                                AccessControlType.Deny));
+                            info.SetAccessControl(security);
+                        }
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

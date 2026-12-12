@@ -190,6 +190,11 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
             }
         }
 
+        if (_session.IsClosed || !IsLoaded)
+        {
+            return;
+        }
+
         if (!migration.Succeeded)
         {
             ShowError(migration.ErrorMessage);
@@ -226,6 +231,15 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
         bool persisted = !string.IsNullOrEmpty(_session.SettingsFilePath);
         string? pending = _session.PendingStorageDirectory;
+        if (string.IsNullOrWhiteSpace(pending))
+        {
+            string resolvedDirectory = _storageLocator.Resolve().ActiveDirectory;
+            if (!AreSamePath(resolvedDirectory, activeDirectory))
+            {
+                pending = resolvedDirectory;
+            }
+        }
+
         bool hasPending = !string.IsNullOrWhiteSpace(pending) && !AreSamePath(pending, activeDirectory);
 
         if (!persisted)
