@@ -15,7 +15,7 @@
             <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="数据与日志" />
             <Border Style="{StaticResource SettingsCardStyle}">
                 <StackPanel>
-                    <!-- 文件位置：数据目录 + 打开入口 -->
+                    <!-- 文件位置：数据目录 + 恢复默认 / 更改 / 打开 -->
                     <Border Style="{StaticResource SettingsRowStyle}">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -33,12 +33,28 @@
                                            Visibility="Collapsed" />
                             </StackPanel>
 
-                            <Button Grid.Column="1"
-                                    Height="34"
-                                    Padding="12,3"
-                                    VerticalAlignment="Center"
-                                    Click="OnOpenDataDirectoryClick"
-                                    Content="打开" />
+                            <StackPanel Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Orientation="Horizontal">
+                                <Button x:Name="RestoreDefaultDirectoryButton"
+                                        Height="34"
+                                        Margin="0,0,8,0"
+                                        Padding="12,3"
+                                        Click="OnRestoreDefaultDirectoryClick"
+                                        Content="恢复默认"
+                                        Visibility="Collapsed" />
+                                <Button x:Name="ChangeDataDirectoryButton"
+                                        Height="34"
+                                        Margin="0,0,8,0"
+                                        Padding="12,3"
+                                        Click="OnChangeDataDirectoryClick"
+                                        Content="更改" />
+                                <Button x:Name="OpenDataDirectoryButton"
+                                        Height="34"
+                                        Padding="12,3"
+                                        Click="OnOpenDataDirectoryClick"
+                                        Content="打开" />
+                            </StackPanel>
                         </Grid>
                     </Border>
 
@@ -72,7 +88,7 @@
 
                     <Border Style="{StaticResource SettingsDividerStyle}" />
 
-                    <!-- 容量上限：数值 + 单位，超出即从最旧的文件开始清理 -->
+                    <!-- 容量上限：数值 + 单位 -->
                     <Border Style="{StaticResource SettingsRowStyle}">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -80,11 +96,10 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="容量上限" />
-                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="日志目录总大小超出上限时自动清理最旧文件" />
-                            </StackPanel>
+                            <TextBlock Margin="0,0,16,0"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsRowTitleStyle}"
+                                       Text="容量上限" />
 
                             <StackPanel Grid.Column="1"
                                         VerticalAlignment="Center"
@@ -125,11 +140,10 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
 
-                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="自动清理" />
-                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="自动删除超过保留期限的历史日志文件" />
-                            </StackPanel>
+                            <TextBlock Margin="0,0,16,0"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsRowTitleStyle}"
+                                       Text="自动清理" />
 
                             <StackPanel Grid.Column="1"
                                         VerticalAlignment="Center"
@@ -174,7 +188,7 @@
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="手动清理" />
                                 <TextBlock x:Name="CleanupResultText"
                                            Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="删除日志目录下全部按天日志文件" />
+                                           Visibility="Collapsed" />
                             </StackPanel>
 
                             <Button x:Name="CleanupButton"
@@ -200,11 +214,10 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="开机自启动" />
-                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="注册到当前用户的启动项，登录 Windows 后自动出现在桌面" />
-                            </StackPanel>
+                            <TextBlock Margin="0,0,16,0"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsRowTitleStyle}"
+                                       Text="开机自启动" />
                             <ToggleButton x:Name="RunAtStartupSwitch"
                                           Grid.Column="1"
                                           Checked="OnRunAtStartupChanged"
@@ -221,11 +234,10 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="主题" />
-                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="选择跟随系统、浅色或深色外观，切换后立即生效" />
-                            </StackPanel>
+                            <TextBlock Margin="0,0,16,0"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsRowTitleStyle}"
+                                       Text="主题" />
                             <Border x:Name="ThemeModeHost"
                                     Grid.Column="1"
                                     Style="{StaticResource SettingsSegmentHostStyle}">

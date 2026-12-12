@@ -23,6 +23,7 @@ internal interface ISettingsPage
 internal sealed class SettingsSession : IDisposable
 {
     private readonly Action? _onSettingsApplied;
+    private readonly Func<string?>? _onRestartRequested;
     private readonly CancellationTokenSource _lifetime = new();
 
     private bool _disposed;
@@ -33,7 +34,9 @@ internal sealed class SettingsSession : IDisposable
         string? settingsFilePath = null,
         CapsuleComposition? composition = null,
         CapsuleCoordinator? coordinator = null,
-        Action? onSettingsApplied = null)
+        Action? onSettingsApplied = null,
+        PawlandStorageLocator? storageLocator = null,
+        Func<string?>? onRestartRequested = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
@@ -43,6 +46,8 @@ internal sealed class SettingsSession : IDisposable
         Composition = composition;
         Coordinator = coordinator;
         _onSettingsApplied = onSettingsApplied;
+        StorageLocator = storageLocator;
+        _onRestartRequested = onRestartRequested;
 
         if (coordinator is not null)
         {
@@ -66,6 +71,10 @@ internal sealed class SettingsSession : IDisposable
     public CapsuleComposition? Composition { get; }
 
     public CapsuleCoordinator? Coordinator { get; }
+
+    public PawlandStorageLocator? StorageLocator { get; }
+
+    public string? PendingStorageDirectory { get; set; }
 
     // 后台线程触发 Changed 事件，订阅方需切回界面线程处理。
     public ICurrentPlaceService? CurrentPlace => Coordinator?.CurrentPlace;
@@ -134,6 +143,19 @@ internal sealed class SettingsSession : IDisposable
         // 即使写盘失败也继续应用，避免磁盘权限问题阻断当前会话。
         _onSettingsApplied?.Invoke();
         return error;
+    }
+
+    /// <summary>
+    /// 请求释放当前实例并重启应用
+    /// </summary>
+    public string? TryRestartApplication()
+    {
+        if (_disposed)
+        {
+            return null;
+        }
+
+        return _onRestartRequested?.Invoke() ?? "无法自动重启，请手动退出后重新启动 Pawland。";
     }
 
     /// <summary>

@@ -5,6 +5,7 @@ namespace Pawland.Tests;
 /// <summary>
 /// 正式版与开发版构建配置档隔离性测试：目录名、默认端口与单实例同步对象名校验。
 /// </summary>
+[Collection("PawlandPaths")]
 public sealed class AppBuildProfileTests
 {
     [Fact]
