@@ -6,7 +6,7 @@
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
         通用设置：按数据与日志、启动与主题、关于分成三组。
-        开机自启动与主题手动切换暂未开放，统一标注为「即将推出」，不提供无效开关。
+        日志保留策略与外观主题改动后即时写盘并生效；开机自启动暂未开放。
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="通用设置" />
@@ -222,10 +222,28 @@
                             <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="主题" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="界面始终跟随 Windows 深浅色与强调色，浅色 / 深色手动切换即将推出" />
+                                           Text="选择跟随系统、浅色或深色外观，切换后立即生效" />
                             </StackPanel>
-                            <Border Grid.Column="1" Style="{StaticResource SettingsPillStyle}">
-                                <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="即将推出" />
+                            <Border x:Name="ThemeModeHost"
+                                    Grid.Column="1"
+                                    Style="{StaticResource SettingsSegmentHostStyle}">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Checked="OnThemeModeChecked"
+                                                 Content="跟随系统"
+                                                 GroupName="ThemeMode"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="System" />
+                                    <RadioButton Checked="OnThemeModeChecked"
+                                                 Content="浅色"
+                                                 GroupName="ThemeMode"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Light" />
+                                    <RadioButton Checked="OnThemeModeChecked"
+                                                 Content="深色"
+                                                 GroupName="ThemeMode"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Dark" />
+                                </StackPanel>
                             </Border>
                         </Grid>
                     </Border>

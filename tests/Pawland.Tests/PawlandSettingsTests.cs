@@ -15,6 +15,7 @@ public sealed class PawlandSettingsTests
         PawlandSettings settings = PawlandSettings.CreateDefault();
 
         Assert.Equal(PawlandSettings.CurrentVersion, settings.Version);
+        Assert.Equal(AppThemeMode.System, settings.ThemeMode);
         Assert.False(settings.Startup.RunAtStartup);
         Assert.True(settings.Startup.CloseToTray);
         Assert.True(settings.Island.WeatherCapsuleEnabled);
@@ -44,6 +45,18 @@ public sealed class PawlandSettingsTests
         Assert.NotSame(first.Startup, second.Startup);
         Assert.NotSame(first.Island, second.Island);
         Assert.NotSame(first.Diagnostics, second.Diagnostics);
+    }
+
+    [Fact]
+    public void Normalize_UndefinedThemeMode_FallsBackToSystem()
+    {
+        var settings = new PawlandSettings { ThemeMode = (AppThemeMode)99 };
+
+        typeof(PawlandSettings)
+            .GetMethod("Normalize", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(settings, null);
+
+        Assert.Equal(AppThemeMode.System, settings.ThemeMode);
     }
 
     [Fact]

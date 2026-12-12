@@ -113,6 +113,7 @@ internal sealed partial class CapsuleContentView : UserControl
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ApplyTheme();
+        QuotaTonePalette.Changed -= OnPaletteChanged;
         QuotaTonePalette.Changed += OnPaletteChanged;
     }
 

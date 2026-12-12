@@ -58,6 +58,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         RetentionBox.Text = diagnostics.RetentionValue.ToString(CultureInfo.InvariantCulture);
         SelectSegment(MaxSizeUnitHost, diagnostics.MaxSizeUnit.ToString());
         SelectSegment(RetentionUnitHost, diagnostics.RetentionUnit.ToString());
+        SelectSegment(ThemeModeHost, _session.Settings.ThemeMode.ToString());
 
         _loading = wasLoading;
     }
@@ -131,6 +132,22 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         RetentionBox.Text = diagnostics.RetentionValue.ToString(CultureInfo.InvariantCulture);
 
         ApplyPolicyAndSave();
+    }
+
+    private void OnThemeModeChecked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !SettingsWindow.TryParseTag(sender, out AppThemeMode mode))
+        {
+            return;
+        }
+
+        if (_session.Settings.ThemeMode == mode)
+        {
+            return;
+        }
+
+        _session.Settings.ThemeMode = mode;
+        ShowError(_session.SaveAndApply());
     }
 
     private void OnMaxSizeCommitted(object? sender, EventArgs e)

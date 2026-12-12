@@ -30,11 +30,11 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        QuotaTonePalette.SyncWithSystem();
-
         // 配置读取失败时回退默认值，启动流程不中断。
         _settingsStore = CreateSettingsStore();
         _settings = _settingsStore.Load();
+
+        WindowMaterial.ApplyTheme(_settings.ThemeMode);
 
         // 由 App 持有，设置窗口复用同一组实例。
         _capsuleComposition = new CapsuleComposition(_settings, PersistCurrentPlace);
@@ -99,7 +99,7 @@ public partial class App : Application
                 _settingsStore?.FilePath,
                 _capsuleComposition,
                 _capsuleCoordinator,
-                () => _shell?.ApplySettings());
+                ApplySettingsFromSession);
 
             _settingsWindow = new SettingsWindow(session);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
@@ -107,6 +107,12 @@ public partial class App : Application
 
         _settingsWindow.Show();
         _settingsWindow.Activate();
+    }
+
+    private void ApplySettingsFromSession()
+    {
+        WindowMaterial.ApplyTheme(_settings.ThemeMode);
+        _shell?.ApplySettings();
     }
 
     private void OnExitRequested(object? sender, EventArgs e)
