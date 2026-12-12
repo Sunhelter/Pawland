@@ -204,7 +204,7 @@ internal sealed partial class SettingsJsonContext : JsonSerializerContext
 /// </summary>
 public static class PawlandPaths
 {
-    public const string AppFolderName = "Pawland";
+    public static string AppFolderName => AppBuildProfile.Current.AppFolderName;
     public const string SettingsFileName = "settings.json";
     public const string CredentialsFolderName = "credentials";
     public const string CacheFolderName = "cache";

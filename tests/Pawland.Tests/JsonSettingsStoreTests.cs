@@ -77,6 +77,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
         var store = new JsonSettingsStore(_settingsPath);
         var expected = new PawlandSettings
         {
+            ThemeMode = AppThemeMode.Dark,
             Startup = new StartupSettings { RunAtStartup = true, CloseToTray = false },
             Island = new IslandSettings
             {
@@ -95,6 +96,7 @@ public sealed class JsonSettingsStoreTests : IDisposable
         PawlandSettings actual = store.Load();
 
         Assert.Equal(expected.Version, actual.Version);
+        Assert.Equal(expected.ThemeMode, actual.ThemeMode);
         Assert.Equal(expected.Startup.RunAtStartup, actual.Startup.RunAtStartup);
         Assert.Equal(expected.Startup.CloseToTray, actual.Startup.CloseToTray);
         Assert.Equal(expected.Island.PositionMode, actual.Island.PositionMode);
@@ -120,6 +122,35 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         Assert.Contains("\"bottom\"", json, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\"notchAttached\"", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(AppThemeMode.System)]
+    [InlineData(AppThemeMode.Light)]
+    [InlineData(AppThemeMode.Dark)]
+    public void Save_ThenLoad_RoundTripsThemeModeAsString(AppThemeMode mode)
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        store.Save(new PawlandSettings { ThemeMode = mode });
+
+        string json = File.ReadAllText(_settingsPath);
+        PawlandSettings actual = store.Load();
+
+        Assert.Contains($"\"themeMode\": \"{mode}\"", json, StringComparison.Ordinal);
+        Assert.Equal(mode, actual.ThemeMode);
+    }
+
+    [Fact]
+    public void Load_WhenThemeModeOutOfRangeNumber_NormalizesToSystemWithoutQuarantining()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(_settingsPath, "{ \"version\": 1, \"themeMode\": 99 }");
+        var store = new JsonSettingsStore(_settingsPath);
+
+        PawlandSettings settings = store.Load();
+
+        Assert.Equal(AppThemeMode.System, settings.ThemeMode);
+        Assert.False(File.Exists(store.CorruptFilePath));
     }
 
     [Fact]
@@ -232,7 +263,9 @@ public sealed class JsonSettingsStoreTests : IDisposable
 
         Assert.False(settings.Startup.CloseToTray);
         Assert.Equal(PawlandSettings.CurrentVersion, settings.Version);
+        Assert.Equal(AppThemeMode.System, settings.ThemeMode);
         Assert.True(settings.Island.WeatherCapsuleEnabled);
+        Assert.False(File.Exists(store.CorruptFilePath));
     }
 
     [Fact]

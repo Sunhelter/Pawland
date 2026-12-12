@@ -22,7 +22,7 @@ public sealed class AiQuotaSettings
     public const int MaxAccountLabelLength = 24;
     public const string GoogleAccountLabelKey = "Google";
 
-    public const int DefaultBridgePort = 19820;
+    public static int DefaultBridgePort => AppBuildProfile.Current.DefaultBridgePort;
 
     // 避开需管理员权限的 1024 以下端口。
     public const int MinBridgePort = 1024;

@@ -108,7 +108,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         QuotaBridgeAuth auth,
         UserscriptQuotaIngestor ingestor,
         AiQuotaCapsuleService capsules,
-        int port = AiQuotaSettings.DefaultBridgePort,
+        int? port = null,
         Log? log = null,
         string? appVersion = null,
         Func<DateTimeOffset>? clock = null)
@@ -117,18 +117,20 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         ArgumentNullException.ThrowIfNull(ingestor);
         ArgumentNullException.ThrowIfNull(capsules);
 
-        if (port != 0 && port is < AiQuotaSettings.MinBridgePort or > AiQuotaSettings.MaxBridgePort)
+        int resolvedPort = port ?? AiQuotaSettings.DefaultBridgePort;
+
+        if (resolvedPort != 0 && resolvedPort is < AiQuotaSettings.MinBridgePort or > AiQuotaSettings.MaxBridgePort)
         {
             throw new ArgumentOutOfRangeException(
                 nameof(port),
-                port,
+                resolvedPort,
                 $"桥接端口只能是 0（由系统分配）或 {AiQuotaSettings.MinBridgePort} 到 {AiQuotaSettings.MaxBridgePort} 之间的整数。");
         }
 
         _auth = auth;
         _ingestor = ingestor;
         _capsules = capsules;
-        _port = port;
+        _port = resolvedPort;
         _log = log;
         _appVersion = string.IsNullOrWhiteSpace(appVersion) ? DefaultAppVersion() : appVersion.Trim();
         _clock = clock ?? (() => DateTimeOffset.Now);

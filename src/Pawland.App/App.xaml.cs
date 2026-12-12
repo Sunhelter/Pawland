@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Pawland.App.Capsules;
 using Pawland.App.SettingsUi;
@@ -9,6 +10,8 @@ using Pawland.App.Tray;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Location;
 using Pawland.Core.Settings;
+using Pawland.Native.Hosting;
+using Pawland.Native.Windowing;
 
 namespace Pawland.App;
 
@@ -24,17 +27,33 @@ public partial class App : Application
     private CapsuleComposition? _capsuleComposition;
     private CapsuleCoordinator? _capsuleCoordinator;
     private ISettingsStore? _settingsStore;
+    private SingleInstanceGuard? _singleInstance;
     private PawlandSettings _settings = PawlandSettings.CreateDefault();
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        QuotaTonePalette.SyncWithSystem();
+        AppBuildProfile profile = AppBuildProfile.Current;
+        _singleInstance = SingleInstanceGuard.Acquire(
+            profile.SingleInstanceMutexName,
+            profile.SingleInstanceActivationEventName);
+
+        if (!_singleInstance.IsPrimaryInstance)
+        {
+            _singleInstance.Dispose();
+            _singleInstance = null;
+            Shutdown();
+            return;
+        }
+
+        _singleInstance.ActivationRequested += OnActivationRequested;
 
         // 配置读取失败时回退默认值，启动流程不中断。
         _settingsStore = CreateSettingsStore();
         _settings = _settingsStore.Load();
+
+        WindowMaterial.ApplyTheme(_settings.ThemeMode);
 
         // 由 App 持有，设置窗口复用同一组实例。
         _capsuleComposition = new CapsuleComposition(_settings, PersistCurrentPlace);
@@ -59,11 +78,19 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        if (_singleInstance is not null)
+        {
+            _singleInstance.ActivationRequested -= OnActivationRequested;
+        }
+
         _shell?.Save();
         _shell?.Dispose();
         _capsuleCoordinator?.Dispose();
         _capsuleComposition?.Dispose();
         _tray?.Dispose();
+
+        _singleInstance?.Dispose();
+        _singleInstance = null;
 
         base.OnExit(e);
     }
@@ -99,14 +126,42 @@ public partial class App : Application
                 _settingsStore?.FilePath,
                 _capsuleComposition,
                 _capsuleCoordinator,
-                () => _shell?.ApplySettings());
+                ApplySettingsFromSession);
 
             _settingsWindow = new SettingsWindow(session);
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 
+        if (_settingsWindow.WindowState == WindowState.Minimized)
+        {
+            _settingsWindow.WindowState = WindowState.Normal;
+        }
+
         _settingsWindow.Show();
         _settingsWindow.Activate();
+        WindowHost.TryBringToFront(new WindowInteropHelper(_settingsWindow).Handle);
+    }
+
+    private void OnActivationRequested(object? sender, EventArgs e)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+            {
+                OnOpenSettingsRequested(this, EventArgs.Empty);
+            }
+        });
+    }
+
+    private void ApplySettingsFromSession()
+    {
+        WindowMaterial.ApplyTheme(_settings.ThemeMode);
+        _shell?.ApplySettings();
     }
 
     private void OnExitRequested(object? sender, EventArgs e)

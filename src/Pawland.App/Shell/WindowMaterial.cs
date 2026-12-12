@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Win32;
+using Pawland.Core.Settings;
 using Pawland.Native.Windowing;
 
 namespace Pawland.App.Shell;
@@ -17,6 +18,8 @@ internal static class WindowMaterial
 
     // WM_SETTINGCHANGE 中表示主题变化的分区名。
     private const string ImmersiveColorSet = "ImmersiveColorSet";
+
+    private static AppThemeMode _themeMode = AppThemeMode.System;
 
     internal static void MakeNonActivatingToolWindow(Window window)
     {
@@ -34,14 +37,79 @@ internal static class WindowMaterial
         DwmWindow.TrySetCornerPreference(handle, WindowCornerPreference.Round);
         DwmWindow.TrySetImmersiveDarkMode(handle, IsDarkMode());
 
-        // 深浅色是全局设置，窗口存活期间跟着变。
+        // 仅在跟随系统模式下响应系统颜色切换，关闭窗口时及时摘除钩子。
         if (PresentationSource.FromVisual(window) is HwndSource source)
         {
             source.AddHook(WndProc);
+            window.Closed += (_, _) =>
+            {
+                if (!source.IsDisposed)
+                {
+                    source.RemoveHook(WndProc);
+                }
+            };
         }
     }
 
-    internal static bool IsDarkMode()
+    /// <summary>
+    /// 统一应用外观主题模式并同步全部窗口与调色板
+    /// </summary>
+    internal static void ApplyTheme(AppThemeMode mode)
+    {
+        AppThemeMode normalized = Enum.IsDefined(mode) ? mode : AppThemeMode.System;
+        _themeMode = normalized;
+
+        if (Application.Current is { } app)
+        {
+            ThemeMode target = ToWpfThemeMode(normalized);
+            if (app.ThemeMode != target)
+            {
+                app.ThemeMode = target;
+            }
+        }
+
+        SyncThemeVisuals();
+    }
+
+    internal static bool IsDarkMode() => _themeMode switch
+    {
+        AppThemeMode.Light => false,
+        AppThemeMode.Dark => true,
+        _ => IsSystemDarkMode(),
+    };
+
+    private static void SyncThemeVisuals()
+    {
+        bool dark = IsDarkMode();
+        RefreshAllWindowsDwmDarkMode(dark);
+        QuotaTonePalette.Apply(dark);
+    }
+
+    private static void RefreshAllWindowsDwmDarkMode(bool dark)
+    {
+        if (Application.Current is not { } app)
+        {
+            return;
+        }
+
+        foreach (Window window in app.Windows)
+        {
+            IntPtr handle = new WindowInteropHelper(window).Handle;
+            if (handle != IntPtr.Zero)
+            {
+                DwmWindow.TrySetImmersiveDarkMode(handle, dark);
+            }
+        }
+    }
+
+    private static ThemeMode ToWpfThemeMode(AppThemeMode mode) => mode switch
+    {
+        AppThemeMode.Light => ThemeMode.Light,
+        AppThemeMode.Dark => ThemeMode.Dark,
+        _ => ThemeMode.System,
+    };
+
+    private static bool IsSystemDarkMode()
     {
         try
         {
@@ -64,10 +132,15 @@ internal static class WindowMaterial
     {
         if (msg == WindowMessage.SettingChange && IsColorThemeChange(lParam))
         {
-            DwmWindow.TrySetImmersiveDarkMode(hwnd, IsDarkMode());
-
-            // 语义色自备深浅两份，需要同步替换。
-            QuotaTonePalette.SyncWithSystem();
+            if (_themeMode == AppThemeMode.System)
+            {
+                SyncThemeVisuals();
+            }
+            else
+            {
+                // 固定浅色或深色时保持当前窗口的 DWM 明暗属性，不被系统主题反向覆盖。
+                DwmWindow.TrySetImmersiveDarkMode(hwnd, IsDarkMode());
+            }
         }
 
         return IntPtr.Zero;

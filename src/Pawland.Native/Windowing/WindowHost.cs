@@ -142,6 +142,21 @@ public static class WindowHost
                 | WindowingInterop.SWP_NOACTIVATE);
     }
 
+    public static bool TryBringToFront(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        if (WindowingInterop.IsIconic(handle))
+        {
+            WindowingInterop.ShowWindow(handle, WindowingInterop.SW_RESTORE);
+        }
+
+        return WindowingInterop.SetForegroundWindow(handle);
+    }
+
     public static bool TryMoveTo(IntPtr handle, PixelPoint position)
     {
         if (handle == IntPtr.Zero || !double.IsFinite(position.X) || !double.IsFinite(position.Y))

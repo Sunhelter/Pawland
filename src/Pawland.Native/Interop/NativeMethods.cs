@@ -90,6 +90,19 @@ internal static partial class NativeMethods
 }
 
 /// <summary>
+/// 进程宿主与打包环境 Win32 声明
+/// </summary>
+internal static partial class HostingInterop
+{
+    internal const int ERROR_SUCCESS = 0;
+    internal const int ERROR_INSUFFICIENT_BUFFER = 122;
+    internal const int APPMODEL_ERROR_NO_PACKAGE = 15700;
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial int GetCurrentPackageFullName(ref uint packageFullNameLength, IntPtr packageFullName);
+}
+
+/// <summary>
 /// DPAPI 凭据加解密声明
 /// </summary>
 internal static partial class CryptoInterop
@@ -173,6 +186,9 @@ internal static unsafe partial class WindowingInterop
     internal const uint MOD_NOREPEAT = 0x4000;
     internal const uint VK_ESCAPE = 0x1B;
 
+    // ShowWindow 还原最小化窗口命令。
+    internal const int SW_RESTORE = 9;
+
     // 物理鼠标主键状态查询（兼容左右键交换）。
     internal const int SM_SWAPBUTTON = 23;
     internal const int VK_LBUTTON = 0x01;
@@ -251,6 +267,18 @@ internal static unsafe partial class WindowingInterop
     [LibraryImport("user32.dll", EntryPoint = "UnregisterHotKey", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool IsIconic(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetForegroundWindow(IntPtr hWnd);
 }
 
 /// <summary>

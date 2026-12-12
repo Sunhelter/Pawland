@@ -38,10 +38,10 @@ public sealed class QuotaBridgeSettingsTests : IDisposable
     {
         AiQuotaSettings quota = PawlandSettings.CreateDefault().Island.AiQuota;
 
-        Assert.Equal(19820, AiQuotaSettings.DefaultBridgePort);
+        Assert.Equal(AppBuildProfile.Current.DefaultBridgePort, AiQuotaSettings.DefaultBridgePort);
         Assert.Equal(1024, AiQuotaSettings.MinBridgePort);
         Assert.Equal(65535, AiQuotaSettings.MaxBridgePort);
-        Assert.Equal(AiQuotaSettings.DefaultBridgePort, quota.BridgePort);
+        Assert.Equal(AppBuildProfile.Current.DefaultBridgePort, quota.BridgePort);
     }
 
     [Fact]

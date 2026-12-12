@@ -12,6 +12,7 @@ public sealed class PawlandSettings
     public const int CurrentVersion = 1;
 
     public int Version { get; set; } = CurrentVersion;
+    public AppThemeMode ThemeMode { get; set; } = AppThemeMode.System;
     public StartupSettings Startup { get; set; } = new();
     public IslandSettings Island { get; set; } = new();
     public DiagnosticsSettings Diagnostics { get; set; } = new();
@@ -23,6 +24,11 @@ public sealed class PawlandSettings
         if (Version < 1)
         {
             Version = CurrentVersion;
+        }
+
+        if (!Enum.IsDefined(ThemeMode))
+        {
+            ThemeMode = AppThemeMode.System;
         }
 
         Startup ??= new StartupSettings();
@@ -175,4 +181,14 @@ public enum AiQuotaCarouselMode
     OnLatestRefresh = 0,
     Timed = 1,
     Fixed = 2,
+}
+
+/// <summary>
+/// 应用外观主题模式
+/// </summary>
+public enum AppThemeMode
+{
+    System = 0,
+    Light = 1,
+    Dark = 2,
 }

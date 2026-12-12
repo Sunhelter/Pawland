@@ -17,11 +17,6 @@ internal static class QuotaTonePalette
     /// </summary>
     internal static event EventHandler? Changed;
 
-    /// <summary>
-    /// 同步系统主题
-    /// </summary>
-    internal static void SyncWithSystem() => Apply(dark: WindowMaterial.IsDarkMode());
-
     internal static void Apply(bool dark)
     {
         if (Application.Current is not { } app)
@@ -84,15 +79,17 @@ internal static class QuotaTonePalette
         return null;
     }
 
-    // 资源替换不会让自绘元素失效，逐个窗口刷新。
+    // 资源替换不会让自绘元素失效，逐个窗口刷新（含隐藏待命窗口）。
     private static void InvalidateSelfDrawnVisuals()
     {
-        foreach (Window window in Application.Current.Windows)
+        if (Application.Current is not { } app)
         {
-            if (window.IsVisible)
-            {
-                Invalidate(window);
-            }
+            return;
+        }
+
+        foreach (Window window in app.Windows)
+        {
+            Invalidate(window);
         }
     }
 

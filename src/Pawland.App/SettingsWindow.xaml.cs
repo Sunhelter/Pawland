@@ -6,6 +6,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
+using Pawland.Core.Settings;
 using Pawland.Native.Windowing;
 
 namespace Pawland.App;
@@ -35,7 +36,15 @@ internal sealed partial class SettingsWindow : Window
         };
         _hintTimer.Tick += OnHintTimerTick;
 
-        NavVersionText.Text = $"桌面灵动岛 · v{Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1"}";
+        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1";
+        if (AppBuildProfile.Current.IsDebug)
+        {
+            Title = "Pawland 设置（开发版）";
+        }
+
+        NavVersionText.Text = AppBuildProfile.Current.IsDebug
+            ? $"桌面灵动岛 · v{version} · 开发版"
+            : $"桌面灵动岛 · v{version}";
 
         var entries = new List<NavEntry>
         {
