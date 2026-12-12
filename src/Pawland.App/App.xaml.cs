@@ -81,8 +81,6 @@ public partial class App : Application
         if (_singleInstance is not null)
         {
             _singleInstance.ActivationRequested -= OnActivationRequested;
-            _singleInstance.Dispose();
-            _singleInstance = null;
         }
 
         _shell?.Save();
@@ -90,6 +88,9 @@ public partial class App : Application
         _capsuleCoordinator?.Dispose();
         _capsuleComposition?.Dispose();
         _tray?.Dispose();
+
+        _singleInstance?.Dispose();
+        _singleInstance = null;
 
         base.OnExit(e);
     }

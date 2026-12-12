@@ -31,6 +31,14 @@ public sealed class AppBuildProfileTests
         Assert.StartsWith(@"Local\", release.SingleInstanceActivationEventName, StringComparison.Ordinal);
         Assert.StartsWith(@"Local\", debug.SingleInstanceActivationEventName, StringComparison.Ordinal);
         Assert.NotEqual(release.SingleInstanceActivationEventName, debug.SingleInstanceActivationEventName);
+
+        Assert.Equal("Pawland", release.StartupTaskId);
+        Assert.Equal("Pawland-Dev", debug.StartupTaskId);
+        Assert.NotEqual(release.StartupTaskId, debug.StartupTaskId);
+
+        Assert.Equal("Pawland", release.StartupRegistryValueName);
+        Assert.Equal("Pawland-Dev", debug.StartupRegistryValueName);
+        Assert.NotEqual(release.StartupRegistryValueName, debug.StartupRegistryValueName);
     }
 
     [Fact]

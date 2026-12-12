@@ -17,19 +17,26 @@ public sealed class AppBuildProfile
     public const string ReleaseActivationEventName = @"Local\Pawland.SingleInstance.Activate";
     public const string DebugActivationEventName = @"Local\Pawland.SingleInstance.Activate.Dev";
 
+    public const string ReleaseStartupId = "Pawland";
+    public const string DebugStartupId = "Pawland-Dev";
+
     public static AppBuildProfile Release { get; } = new(
         isDebug: false,
         ReleaseAppFolderName,
         ReleaseDefaultBridgePort,
         ReleaseMutexName,
-        ReleaseActivationEventName);
+        ReleaseActivationEventName,
+        ReleaseStartupId,
+        ReleaseStartupId);
 
     public static AppBuildProfile Debug { get; } = new(
         isDebug: true,
         DebugAppFolderName,
         DebugDefaultBridgePort,
         DebugMutexName,
-        DebugActivationEventName);
+        DebugActivationEventName,
+        DebugStartupId,
+        DebugStartupId);
 
     public static AppBuildProfile Current { get; } =
 #if DEBUG
@@ -43,13 +50,17 @@ public sealed class AppBuildProfile
         string appFolderName,
         int defaultBridgePort,
         string singleInstanceMutexName,
-        string singleInstanceActivationEventName)
+        string singleInstanceActivationEventName,
+        string startupTaskId,
+        string startupRegistryValueName)
     {
         IsDebug = isDebug;
         AppFolderName = appFolderName;
         DefaultBridgePort = defaultBridgePort;
         SingleInstanceMutexName = singleInstanceMutexName;
         SingleInstanceActivationEventName = singleInstanceActivationEventName;
+        StartupTaskId = startupTaskId;
+        StartupRegistryValueName = startupRegistryValueName;
     }
 
     public bool IsDebug { get; }
@@ -61,6 +72,10 @@ public sealed class AppBuildProfile
     public string SingleInstanceMutexName { get; }
 
     public string SingleInstanceActivationEventName { get; }
+
+    public string StartupTaskId { get; }
+
+    public string StartupRegistryValueName { get; }
 
     public static AppBuildProfile ForBuild(bool isDebug) => isDebug ? Debug : Release;
 }

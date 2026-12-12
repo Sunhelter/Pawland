@@ -6,7 +6,7 @@
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
         通用设置：按数据与日志、启动与主题、关于分成三组。
-        日志保留策略与外观主题改动后即时写盘并生效；开机自启动暂未开放。
+        日志保留策略、开机自启动与外观主题改动后即时写盘并生效。
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="通用设置" />
@@ -205,9 +205,11 @@
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="注册到当前用户的启动项，登录 Windows 后自动出现在桌面" />
                             </StackPanel>
-                            <Border Grid.Column="1" Style="{StaticResource SettingsPillStyle}">
-                                <TextBlock Style="{StaticResource SettingsPillTextStyle}" Text="即将推出" />
-                            </Border>
+                            <ToggleButton x:Name="RunAtStartupSwitch"
+                                          Grid.Column="1"
+                                          Checked="OnRunAtStartupChanged"
+                                          Style="{StaticResource SettingsSwitchStyle}"
+                                          Unchecked="OnRunAtStartupChanged" />
                         </Grid>
                     </Border>
 

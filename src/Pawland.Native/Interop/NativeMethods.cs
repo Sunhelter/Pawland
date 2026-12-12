@@ -90,6 +90,19 @@ internal static partial class NativeMethods
 }
 
 /// <summary>
+/// 进程宿主与打包环境 Win32 声明
+/// </summary>
+internal static partial class HostingInterop
+{
+    internal const int ERROR_SUCCESS = 0;
+    internal const int ERROR_INSUFFICIENT_BUFFER = 122;
+    internal const int APPMODEL_ERROR_NO_PACKAGE = 15700;
+
+    [LibraryImport("kernel32.dll")]
+    internal static partial int GetCurrentPackageFullName(ref uint packageFullNameLength, IntPtr packageFullName);
+}
+
+/// <summary>
 /// DPAPI 凭据加解密声明
 /// </summary>
 internal static partial class CryptoInterop
