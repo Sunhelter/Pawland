@@ -267,21 +267,27 @@
                                 <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                     <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="篡改猴同步脚本" />
 
-                                    <StackPanel Margin="0,4,0,0" Orientation="Horizontal">
+                                    <Grid Margin="0,4,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
                                         <Ellipse x:Name="BridgeStatusDot"
                                                  Width="8"
                                                  Height="8"
-                                                 Margin="0,0,8,0"
-                                                 VerticalAlignment="Center"
+                                                 Margin="0,4,8,0"
+                                                 VerticalAlignment="Top"
                                                  Fill="{DynamicResource TextFillColorTertiaryBrush}" />
 
                                         <TextBlock x:Name="BridgeStatusText"
+                                                   Grid.Column="1"
                                                    VerticalAlignment="Center"
                                                    FontSize="12"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                    TextWrapping="Wrap"
                                                    Typography.NumeralAlignment="Tabular" />
-                                    </StackPanel>
+                                    </Grid>
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="1"

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Pawland.Core.AiQuota;
+using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
@@ -121,6 +122,76 @@ public sealed class SettingsPanelTextTests
         Assert.Equal(
             AiQuotaSettingsText.BridgeUnpaired,
             AiQuotaSettingsText.FormatBridgeStatus(true, 0, null, null, null, null, 60));
+    }
+
+    [Fact]
+    public void ResolveBridgeScriptActivity_ClassifiesIdleOnlineAndStaleStates()
+    {
+        Assert.Equal(
+            BridgeScriptActivity.Unavailable,
+            AiQuotaSettingsText.ResolveBridgeScriptActivity(false, 19820, null, LocalSyncAt, 60, LocalSyncAt));
+
+        Assert.Equal(
+            BridgeScriptActivity.Unavailable,
+            AiQuotaSettingsText.ResolveBridgeScriptActivity(true, 0, null, LocalSyncAt, 60, LocalSyncAt));
+
+        Assert.Equal(
+            BridgeScriptActivity.Unavailable,
+            AiQuotaSettingsText.ResolveBridgeScriptActivity(true, 19820, "端口冲突", LocalSyncAt, 60, LocalSyncAt));
+
+        Assert.Equal(
+            BridgeScriptActivity.Idle,
+            AiQuotaSettingsText.ResolveBridgeScriptActivity(true, 19820, null, null, 60, LocalSyncAt));
+
+        TimeSpan grace = AiQuotaSettingsText.ComputeScriptGracePeriod(60);
+        Assert.Equal(TimeSpan.FromSeconds(135), grace);
+
+        Assert.Equal(
+            BridgeScriptActivity.Online,
+            AiQuotaSettingsText.ResolveBridgeScriptActivity(true, 19820, null, LocalSyncAt, 60, LocalSyncAt.Add(grace)));
+
+        Assert.Equal(
+            BridgeScriptActivity.Stale,
+            AiQuotaSettingsText.ResolveBridgeScriptActivity(true, 19820, null, LocalSyncAt, 60, LocalSyncAt.Add(grace).AddSeconds(1)));
+    }
+
+    [Fact]
+    public void FormatBridgeStatus_WithRuntimeState_ReflectsScriptHeartbeatAndOffline()
+    {
+        string idle = AiQuotaSettingsText.FormatBridgeStatus(
+            paired: true,
+            port: 19820,
+            failureReason: null,
+            state: QuotaBridgeRuntimeState.Empty,
+            now: LocalSyncAt);
+        Assert.Contains("未检测到脚本轮询", idle, StringComparison.Ordinal);
+
+        var onlineState = new QuotaBridgeRuntimeState(
+            LastSyncAt: LocalSyncAt,
+            LastScriptVersion: "0.3.3",
+            LastSyncedProvider: AiQuotaProviderKind.GeminiWeb,
+            LastPlanCheckAt: LocalSyncAt.AddSeconds(40),
+            ScriptPollIntervalSeconds: 60);
+
+        string online = AiQuotaSettingsText.FormatBridgeStatus(
+            paired: true,
+            port: 19820,
+            failureReason: null,
+            state: onlineState,
+            now: LocalSyncAt.AddSeconds(65));
+        Assert.Equal(
+            "脚本在线 · v0.3.3 · 心跳 25 秒前 · 每 60 秒轮询 · 最近同步 1 分钟前（Gemini）",
+            online);
+
+        string stale = AiQuotaSettingsText.FormatBridgeStatus(
+            paired: true,
+            port: 19820,
+            failureReason: null,
+            state: onlineState,
+            now: LocalSyncAt.AddMinutes(5));
+        Assert.Equal(
+            "脚本已离线 · v0.3.3 · 上次心跳 4 分钟前 · 请保持已匹配网页开启 · 最近同步 5 分钟前（Gemini）",
+            stale);
     }
 
     [Fact]

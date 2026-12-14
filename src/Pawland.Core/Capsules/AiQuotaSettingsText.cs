@@ -208,6 +208,117 @@ public static class AiQuotaSettingsText
             : QueueButtonWaiting;
 
     /// <summary>
+    /// 计算脚本轮询在线宽限时长
+    /// </summary>
+    public static TimeSpan ComputeScriptGracePeriod(int? scriptPollIntervalSeconds)
+    {
+        int pollSeconds = Math.Clamp(
+            scriptPollIntervalSeconds ?? QuotaBridgeProtocol.DefaultPollIntervalSeconds,
+            QuotaBridgeProtocol.MinPollIntervalSeconds,
+            QuotaBridgeProtocol.MaxPollIntervalSeconds);
+
+        // 留足双倍轮询周期与后台标签页定时器抖动余量，避免正常节流误报离线。
+        return TimeSpan.FromSeconds(Math.Max(pollSeconds * 2 + 15, 90));
+    }
+
+    /// <summary>
+    /// 根据最近心跳与轮询周期判定脚本当前运行态
+    /// </summary>
+    public static BridgeScriptActivity ResolveBridgeScriptActivity(
+        bool paired,
+        int port,
+        string? failureReason,
+        DateTimeOffset? lastPlanCheckAt,
+        int? scriptPollIntervalSeconds = null,
+        DateTimeOffset? now = null)
+    {
+        if (!string.IsNullOrWhiteSpace(failureReason) || !paired || port <= 0)
+        {
+            return BridgeScriptActivity.Unavailable;
+        }
+
+        if (lastPlanCheckAt is not DateTimeOffset checkedAt || checkedAt == default)
+        {
+            return BridgeScriptActivity.Idle;
+        }
+
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
+        return current - checkedAt <= ComputeScriptGracePeriod(scriptPollIntervalSeconds)
+            ? BridgeScriptActivity.Online
+            : BridgeScriptActivity.Stale;
+    }
+
+    /// <summary>
+    /// 结合心跳与轮询状态格式化桥接卡片首行文案
+    /// </summary>
+    public static string FormatBridgeStatus(
+        bool paired,
+        int port,
+        string? failureReason,
+        QuotaBridgeRuntimeState? state,
+        DateTimeOffset? now = null)
+    {
+        if (!string.IsNullOrWhiteSpace(failureReason))
+        {
+            return failureReason.Trim();
+        }
+
+        if (!paired || port <= 0)
+        {
+            return BridgeUnpaired;
+        }
+
+        QuotaBridgeRuntimeState runtime = state ?? QuotaBridgeRuntimeState.Empty;
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
+        BridgeScriptActivity activity = ResolveBridgeScriptActivity(
+            paired,
+            port,
+            failureReason,
+            runtime.LastPlanCheckAt,
+            runtime.ScriptPollIntervalSeconds,
+            current);
+
+        string versionSuffix = !string.IsNullOrWhiteSpace(runtime.LastScriptVersion)
+            ? string.Concat(" · v", runtime.LastScriptVersion.Trim())
+            : string.Empty;
+
+        var status = new StringBuilder();
+        switch (activity)
+        {
+            case BridgeScriptActivity.Online:
+                status.Append("脚本在线").Append(versionSuffix);
+                if (runtime.LastPlanCheckAt is DateTimeOffset liveCheck)
+                {
+                    status.Append(" · 心跳 ").Append(FormatHeartbeatTime(liveCheck, current));
+                }
+
+                if (runtime.ScriptPollIntervalSeconds is int pollSeconds and > 0)
+                {
+                    status.Append(CultureInfo.InvariantCulture, $" · 每 {pollSeconds} 秒轮询");
+                }
+
+                break;
+
+            case BridgeScriptActivity.Stale:
+                status.Append("脚本已离线").Append(versionSuffix);
+                if (runtime.LastPlanCheckAt is DateTimeOffset staleCheck)
+                {
+                    status.Append(" · 上次心跳 ").Append(FormatHeartbeatTime(staleCheck, current));
+                }
+
+                status.Append(" · 请保持已匹配网页开启");
+                break;
+
+            default:
+                status.Append("已配对").Append(versionSuffix).Append(" · 未检测到脚本轮询（请保持已匹配网页开启）");
+                break;
+        }
+
+        AppendSyncDetail(status, runtime.LastSyncAt, runtime.LastSyncedProvider, scriptVersion: null, current);
+        return status.ToString();
+    }
+
+    /// <summary>
     /// 格式化桥接卡片首行状态
     /// </summary>
     public static string FormatBridgeStatus(
@@ -242,9 +353,20 @@ public static class AiQuotaSettingsText
             status.Append(CultureInfo.InvariantCulture, $" · 脚本每 {pollSeconds} 秒轮询");
         }
 
+        AppendSyncDetail(status, lastSyncAt, lastProvider, scriptVersion, now ?? DateTimeOffset.Now);
+        return status.ToString();
+    }
+
+    private static void AppendSyncDetail(
+        StringBuilder status,
+        DateTimeOffset? lastSyncAt,
+        AiQuotaProviderKind? lastProvider,
+        string? scriptVersion,
+        DateTimeOffset current)
+    {
         if (lastSyncAt is not DateTimeOffset synced)
         {
-            return status.ToString();
+            return;
         }
 
         var detail = new StringBuilder();
@@ -263,13 +385,33 @@ public static class AiQuotaSettingsText
             detail.Append('v').Append(scriptVersion.Trim());
         }
 
-        DateTimeOffset current = now ?? DateTimeOffset.Now;
         string clock = current - synced <= AiQuotaSnapshot.DefaultStaleAge
             ? FormatRelativeTime(synced, current)
             : FormatTimestamp(synced, current);
-        return detail.Length == 0
-            ? string.Concat(status, " · 最近同步 ", clock)
-            : string.Concat(status, " · 最近同步 ", clock, "（", detail, "）");
+
+        status.Append(status.Length > 0 && status[^1] == '）' ? "· 最近同步 " : " · 最近同步 ").Append(clock);
+        if (detail.Length > 0)
+        {
+            status.Append('（').Append(detail).Append('）');
+        }
+    }
+
+    private static string FormatHeartbeatTime(DateTimeOffset checkedAt, DateTimeOffset now)
+    {
+        TimeSpan elapsed = now - checkedAt;
+        if (elapsed < TimeSpan.FromSeconds(10))
+        {
+            return "刚刚";
+        }
+
+        if (elapsed < TimeSpan.FromMinutes(1))
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalSeconds} 秒前");
+        }
+
+        return elapsed <= AiQuotaSnapshot.DefaultStaleAge
+            ? FormatRelativeTime(checkedAt, now)
+            : FormatTimestamp(checkedAt, now);
     }
 
     public static bool IsBridgeAlarm(string? failureReason) => !string.IsNullOrWhiteSpace(failureReason);
@@ -682,4 +824,15 @@ public static class AiQuotaSettingsText
 
     private static string FormatGoogleScopeNames(IEnumerable<AiQuotaProviderKind> attached)
         => string.Join(" / ", NormalizeGoogleKinds(attached).Select(ProviderName));
+}
+
+/// <summary>
+/// 浏览器同步脚本当前运行态
+/// </summary>
+public enum BridgeScriptActivity
+{
+    Unavailable,
+    Idle,
+    Online,
+    Stale,
 }

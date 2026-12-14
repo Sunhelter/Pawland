@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      0.3.2
+// @version      0.3.3
 // @description  在浏览器内按需采集已登录站点的 AI 额度并推送至 Pawland 灵动岛，并提供本机脚本设置页。Cookie 与会话令牌仅保留在浏览器中。
 // @author       Sunhelter
 // @license      MIT
@@ -51,9 +51,9 @@
     try {
       const info = typeof GM_info !== 'undefined' ? GM_info : null;
       const version = info && info.script ? info.script.version : '';
-      return String(version || '0.3.2');
+      return String(version || '0.3.3');
     } catch (error) {
-      return '0.3.1';
+      return '0.3.3';
     }
   })();
   const DEFAULT_PORT = 19820;
@@ -61,6 +61,7 @@
   const PORT_MAX = 65535;
   const TOKEN_HEADER = 'X-Pawland-Token';
   const POLL_HEADER = 'X-Pawland-Poll-Seconds';
+  const VERSION_HEADER = 'X-Pawland-Script-Version';
   const POLL_FALLBACK_SECONDS = 60;
   const POLL_MIN_SECONDS = 15;
   const POLL_MAX_SECONDS = 600;
@@ -278,6 +279,7 @@
     const headers = Object.assign({ Accept: 'application/json' }, extra || {});
     headers[TOKEN_HEADER] = token;
     headers[POLL_HEADER] = String(pollSecondsOverride || currentPollSeconds());
+    headers[VERSION_HEADER] = SCRIPT_VERSION;
     return headers;
   }
 

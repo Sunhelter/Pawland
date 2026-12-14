@@ -19,6 +19,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
     private readonly DispatcherTimer _updateIntervalTimer;
     private readonly DispatcherTimer _carouselIntervalTimer;
+    private readonly DispatcherTimer _bridgeHeartbeatTimer;
 
     private GoogleAccountCard? _googleCard;
     private bool _loading = true;
@@ -54,6 +55,14 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             Interval = TimeSpan.FromMilliseconds(240),
         };
         _carouselIntervalTimer.Tick += OnCarouselIntervalTick;
+
+        _bridgeHeartbeatTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(5),
+        };
+        _bridgeHeartbeatTimer.Tick += OnBridgeHeartbeatTick;
+
+        IsVisibleChanged += OnPageVisibilityChanged;
 
         Refresh();
         _loading = false;
@@ -114,11 +123,16 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     {
         _session.Updated -= OnSessionUpdated;
 
+        IsVisibleChanged -= OnPageVisibilityChanged;
+
         _updateIntervalTimer.Stop();
         _updateIntervalTimer.Tick -= OnUpdateIntervalTick;
 
         _carouselIntervalTimer.Stop();
         _carouselIntervalTimer.Tick -= OnCarouselIntervalTick;
+
+        _bridgeHeartbeatTimer.Stop();
+        _bridgeHeartbeatTimer.Tick -= OnBridgeHeartbeatTick;
 
         foreach (ProviderCard card in _cards.Values)
         {
@@ -267,21 +281,27 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         string? failure = bridge?.FailureReason;
         QuotaBridgeRuntimeState state = bridge?.SyncState ?? QuotaBridgeRuntimeState.Empty;
 
-        BridgeStatusText.Text = AiQuotaSettingsText.FormatBridgeStatus(
+        BridgeStatusText.Text = AiQuotaSettingsText.FormatBridgeStatus(paired, port, failure, state);
+
+        BridgeScriptActivity activity = AiQuotaSettingsText.ResolveBridgeScriptActivity(
             paired,
             port,
             failure,
-            state.LastSyncAt,
-            state.LastSyncedProvider,
-            state.LastScriptVersion,
+            state.LastPlanCheckAt,
             state.ScriptPollIntervalSeconds);
 
         // 动态资源引用确保切换系统深浅色时状态圆点自动跟随。
-        BridgeStatusDot.SetResourceReference(
-            Shape.FillProperty,
-            AiQuotaSettingsText.IsBridgeAlarm(failure)
-                ? "QuotaToneCautionBrush"
-                : paired ? "QuotaToneSuccessBrush" : "TextFillColorTertiaryBrush");
+        string dotBrushKey = AiQuotaSettingsText.IsBridgeAlarm(failure)
+            ? "QuotaToneCautionBrush"
+            : activity switch
+            {
+                BridgeScriptActivity.Online => "QuotaToneSuccessBrush",
+                BridgeScriptActivity.Stale => "QuotaToneCautionBrush",
+                _ => "TextFillColorTertiaryBrush",
+            };
+        BridgeStatusDot.SetResourceReference(Shape.FillProperty, dotBrushKey);
+
+        SyncBridgeHeartbeatTimer(paired && port > 0 && string.IsNullOrWhiteSpace(failure));
 
         PairingActionButton.Content = paired ? "取消配对" : "一键配对";
         PairingActionButton.IsEnabled = auth is not null
@@ -637,6 +657,46 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         if (googleAdded.Count > 0)
         {
             _googleCard?.QueueFirstRefresh(googleAdded);
+        }
+    }
+
+    private void OnPageVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible && !_session.IsClosed)
+        {
+            UpdateBridgeStatus();
+            return;
+        }
+
+        _bridgeHeartbeatTimer.Stop();
+    }
+
+    private void OnBridgeHeartbeatTick(object? sender, EventArgs e)
+    {
+        if (!IsVisible || _session.IsClosed)
+        {
+            _bridgeHeartbeatTimer.Stop();
+            return;
+        }
+
+        UpdateBridgeStatus();
+    }
+
+    private void SyncBridgeHeartbeatTimer(bool shouldRun)
+    {
+        if (shouldRun && IsVisible && !_session.IsClosed)
+        {
+            if (!_bridgeHeartbeatTimer.IsEnabled)
+            {
+                _bridgeHeartbeatTimer.Start();
+            }
+
+            return;
+        }
+
+        if (_bridgeHeartbeatTimer.IsEnabled)
+        {
+            _bridgeHeartbeatTimer.Stop();
         }
     }
 
