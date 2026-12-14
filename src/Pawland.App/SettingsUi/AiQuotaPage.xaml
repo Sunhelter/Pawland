@@ -5,15 +5,12 @@
              xmlns:ui="clr-namespace:Pawland.App.SettingsUi"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        分组四：模型用量。对照 docs/design/03-5-settings-model-usage.html：
-        总开关置顶，关闭时整块配置隐藏（与天气页同一口径）；下面是收起态「灵动岛展示」、
-        「更新节奏」、「浏览器同步脚本」卡片、「已接入账号」列表与添加账号入口。
-        网页源的数据由篡改猴脚本经本机 127.0.0.1 桥接推送，页面上只留安装/配对/端口与结果，不留任何调试入口。
+        模型用量
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="模型用量" />
 
-        <!-- 总开关：关闭时不显示后续配置 -->
+        <!-- 关闭时不显示后续配置 -->
         <Border Margin="0,20,0,0" Style="{StaticResource SettingsCardStyle}">
             <StackPanel>
                 <Border Style="{StaticResource SettingsRowStyle}">

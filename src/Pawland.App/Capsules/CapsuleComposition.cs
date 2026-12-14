@@ -224,14 +224,11 @@ internal sealed class LoggingHttpMessageHandler : DelegatingHandler
 
             return response;
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (logging && ex is not OutOfMemoryException)
         {
-            if (logging)
-            {
-                Write(request, string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"-> {ex.GetType().Name}: {ex.Message} · {ElapsedMilliseconds(started)} ms"));
-            }
+            Write(request, string.Create(
+                CultureInfo.InvariantCulture,
+                $"-> {ex.GetType().Name}: {ex.Message} · {ElapsedMilliseconds(started)} ms"));
 
             throw;
         }

@@ -32,7 +32,11 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     // 和风天气控制台的专属 Host 与 API Key 获取入口。
     private const string HostConsoleUrl = "https://console.qweather.com/setting";
     private const string KeyConsoleUrl = "https://console.qweather.com/project";
+
+    // 数据来源与许可协议链接。
     private const string QWeatherAttributionUrl = "https://www.qweather.com/";
+    private const string OpenMeteoAttributionUrl = "https://open-meteo.com/";
+    private const string LicenseAttributionUrl = "https://creativecommons.org/licenses/by/4.0/";
 
     private readonly SettingsSession _session;
     private readonly IAutoLocationService? _autoLocation;
@@ -1056,10 +1060,10 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     }
 
     private void OnOpenMeteoAttributionClick(object sender, RoutedEventArgs e)
-        => OpenExternal("https://open-meteo.com/");
+        => OpenExternal(OpenMeteoAttributionUrl);
 
     private void OnLicenseAttributionClick(object sender, RoutedEventArgs e)
-        => OpenExternal("https://creativecommons.org/licenses/by/4.0/");
+        => OpenExternal(LicenseAttributionUrl);
 
     private void OnQWeatherAttributionClick(object sender, RoutedEventArgs e)
         => OpenExternal(QWeatherAttributionUrl);

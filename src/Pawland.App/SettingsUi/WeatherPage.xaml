@@ -4,17 +4,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        分组三：天气服务，对照 docs/design/03-4-settings-weather-service.html：
-        总开关置顶，其后「数据来源」「城市」「更新间隔」各一张卡片，卡片间距 6。
-        和风天气的专属 Host 与 API Key 是数据来源卡片内的折叠子区，只在选中和风天气时展开，
-        两个字段各带控制台获取引导与直达链接；
-        城市卡片按定位方式互斥显示两行：自动定位展示定位状态，手动选择提供可编辑下拉检索。
-        API Key 仅经 Windows 本地加密保存，界面只显示已配置 / 未配置。
+        天气服务
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="天气服务" />
 
-        <!-- 总开关：关闭时不显示后续配置 -->
+        <!-- 关闭时不显示后续配置 -->
         <Border Margin="0,20,0,0" Style="{StaticResource SettingsCardStyle}">
             <Border Style="{StaticResource SettingsRowStyle}">
                 <Grid>
