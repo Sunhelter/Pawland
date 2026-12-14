@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Pawland.Core.AiQuota.Bridge;
+using Pawland.Core.AiQuota.Providers;
 
 namespace Pawland.Core.Capsules;
 
@@ -128,16 +129,45 @@ public static class AiQuotaSettingsText
 
     public static string FormatGoogleFooter(
         IEnumerable<AiQuotaProviderKind> attached,
-        IReadOnlyDictionary<AiQuotaProviderKind, AiQuotaSnapshot>? snapshots)
+        IReadOnlyDictionary<AiQuotaProviderKind, AiQuotaSnapshot>? snapshots,
+        DateTimeOffset? now = null)
     {
         ArgumentNullException.ThrowIfNull(attached);
 
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
         if (FindLatestGoogleSync(attached, snapshots) is not DateTimeOffset latest)
         {
             return BridgeWaiting;
         }
 
-        return string.Concat("经", SyncMethodUserscript, "同步 · 更新于 ", ClockText(latest));
+        int total = 0;
+        int expiredCount = 0;
+
+        foreach (AiQuotaProviderKind kind in NormalizeGoogleKinds(attached))
+        {
+            if (snapshots is not null && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot) && snapshot is not null)
+            {
+                total++;
+                if (!snapshot.Succeeded || snapshot.IsExpiredAt(current))
+                {
+                    expiredCount++;
+                }
+            }
+        }
+
+        string time = FormatTimestamp(latest, current);
+        if (total > 0 && expiredCount == total)
+        {
+            return string.Concat("经", SyncMethodUserscript, "同步 · 缓存于 ", time, " · 数据已过期");
+        }
+
+        string freshTime = FormatFreshUpdateText(latest, current);
+        if (expiredCount > 0)
+        {
+            return string.Concat("经", SyncMethodUserscript, "同步 · ", freshTime, " · 部分数据已过期");
+        }
+
+        return string.Concat("经", SyncMethodUserscript, "同步 · ", freshTime);
     }
 
     public static string FormatApiKeyState(bool configured) => configured ? ApiKeyConfigured : ApiKeyMissing;
@@ -187,7 +217,8 @@ public static class AiQuotaSettingsText
         DateTimeOffset? lastSyncAt,
         AiQuotaProviderKind? lastProvider,
         string? scriptVersion,
-        int? scriptPollIntervalSeconds = null)
+        int? scriptPollIntervalSeconds = null,
+        DateTimeOffset? now = null)
     {
         if (!string.IsNullOrWhiteSpace(failureReason))
         {
@@ -232,23 +263,42 @@ public static class AiQuotaSettingsText
             detail.Append('v').Append(scriptVersion.Trim());
         }
 
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
+        string clock = current - synced <= AiQuotaSnapshot.DefaultStaleAge
+            ? FormatRelativeTime(synced, current)
+            : FormatTimestamp(synced, current);
         return detail.Length == 0
-            ? string.Concat(status, " · 最近同步 ", ClockText(synced))
-            : string.Concat(status, " · 最近同步 ", ClockText(synced), "（", detail, "）");
+            ? string.Concat(status, " · 最近同步 ", clock)
+            : string.Concat(status, " · 最近同步 ", clock, "（", detail, "）");
     }
 
     public static bool IsBridgeAlarm(string? failureReason) => !string.IsNullOrWhiteSpace(failureReason);
 
     public static string FormatWindowSummary(AiQuotaSnapshot? snapshot)
     {
-        if (snapshot is null || snapshot.Windows.Count == 0)
+        if (snapshot is null)
+        {
+            return string.Empty;
+        }
+
+        if (snapshot.Provider == AiQuotaProviderKind.WorkBuddy
+            && CapsuleSummary.ResolveBalanceSummary(snapshot) is BalanceSummary summary)
+        {
+            string totalText = string.Concat(summary.Label, " ", CapsuleSummary.FormatAmount(summary.Amount, summary.Unit));
+            return summary.ExpiringSoonAmount is double expiring
+                ? string.Concat(totalText, " · 7 天内过期 ", CapsuleSummary.FormatAmount(expiring, summary.Unit))
+                : totalText;
+        }
+
+        IReadOnlyList<QuotaWindow> windows = snapshot.VisibleWindows();
+        if (windows.Count == 0)
         {
             return string.Empty;
         }
 
         var parts = new List<string>(3);
 
-        foreach (QuotaWindow window in snapshot.Windows)
+        foreach (QuotaWindow window in windows)
         {
             if (window is null || parts.Count == 3)
             {
@@ -295,6 +345,13 @@ public static class AiQuotaSettingsText
 
         string value = FormatWindowValue(window);
         string countdown = QuotaResetFormatter.FormatCountdown(window, now);
+
+        if (countdown.Length > 0
+            && string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+            && countdown.EndsWith(QuotaResetFormatter.Suffix, StringComparison.Ordinal))
+        {
+            countdown = string.Concat(countdown[..^QuotaResetFormatter.Suffix.Length], "后过期");
+        }
 
         return countdown.Length == 0 ? value : string.Concat(value, " · ", countdown);
     }
@@ -351,10 +408,10 @@ public static class AiQuotaSettingsText
     private static string FormatCount(double value)
         => Math.Round(value, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
 
-    // 当天只给时分，七天内给周几，再远给日期。
+    // 当天只给时分，七天内给周几，再远给日期；已过重置时刻则不继续展示旧重置点。
     private static string FormatResetPoint(QuotaWindow window, DateTimeOffset now)
     {
-        if (window.ResetsAt is not DateTimeOffset resetsAt)
+        if (window.ResetsAt is not DateTimeOffset resetsAt || resetsAt <= now)
         {
             return string.Empty;
         }
@@ -405,7 +462,7 @@ public static class AiQuotaSettingsText
     /// <summary>
     /// 格式化直连来源状态提示
     /// </summary>
-    public static string FormatSnapshotStatus(AiQuotaSnapshot? snapshot)
+    public static string FormatSnapshotStatus(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
     {
         if (snapshot is null)
         {
@@ -419,12 +476,13 @@ public static class AiQuotaSettingsText
                 : snapshot.ErrorMessage!;
         }
 
-        if (!snapshot.IsStale)
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
+        if (!snapshot.IsExpiredAt(current))
         {
             return string.Empty;
         }
 
-        string time = ClockText(snapshot.FetchedAt);
+        string time = FormatTimestamp(snapshot.FetchedAt, current);
 
         // 过期快照仍保留上次成功结果，因此 Succeeded 为 true，须优先展示失败原因。
         return string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
@@ -435,14 +493,15 @@ public static class AiQuotaSettingsText
     /// <summary>
     /// 格式化网页源状态行
     /// </summary>
-    public static string FormatBridgeSnapshotStatus(AiQuotaSnapshot? snapshot)
+    public static string FormatBridgeSnapshotStatus(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
     {
         if (snapshot is null)
         {
             return BridgeWaiting;
         }
 
-        string time = snapshot.FetchedAt == default ? string.Empty : ClockText(snapshot.FetchedAt);
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
+        string time = snapshot.FetchedAt == default ? string.Empty : FormatTimestamp(snapshot.FetchedAt, current);
 
         if (!snapshot.Succeeded)
         {
@@ -452,7 +511,7 @@ public static class AiQuotaSettingsText
                 : snapshot.ErrorMessage!;
         }
 
-        if (snapshot.IsStale)
+        if (snapshot.IsExpiredAt(current))
         {
             if (string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
             {
@@ -467,12 +526,15 @@ public static class AiQuotaSettingsText
                 : FormatStaleReason(snapshot.ErrorMessage!, time);
         }
 
-        return time.Length == 0
+        return snapshot.FetchedAt == default
             ? string.Empty
-            : string.Create(CultureInfo.InvariantCulture, $"更新于 {time}");
+            : FormatFreshUpdateText(snapshot.FetchedAt, current);
     }
 
-    public static string FormatSyncFooter(AiQuotaProviderKind kind, AiQuotaSnapshot? snapshot)
+    public static string FormatSyncFooter(
+        AiQuotaProviderKind kind,
+        AiQuotaSnapshot? snapshot,
+        DateTimeOffset? now = null)
     {
         string method = SyncMethodOf(kind);
         string prefix = char.IsAscii(method[0]) ? string.Concat("经 ", method, " 同步") : string.Concat("经", method, "同步");
@@ -480,36 +542,109 @@ public static class AiQuotaSettingsText
         return string.Concat(
             prefix,
             " · ",
-            FormatSnapshotTime(snapshot) is string time && time.Length > 0 ? time : NoSyncRecord);
+            FormatSnapshotTime(snapshot, now) is string time && time.Length > 0 ? time : NoSyncRecord);
     }
 
     public static string SyncMethodOf(AiQuotaProviderKind kind)
         => kind == AiQuotaProviderKind.OpenCodeGo ? SyncMethodApiKey : SyncMethodUserscript;
 
-    public static string FormatSyncStatus(AiQuotaProviderKind kind, AiQuotaSnapshot? snapshot)
+    public static string FormatSyncStatus(
+        AiQuotaProviderKind kind,
+        AiQuotaSnapshot? snapshot,
+        DateTimeOffset? now = null)
         => kind == AiQuotaProviderKind.OpenCodeGo
-            ? FormatSnapshotStatus(snapshot)
-            : FormatBridgeIssueStatus(snapshot);
+            ? FormatSnapshotStatus(snapshot, now)
+            : FormatBridgeIssueStatus(snapshot, now);
 
-    public static string FormatBridgeIssueStatus(AiQuotaSnapshot? snapshot)
+    public static string FormatBridgeIssueStatus(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
     {
         if (snapshot is null)
         {
             return BridgeWaiting;
         }
 
-        return !snapshot.Succeeded || snapshot.IsStale
-            ? FormatBridgeSnapshotStatus(snapshot)
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
+        return !snapshot.Succeeded || snapshot.IsExpiredAt(current)
+            ? FormatBridgeSnapshotStatus(snapshot, current)
             : string.Empty;
     }
 
-    public static string FormatSnapshotTime(AiQuotaSnapshot? snapshot)
-        => snapshot is null || snapshot.FetchedAt == default
-            ? string.Empty
-            : string.Concat("更新于 ", ClockText(snapshot.FetchedAt));
+    public static string FormatSnapshotTime(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
+    {
+        if (snapshot is null || snapshot.FetchedAt == default)
+        {
+            return string.Empty;
+        }
 
-    private static string ClockText(DateTimeOffset value)
-        => value.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
+
+        if (!snapshot.Succeeded)
+        {
+            return string.Concat("缓存于 ", FormatTimestamp(snapshot.FetchedAt, current), " · 同步失败");
+        }
+
+        return snapshot.IsExpiredAt(current)
+            ? string.Concat("缓存于 ", FormatTimestamp(snapshot.FetchedAt, current), " · 数据已过期")
+            : FormatFreshUpdateText(snapshot.FetchedAt, current);
+    }
+
+    /// <summary>
+    /// 格式化未过期数据的相对更新时间
+    /// </summary>
+    public static string FormatRelativeTime(DateTimeOffset value, DateTimeOffset now)
+    {
+        TimeSpan elapsed = now - value;
+        if (elapsed < TimeSpan.FromMinutes(1))
+        {
+            return "刚刚";
+        }
+
+        if (elapsed < TimeSpan.FromHours(1))
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalMinutes} 分钟前");
+        }
+
+        if (elapsed < TimeSpan.FromDays(1))
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalHours} 小时前");
+        }
+
+        return FormatTimestamp(value, now);
+    }
+
+    /// <summary>
+    /// 格式化未过期数据的更新状态短语
+    /// </summary>
+    public static string FormatFreshUpdateText(DateTimeOffset value, DateTimeOffset now)
+    {
+        string relative = FormatRelativeTime(value, now);
+        if (relative == "刚刚")
+        {
+            return "刚刚更新";
+        }
+
+        return relative.EndsWith('前')
+            ? string.Concat(relative, "更新")
+            : string.Concat("更新于 ", relative);
+    }
+
+    /// <summary>
+    /// 按与当前日期的跨度格式化时间文本
+    /// </summary>
+    public static string FormatTimestamp(DateTimeOffset value, DateTimeOffset now)
+    {
+        DateTimeOffset local = value.ToLocalTime();
+        DateTimeOffset nowLocal = now.ToLocalTime();
+
+        if (local.Date == nowLocal.Date)
+        {
+            return local.ToString("HH:mm", CultureInfo.InvariantCulture);
+        }
+
+        return local.Year == nowLocal.Year
+            ? local.ToString("M月d日 HH:mm", CultureInfo.InvariantCulture)
+            : local.ToString("yyyy年M月d日 HH:mm", CultureInfo.InvariantCulture);
+    }
 
     private static string FormatStaleReason(string reason, string time)
         => string.Create(
@@ -520,7 +655,7 @@ public static class AiQuotaSettingsText
     {
         var parts = new List<string>(2);
 
-        foreach (QuotaWindow window in snapshot.Windows)
+        foreach (QuotaWindow window in snapshot.VisibleWindows())
         {
             if (window is null || parts.Count == 2)
             {

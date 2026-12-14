@@ -49,7 +49,7 @@ public sealed class AiQuotaAggregate
                 continue;
             }
 
-            foreach (QuotaWindow window in snapshot.Windows)
+            foreach (QuotaWindow window in snapshot.VisibleWindows())
             {
                 if (window?.RemainingPercent is not double percent || !double.IsFinite(percent))
                 {

@@ -201,6 +201,10 @@ public sealed class QuotaBridgeIngestRequest
 
     public string? CostBody { get; set; }
 
+    public string? FreePackagesBody { get; set; }
+
+    public string? PaidPackagesBody { get; set; }
+
     public string? AccountHint { get; set; }
 
     public string? ScriptVersion { get; set; }

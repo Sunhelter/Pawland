@@ -42,7 +42,7 @@ internal static class QuotaDetailRows
             return;
         }
 
-        foreach (QuotaWindow window in snapshot.Windows)
+        foreach (QuotaWindow window in snapshot.VisibleWindows())
         {
             if (window is null)
             {

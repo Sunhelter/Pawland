@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      0.3.1
+// @version      0.3.2
 // @description  在浏览器内按需采集已登录站点的 AI 额度并推送至 Pawland 灵动岛，并提供本机脚本设置页。Cookie 与会话令牌仅保留在浏览器中。
 // @author       Sunhelter
 // @license      MIT
@@ -51,7 +51,7 @@
     try {
       const info = typeof GM_info !== 'undefined' ? GM_info : null;
       const version = info && info.script ? info.script.version : '';
-      return String(version || '0.3.1');
+      return String(version || '0.3.2');
     } catch (error) {
       return '0.3.1';
     }
@@ -122,7 +122,34 @@
 
   const WORKBUDDY_DEFAULT_HOST = 'www.workbuddy.cn';
   const WORKBUDDY_SUMMARY_PATH = '/billing/meter/get-user-resource-summary';
+  const WORKBUDDY_FREE_PACKAGES_PATH = '/billing/meter/get-user-resource-free-packages';
+  const WORKBUDDY_PAID_PACKAGES_PATH = '/billing/meter/get-user-resource-paid-packages';
   const WORKBUDDY_REFERER_PATH = '/profile/plans-usage';
+  const WORKBUDDY_ACTIVE_PACKAGE_CODES = [
+    'TCACA_code_002_AkiJS3ZHF5',
+    'TCACA_code_023_4xbGhMrE6q',
+    'TCACA_code_026_BaESVICNoi',
+    'TCACA_code_027_0FCGVA6vSa',
+    'TCACA_code_043_6oIkxT7Z0S',
+    'TCACA_code_009_0XmEQc2xOf',
+    'TCACA_code_038_OhvqZtiPKr',
+    'TCACA_code_044_JRZ9sYCgua',
+    'TCACA_code_045_JuyAXGlovx',
+    'TCACA_code_046_LfNpbzEa5X',
+    'TCACA_code_008_cfWoLwvjU4',
+    'TCACA_code_007_nzdH5h4Nl0',
+    'TCACA_code_028_NtpWi0jzXs',
+    'TCACA_code_029_6wCGEWquYy',
+    'TCACA_code_030_BjSt89qTvr',
+    'TCACA_code_057_d2UwAFfDkM',
+  ];
+  const WORKBUDDY_PAID_PACKAGE_CODES = [
+    'TCACA_code_009_0XmEQc2xOf',
+    'TCACA_code_038_OhvqZtiPKr',
+    'TCACA_code_044_JRZ9sYCgua',
+    'TCACA_code_045_JuyAXGlovx',
+    'TCACA_code_046_LfNpbzEa5X',
+  ];
 
   const DEEPSEEK_HOST = 'platform.deepseek.com';
   const DEEPSEEK_SUMMARY_PATH = '/api/v0/users/get_user_summary';
@@ -897,17 +924,11 @@
     });
   }
 
-  async function syncWorkBuddy(token, port, accountId) {
-    const host = isWorkBuddyHost(location.hostname)
-      ? location.hostname
-      : String(readValue(KEY.workbuddyHost, '') || WORKBUDDY_DEFAULT_HOST);
-
-    const origin = 'https://' + host;
-
-    const response = await request({
+  function postWorkBuddy(origin, path, payload) {
+    return request({
       method: 'POST',
-      url: origin + WORKBUDDY_SUMMARY_PATH,
-      data: '{}',
+      url: origin + path,
+      data: JSON.stringify(payload),
       headers: {
         'Content-Type': 'application/json',
         'X-Client-Platform': 'web',
@@ -916,12 +937,45 @@
       },
       timeout: 25000,
     });
+  }
+
+  async function syncWorkBuddy(token, port, accountId) {
+    const host = isWorkBuddyHost(location.hostname)
+      ? location.hostname
+      : String(readValue(KEY.workbuddyHost, '') || WORKBUDDY_DEFAULT_HOST);
+
+    const origin = 'https://' + host;
+
+    const [response, freeResponse, paidResponse] = await Promise.all([
+      postWorkBuddy(origin, WORKBUDDY_SUMMARY_PATH, {}),
+      postWorkBuddy(origin, WORKBUDDY_FREE_PACKAGES_PATH, {
+        PageNumber: 1,
+        PageSize: 200,
+        Status: [0],
+        PackageCodes: WORKBUDDY_ACTIVE_PACKAGE_CODES,
+      }).catch(() => null),
+      postWorkBuddy(origin, WORKBUDDY_PAID_PACKAGES_PATH, {
+        PageNumber: 1,
+        PageSize: 200,
+        Status: [0],
+        PackageCodes: WORKBUDDY_PAID_PACKAGE_CODES,
+      }).catch(() => null),
+    ]);
+
+    const freePackagesBody = freeResponse && freeResponse.status >= 200 && freeResponse.status < 300
+      ? freeResponse.responseText
+      : null;
+    const paidPackagesBody = paidResponse && paidResponse.status >= 200 && paidResponse.status < 300
+      ? paidResponse.responseText
+      : null;
 
     return pushSnapshot(port, token, {
       accountId: accountId,
       provider: 'WorkBuddy',
       statusCode: response.status,
       body: response.responseText,
+      freePackagesBody: freePackagesBody,
+      paidPackagesBody: paidPackagesBody,
     });
   }
 

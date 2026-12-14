@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -218,7 +217,8 @@ internal sealed partial class CapsuleContentView : UserControl
 
     private void UpdateCarouselSlot(AiQuotaSnapshot? snapshot)
     {
-        AiSlot.ToolTip = snapshot is null ? null : CapsuleSummary.FormatAiTooltip(snapshot);
+        DateTimeOffset now = DateTimeOffset.Now;
+        AiSlot.ToolTip = snapshot is null ? null : CapsuleSummary.FormatAiTooltip(snapshot, now);
 
         if (snapshot is null)
         {
@@ -244,7 +244,7 @@ internal sealed partial class CapsuleContentView : UserControl
             QuotaTierGroup.Visibility = Visibility.Collapsed;
             BalanceText.Visibility = Visibility.Collapsed;
             CarouselRingHost.Visibility = Visibility.Visible;
-            ApplyRingVisual(CarouselRingGauge, CarouselRingIcon, AiSlot, snapshot.Provider, snapshot);
+            ApplyRingVisual(CarouselRingGauge, CarouselRingIcon, AiSlot, snapshot.Provider, snapshot, now);
         }
         else
         {
@@ -275,8 +275,9 @@ internal sealed partial class CapsuleContentView : UserControl
             }
         }
 
-        AiSlot.Opacity = snapshot.IsStale ? StaleOpacity : 1.0;
-        AiStaleDot.Visibility = snapshot.IsStale ? Visibility.Visible : Visibility.Hidden;
+        bool expired = snapshot.IsExpiredAt(now);
+        AiSlot.Opacity = expired ? StaleOpacity : 1.0;
+        AiStaleDot.Visibility = expired ? Visibility.Visible : Visibility.Hidden;
     }
 
     private void SetCarouselPlaceholder(string text)
@@ -324,13 +325,14 @@ internal sealed partial class CapsuleContentView : UserControl
             BuildSpreadItems(entries);
         }
 
+        DateTimeOffset now = DateTimeOffset.Now;
         bool anyStale = false;
 
         foreach (SpreadItem item in _spreadItems)
         {
             AiQuotaSnapshot? snapshot = FindSnapshot(entries, item.Kind);
-            ApplySpreadItem(item, snapshot);
-            anyStale |= snapshot?.IsStale == true;
+            ApplySpreadItem(item, snapshot, now);
+            anyStale |= snapshot is not null && (!snapshot.Succeeded || snapshot.IsExpiredAt(now));
         }
 
         // 全部铺开按来源逐个降级，不整体压暗。
@@ -476,14 +478,22 @@ internal sealed partial class CapsuleContentView : UserControl
 
         content.Children.Add(icon);
         content.Children.Add(value);
-        root.Children.Add(content);
+        root.Children.Add(new Viewbox
+        {
+            Stretch = Stretch.Uniform,
+            StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = content,
+        });
 
         return new SpreadItem { Kind = kind, Root = root, Icon = icon, Value = value };
     }
 
-    private static void ApplySpreadItem(SpreadItem item, AiQuotaSnapshot? snapshot)
+    private static void ApplySpreadItem(SpreadItem item, AiQuotaSnapshot? snapshot, DateTimeOffset now)
     {
-        item.Root.Opacity = snapshot?.IsStale == true ? StaleOpacity : 1.0;
+        bool stale = snapshot is not null && (!snapshot.Succeeded || snapshot.IsExpiredAt(now));
+        item.Root.Opacity = stale ? StaleOpacity : 1.0;
 
         if (item.Value is TextBlock value)
         {
@@ -493,12 +503,12 @@ internal sealed partial class CapsuleContentView : UserControl
 
             item.Root.ToolTip = snapshot is null
                 ? CapsuleSummary.DisplayNameOf(item.Kind)
-                : CapsuleSummary.FormatAiTooltip(snapshot);
+                : CapsuleSummary.FormatAiTooltip(snapshot, now);
 
             return;
         }
 
-        ApplyRingVisual(item.Gauge, item.Icon, item.Root, item.Kind, snapshot);
+        ApplyRingVisual(item.Gauge, item.Icon, item.Root, item.Kind, snapshot, now);
     }
 
     private static void ApplyRingVisual(
@@ -506,7 +516,8 @@ internal sealed partial class CapsuleContentView : UserControl
         Path? icon,
         FrameworkElement tooltipTarget,
         AiQuotaProviderKind kind,
-        AiQuotaSnapshot? snapshot)
+        AiQuotaSnapshot? snapshot,
+        DateTimeOffset now)
     {
         (double? outer, double? inner) = CapsuleSummary.RingUsedPercents(snapshot);
 
@@ -526,7 +537,7 @@ internal sealed partial class CapsuleContentView : UserControl
 
         tooltipTarget.ToolTip = snapshot is null
             ? CapsuleSummary.DisplayNameOf(kind)
-            : CapsuleSummary.FormatQuotaRingTooltip(snapshot);
+            : CapsuleSummary.FormatQuotaRingTooltip(snapshot, now);
     }
 
     private void ApplyMonoFont(TextBlock text, double fontSize)
@@ -627,7 +638,7 @@ internal sealed partial class CapsuleContentView : UserControl
         {
             string time = weather.FetchedAt == default
                 ? string.Empty
-                : weather.FetchedAt.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
+                : AiQuotaSettingsText.FormatTimestamp(weather.FetchedAt, DateTimeOffset.Now);
 
             return string.IsNullOrEmpty(time)
                 ? string.Concat(head, "（数据已过期）")

@@ -203,14 +203,14 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         ShowPager = FlyoutPager.ShowsPager(weatherEnabled, quotaEnabled);
         EmptyStateVisible = !weatherEnabled && !quotaEnabled;
 
-        UpdateWeather(weather);
+        UpdateWeather(weather, now);
 
         BentoItems = quotaEnabled ? BuildBento(snapshots, now, displayStyle) : [];
 
         // 没配来源引导去设置，配了未回来说明正在采集。
         SourcesEmptyVisible = quotaEnabled && !aiSourcesConfigured;
         SourcesLoadingVisible = quotaEnabled && aiSourcesConfigured && BentoItems.Count == 0;
-        string updatedText = BuildUpdatedText(weatherEnabled ? weather : null, quotaEnabled ? snapshots : []);
+        string updatedText = BuildUpdatedText(weatherEnabled ? weather : null, quotaEnabled ? snapshots : [], now);
         UpdatedText = updatedText;
         UpdatedTextVisible = updatedText.Length > 0;
     }
@@ -225,7 +225,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         RefreshButtonText = refreshing ? "刷新中…" : "刷新";
     }
 
-    private void UpdateWeather(WeatherSnapshot? weather)
+    private void UpdateWeather(WeatherSnapshot? weather, DateTimeOffset now)
     {
         if (weather is null)
         {
@@ -258,7 +258,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         HumidityValue = CapsuleSummary.FormatHumidity(weather);
         WeatherOpacity = degraded ? StaleOpacity : 1.0;
 
-        string status = StatusText(weather.FetchedAt, weather.IsStale, weather.ErrorMessage);
+        string status = StatusText(weather.FetchedAt, weather.IsStale, weather.ErrorMessage, now, markExpired: false);
         WeatherStatus = status;
         WeatherStatusVisible = status.Length > 0;
     }
@@ -324,7 +324,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         {
             AiQuotaSnapshot snapshot = ordered[index];
             cards.Add(balanceFlags[index]
-                ? BuildBalanceCard(snapshot, spans[index])
+                ? BuildBalanceCard(snapshot, spans[index], now)
                 : BuildQuotaCard(snapshot, spans[index], now, displayStyle));
         }
 
@@ -339,7 +339,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         AiQuotaDisplayStyle displayStyle)
     {
         // 展示最紧的一组，避免满额组掩盖告急组。
-        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows);
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.VisibleWindows());
         RingWindows windows = QuotaWindowClassifier.SelectRingWindows(scope);
 
         QuotaWindow? rolling = windows.Rolling;
@@ -358,6 +358,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         QuotaUsageTone headerTone = QuotaUsage.FromUsed(Math.Max(hasOuter ? outerUsed : 0.0, hasInner ? innerUsed : 0.0));
 
         bool numeric = displayStyle == AiQuotaDisplayStyle.Numeric;
+        bool expired = snapshot.IsExpiredAt(now);
 
         return new BentoCardModel
         {
@@ -383,9 +384,9 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             InnerPaceText = FormatPaceSuffix(innerPace),
             InnerTone = innerTone,
             PercentText = FormatRingPercent(rolling, weekly),
-            Status = BuildRingStatus(snapshot, hasOuter, hasInner, outerPace, innerPace),
-            CardOpacity = snapshot.IsStale ? StaleOpacity : 1.0,
-            ToolTip = CapsuleSummary.FormatQuotaRingTooltip(snapshot),
+            Status = BuildSourceStatus(snapshot, now),
+            CardOpacity = expired ? StaleOpacity : 1.0,
+            ToolTip = CapsuleSummary.FormatQuotaRingTooltip(snapshot, now),
         };
     }
 
@@ -394,18 +395,14 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             ? string.Concat("/", CapsuleSummary.FormatPercent(pace))
             : string.Empty;
 
-    // 主指标取第一个数值窗口，余额提示沿用窗口标签。
-    private static BentoCardModel BuildBalanceCard(AiQuotaSnapshot snapshot, int span)
+    // 主指标通过统一摘要提取，避免分项首位为 0 时掩盖总可用积分。
+    private static BentoCardModel BuildBalanceCard(AiQuotaSnapshot snapshot, int span, DateTimeOffset now)
     {
-        QuotaWindow? primary = null;
-        foreach (QuotaWindow window in snapshot.Windows)
-        {
-            if (window?.RemainingAmount is double amount && double.IsFinite(amount))
-            {
-                primary = window;
-                break;
-            }
-        }
+        BalanceSummary? summary = CapsuleSummary.ResolveBalanceSummary(snapshot);
+        bool expired = snapshot.IsExpiredAt(now);
+        string expiringDetail = summary is BalanceSummary detailInfo && detailInfo.ExpiringSoonAmount is double expiring
+            ? string.Concat("7 天内过期：", CapsuleSummary.FormatAmount(expiring, detailInfo.Unit))
+            : string.Empty;
 
         return new BentoCardModel
         {
@@ -414,13 +411,15 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             Icon = Geometry.Parse(ProviderIcons.Of(snapshot.Provider)),
             Title = TitleOf(snapshot),
             Alias = AliasOf(snapshot),
-            ValueText = primary is null
-                ? CapsuleSummary.AiPlaceholder
-                : CapsuleSummary.FormatAmount(primary.RemainingAmount!.Value, primary.Unit),
-            ValueLabel = string.IsNullOrWhiteSpace(primary?.Label) ? "账户余额" : primary!.Label,
-            Status = BuildSourceStatus(snapshot),
-            CardOpacity = snapshot.IsStale ? StaleOpacity : 1.0,
-            ToolTip = CapsuleSummary.FormatAiTooltip(snapshot),
+            ValueText = summary is BalanceSummary value
+                ? CapsuleSummary.FormatAmount(value.Amount, value.Unit)
+                : CapsuleSummary.AiPlaceholder,
+            ValueLabel = summary is BalanceSummary info ? info.Label : "账户余额",
+            DetailText = expiringDetail,
+            DetailIsCaution = summary is BalanceSummary cautionInfo && cautionInfo.ExpiringSoonAmount is > 0.0,
+            Status = BuildSourceStatus(snapshot, now),
+            CardOpacity = expired ? StaleOpacity : 1.0,
+            ToolTip = CapsuleSummary.FormatAiTooltip(snapshot, now),
         };
     }
 
@@ -443,30 +442,20 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         return string.Concat(CapsuleSummary.FormatPercent(outer), " · ", CapsuleSummary.FormatPercent(inner));
     }
 
-    // 缺少重置时刻时无法绘制时间刻度，在存在有效时间戳时降级为缓存时刻提示。
-    private static string BuildRingStatus(
-        AiQuotaSnapshot snapshot,
-        bool hasOuter,
-        bool hasInner,
-        double? outerPace,
-        double? innerPace)
-    {
-        if (!snapshot.Succeeded || snapshot.IsStale || !string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
-        {
-            return BuildSourceStatus(snapshot);
-        }
-
-        return ((hasOuter && outerPace is null) || (hasInner && innerPace is null)) && snapshot.FetchedAt != default
-            ? $"缓存于 {FormatTime(snapshot.FetchedAt)}"
-            : string.Empty;
-    }
-
-    // 整体失败优先说明失败；无有效采集时刻时不输出「缓存于 --:--」。
-    private static string BuildSourceStatus(AiQuotaSnapshot snapshot)
+    // 整体失败优先说明失败；未过期展示相对更新时间，过期则展示具体缓存时刻。
+    private static string BuildSourceStatus(AiQuotaSnapshot snapshot, DateTimeOffset now)
     {
         if (snapshot.Succeeded)
         {
-            return StatusText(snapshot.FetchedAt, snapshot.IsStale, snapshot.ErrorMessage);
+            bool expired = snapshot.IsExpiredAt(now);
+            if (!expired && string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
+            {
+                return snapshot.FetchedAt == default
+                    ? string.Empty
+                    : AiQuotaSettingsText.FormatFreshUpdateText(snapshot.FetchedAt, now);
+            }
+
+            return StatusText(snapshot.FetchedAt, expired, snapshot.ErrorMessage, now, markExpired: true);
         }
 
         if (!string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
@@ -475,15 +464,20 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         }
 
         return snapshot.FetchedAt != default
-            ? $"同步失败（缓存于 {FormatTime(snapshot.FetchedAt)}），请稍后重试。"
+            ? $"同步失败（缓存于 {FormatTime(snapshot.FetchedAt, now)}），请稍后重试。"
             : "同步失败，请稍后重试。";
     }
 
     // 提示带上次更新时间，避免误认新数据。
-    private static string StatusText(DateTimeOffset fetchedAt, bool isStale, string? errorMessage)
+    private static string StatusText(
+        DateTimeOffset fetchedAt,
+        bool isStale,
+        string? errorMessage,
+        DateTimeOffset now,
+        bool markExpired)
     {
         bool hasTime = fetchedAt != default;
-        string time = hasTime ? FormatTime(fetchedAt) : string.Empty;
+        string time = hasTime ? FormatTime(fetchedAt, now) : string.Empty;
 
         if (!string.IsNullOrWhiteSpace(errorMessage))
         {
@@ -497,25 +491,65 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             return string.Empty;
         }
 
-        return hasTime ? $"缓存于 {time}" : "数据已过期";
+        if (!hasTime)
+        {
+            return "数据已过期";
+        }
+
+        return markExpired ? $"缓存于 {time} · 数据已过期" : $"缓存于 {time}";
     }
 
     // 返回空串表示没有数据。
-    private static string BuildUpdatedText(WeatherSnapshot? weather, IReadOnlyList<AiQuotaSnapshot> snapshots)
+    private static string BuildUpdatedText(
+        WeatherSnapshot? weather,
+        IReadOnlyList<AiQuotaSnapshot> snapshots,
+        DateTimeOffset now)
     {
-        DateTimeOffset? latest = weather?.FetchedAt;
+        DateTimeOffset? latest = null;
+        int total = 0;
+        int staleCount = 0;
+
+        if (weather is not null)
+        {
+            total++;
+            if (weather.IsStale || !string.IsNullOrWhiteSpace(weather.ErrorMessage))
+            {
+                staleCount++;
+            }
+
+            if (weather.FetchedAt != default)
+            {
+                latest = weather.FetchedAt;
+            }
+        }
 
         foreach (AiQuotaSnapshot snapshot in snapshots)
         {
-            if (snapshot is not null && (latest is null || snapshot.FetchedAt > latest.Value))
+            if (snapshot is null)
+            {
+                continue;
+            }
+
+            total++;
+            if (!snapshot.Succeeded || snapshot.IsExpiredAt(now))
+            {
+                staleCount++;
+            }
+
+            if (snapshot.FetchedAt != default && (latest is null || snapshot.FetchedAt > latest.Value))
             {
                 latest = snapshot.FetchedAt;
             }
         }
 
-        return latest is DateTimeOffset at && at != default
-            ? $"更新于 {FormatTime(at)}"
-            : string.Empty;
+        if (latest is not DateTimeOffset at || at == default)
+        {
+            return string.Empty;
+        }
+
+        return total > 0 && staleCount == total
+            ? $"缓存于 {FormatTime(at, now)} · 数据已过期"
+            : AiQuotaSettingsText.FormatFreshUpdateText(at, now);
     }
 
     // 无显示名时回落到标准名称。
@@ -528,8 +562,8 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     private static string AliasOf(AiQuotaSnapshot snapshot)
         => string.IsNullOrWhiteSpace(snapshot.AccountLabel) ? string.Empty : snapshot.AccountLabel.Trim();
 
-    private static string FormatTime(DateTimeOffset at)
-        => at == default ? "--:--" : at.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture);
+    private static string FormatTime(DateTimeOffset at, DateTimeOffset now)
+        => at == default ? "--:--" : AiQuotaSettingsText.FormatTimestamp(at, now);
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
@@ -608,6 +642,12 @@ internal sealed class BentoCardModel
     public string ValueText { get; init; } = CapsuleSummary.AiPlaceholder;
 
     public string ValueLabel { get; init; } = string.Empty;
+
+    public string DetailText { get; init; } = string.Empty;
+
+    public bool HasDetailText => DetailText.Length > 0;
+
+    public bool DetailIsCaution { get; init; }
 
     public string Status { get; init; } = string.Empty;
 

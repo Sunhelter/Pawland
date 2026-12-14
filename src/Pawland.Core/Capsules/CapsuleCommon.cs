@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Storage;
 using Pawland.Core.Weather;
 
@@ -134,12 +135,13 @@ public static class CapsuleSummary
             return AiPlaceholder;
         }
 
-        QuotaWindow? amount = FirstAmountWindow(snapshot);
-        if (IsBalanceProvider(snapshot.Provider) && amount is QuotaWindow wallet)
+        if (IsBalanceProvider(snapshot.Provider)
+            && ResolveBalanceSummary(snapshot) is BalanceSummary summary)
         {
-            return FormatAmount(wallet.RemainingAmount!.Value, wallet.Unit);
+            return FormatAmount(summary.Amount, summary.Unit);
         }
 
+        QuotaWindow? amount = FirstAmountWindow(snapshot);
         if (QuotaUsage.UsedPercent(snapshot.TightestRemainingPercent()) is double used)
         {
             return FormatPercent(used);
@@ -155,6 +157,57 @@ public static class CapsuleSummary
     }
 
     /// <summary>
+    /// 提取余额类来源主展示数值与标签
+    /// </summary>
+    public static BalanceSummary? ResolveBalanceSummary(AiQuotaSnapshot? snapshot)
+    {
+        if (snapshot is null)
+        {
+            return null;
+        }
+
+        if (snapshot.Provider == AiQuotaProviderKind.WorkBuddy)
+        {
+            double total = 0.0;
+            bool hasAny = false;
+            double? expiringSoon = null;
+            string unit = WorkBuddyQuotaProvider.CreditUnit;
+
+            foreach (QuotaWindow window in snapshot.VisibleWindows())
+            {
+                if (window?.RemainingAmount is not double remaining || !double.IsFinite(remaining))
+                {
+                    continue;
+                }
+
+                if (string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal))
+                {
+                    expiringSoon = Math.Max(0.0, remaining);
+                    continue;
+                }
+
+                total += Math.Max(0.0, remaining);
+                hasAny = true;
+                if (!string.IsNullOrWhiteSpace(window.Unit))
+                {
+                    unit = window.Unit;
+                }
+            }
+
+            return hasAny ? new BalanceSummary(total, unit, "可用总积分", expiringSoon) : null;
+        }
+
+        QuotaWindow? primary = FirstAmountWindow(snapshot);
+        if (primary is null)
+        {
+            return null;
+        }
+
+        string label = string.IsNullOrWhiteSpace(primary.Label) ? "账户余额" : primary.Label;
+        return new BalanceSummary(primary.RemainingAmount!.Value, primary.Unit, label);
+    }
+
+    /// <summary>
     /// 压缩来源快照为短周期与周两档摘要
     /// </summary>
     public static IReadOnlyList<CapsuleQuotaTier> FormatQuotaTiers(AiQuotaSnapshot? snapshot)
@@ -164,7 +217,7 @@ public static class CapsuleSummary
             return [];
         }
 
-        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows);
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.VisibleWindows());
         RingWindows windows = QuotaWindowClassifier.SelectRingWindows(scope);
         var tiers = new List<CapsuleQuotaTier>(2);
 
@@ -184,7 +237,7 @@ public static class CapsuleSummary
             return (null, null);
         }
 
-        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.Windows);
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.VisibleWindows());
         RingWindows windows = QuotaWindowClassifier.SelectRingWindows(scope);
 
         return (
@@ -195,7 +248,7 @@ public static class CapsuleSummary
     /// <summary>
     /// 生成迷你双环悬停提示文案
     /// </summary>
-    public static string FormatQuotaRingTooltip(AiQuotaSnapshot? snapshot)
+    public static string FormatQuotaRingTooltip(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
     {
         if (snapshot is null)
         {
@@ -208,10 +261,11 @@ public static class CapsuleSummary
             return FormatFailureTooltip(name, snapshot);
         }
 
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
         IReadOnlyList<CapsuleQuotaTier> tiers = FormatQuotaTiers(snapshot);
         if (tiers.Count == 0)
         {
-            return string.Concat(name, FormatStatusSuffix(snapshot));
+            return string.Concat(name, FormatStatusSuffix(snapshot, current));
         }
 
         var parts = new StringBuilder(name);
@@ -227,14 +281,14 @@ public static class CapsuleSummary
             parts.Append(tiers[index].Label).Append(' ').Append(tiers[index].Value);
         }
 
-        parts.Append(FormatStatusSuffix(snapshot));
+        parts.Append(FormatStatusSuffix(snapshot, current));
         return parts.ToString();
     }
 
     /// <summary>
     /// 生成槽位悬停提示文案
     /// </summary>
-    public static string FormatAiTooltip(AiQuotaSnapshot? snapshot)
+    public static string FormatAiTooltip(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
     {
         if (snapshot is null)
         {
@@ -247,8 +301,14 @@ public static class CapsuleSummary
             return FormatFailureTooltip(name, snapshot);
         }
 
+        DateTimeOffset current = now ?? DateTimeOffset.Now;
         string value = FormatAiSlot(snapshot);
-        return string.Concat(name, "：", value, FormatStatusSuffix(snapshot));
+        string extra = IsBalanceProvider(snapshot.Provider)
+            && ResolveBalanceSummary(snapshot) is BalanceSummary summary
+            && summary.ExpiringSoonAmount is double expiring
+            ? string.Concat(" · 7 天内过期 ", FormatAmount(expiring, summary.Unit))
+            : string.Empty;
+        return string.Concat(name, "：", value, extra, FormatStatusSuffix(snapshot, current));
     }
 
     /// <summary>
@@ -290,17 +350,20 @@ public static class CapsuleSummary
         return string.Concat(name, "：", reason);
     }
 
-    private static string FormatStatusSuffix(AiQuotaSnapshot snapshot)
+    private static string FormatStatusSuffix(AiQuotaSnapshot snapshot, DateTimeOffset now)
     {
-        string updated = snapshot.FetchedAt == default
-            ? string.Empty
-            : string.Create(
-                CultureInfo.InvariantCulture,
-                $"（{snapshot.FetchedAt.ToLocalTime():HH:mm} 更新）");
+        if (snapshot.IsExpiredAt(now))
+        {
+            string updated = snapshot.FetchedAt == default
+                ? string.Empty
+                : string.Concat("（", AiQuotaSettingsText.FormatTimestamp(snapshot.FetchedAt, now), " 更新）");
 
-        return snapshot.IsStale
-            ? string.Concat(updated, " · 数据已过期")
-            : updated;
+            return string.Concat(updated, " · 数据已过期");
+        }
+
+        return snapshot.FetchedAt == default
+            ? string.Empty
+            : string.Concat("（", AiQuotaSettingsText.FormatFreshUpdateText(snapshot.FetchedAt, now), "）");
     }
 
     private static void AppendTier(List<CapsuleQuotaTier> tiers, QuotaWindow? window)
@@ -328,7 +391,7 @@ public static class CapsuleSummary
 
     private static QuotaWindow? FirstAmountWindow(AiQuotaSnapshot snapshot)
     {
-        foreach (QuotaWindow window in snapshot.Windows)
+        foreach (QuotaWindow window in snapshot.VisibleWindows())
         {
             if (window?.RemainingAmount is double amount && double.IsFinite(amount))
             {
@@ -339,6 +402,15 @@ public static class CapsuleSummary
         return null;
     }
 }
+
+/// <summary>
+/// 余额类来源主指标摘要
+/// </summary>
+public readonly record struct BalanceSummary(
+    double Amount,
+    string Unit,
+    string Label,
+    double? ExpiringSoonAmount = null);
 
 /// <summary>
 /// 收起态额度单档摘要

@@ -67,13 +67,18 @@ internal sealed partial class GoogleAccountCard : UserControl
         Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots = SnapshotsOf(attached);
 
         bool enabled = quota.HasAnyEnabledGoogleProvider();
+        DateTimeOffset now = DateTimeOffset.Now;
+        bool anyExpired = HasAnyExpiredSnapshot(attached, snapshots, quota, now);
 
         EnableCheck.IsChecked = enabled;
         NameText.Text = AiQuotaSettingsText.FormatGoogleTitle(quota.GetGoogleAccountLabel());
-        SubtitleText.Text = AiQuotaSettingsText.FormatGoogleSubtitle(attached, snapshots);
-        UpdatedText.Text = AiQuotaSettingsText.FormatGoogleFooter(attached, snapshots);
+        SubtitleText.Text = BuildSubtitle(attached, snapshots, quota, enabled, now);
+        UpdatedText.Text = AiQuotaSettingsText.FormatGoogleFooter(attached, snapshots, now);
+        UpdatedText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            enabled && anyExpired ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
 
-        BuildProviderBlocks(attached, snapshots);
+        BuildProviderBlocks(attached, snapshots, now);
 
         double staleOpacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity;
         SubtitleText.Opacity = staleOpacity;
@@ -90,7 +95,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         UpdateActionState(attached, enabled);
         _countdown.Sync(IsPending);
-        PublishNotice(_bridgeDown ? QuotaDetailRows.BridgeDownNotice : BuildNotice(attached, snapshots));
+        PublishNotice(_bridgeDown ? QuotaDetailRows.BridgeDownNotice : BuildNotice(attached, snapshots, now));
 
         _loading = wasLoading;
     }
@@ -154,7 +159,8 @@ internal sealed partial class GoogleAccountCard : UserControl
 
     private void BuildProviderBlocks(
         IReadOnlyList<AiQuotaProviderKind> attached,
-        Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots)
+        Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots,
+        DateTimeOffset now)
     {
         ProviderPanel.Children.Clear();
 
@@ -175,13 +181,42 @@ internal sealed partial class GoogleAccountCard : UserControl
             var block = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
             block.Children.Add(BuildProviderHeader(kind, enabled));
 
-            var quotaPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
             snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot);
+            bool expired = snapshot is not null && (!snapshot.Succeeded || snapshot.IsExpiredAt(now));
+
+            if (expired && snapshot is not null)
+            {
+                string statusText = !snapshot.Succeeded || !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
+                    ? AiQuotaSettingsText.FormatBridgeIssueStatus(snapshot, now)
+                    : snapshot.FetchedAt != default
+                        ? $"缓存于 {AiQuotaSettingsText.FormatTimestamp(snapshot.FetchedAt, now)} · 数据已过期"
+                        : "数据已过期";
+
+                if (statusText.Length > 0)
+                {
+                    var status = new TextBlock
+                    {
+                        Text = statusText,
+                        FontSize = 11,
+                        Margin = new Thickness(22, 4, 0, 0),
+                        TextWrapping = TextWrapping.Wrap,
+                        Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
+                    };
+                    status.SetResourceReference(TextBlock.ForegroundProperty, "QuotaToneCautionTextBrush");
+                    block.Children.Add(status);
+                }
+            }
+
+            var quotaPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
             QuotaDetailRows.Fill(quotaPanel, snapshot);
 
             if (!enabled)
             {
                 block.Opacity = QuotaDetailRows.PausedOpacity;
+            }
+            else if (expired)
+            {
+                quotaPanel.Opacity = 0.72;
             }
 
             block.Children.Add(quotaPanel);
@@ -285,9 +320,73 @@ internal sealed partial class GoogleAccountCard : UserControl
         RemoveButton.IsEnabled = attached.Count > 0;
     }
 
+    private static bool HasAnyExpiredSnapshot(
+        IReadOnlyList<AiQuotaProviderKind> attached,
+        Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots,
+        AiQuotaSettings quota,
+        DateTimeOffset now)
+    {
+        foreach (AiQuotaProviderKind kind in attached)
+        {
+            if (quota.IsProviderEnabled(kind)
+                && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot)
+                && (!snapshot.Succeeded || snapshot.IsExpiredAt(now)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string BuildSubtitle(
+        IReadOnlyList<AiQuotaProviderKind> attached,
+        Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots,
+        AiQuotaSettings quota,
+        bool enabled,
+        DateTimeOffset now)
+    {
+        string summary = AiQuotaSettingsText.FormatGoogleSubtitle(attached, snapshots);
+        if (!enabled)
+        {
+            return summary;
+        }
+
+        int snapshotCount = 0;
+        int expiredCount = 0;
+        foreach (AiQuotaProviderKind kind in attached)
+        {
+            if (quota.IsProviderEnabled(kind) && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot))
+            {
+                snapshotCount++;
+                if (!snapshot.Succeeded || snapshot.IsExpiredAt(now))
+                {
+                    expiredCount++;
+                }
+            }
+        }
+
+        if (snapshotCount == 0 || expiredCount == 0)
+        {
+            return summary;
+        }
+
+        if (expiredCount == snapshotCount)
+        {
+            DateTimeOffset? latest = AiQuotaSettingsText.FindLatestGoogleSync(attached, snapshots);
+            string tag = latest is DateTimeOffset at
+                ? $"缓存于 {AiQuotaSettingsText.FormatTimestamp(at, now)} · 数据已过期"
+                : "数据已过期";
+            return string.Concat(summary, " · ", tag);
+        }
+
+        return string.Concat(summary, " · 部分数据已过期");
+    }
+
     private string BuildNotice(
         IReadOnlyList<AiQuotaProviderKind> attached,
-        Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots)
+        Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots,
+        DateTimeOffset now)
     {
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
@@ -296,12 +395,12 @@ internal sealed partial class GoogleAccountCard : UserControl
             if (!quota.IsProviderEnabled(kind)
                 || IsProviderPending(kind)
                 || !snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot)
-                || (snapshot.Succeeded && (!snapshot.IsStale || string.IsNullOrWhiteSpace(snapshot.ErrorMessage))))
+                || (snapshot.Succeeded && (!snapshot.IsExpiredAt(now) || string.IsNullOrWhiteSpace(snapshot.ErrorMessage))))
             {
                 continue;
             }
 
-            string text = AiQuotaSettingsText.FormatBridgeSnapshotStatus(snapshot);
+            string text = AiQuotaSettingsText.FormatBridgeSnapshotStatus(snapshot, now);
 
             if (text.Length > 0)
             {

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Pawland.Core.AiQuota;
+using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
 using Pawland.Core.Weather;
@@ -63,10 +64,10 @@ public sealed class SettingsPanelTextTests
             null,
             LocalSyncAt,
             AiQuotaProviderKind.GeminiWeb,
-            "0.1.0");
+            "0.1.0",
+            now: LocalSyncAt);
 
-        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
-        Assert.Equal($"已配对 · 运行在 127.0.0.1:19820 · 最近同步 {clock}（Gemini · v0.1.0）", synced);
+        Assert.Equal("已配对 · 运行在 127.0.0.1:19820 · 最近同步 刚刚（Gemini · v0.1.0）", synced);
     }
 
     [Fact]
@@ -91,9 +92,8 @@ public sealed class SettingsPanelTextTests
             "已配对 · 运行在 127.0.0.1:19820 · 脚本每 60 秒轮询",
             AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, null, null, null, 60));
 
-        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
         Assert.Equal(
-            $"已配对 · 运行在 127.0.0.1:19820 · 脚本每 45 秒轮询 · 最近同步 {clock}（Gemini · v0.3.0）",
+            "已配对 · 运行在 127.0.0.1:19820 · 脚本每 45 秒轮询 · 最近同步 5 分钟前（Gemini · v0.3.0）",
             AiQuotaSettingsText.FormatBridgeStatus(
                 true,
                 19820,
@@ -101,7 +101,8 @@ public sealed class SettingsPanelTextTests
                 LocalSyncAt,
                 AiQuotaProviderKind.GeminiWeb,
                 "0.3.0",
-                45));
+                45,
+                LocalSyncAt.AddMinutes(5)));
     }
 
     [Fact]
@@ -137,22 +138,25 @@ public sealed class SettingsPanelTextTests
         };
 
         // 成功时只给更新时间：同步方式统一写在卡片底部的 FormatSyncFooter 里，不再重复。
-        string synced = AiQuotaSettingsText.FormatBridgeSnapshotStatus(fresh);
-        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
-        Assert.Equal($"更新于 {clock}", synced);
+        string synced = AiQuotaSettingsText.FormatBridgeSnapshotStatus(fresh, LocalSyncAt);
+        Assert.Equal("刚刚更新", synced);
+        Assert.Equal("5 分钟前更新", AiQuotaSettingsText.FormatBridgeSnapshotStatus(fresh, LocalSyncAt.AddMinutes(5)));
         Assert.DoesNotContain("篡改猴脚本同步", synced, StringComparison.Ordinal);
         Assert.DoesNotContain("会话", synced, StringComparison.Ordinal);
 
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+
         // 卡片中间那行只讲问题：成功留空，失败 / 过期照旧给原因。
-        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatBridgeIssueStatus(fresh));
-        Assert.Equal(AiQuotaSettingsText.BridgeWaiting, AiQuotaSettingsText.FormatBridgeIssueStatus(null));
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatBridgeIssueStatus(fresh, LocalSyncAt));
+        Assert.Equal(AiQuotaSettingsText.BridgeWaiting, AiQuotaSettingsText.FormatBridgeIssueStatus(null, LocalSyncAt));
         Assert.Contains("重新登录", AiQuotaSettingsText.FormatBridgeIssueStatus(
             new AiQuotaSnapshot
             {
                 Provider = AiQuotaProviderKind.StitchWeb,
                 Succeeded = false,
                 ErrorMessage = "Stitch 网页登录已失效，请在浏览器中重新登录 stitch.google.com 后重新同步。",
-            }), StringComparison.Ordinal);
+            },
+            LocalSyncAt), StringComparison.Ordinal);
 
         var expired = new AiQuotaSnapshot
         {
@@ -162,7 +166,7 @@ public sealed class SettingsPanelTextTests
             ErrorMessage = "Gemini 网页登录已失效，请在浏览器中重新登录 gemini.google.com 后重新同步。",
         };
 
-        string invalid = AiQuotaSettingsText.FormatBridgeSnapshotStatus(expired);
+        string invalid = AiQuotaSettingsText.FormatBridgeSnapshotStatus(expired, LocalSyncAt);
         Assert.Contains("重新登录", invalid, StringComparison.Ordinal);
         Assert.DoesNotContain("重新连接", invalid, StringComparison.Ordinal);
 
@@ -175,7 +179,7 @@ public sealed class SettingsPanelTextTests
             Windows = fresh.Windows,
         };
 
-        string pending = AiQuotaSettingsText.FormatBridgeSnapshotStatus(stale);
+        string pending = AiQuotaSettingsText.FormatBridgeSnapshotStatus(stale, LocalSyncAt);
         Assert.StartsWith(AiQuotaSettingsText.BridgeWaiting, pending, StringComparison.Ordinal);
         Assert.Contains(clock, pending, StringComparison.Ordinal);
 
@@ -190,7 +194,7 @@ public sealed class SettingsPanelTextTests
             Windows = fresh.Windows,
         };
 
-        string withReason = AiQuotaSettingsText.FormatBridgeSnapshotStatus(staleWithReason);
+        string withReason = AiQuotaSettingsText.FormatBridgeSnapshotStatus(staleWithReason, LocalSyncAt);
         Assert.Contains("后重新同步（缓存于 ", withReason, StringComparison.Ordinal);
     }
 
@@ -339,8 +343,6 @@ public sealed class SettingsPanelTextTests
     [Fact]
     public void FormatSyncFooter_MergesSyncMethodAndUpdateTime()
     {
-        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
-
         var web = new AiQuotaSnapshot
         {
             Provider = AiQuotaProviderKind.WorkBuddy,
@@ -355,19 +357,26 @@ public sealed class SettingsPanelTextTests
             Succeeded = true,
         };
 
-        // 两条来源只差更新方式：网页源讲篡改猴脚本，OpenCode Go 讲 API Key。
-        Assert.Equal($"经篡改猴脚本同步 · 更新于 {clock}", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, web));
-        Assert.Equal($"经 API Key 同步 · 更新于 {clock}", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.OpenCodeGo, apiKey));
+        // 两条来源只差更新方式：网页源讲篡改猴脚本，OpenCode Go 讲 API Key；未过期显示相对时间。
+        Assert.Equal("经篡改猴脚本同步 · 刚刚更新", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, web, LocalSyncAt));
+        Assert.Equal("经 API Key 同步 · 5 分钟前更新", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.OpenCodeGo, apiKey, LocalSyncAt.AddMinutes(5)));
         Assert.Equal("篡改猴脚本", AiQuotaSettingsText.SyncMethodOf(AiQuotaProviderKind.StitchWeb));
         Assert.Equal("API Key", AiQuotaSettingsText.SyncMethodOf(AiQuotaProviderKind.OpenCodeGo));
+
+        // 过期或跨日缓存须显式标出日期与过期提示。
+        DateTimeOffset threeDaysLater = LocalSyncAt.AddDays(3);
+        string dateClock = LocalSyncAt.ToLocalTime().ToString("M月d日 HH:mm", CultureInfo.InvariantCulture);
+        Assert.Equal(
+            $"经篡改猴脚本同步 · 缓存于 {dateClock} · 数据已过期",
+            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, web, threeDaysLater));
 
         // 没有快照或时间戳缺失时明确写「尚无同步记录」，不冒充刚同步过。
         Assert.Equal(
             "经篡改猴脚本同步 · 尚无同步记录",
-            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.GeminiWeb, null));
+            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.GeminiWeb, null, LocalSyncAt));
         Assert.Equal(
             "经 API Key 同步 · 尚无同步记录",
-            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.OpenCodeGo, new AiQuotaSnapshot()));
+            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.OpenCodeGo, new AiQuotaSnapshot(), LocalSyncAt));
     }
 
     [Fact]
@@ -381,10 +390,11 @@ public sealed class SettingsPanelTextTests
         };
 
         // 成功不留状态行：时间已经写在底部那句里，重复一遍只会让卡片显得啰嗦。
-        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSyncStatus(AiQuotaProviderKind.OpenCodeGo, fresh));
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSyncStatus(AiQuotaProviderKind.OpenCodeGo, fresh, LocalSyncAt));
         Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSyncStatus(
             AiQuotaProviderKind.GeminiWeb,
-            new AiQuotaSnapshot { Provider = AiQuotaProviderKind.GeminiWeb, FetchedAt = LocalSyncAt, Succeeded = true }));
+            new AiQuotaSnapshot { Provider = AiQuotaProviderKind.GeminiWeb, FetchedAt = LocalSyncAt, Succeeded = true },
+            LocalSyncAt));
 
         // 失败仍然把原因写在卡片中间，不能因为收掉成功文案就一起吞掉。
         Assert.Equal(
@@ -537,13 +547,13 @@ public sealed class SettingsPanelTextTests
             },
         };
 
-        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
         string footer = AiQuotaSettingsText.FormatGoogleFooter(
             [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
-            snapshots);
+            snapshots,
+            LocalSyncAt);
 
-        // 接入范围已在摘要与子产品分块里说过，底部只留同步方式与时间。
-        Assert.Equal($"经篡改猴脚本同步 · 更新于 {clock}", footer);
+        // 接入范围已在摘要与子产品分块里说过，底部只留同步方式与相对更新时间。
+        Assert.Equal("经篡改猴脚本同步 · 刚刚更新", footer);
         Assert.Equal(LocalSyncAt, AiQuotaSettingsText.FindLatestGoogleSync(
             [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
             snapshots));
@@ -553,23 +563,35 @@ public sealed class SettingsPanelTextTests
             AiQuotaSettingsText.BridgeWaiting,
             AiQuotaSettingsText.FormatGoogleFooter(
                 [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
-                null));
+                null,
+                LocalSyncAt));
         Assert.Null(AiQuotaSettingsText.FindLatestGoogleSync([AiQuotaProviderKind.GeminiWeb], null));
 
-        // 未接入的子产品即使有更新的快照也不参与底部时间：这里只剩 Gemini 自己的 13:42。
-        string geminiClock = LocalSyncAt.AddHours(-2).ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        // 未接入的子产品即使有更新的快照也不参与底部时间：这里只剩 Gemini 自己的 2 小时前。
         Assert.Equal(
-            $"经篡改猴脚本同步 · 更新于 {geminiClock}",
+            "经篡改猴脚本同步 · 2 小时前更新",
             AiQuotaSettingsText.FormatGoogleFooter(
                 [AiQuotaProviderKind.GeminiWeb],
-                snapshots));
+                snapshots,
+                LocalSyncAt));
+
+        // 跨日后所有子产品均已过期时显示日期与过期标记。
+        DateTimeOffset laterDay = LocalSyncAt.AddDays(2);
+        string dateClock = LocalSyncAt.ToLocalTime().ToString("M月d日 HH:mm", CultureInfo.InvariantCulture);
+        Assert.Equal(
+            $"经篡改猴脚本同步 · 缓存于 {dateClock} · 数据已过期",
+            AiQuotaSettingsText.FormatGoogleFooter(
+                [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.StitchWeb],
+                snapshots,
+                laterDay));
 
         // 接入的子产品全都没有快照时退回等待脚本同步。
         Assert.Equal(
             AiQuotaSettingsText.BridgeWaiting,
             AiQuotaSettingsText.FormatGoogleFooter(
                 [AiQuotaProviderKind.GeminiWeb],
-                new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>()));
+                new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>(),
+                LocalSyncAt));
     }
 
     [Fact]
@@ -586,6 +608,41 @@ public sealed class SettingsPanelTextTests
 
         var noReset = new QuotaWindow { RemainingPercent = 70 };
         Assert.Equal("30%", AiQuotaSettingsText.FormatWindowDetail(noReset, Now));
+    }
+
+    [Fact]
+    public void FormatWindowDetail_WorkBuddyExpiringWindow_UsesExpirySuffix()
+    {
+        var expiring = new QuotaWindow
+        {
+            Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
+            RemainingAmount = 75.5,
+            Unit = WorkBuddyQuotaProvider.CreditUnit,
+            ResetsAt = Now.AddDays(2).AddHours(5),
+            ResetPrecision = ResetTimePrecision.Second,
+        };
+
+        Assert.Equal("75.5分 · 2 天 5 小时后过期", AiQuotaSettingsText.FormatWindowDetail(expiring, Now));
+    }
+
+    [Fact]
+    public void FormatWindowSummary_WorkBuddy_ShowsTotalAndExpiring()
+    {
+        var snapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow { Label = "套餐基础积分", RemainingAmount = 500.0, Unit = "积分" },
+                new QuotaWindow { Label = "平台奖励积分", RemainingAmount = 510.33, Unit = "积分" },
+                new QuotaWindow { Label = WorkBuddyQuotaProvider.ExpiringSoonLabel, RemainingAmount = 75.5, Unit = "积分" },
+            ],
+        };
+
+        Assert.Equal(
+            "可用总积分 1010.33分 · 7 天内过期 75.5分",
+            AiQuotaSettingsText.FormatWindowSummary(snapshot));
     }
 
     [Fact]
@@ -613,10 +670,11 @@ public sealed class SettingsPanelTextTests
 
         Assert.Equal(
             string.Empty,
-            AiQuotaSettingsText.FormatSnapshotStatus(new AiQuotaSnapshot { Succeeded = true, FetchedAt = Now }));
+            AiQuotaSettingsText.FormatSnapshotStatus(new AiQuotaSnapshot { Succeeded = true, FetchedAt = Now }, Now));
 
         string stale = AiQuotaSettingsText.FormatSnapshotStatus(
-            new AiQuotaSnapshot { Succeeded = true, IsStale = true, FetchedAt = Now });
+            new AiQuotaSnapshot { Succeeded = true, IsStale = true, FetchedAt = Now },
+            Now);
 
         Assert.StartsWith("缓存于 ", stale, StringComparison.Ordinal);
         Assert.Equal(
@@ -635,7 +693,8 @@ public sealed class SettingsPanelTextTests
             IsStale = true,
             FetchedAt = Now,
             ErrorMessage = "Antigravity 网页会话已失效（HTTP 401），请在设置页「模型用量」中重新连接该账号。",
-        });
+        },
+        Now);
 
         Assert.StartsWith(
             "Antigravity 网页会话已失效（HTTP 401），请在设置页「模型用量」中重新连接该账号（缓存于 ",
@@ -646,17 +705,49 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
-    public void FormatSnapshotTime_IsEmptyWithoutTimestamp()
+    public void FormatSnapshotTime_ShowsRelativeWhenFreshAndConcreteWhenExpired()
     {
-        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSnapshotTime(null));
-        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSnapshotTime(new AiQuotaSnapshot()));
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSnapshotTime(null, Now));
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatSnapshotTime(new AiQuotaSnapshot(), Now));
 
-        // 展示的是本机时区的时刻，断言不能写死字符串：CI 跑在 UTC 上。
-        string expected = string.Create(
-            CultureInfo.CurrentCulture,
-            $"更新于 {Now.ToLocalTime():HH:mm}");
+        var snapshot = new AiQuotaSnapshot { FetchedAt = Now };
+        Assert.Equal("刚刚更新", AiQuotaSettingsText.FormatSnapshotTime(snapshot, Now));
+        Assert.Equal("1 分钟前更新", AiQuotaSettingsText.FormatSnapshotTime(snapshot, Now.AddMinutes(1)));
+        Assert.Equal("5 分钟前更新", AiQuotaSettingsText.FormatSnapshotTime(snapshot, Now.AddMinutes(5)));
 
-        Assert.Equal(expected, AiQuotaSettingsText.FormatSnapshotTime(new AiQuotaSnapshot { FetchedAt = Now }));
+        // 过期后回退为带具体时间的缓存文案。
+        string expectedExpired = string.Create(
+            CultureInfo.InvariantCulture,
+            $"缓存于 {Now.ToLocalTime():HH:mm} · 数据已过期");
+        Assert.Equal(
+            expectedExpired,
+            AiQuotaSettingsText.FormatSnapshotTime(new AiQuotaSnapshot { FetchedAt = Now, IsStale = true }, Now));
+    }
+
+    [Fact]
+    public void FormatTimestamp_IncludesDateAcrossDaysAndYears()
+    {
+        DateTimeOffset sameDay = Now.AddHours(-1);
+        DateTimeOffset threeDaysAgo = Now.AddDays(-3);
+        DateTimeOffset lastYear = Now.AddYears(-1);
+
+        Assert.Equal(sameDay.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture), AiQuotaSettingsText.FormatTimestamp(sameDay, Now));
+        Assert.Equal(threeDaysAgo.ToLocalTime().ToString("M月d日 HH:mm", CultureInfo.InvariantCulture), AiQuotaSettingsText.FormatTimestamp(threeDaysAgo, Now));
+        Assert.Equal(lastYear.ToLocalTime().ToString("yyyy年M月d日 HH:mm", CultureInfo.InvariantCulture), AiQuotaSettingsText.FormatTimestamp(lastYear, Now));
+    }
+
+    [Fact]
+    public void FormatWindowCaption_OmitsPastResetTimestamp()
+    {
+        var expiredWindow = new QuotaWindow
+        {
+            Label = "5 小时",
+            RemainingPercent = 100.0,
+            ResetsAt = Now.AddDays(-1),
+            ResetPrecision = ResetTimePrecision.Second,
+        };
+
+        Assert.Equal("5 小时", AiQuotaSettingsText.FormatWindowCaption(expiredWindow, Now));
     }
 
     [Fact]

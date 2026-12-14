@@ -142,6 +142,35 @@ public sealed class UserscriptQuotaIngestorTests
     }
 
     [Fact]
+    public void Dispatch_WorkBuddy_WithPackageBodies_IncludesExpiringSoonWindow()
+    {
+        long soonEpoch = Now.AddDays(4).ToUnixTimeMilliseconds();
+        string freePackages =
+            $$$"""
+            {"code":0,"data":{"Accounts":[{"AccountId":"acc-1","Status":0,"CycleCapacityRemainPrecise":"36.5","DeductionEndTime":{{{soonEpoch}}} }]}}
+            """;
+
+        UserscriptQuotaIngestResult result = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "WorkBuddy",
+                Body = WorkBuddyBody,
+                FreePackagesBody = freePackages,
+                PaidPackagesBody = """{"code":0,"data":{"Accounts":[]}}""",
+            },
+            Now);
+
+        Assert.True(result.Accepted);
+        Assert.True(result.Succeeded, result.Message);
+
+        AiQuotaSnapshot snapshot = Assert.IsType<AiQuotaSnapshot>(result.Snapshot);
+        Assert.Equal(2, snapshot.Windows.Count);
+        QuotaWindow expiring = Assert.Single(snapshot.Windows, item => item.Label == "7 天内过期积分");
+        Assert.Equal(36.5, expiring.RemainingAmount!.Value, 6);
+        Assert.Equal(Now.AddDays(4), expiring.ResetsAt);
+    }
+
+    [Fact]
     public void Dispatch_DeepSeek_RequiresAllThreeBodies()
     {
         UserscriptQuotaIngestResult result = _ingestor.Dispatch(

@@ -109,4 +109,100 @@ public sealed class WorkBuddyQuotaProviderTests
         Assert.Empty(snapshot.Windows);
         Assert.False(string.IsNullOrWhiteSpace(snapshot.ErrorMessage));
     }
+
+    [Fact]
+    public void ParseResourceSummary_WithPackages_AggregatesExpiringCreditsWithinSevenDays()
+    {
+        long threeDaysEpoch = Now.AddDays(3).ToUnixTimeMilliseconds();
+        long eightDaysEpoch = Now.AddDays(8).ToUnixTimeMilliseconds();
+        long twoDaysEpoch = Now.AddDays(2).ToUnixTimeMilliseconds();
+
+        string freePackages =
+            $$"""
+            {
+              "code": 0,
+              "data": {
+                "Accounts": [
+                  {
+                    "AccountId": "acc-soon",
+                    "Status": 0,
+                    "CycleCapacityRemainPrecise": "21.33",
+                    "DeductionEndTime": {{threeDaysEpoch}}
+                  },
+                  {
+                    "AccountId": "acc-later",
+                    "Status": 0,
+                    "CycleCapacityRemainPrecise": "500",
+                    "DeductionEndTime": {{eightDaysEpoch}}
+                  },
+                  {
+                    "AccountId": "acc-inactive",
+                    "Status": 2,
+                    "CycleCapacityRemainPrecise": "100",
+                    "DeductionEndTime": {{twoDaysEpoch}}
+                  }
+                ]
+              }
+            }
+            """;
+
+        string paidPackages =
+            $$"""
+            {
+              "code": 0,
+              "data": {
+                "Accounts": [
+                  {
+                    "AccountId": "acc-soon",
+                    "Status": 0,
+                    "CycleCapacityRemainPrecise": "21.33",
+                    "DeductionEndTime": {{threeDaysEpoch}}
+                  },
+                  {
+                    "AccountId": "acc-paid-lump",
+                    "Status": 0,
+                    "CycleCapacityRemainPrecise": "0",
+                    "CapacityRemainPrecise": "50.5",
+                    "CycleEndTime": "2026-12-07 20:00:00"
+                  }
+                ]
+              }
+            }
+            """;
+
+        AiQuotaSnapshot snapshot = WorkBuddyQuotaProvider.ParseResourceSummary(
+            SummaryJson,
+            freePackages,
+            paidPackages,
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        Assert.Equal(5, snapshot.Windows.Count);
+
+        QuotaWindow expiring = Assert.Single(
+            snapshot.Windows,
+            window => window.Label == WorkBuddyQuotaProvider.ExpiringSoonLabel);
+        Assert.Equal(71.83, expiring.RemainingAmount!.Value, 6);
+        Assert.Equal(WorkBuddyQuotaProvider.CreditUnit, expiring.Unit);
+        Assert.Equal(Now.AddDays(3), expiring.ResetsAt);
+    }
+
+    [Fact]
+    public void ParseResourceSummary_WithEmptyPackages_AddsZeroExpiringSoonWindow()
+    {
+        const string emptyAccounts = """{ "code": 0, "data": { "Accounts": [] } }""";
+
+        AiQuotaSnapshot snapshot = WorkBuddyQuotaProvider.ParseResourceSummary(
+            SummaryJson,
+            emptyAccounts,
+            emptyAccounts,
+            Now);
+
+        Assert.True(snapshot.Succeeded);
+        QuotaWindow expiring = Assert.Single(
+            snapshot.Windows,
+            window => window.Label == WorkBuddyQuotaProvider.ExpiringSoonLabel);
+        Assert.Equal(0.0, expiring.RemainingAmount!.Value, 6);
+        Assert.Null(expiring.ResetsAt);
+    }
 }

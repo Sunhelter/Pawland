@@ -568,18 +568,37 @@
                                                                 </Border>
                                                             </Grid>
 
-                                                            <TextBlock Margin="0,4,0,0"
-                                                                       FontFamily="{StaticResource AppMonoFontFamily}"
-                                                                       FontSize="16"
-                                                                       FontWeight="SemiBold"
-                                                                       Foreground="{DynamicResource AccentFillColorDefaultBrush}"
-                                                                       Text="{Binding ValueText}"
-                                                                       TextTrimming="CharacterEllipsis"
-                                                                       Typography.NumeralAlignment="Tabular" />
+                                                            <Viewbox Margin="0,4,0,0"
+                                                                     HorizontalAlignment="Left"
+                                                                     Stretch="Uniform"
+                                                                     StretchDirection="DownOnly">
+                                                                <TextBlock FontFamily="{StaticResource AppMonoFontFamily}"
+                                                                           FontSize="16"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource AccentFillColorDefaultBrush}"
+                                                                           Text="{Binding ValueText}"
+                                                                           Typography.NumeralAlignment="Tabular" />
+                                                            </Viewbox>
                                                             <TextBlock FontSize="10"
                                                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                                                        Text="{Binding ValueLabel}"
                                                                        TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Margin="0,1,0,0"
+                                                                       FontSize="10"
+                                                                       Text="{Binding DetailText}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       Visibility="{Binding HasDetailText, Converter={StaticResource BoolToVisibility}}">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding DetailIsCaution}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource AccentFillColorDefaultBrush}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                             <TextBlock Margin="0,2,0,0"
                                                                        FontSize="9"
                                                                        Foreground="{DynamicResource TextFillColorTertiaryBrush}"
