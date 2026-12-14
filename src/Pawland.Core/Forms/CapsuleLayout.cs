@@ -174,8 +174,10 @@ public static class CapsuleLayout
 public sealed class HoverLatch
 {
     public static readonly TimeSpan DefaultGracePeriod = TimeSpan.FromMilliseconds(180);
+    public static readonly TimeSpan DefaultInteractionGracePeriod = TimeSpan.FromMilliseconds(600);
 
     private readonly TimeSpan _gracePeriod;
+    private TimeSpan _activeGracePeriod;
     private TimeSpan? _leaveTimestamp;
 
     public HoverLatch(TimeSpan? gracePeriod = null)
@@ -183,13 +185,24 @@ public sealed class HoverLatch
         TimeSpan value = gracePeriod ?? DefaultGracePeriod;
         ArgumentOutOfRangeException.ThrowIfLessThan(value, TimeSpan.Zero, nameof(gracePeriod));
         _gracePeriod = value;
+        _activeGracePeriod = value;
     }
 
     public TimeSpan GracePeriod => _gracePeriod;
+    public TimeSpan EffectiveGracePeriod => _activeGracePeriod;
     public bool IsPointerInside { get; private set; }
     public bool IsAwaitingDismiss => !IsPointerInside && _leaveTimestamp is not null;
 
-    public void NotifyPointerInside() => Mark(true, timestamp: null);
+    public void NotifyPointerInside()
+    {
+        // 仅在指针从外部重新进入时恢复默认宽限，避免交互后卡片收缩前的轮询提前清零延寿。
+        if (!IsPointerInside)
+        {
+            _activeGracePeriod = _gracePeriod;
+        }
+
+        Mark(true, timestamp: null);
+    }
 
     public void NotifyPointerOutside(TimeSpan timestamp)
     {
@@ -202,7 +215,31 @@ public sealed class HoverLatch
         Mark(false, timestamp);
     }
 
-    public void Reset() => Mark(false, timestamp: null);
+    /// <summary>
+    /// 交互触发后延长本次离开宽限期
+    /// </summary>
+    public void NotifyInteraction(TimeSpan timestamp, TimeSpan? extendedGrace = null)
+    {
+        TimeSpan requested = extendedGrace ?? DefaultInteractionGracePeriod;
+        ArgumentOutOfRangeException.ThrowIfLessThan(requested, TimeSpan.Zero, nameof(extendedGrace));
+
+        TimeSpan effective = requested > _gracePeriod ? requested : _gracePeriod;
+        if (effective > _activeGracePeriod)
+        {
+            _activeGracePeriod = effective;
+        }
+
+        if (!IsPointerInside && _leaveTimestamp is TimeSpan leave && timestamp > leave)
+        {
+            _leaveTimestamp = timestamp;
+        }
+    }
+
+    public void Reset()
+    {
+        _activeGracePeriod = _gracePeriod;
+        Mark(false, timestamp: null);
+    }
 
     public bool ShouldDismiss(TimeSpan timestamp)
     {
@@ -211,8 +248,8 @@ public sealed class HoverLatch
             return false;
         }
 
-        // _gracePeriod 已保证非负，时间戳回退产生负差值时直接返回 false。
-        return timestamp - leave >= _gracePeriod;
+        // _activeGracePeriod 已保证非负，时间戳回退产生负差值时直接返回 false。
+        return timestamp - leave >= _activeGracePeriod;
     }
 
     private void Mark(bool inside, TimeSpan? timestamp)
