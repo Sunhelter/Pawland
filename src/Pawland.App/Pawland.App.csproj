@@ -15,13 +15,13 @@
     <ApplicationIcon>..\..\assets\logo\pawland.ico</ApplicationIcon>
     <!--
         ThemeMode（.NET 10 WPF 原生 Fluent 主题）仍是 WPF 标记为「评估中」的 API，
-        由 WPF0001 诊断拦截。ADR-0006 明确规定使用它，这里显式抑制该诊断。
+        由 WPF0001 诊断拦截；界面规范要求使用原生 Fluent 主题，这里显式抑制该诊断。
     -->
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 托盘图标在运行时由 Shell_NotifyIcon 按文件路径加载，因此复制到输出目录 Assets\pawland.ico（见 ADR-0004）。 -->
+    <!-- 托盘图标在运行时由 Shell_NotifyIcon 按文件路径加载，因此复制到输出目录 Assets\pawland.ico。 -->
     <Content Include="..\..\assets\logo\pawland.ico" Link="Assets\pawland.ico" CopyToOutputDirectory="PreserveNewest" />
     <!-- 设置窗口左上角的应用标识，编译进程序集即可，不需要复制到输出目录。 -->
     <Resource Include="..\..\assets\logo\pawland-logo.png" Link="Assets\pawland-logo.png" />

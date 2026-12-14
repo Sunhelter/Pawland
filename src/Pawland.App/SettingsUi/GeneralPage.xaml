@@ -5,8 +5,7 @@
              xmlns:ui="clr-namespace:Pawland.App.SettingsUi"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        通用设置：按数据与日志、启动与主题、关于分成三组。
-        日志保留策略、开机自启动与外观主题改动后即时写盘并生效。
+        通用设置
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="通用设置" />

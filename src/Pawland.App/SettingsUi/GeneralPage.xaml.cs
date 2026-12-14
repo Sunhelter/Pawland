@@ -244,7 +244,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
         if (!persisted)
         {
-            ConfigPathHint.Text = "本次会话未启用配置存储，改动只在本次运行内生效。";
+            ConfigPathHint.Text = "本次会话未启用配置存储，改动只在本次运行内生效";
             ConfigPathHint.Visibility = Visibility.Visible;
         }
         else if (hasPending)
@@ -548,7 +548,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
 
         if (_session.Composition is not { } composition)
         {
-            ShowCleanupResult("当前无法访问日志目录，请稍后重试。");
+            ShowCleanupResult("当前无法访问日志目录，请稍后重试");
             return;
         }
 
@@ -578,8 +578,8 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
         ShowCleanupResult(result.HasDeletedFiles
             ? string.Create(
                 CultureInfo.InvariantCulture,
-                $"已清理 {result.DeletedFiles} 个日志文件，释放 {FormatBytes(result.FreedBytes)}。")
-            : "没有可清理的日志文件。");
+                $"已清理 {result.DeletedFiles} 个日志文件，释放 {FormatBytes(result.FreedBytes)}")
+            : "没有可清理的日志文件");
     }
 
     private void ApplyPolicyAndSave()
@@ -661,7 +661,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
     {
         if (!string.IsNullOrEmpty(error))
         {
-            SettingsWindow.TryShowHint(this, error.TrimEnd('。'));
+            SettingsWindow.TryShowHint(this, error);
         }
     }
 }

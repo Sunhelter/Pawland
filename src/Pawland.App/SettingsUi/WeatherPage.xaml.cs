@@ -29,6 +29,15 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     private const string CitySearchHint = "支持中文、拼音、简拼与六位区划代码";
     private const string CitySearchEmptyHint = "未找到匹配的地区，请尝试其他关键词";
 
+    // 和风天气控制台的专属 Host 与 API Key 获取入口。
+    private const string HostConsoleUrl = "https://console.qweather.com/setting";
+    private const string KeyConsoleUrl = "https://console.qweather.com/project";
+
+    // 数据来源与许可协议链接。
+    private const string QWeatherAttributionUrl = "https://www.qweather.com/";
+    private const string OpenMeteoAttributionUrl = "https://open-meteo.com/";
+    private const string LicenseAttributionUrl = "https://creativecommons.org/licenses/by/4.0/";
+
     private readonly SettingsSession _session;
     private readonly IAutoLocationService? _autoLocation;
     private readonly ICurrentPlaceService? _currentPlace;
@@ -589,7 +598,13 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         AutoCityRow.Visibility = _manualSelected ? Visibility.Collapsed : Visibility.Visible;
         ManualCityRow.Visibility = _manualSelected ? Visibility.Visible : Visibility.Collapsed;
 
-        FallbackRow.Visibility = qweather && IsFallingBack() ? Visibility.Visible : Visibility.Collapsed;
+        bool fallingBack = qweather && IsFallingBack();
+        FallbackRow.Visibility = fallingBack ? Visibility.Visible : Visibility.Collapsed;
+
+        // 声明随实际生效的数据源展示：和风天气不可用而回退时仍声明 Open-Meteo。
+        bool qweatherActive = qweather && !fallingBack;
+        QWeatherAttributionText.Visibility = qweatherActive ? Visibility.Visible : Visibility.Collapsed;
+        OpenMeteoAttributionText.Visibility = qweatherActive ? Visibility.Collapsed : Visibility.Visible;
 
         UpdateHostStatus();
         UpdateKeyStatus();
@@ -633,7 +648,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
     private void UpdateKeyStatus()
         => KeyStatusText.Text = _session.Composition is null
-            ? "当前无法读取安全存储状态。"
+            ? "当前无法读取安全存储状态"
             : AiQuotaSettingsText.FormatApiKeyState(_session.HasSavedSecret(SecretSlots.QWeatherKey));
 
     private void UpdateCacheStatus()
@@ -642,7 +657,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         if (snapshot is null)
         {
-            CacheStatusText.Text = "尚未获取天气数据，请点击「立即刷新」获取。";
+            CacheStatusText.Text = "尚未获取天气数据，请点击「立即刷新」获取";
             return;
         }
 
@@ -1045,16 +1060,33 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
     }
 
     private void OnOpenMeteoAttributionClick(object sender, RoutedEventArgs e)
-        => _ = SettingsSession.TryOpenUrl("https://open-meteo.com/");
+        => OpenExternal(OpenMeteoAttributionUrl);
 
     private void OnLicenseAttributionClick(object sender, RoutedEventArgs e)
-        => _ = SettingsSession.TryOpenUrl("https://creativecommons.org/licenses/by/4.0/");
+        => OpenExternal(LicenseAttributionUrl);
+
+    private void OnQWeatherAttributionClick(object sender, RoutedEventArgs e)
+        => OpenExternal(QWeatherAttributionUrl);
+
+    private void OnOpenHostConsoleClick(object sender, RoutedEventArgs e)
+        => OpenExternal(HostConsoleUrl);
+
+    private void OnOpenKeyConsoleClick(object sender, RoutedEventArgs e)
+        => OpenExternal(KeyConsoleUrl);
+
+    private void OpenExternal(string url)
+    {
+        if (!SettingsSession.TryOpenUrl(url))
+        {
+            ShowHint($"无法自动打开浏览器，请手动访问 {url}");
+        }
+    }
 
     private void ShowHint(string? text)
     {
         if (!_detached && !string.IsNullOrWhiteSpace(text))
         {
-            SettingsWindow.TryShowHint(this, text.TrimEnd('。'));
+            SettingsWindow.TryShowHint(this, text);
         }
     }
 }

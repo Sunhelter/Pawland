@@ -290,7 +290,14 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         ScriptSettingsButton.IsEnabled = _session.Coordinator?.BridgeSettingsUri is not null;
     }
 
-    private void ShowBridgeAction(string? text) => SettingsWindow.TryShowHint(this, text);
+    private void ShowBridgeAction(string? text)
+    {
+        // SaveAndApply() 成功时返回 null，此时不覆盖正在展示的提示。
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            SettingsWindow.TryShowHint(this, text);
+        }
+    }
 
     private void OnInstallScriptClick(object sender, RoutedEventArgs e)
     {

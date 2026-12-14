@@ -4,10 +4,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        Google 账号聚合卡片（ADR-0008）。对照 docs/design/03-5-settings-model-usage.html：
-        Gemini / Antigravity / Stitch 共享同一套 .google.com 登录态，因此合成一张卡片：
-        标题行给 Google 四色图标、共享备注与总开关，展开后按子产品分块列出各自的额度进度条与同步状态。
-        子产品分块由代码按「已接入」动态生成，卡片本身不预设固定行数。
+        Google 账号聚合卡片
     -->
     <Border Margin="0,0,0,6"
             MouseLeftButtonUp="OnCardClick"

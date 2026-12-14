@@ -6,9 +6,7 @@
              VerticalAlignment="Center"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        轻量数字输入框（ADR-0006）：WPF 没有 NumberBox，这里用原生资源拼一个。
-        外框负责填充与描边，内层 TextBox 只留输入与光标（透明底、无描边），
-        右侧是上下步进按钮；校验与落盘由宿主在 Committed 里完成。
+        轻量数字输入框
     -->
     <Border Style="{StaticResource SettingsNumberBoxShellStyle}">
         <Grid>
