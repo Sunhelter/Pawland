@@ -14,6 +14,25 @@ public static class WindowMessage
     public const int Hotkey = WindowingInterop.WM_HOTKEY;
 
     public const int SettingChange = WindowingInterop.WM_SETTINGCHANGE;
+
+    public const int DisplayChange = WindowingInterop.WM_DISPLAYCHANGE;
+
+    public const int DpiChanged = WindowingInterop.WM_DPICHANGED;
+
+    // 对应 WM_SETTINGCHANGE 的 wParam，覆盖任务栏隐藏、调高与换边引发的工作区变化。
+    public const int WorkAreaSettingAction = WindowingInterop.SPI_SETWORKAREA;
+
+    /// <summary>
+    /// 判定消息是否为工作区设置变更
+    /// </summary>
+    public static bool IsWorkAreaSettingChange(int message, IntPtr wParam)
+        => message == SettingChange && wParam == WorkAreaSettingAction;
+
+    /// <summary>
+    /// 判定消息是否为显示拓扑或工作区变更
+    /// </summary>
+    public static bool IsDisplayTopologyChange(int message, IntPtr wParam)
+        => message == DisplayChange || IsWorkAreaSettingChange(message, wParam);
 }
 
 /// <summary>
@@ -175,6 +194,64 @@ public static class WindowHost
             WindowingInterop.SWP_NOSIZE
                 | WindowingInterop.SWP_NOZORDER
                 | WindowingInterop.SWP_NOACTIVATE);
+    }
+
+    /// <summary>
+    /// 读取窗口当前物理矩形
+    /// </summary>
+    public static bool TryGetWindowRect(IntPtr handle, out PixelRect rect)
+    {
+        if (handle == IntPtr.Zero || !WindowingInterop.GetWindowRect(handle, out RECT windowRect))
+        {
+            rect = PixelRect.Empty;
+            return false;
+        }
+
+        rect = RectAdapter.ToPixelRect(windowRect);
+        return true;
+    }
+
+    /// <summary>
+    /// 一次性同步物理位置与尺寸，严禁用于动画帧
+    /// </summary>
+    public static bool TrySetBounds(IntPtr handle, PixelRect bounds)
+    {
+        // 仅用于跨屏或 DPI 变更时的一次性边界对齐，禁止在动画帧中调用，避免引发闪烁与 DWM 卡顿。
+        if (handle == IntPtr.Zero
+            || !double.IsFinite(bounds.Left)
+            || !double.IsFinite(bounds.Top)
+            || !double.IsFinite(bounds.Width)
+            || !double.IsFinite(bounds.Height)
+            || bounds.IsEmpty)
+        {
+            return false;
+        }
+
+        double roundedLeft = Math.Round(bounds.Left, MidpointRounding.AwayFromZero);
+        double roundedTop = Math.Round(bounds.Top, MidpointRounding.AwayFromZero);
+        double roundedWidth = Math.Round(bounds.Width, MidpointRounding.AwayFromZero);
+        double roundedHeight = Math.Round(bounds.Height, MidpointRounding.AwayFromZero);
+
+        if (roundedLeft < int.MinValue
+            || roundedLeft > int.MaxValue
+            || roundedTop < int.MinValue
+            || roundedTop > int.MaxValue
+            || roundedWidth < 1.0
+            || roundedWidth > int.MaxValue
+            || roundedHeight < 1.0
+            || roundedHeight > int.MaxValue)
+        {
+            return false;
+        }
+
+        return WindowingInterop.SetWindowPos(
+            handle,
+            IntPtr.Zero,
+            (int)roundedLeft,
+            (int)roundedTop,
+            (int)roundedWidth,
+            (int)roundedHeight,
+            WindowingInterop.SWP_NOZORDER | WindowingInterop.SWP_NOACTIVATE);
     }
 
     // 供全屏判定识别「带标题栏的可调边框最大化窗口」。

@@ -59,4 +59,48 @@ public sealed class MonitorQueryTests
 
         Assert.Equal(MonitorQuery.Primary.Monitor, fromHandle.Monitor);
     }
+
+    [Fact]
+    public void TryFromPoint_InPrimaryWorkAreaCenter_ReturnsTrueAndValidMonitor()
+    {
+        MonitorInfo primary = MonitorQuery.Primary;
+        var center = new PixelPoint(primary.WorkArea.CenterX, primary.WorkArea.CenterY);
+
+        Assert.True(MonitorQuery.TryFromPoint(center, out MonitorInfo monitor));
+        Assert.False(monitor.Monitor.IsEmpty);
+        Assert.False(monitor.WorkArea.IsEmpty);
+        Assert.True(monitor.WorkArea.Left >= monitor.Monitor.Left);
+        Assert.True(monitor.WorkArea.Top >= monitor.Monitor.Top);
+        Assert.True(monitor.WorkArea.Right <= monitor.Monitor.Right);
+        Assert.True(monitor.WorkArea.Bottom <= monitor.Monitor.Bottom);
+        Assert.Equal(primary.Monitor, monitor.Monitor);
+        Assert.Equal(primary.WorkArea, monitor.WorkArea);
+    }
+
+    [Theory]
+    [InlineData(1_000_000.0, 1_000_000.0)]
+    [InlineData(-1_000_000.0, -1_000_000.0)]
+    [InlineData(double.NaN, 0.0)]
+    [InlineData(0.0, double.NaN)]
+    [InlineData(double.PositiveInfinity, 0.0)]
+    [InlineData(0.0, double.NegativeInfinity)]
+    public void TryFromPoint_OutOfBoundsOrNonFinite_ReturnsFalseAndDefault(double x, double y)
+    {
+        Assert.False(MonitorQuery.TryFromPoint(new PixelPoint(x, y), out MonitorInfo monitor));
+        Assert.Equal(default, monitor);
+    }
+
+    [Theory]
+    [InlineData(double.NaN, 0.0)]
+    [InlineData(0.0, double.NaN)]
+    [InlineData(double.PositiveInfinity, 0.0)]
+    [InlineData(0.0, double.NegativeInfinity)]
+    public void FromPoint_WithNonFiniteCoordinates_FallsBackToPrimary(double x, double y)
+    {
+        MonitorInfo info = MonitorQuery.FromPoint(new PixelPoint(x, y));
+
+        Assert.False(info.Monitor.IsEmpty);
+        Assert.False(info.WorkArea.IsEmpty);
+        Assert.Equal(MonitorQuery.Primary.Monitor, info.Monitor);
+    }
 }

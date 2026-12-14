@@ -93,11 +93,59 @@ public static class MonitorQuery
 
     public static PixelRect PrimaryMonitorArea => Primary.Monitor;
 
+    /// <summary>
+    /// 精确查询坐标所在显示器，未命中时返回 false
+    /// </summary>
+    public static bool TryFromPoint(PixelPoint point, out MonitorInfo monitor)
+    {
+        if (!double.IsFinite(point.X) || !double.IsFinite(point.Y))
+        {
+            monitor = default;
+            return false;
+        }
+
+        double floorX = Math.Floor(point.X);
+        double floorY = Math.Floor(point.Y);
+        if (floorX < int.MinValue || floorX > int.MaxValue || floorY < int.MinValue || floorY > int.MaxValue)
+        {
+            monitor = default;
+            return false;
+        }
+
+        // 用 Floor 而不是直接截断：(int)-0.4 会变成 0，把副屏左侧的负坐标错算到主屏上。
+        IntPtr handle = WindowingInterop.MonitorFromPoint(
+            new POINT((int)floorX, (int)floorY),
+            WindowingInterop.MONITOR_DEFAULTTONULL);
+
+        if (handle == IntPtr.Zero)
+        {
+            monitor = default;
+            return false;
+        }
+
+        monitor = Describe(handle, dpi: 0);
+        if (monitor.WorkArea.IsEmpty)
+        {
+            monitor = default;
+            return false;
+        }
+
+        return true;
+    }
+
     public static MonitorInfo FromPoint(PixelPoint point)
     {
+        if (!double.IsFinite(point.X) || !double.IsFinite(point.Y))
+        {
+            return Primary;
+        }
+
+        double floorX = Math.Clamp(Math.Floor(point.X), int.MinValue, int.MaxValue);
+        double floorY = Math.Clamp(Math.Floor(point.Y), int.MinValue, int.MaxValue);
+
         IntPtr monitor = WindowingInterop.MonitorFromPoint(
             // 用 Floor 而不是直接截断：(int)-0.4 会变成 0，把副屏左侧的负坐标错算到主屏上。
-            new POINT((int)Math.Floor(point.X), (int)Math.Floor(point.Y)),
+            new POINT((int)floorX, (int)floorY),
             WindowingInterop.MONITOR_DEFAULTTONEAREST);
 
         return Describe(monitor, dpi: 0);
