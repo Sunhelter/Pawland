@@ -58,4 +58,44 @@ public sealed class WindowHostTests
         // 非有限坐标会经 SetWindowPos 变成未定义的整数值，封装必须提前拦截。
         Assert.False(WindowHost.TryMoveTo(new IntPtr(0x1234), new PixelPoint(x, y)));
     }
+
+    [Fact]
+    public void TryGetWindowRect_WithZeroHandle_ReturnsFalseAndEmpty()
+    {
+        Assert.False(WindowHost.TryGetWindowRect(IntPtr.Zero, out PixelRect rect));
+        Assert.Equal(PixelRect.Empty, rect);
+    }
+
+    [Fact]
+    public void TryGetWindowRect_WithBogusHandle_ReturnsFalseAndEmpty()
+    {
+        Assert.False(WindowHost.TryGetWindowRect(new IntPtr(0x1234), out PixelRect rect));
+        Assert.Equal(PixelRect.Empty, rect);
+    }
+
+    [Fact]
+    public void TrySetBounds_WithZeroHandle_ReturnsFalse()
+    {
+        Assert.False(WindowHost.TrySetBounds(IntPtr.Zero, new PixelRect(10, 20, 300, 40)));
+    }
+
+    [Theory]
+    [InlineData(0.0, 0.0, 0.0, 40.0)]
+    [InlineData(0.0, 0.0, 300.0, 0.0)]
+    [InlineData(0.0, 0.0, -10.0, 40.0)]
+    [InlineData(0.0, 0.0, 300.0, -5.0)]
+    [InlineData(0.0, 0.0, 0.4, 40.0)]
+    [InlineData(0.0, 0.0, 300.0, 0.49)]
+    [InlineData(double.NaN, 0.0, 300.0, 40.0)]
+    [InlineData(0.0, double.NegativeInfinity, 300.0, 40.0)]
+    [InlineData(0.0, 0.0, double.PositiveInfinity, 40.0)]
+    [InlineData(0.0, 0.0, 300.0, double.NaN)]
+    public void TrySetBounds_WithInvalidOrDegenerateBounds_ReturnsFalse(
+        double left,
+        double top,
+        double width,
+        double height)
+    {
+        Assert.False(WindowHost.TrySetBounds(new IntPtr(0x1234), new PixelRect(left, top, width, height)));
+    }
 }

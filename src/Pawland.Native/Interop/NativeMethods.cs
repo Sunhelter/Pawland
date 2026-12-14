@@ -157,9 +157,10 @@ internal static unsafe partial class WindowingInterop
     internal static readonly IntPtr HWND_TOPMOST = -1;
     internal static readonly IntPtr HWND_NOTOPMOST = -2;
 
-    // 显示器查找：最近一台（跨屏空隙也不返回空句柄）或主显示器。
-    internal const uint MONITOR_DEFAULTTONEAREST = 2;
+    // 显示器查找：空句柄（仅命中有效显示器）、最近一台（跨屏空隙也不返回空句柄）或主显示器。
+    internal const uint MONITOR_DEFAULTTONULL = 0;
     internal const uint MONITOR_DEFAULTTOPRIMARY = 1;
+    internal const uint MONITOR_DEFAULTTONEAREST = 2;
 
     // MDT_EFFECTIVE_DPI：按当前实际生效的缩放比例取 DPI，不做虚拟化。
     internal const int MDT_EFFECTIVE_DPI = 0;
@@ -178,9 +179,14 @@ internal static unsafe partial class WindowingInterop
     internal const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     internal const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
-    internal const int WM_NCHITTEST = 0x0084;
-    internal const int WM_HOTKEY = 0x0312;
     internal const int WM_SETTINGCHANGE = 0x001A;
+    internal const int WM_DISPLAYCHANGE = 0x007E;
+    internal const int WM_NCHITTEST = 0x0084;
+    internal const int WM_DPICHANGED = 0x02E0;
+    internal const int WM_HOTKEY = 0x0312;
+
+    // SystemParametersInfo 动作码，用于识别 WM_SETTINGCHANGE 中的工作区变更。
+    internal const int SPI_SETWORKAREA = 0x002F;
 
     // MOD_NOREPEAT：按住热键不重复投递 WM_HOTKEY；VK_ESCAPE 为取消拖拽的按键。
     internal const uint MOD_NOREPEAT = 0x4000;
