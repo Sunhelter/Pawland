@@ -12,11 +12,11 @@
     <SolidColorBrush x:Key="QuotaToneCautionTextBrush" Color="#B45309" />
     <SolidColorBrush x:Key="QuotaToneCriticalBrush" Color="#BA1A1A" />
 
-    <!-- 悬浮岛：高通透白压在 Acrylic 之上。 -->
-    <SolidColorBrush x:Key="CapsuleSurfaceTintBrush" Color="#E8FFFFFF" />
+    <!-- 悬浮岛：浅灰叠色底压在 Acrylic 之上，与设置页浅灰底色一致。 -->
+    <SolidColorBrush x:Key="CapsuleSurfaceTintBrush" Color="#E8F3F3F3" />
 
-    <!-- 刘海附着态：分层透明窗口不吃 Acrylic，用高不透明实体底。 -->
-    <SolidColorBrush x:Key="CapsuleNotchSurfaceBrush" Color="#F5FFFFFF" />
+    <!-- 刘海附着态：分层透明窗口不吃 Acrylic，用高不透明浅灰实体底。 -->
+    <SolidColorBrush x:Key="CapsuleNotchSurfaceBrush" Color="#F5F3F3F3" />
 
     <SolidColorBrush x:Key="CapsuleInnerStrokeBrush" Color="#14000000" />
     <SolidColorBrush x:Key="CapsuleDividerBrush" Color="#1A000000" />

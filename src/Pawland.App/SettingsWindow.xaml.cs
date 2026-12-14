@@ -66,6 +66,29 @@ internal sealed partial class SettingsWindow : Window
     public void UpdateIslandPlacement() => _session.NotifyPlacementChanged();
 
     /// <summary>
+    /// 在主题切换重套模板前后保留内容区滚动位置
+    /// </summary>
+    internal void PreserveScrollOffset(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        double offset = ContentScroll.VerticalOffset;
+        action();
+
+        if (offset <= 0.0 || _session.IsClosed)
+        {
+            return;
+        }
+
+        RestoreVerticalOffset(offset);
+
+        // 若主题资源切换后的模板重建延后至下一帧完成度量，在布局就绪后再次对齐滚动位置。
+        Dispatcher.BeginInvoke(
+            DispatcherPriority.Loaded,
+            () => RestoreVerticalOffset(offset));
+    }
+
+    /// <summary>
     /// 在窗口顶部显示非模态提示
     /// </summary>
     internal void ShowHint(string? text)
@@ -186,9 +209,24 @@ internal sealed partial class SettingsWindow : Window
         HintToast.BeginAnimation(OpacityProperty, fade);
     }
 
+    private void RestoreVerticalOffset(double offset)
+    {
+        if (_session.IsClosed)
+        {
+            return;
+        }
+
+        ContentScroll.UpdateLayout();
+        double target = Math.Clamp(offset, 0.0, ContentScroll.ScrollableHeight);
+        if (Math.Abs(ContentScroll.VerticalOffset - target) > 0.5)
+        {
+            ContentScroll.ScrollToVerticalOffset(target);
+        }
+    }
+
     private void OnNavSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (NavList.SelectedItem is not NavEntry entry)
+        if (NavList.SelectedItem is not NavEntry entry || ReferenceEquals(ContentHost.Content, entry.Page))
         {
             return;
         }

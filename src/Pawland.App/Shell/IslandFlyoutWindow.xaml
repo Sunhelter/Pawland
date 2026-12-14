@@ -67,11 +67,27 @@
                 </StackPanel>
 
                 <Button Grid.Column="1"
-                        Padding="12,3"
+                        Width="32"
+                        Height="32"
+                        Padding="0"
                         VerticalAlignment="Center"
+                        AutomationProperties.Name="{Binding RefreshButtonText}"
                         Click="OnRefreshClick"
-                        Content="{Binding RefreshButtonText}"
-                        IsEnabled="{Binding RefreshEnabled}" />
+                        IsEnabled="{Binding RefreshEnabled}"
+                        ToolTip="{Binding RefreshButtonText}">
+                    <Viewbox Width="18"
+                             Height="18"
+                             Stretch="Uniform">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="M 19.5 12 A 7.5 7.5 0 1 1 17.3 6.7 L 19.5 8.9 M 19.5 4.4 V 8.9 H 15.0"
+                                  Stroke="{DynamicResource TextFillColorSecondaryBrush}"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  StrokeStartLineCap="Round"
+                                  StrokeThickness="1.8" />
+                        </Canvas>
+                    </Viewbox>
+                </Button>
             </Grid>
 
             <!-- 幻灯片：左右箭头夹住内容层，切页控件由模型的双页状态决定显隐 -->
