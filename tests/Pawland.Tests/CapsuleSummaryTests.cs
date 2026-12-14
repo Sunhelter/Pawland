@@ -1,3 +1,4 @@
+using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 
 namespace Pawland.Tests;
@@ -95,11 +96,52 @@ public sealed class CapsuleSummaryTests
             FetchedAt = Now,
             Windows =
             [
-                new QuotaWindow { Label = "订阅积分", RemainingAmount = 1280.0, Unit = "积分" },
+                new QuotaWindow { Label = "套餐基础积分", RemainingAmount = 0.0, Unit = "积分" },
+                new QuotaWindow { Label = "平台奖励积分", RemainingAmount = 1280.0, Unit = "积分" },
             ],
         };
 
         Assert.Equal("1,280分", CapsuleSummary.FormatAiSlot(snapshot));
+
+        BalanceSummary? summary = CapsuleSummary.ResolveBalanceSummary(snapshot);
+        Assert.NotNull(summary);
+        Assert.Equal(1280.0, summary.Value.Amount, 6);
+        Assert.Equal("可用总积分", summary.Value.Label);
+    }
+
+    [Fact]
+    public void ResolveBalanceSummary_WorkBuddy_ExcludesExpiringWindowFromTotalAndFormatsTooltip()
+    {
+        var snapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            DisplayName = "WorkBuddy",
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow { Label = "套餐基础积分", RemainingAmount = 500.0, Unit = "积分" },
+                new QuotaWindow { Label = "平台奖励积分", RemainingAmount = 510.33, Unit = "积分" },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 75.5,
+                    Unit = "积分",
+                    ResetsAt = Now.AddDays(2),
+                    ResetPrecision = ResetTimePrecision.Second,
+                },
+            ],
+        };
+
+        BalanceSummary? summary = CapsuleSummary.ResolveBalanceSummary(snapshot);
+        Assert.NotNull(summary);
+        Assert.Equal(1010.33, summary.Value.Amount, 6);
+        Assert.Equal(75.5, summary.Value.ExpiringSoonAmount!.Value, 6);
+        Assert.Equal("1010.33分", CapsuleSummary.FormatAiSlot(snapshot));
+
+        string tooltip = CapsuleSummary.FormatAiTooltip(snapshot, Now);
+        Assert.Contains("1010.33分", tooltip, StringComparison.Ordinal);
+        Assert.Contains("7 天内过期 75.5分", tooltip, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -112,7 +154,8 @@ public sealed class CapsuleSummaryTests
             FetchedAt = Now,
             Windows =
             [
-                new QuotaWindow { Label = "账户余额", RemainingAmount = 24.5, Unit = "CNY" },
+                new QuotaWindow { Label = "充值余额", RemainingAmount = 24.5, Unit = "CNY" },
+                new QuotaWindow { Label = "累计消费金额", RemainingAmount = 77.2, Unit = "CNY" },
             ],
         };
 
@@ -221,14 +264,14 @@ public sealed class CapsuleSummaryTests
     {
         var snapshot = new AiQuotaSnapshot
         {
-            Provider = AiQuotaProviderKind.AntigravityWeb,
+            Provider = AiQuotaProviderKind.GeminiWeb,
             Succeeded = true,
             Windows =
             [
                 new QuotaWindow { Group = "Gemini Pro", Label = "5h", RemainingPercent = 100.0 },
                 new QuotaWindow { Group = "Gemini Pro", Label = "Weekly", RemainingPercent = 95.0 },
-                new QuotaWindow { Group = "Claude", Label = "5h", RemainingPercent = 10.0 },
-                new QuotaWindow { Group = "Claude", Label = "Weekly", RemainingPercent = 40.0 },
+                new QuotaWindow { Group = "Gemini Ultra", Label = "5h", RemainingPercent = 10.0 },
+                new QuotaWindow { Group = "Gemini Ultra", Label = "Weekly", RemainingPercent = 40.0 },
             ],
         };
 
@@ -240,6 +283,32 @@ public sealed class CapsuleSummaryTests
         Assert.Equal("60%", tiers[1].Value);
         Assert.Equal(90.0, outer!.Value, 6);
         Assert.Equal(60.0, inner!.Value, 6);
+    }
+
+    [Fact]
+    public void Antigravity_HidesClaudeWindowsFromDisplayAndSummary()
+    {
+        var snapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AntigravityWeb,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow { Group = "Gemini Models", Label = "Five Hour Limit Remaining", RemainingPercent = 80.0 },
+                new QuotaWindow { Group = "Gemini Models", Label = "Weekly Limit Remaining", RemainingPercent = 60.0 },
+                new QuotaWindow { Group = "Claude and GPT models", Label = "Five Hour Limit Remaining", RemainingPercent = 10.0 },
+                new QuotaWindow { Group = "Claude and GPT models", Label = "Weekly Limit Remaining", RemainingPercent = 20.0 },
+            ],
+        };
+
+        IReadOnlyList<QuotaWindow> visible = snapshot.VisibleWindows();
+        Assert.Equal(2, visible.Count);
+        Assert.All(visible, window => Assert.Equal("Gemini Models", window.Group));
+
+        IReadOnlyList<CapsuleQuotaTier> tiers = CapsuleSummary.FormatQuotaTiers(snapshot);
+        Assert.Equal("20%", tiers[0].Value);
+        Assert.Equal("40%", tiers[1].Value);
+        Assert.Equal(60.0, snapshot.TightestRemainingPercent()!.Value, 6);
     }
 
     [Fact]
@@ -273,7 +342,7 @@ public sealed class CapsuleSummaryTests
             Windows = [new QuotaWindow { Label = "5h", RemainingPercent = 25.0 }],
         };
 
-        string staleTooltip = CapsuleSummary.FormatQuotaRingTooltip(stale);
+        string staleTooltip = CapsuleSummary.FormatQuotaRingTooltip(stale, Now);
         Assert.Contains("Gemini · 5h 75%", staleTooltip, StringComparison.Ordinal);
         Assert.Contains("更新）", staleTooltip, StringComparison.Ordinal);
         Assert.Contains("数据已过期", staleTooltip, StringComparison.Ordinal);
@@ -286,7 +355,7 @@ public sealed class CapsuleSummaryTests
             ErrorMessage = "登录已失效。",
         };
 
-        Assert.Equal("OpenCode Go：登录已失效", CapsuleSummary.FormatQuotaRingTooltip(failed));
+        Assert.Equal("OpenCode Go：登录已失效", CapsuleSummary.FormatQuotaRingTooltip(failed, Now));
     }
 
     [Fact]
@@ -302,11 +371,82 @@ public sealed class CapsuleSummaryTests
             Windows = [new QuotaWindow { Label = "Weekly Limit Remaining", RemainingPercent = 90.0 }],
         };
 
-        string tooltip = CapsuleSummary.FormatAiTooltip(snapshot);
+        string tooltip = CapsuleSummary.FormatAiTooltip(snapshot, Now);
 
         Assert.Contains("Antigravity", tooltip, StringComparison.Ordinal);
         Assert.Contains("10%", tooltip, StringComparison.Ordinal);
         Assert.Contains("数据已过期", tooltip, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FormatTooltips_IncludeDateAndExpiryForOldOrResetSnapshots()
+    {
+        DateTimeOffset daysAgo = Now.AddDays(-2);
+        var oldSnapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            DisplayName = "Gemini",
+            Succeeded = true,
+            IsStale = false,
+            FetchedAt = daysAgo,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = "5 小时",
+                    RemainingPercent = 80.0,
+                    ResetsAt = daysAgo.AddHours(5),
+                },
+            ],
+        };
+
+        string ringTooltip = CapsuleSummary.FormatQuotaRingTooltip(oldSnapshot, Now);
+        string textTooltip = CapsuleSummary.FormatAiTooltip(oldSnapshot, Now);
+        string expectedDate = daysAgo.ToLocalTime().ToString("M月d日 HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.True(oldSnapshot.IsExpiredAt(Now));
+        Assert.Contains(expectedDate, ringTooltip, StringComparison.Ordinal);
+        Assert.Contains("数据已过期", ringTooltip, StringComparison.Ordinal);
+        Assert.Contains(expectedDate, textTooltip, StringComparison.Ordinal);
+        Assert.Contains("数据已过期", textTooltip, StringComparison.Ordinal);
+
+        // 未过期来源悬停提示显示相对更新时间。
+        var freshSnapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.OpenCodeGo,
+            DisplayName = "OpenCode Go",
+            Succeeded = true,
+            FetchedAt = Now.AddMinutes(-5),
+            Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 99.0, ResetsAt = Now.AddHours(3) }],
+        };
+        Assert.Equal("OpenCode Go · 5h 1%（5 分钟前更新）", CapsuleSummary.FormatQuotaRingTooltip(freshSnapshot, Now));
+    }
+
+    [Fact]
+    public void IsExpiredAt_DetectsStaleFlagAgeAndPassedResetWindow()
+    {
+        var fresh = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.OpenCodeGo,
+            FetchedAt = Now.AddMinutes(-30),
+            Windows = [new QuotaWindow { Label = "5 小时", ResetsAt = Now.AddHours(4) }],
+        };
+        Assert.False(fresh.IsExpiredAt(Now));
+
+        var aged = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            FetchedAt = Now - AiQuotaSnapshot.DefaultStaleAge - TimeSpan.FromMinutes(1),
+        };
+        Assert.True(aged.IsExpiredAt(Now));
+
+        var passedReset = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            FetchedAt = Now.AddMinutes(-10),
+            Windows = [new QuotaWindow { Label = "5 小时", ResetsAt = Now }],
+        };
+        Assert.True(passedReset.IsExpiredAt(Now));
     }
 
     [Theory]

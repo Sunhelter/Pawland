@@ -116,7 +116,11 @@ public sealed class UserscriptQuotaIngestor
             body => AntigravityWebQuotaProvider.ParseQuotaSummary(body, fetchedAt)),
         AiQuotaProviderKind.WorkBuddy => ParseWithBody(
             kind, WorkBuddySite, request.Body, status, fetchedAt,
-            body => WorkBuddyQuotaProvider.ParseResourceSummary(body, fetchedAt)),
+            body => WorkBuddyQuotaProvider.ParseResourceSummary(
+                body,
+                request.FreePackagesBody,
+                request.PaidPackagesBody,
+                fetchedAt)),
         AiQuotaProviderKind.DeepSeekWeb => ParseDeepSeek(request, status, fetchedAt),
         AiQuotaProviderKind.StitchWeb => ParseStitch(request, status, fetchedAt),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "未知的额度来源。"),

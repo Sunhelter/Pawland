@@ -95,17 +95,22 @@ internal sealed partial class ProviderCard : UserControl
 
         // 不按开关过滤快照，关闭后仍保留上次数据供过期样式展示。
         AiQuotaSnapshot? snapshot = _session.Coordinator?.FindSnapshot(_kind);
+        DateTimeOffset now = DateTimeOffset.Now;
+        bool expired = snapshot is not null && (!snapshot.Succeeded || snapshot.IsExpiredAt(now));
 
-        UpdatedText.Text = AiQuotaSettingsText.FormatSyncFooter(_kind, snapshot);
-        SubtitleText.Text = BuildSubtitle(snapshot);
+        UpdatedText.Text = AiQuotaSettingsText.FormatSyncFooter(_kind, snapshot, now);
+        UpdatedText.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            enabled && expired ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
+        SubtitleText.Text = BuildSubtitle(snapshot, enabled, now);
 
-        PublishNotice(enabled ? BuildNotice(snapshot) : string.Empty);
+        PublishNotice(enabled ? BuildNotice(snapshot, now) : string.Empty);
 
-        double staleOpacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity;
-        QuotaPanel.Opacity = staleOpacity;
-        SubtitleText.Opacity = staleOpacity;
-        UpdatedText.Opacity = staleOpacity;
-        IconPath.Opacity = staleOpacity;
+        double baseOpacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity;
+        QuotaPanel.Opacity = !enabled ? QuotaDetailRows.PausedOpacity : expired ? 0.72 : 1.0;
+        SubtitleText.Opacity = baseOpacity;
+        UpdatedText.Opacity = baseOpacity;
+        IconPath.Opacity = baseOpacity;
 
         QuotaDetailRows.Fill(QuotaPanel, snapshot);
         UpdateActionState();
@@ -202,10 +207,10 @@ internal sealed partial class ProviderCard : UserControl
     private void PublishNotice(string notice, bool force = false)
         => QuotaDetailRows.PublishNotice(this, notice, force, ref _lastNotice);
 
-    private string BuildNotice(AiQuotaSnapshot? snapshot)
+    private string BuildNotice(AiQuotaSnapshot? snapshot, DateTimeOffset now)
         => snapshot is not null
-            && (!snapshot.Succeeded || (snapshot.IsStale && !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)))
-            ? AiQuotaSettingsText.FormatSyncStatus(_kind, snapshot)
+            && (!snapshot.Succeeded || (snapshot.IsExpiredAt(now) && !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)))
+            ? AiQuotaSettingsText.FormatSyncStatus(_kind, snapshot, now)
             : string.Empty;
 
     private string BuildTitle(string title)
@@ -214,9 +219,18 @@ internal sealed partial class ProviderCard : UserControl
         return label.Length == 0 ? title : string.Concat(title, " · ", label);
     }
 
-    private string BuildSubtitle(AiQuotaSnapshot? snapshot)
+    private string BuildSubtitle(AiQuotaSnapshot? snapshot, bool enabled, DateTimeOffset now)
     {
         string summary = AiQuotaSettingsText.FormatWindowSummary(snapshot);
+
+        if (enabled && snapshot is not null && snapshot.IsExpiredAt(now))
+        {
+            string time = snapshot.FetchedAt != default
+                ? AiQuotaSettingsText.FormatTimestamp(snapshot.FetchedAt, now)
+                : string.Empty;
+            string staleTag = time.Length > 0 ? $"缓存于 {time} · 数据已过期" : "数据已过期";
+            return summary.Length > 0 ? string.Concat(summary, " · ", staleTag) : staleTag;
+        }
 
         return summary.Length > 0
             ? summary

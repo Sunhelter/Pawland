@@ -471,6 +471,25 @@ public sealed class QuotaBridgeServerTests
         Assert.DoesNotContain("SocketException", duplicate.FailureReason!, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Plan_RecordsHeartbeatPollIntervalAndScriptVersion()
+    {
+        await using Host host = await Host.StartAsync();
+        string token = await host.PairAsync();
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/v1/bridge/plan");
+        request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
+        request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.PollSecondsHeaderName, "45");
+        request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.ScriptVersionHeaderName, "0.3.3");
+
+        using HttpResponseMessage response = await host.Client.SendAsync(request, TestRuntime.Token);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(Now, host.Server.LastPlanCheckAt);
+        Assert.Equal(45, host.Server.ScriptPollIntervalSeconds);
+        Assert.Equal("0.3.3", host.Server.LastScriptVersion);
+    }
+
     /// <summary>将原始 HTTP 报文写入回环端口，返回服务端响应正文。</summary>
     /// <param name="port">服务端端口。</param>
     /// <param name="request">原始请求文本。</param>

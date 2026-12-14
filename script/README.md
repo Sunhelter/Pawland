@@ -4,7 +4,7 @@
 
 Cookie 与会话令牌仅保留在浏览器中，脚本仅向本机 Pawland 发送各站点**只读额度接口的原始响应**。
 
-当前版本：`0.3.1`。
+当前版本：`0.3.3`。
 
 ## 支持来源
 
@@ -13,7 +13,7 @@ Cookie 与会话令牌仅保留在浏览器中，脚本仅向本机 Pawland 发�
 | Gemini | `gemini.google.com` | 通过 `GM_xmlhttpRequest` 携带浏览器 Cookie 请求 GraphQL 用量接口 |
 | Antigravity | `antigravity.google.com` | 使用非 `HttpOnly` 的 `SAPISID` 计算 `SAPISIDHASH`，请求 `GetUserQuotaSummary` |
 | Stitch | `stitch.google.com` | 从设置页提取 Wiz XSRF 令牌后请求 `batchexecute`，获取今日积分与每日上限 |
-| WorkBuddy | `www.workbuddy.cn` / `*.codebuddy.cn` | 通过 `GM_xmlhttpRequest` 携带浏览器 Cookie 请求积分汇总接口 |
+| WorkBuddy | `www.workbuddy.cn` / `*.codebuddy.cn` | 通过 `GM_xmlhttpRequest` 携带浏览器 Cookie 请求积分汇总及资源包明细接口 |
 | DeepSeek | `platform.deepseek.com` | 读取页面 `localStorage.userToken` 作为 Bearer 令牌，请求三个额度接口 |
 
 OpenCode Go 使用个人 API Key 由 Pawland 直连，不依赖本脚本。

@@ -106,4 +106,57 @@ public sealed class HoverLatchTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new HoverLatch(TimeSpan.FromMilliseconds(-1)));
     }
+
+    [Fact]
+    public void NotifyInteraction_ExtendsGraceAndRecoversDefaultAfterReenter()
+    {
+        var latch = new HoverLatch(Grace);
+        TimeSpan extended = TimeSpan.FromMilliseconds(600);
+        TimeSpan t0 = TimeSpan.FromSeconds(10);
+
+        latch.NotifyPointerInside();
+        latch.NotifyInteraction(t0, extended);
+        // 动画过渡期间的内部轮询不应提前清除延寿。
+        latch.NotifyPointerInside();
+
+        latch.NotifyPointerOutside(t0 + TimeSpan.FromMilliseconds(20));
+
+        // 默认 180 ms 宽限内不收起，达到 600 ms 扩展宽限后正常收起。
+        Assert.False(latch.ShouldDismiss(t0 + TimeSpan.FromMilliseconds(20) + Grace));
+        Assert.False(latch.ShouldDismiss(t0 + TimeSpan.FromMilliseconds(619)));
+        Assert.True(latch.ShouldDismiss(t0 + TimeSpan.FromMilliseconds(20) + extended));
+
+        // 指针重新进入内部后自动恢复默认 GracePeriod。
+        latch.NotifyPointerInside();
+        Assert.Equal(Grace, latch.EffectiveGracePeriod);
+
+        TimeSpan t1 = TimeSpan.FromSeconds(20);
+        latch.NotifyPointerOutside(t1);
+        Assert.True(latch.ShouldDismiss(t1 + Grace));
+    }
+
+    [Fact]
+    public void NotifyInteraction_WhenAlreadyOutside_RefreshesLeaveWindow()
+    {
+        var latch = new HoverLatch(Grace);
+        TimeSpan t0 = TimeSpan.FromSeconds(12);
+
+        latch.NotifyPointerOutside(t0);
+        latch.NotifyInteraction(t0 + TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(500));
+
+        Assert.False(latch.ShouldDismiss(t0 + TimeSpan.FromMilliseconds(100) + Grace));
+        Assert.True(latch.ShouldDismiss(t0 + TimeSpan.FromMilliseconds(600)));
+
+        latch.Reset();
+        Assert.Equal(Grace, latch.EffectiveGracePeriod);
+    }
+
+    [Fact]
+    public void NotifyInteraction_RejectsNegativeExtendedGrace()
+    {
+        var latch = new HoverLatch(Grace);
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => latch.NotifyInteraction(TimeSpan.Zero, TimeSpan.FromMilliseconds(-1)));
+    }
 }

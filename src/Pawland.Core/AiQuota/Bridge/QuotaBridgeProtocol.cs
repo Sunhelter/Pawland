@@ -23,6 +23,8 @@ public static class QuotaBridgeProtocol
 
     public const string PollSecondsHeaderName = "X-Pawland-Poll-Seconds";
 
+    public const string ScriptVersionHeaderName = "X-Pawland-Script-Version";
+
     public const int MinPollIntervalSeconds = 15;
 
     public const int MaxPollIntervalSeconds = 600;
@@ -200,6 +202,10 @@ public sealed class QuotaBridgeIngestRequest
     public string? AmountBody { get; set; }
 
     public string? CostBody { get; set; }
+
+    public string? FreePackagesBody { get; set; }
+
+    public string? PaidPackagesBody { get; set; }
 
     public string? AccountHint { get; set; }
 

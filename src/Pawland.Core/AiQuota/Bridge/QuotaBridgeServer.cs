@@ -730,8 +730,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             return unauthorized;
         }
 
-        // 脚本修改轮询间隔后经此处上报：账号清单为只读端点，不触发计划检查的派发逻辑。
-        if (RememberScriptPoll(request.Header(QuotaBridgeProtocol.PollSecondsHeaderName)))
+        // 脚本修改轮询间隔或版本后经此处上报：账号清单为只读端点，不触发计划检查的派发逻辑。
+        if (RememberScriptClient(
+            request.Header(QuotaBridgeProtocol.PollSecondsHeaderName),
+            request.Header(QuotaBridgeProtocol.ScriptVersionHeaderName)))
         {
             Raise(PlanChecked);
         }
@@ -783,7 +785,9 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         DateTimeOffset now = _clock();
-        RememberScriptPoll(request.Header(QuotaBridgeProtocol.PollSecondsHeaderName));
+        RememberScriptClient(
+            request.Header(QuotaBridgeProtocol.PollSecondsHeaderName),
+            request.Header(QuotaBridgeProtocol.ScriptVersionHeaderName));
 
         TimeSpan updateInterval = _capsules.StaggeredInterval;
         int refreshIntervalSeconds = Math.Max(1, (int)updateInterval.TotalSeconds);
@@ -1023,22 +1027,39 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return Error(401, "配对令牌无效或已失效，请重新配对。");
     }
 
-    private bool RememberScriptPoll(string? raw)
+    private bool RememberScriptClient(string? pollSecondsRaw, string? scriptVersionRaw)
     {
-        if (!QuotaBridgeProtocol.TryParsePollIntervalSeconds(raw, out int seconds))
+        bool hasPoll = QuotaBridgeProtocol.TryParsePollIntervalSeconds(pollSecondsRaw, out int seconds);
+        string? scriptVersion = SanitizeScriptVersion(scriptVersionRaw);
+
+        if (!hasPoll && scriptVersion is null)
         {
             return false;
         }
 
         lock (_stateGate)
         {
-            if (_state.ScriptPollIntervalSeconds == seconds)
+            bool changed = false;
+            QuotaBridgeRuntimeState updated = _state;
+
+            if (hasPoll && updated.ScriptPollIntervalSeconds != seconds)
             {
-                return false;
+                updated = updated with { ScriptPollIntervalSeconds = seconds };
+                changed = true;
             }
 
-            _state = _state with { ScriptPollIntervalSeconds = seconds };
-            return true;
+            if (scriptVersion is not null && !string.Equals(updated.LastScriptVersion, scriptVersion, StringComparison.Ordinal))
+            {
+                updated = updated with { LastScriptVersion = scriptVersion };
+                changed = true;
+            }
+
+            if (changed)
+            {
+                _state = updated;
+            }
+
+            return changed;
         }
     }
 

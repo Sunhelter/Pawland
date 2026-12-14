@@ -80,6 +80,7 @@ public partial class App : Application
 
         // 恢复上次的定位与位置。
         _shell.Start();
+        OpenSettings();
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -121,7 +122,9 @@ public partial class App : Application
         }
     }
 
-    private void OnOpenSettingsRequested(object? sender, EventArgs e)
+    private void OnOpenSettingsRequested(object? sender, EventArgs e) => OpenSettings();
+
+    private void OpenSettings()
     {
         if (_settingsWindow is null)
         {
@@ -168,14 +171,22 @@ public partial class App : Application
         {
             if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
             {
-                OnOpenSettingsRequested(this, EventArgs.Empty);
+                OpenSettings();
             }
         });
     }
 
     private void ApplySettingsFromSession()
     {
-        WindowMaterial.ApplyTheme(_settings.ThemeMode);
+        if (_settingsWindow is { } settingsWindow)
+        {
+            settingsWindow.PreserveScrollOffset(() => WindowMaterial.ApplyTheme(_settings.ThemeMode));
+        }
+        else
+        {
+            WindowMaterial.ApplyTheme(_settings.ThemeMode);
+        }
+
         _shell?.ApplySettings();
     }
 

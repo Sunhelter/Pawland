@@ -119,6 +119,8 @@ public sealed class QuotaWindow
 /// </summary>
 public sealed class AiQuotaSnapshot
 {
+    public static readonly TimeSpan DefaultStaleAge = TimeSpan.FromHours(2);
+
     private IReadOnlyList<QuotaWindow> _windows = [];
 
     public AiQuotaProviderKind Provider { get; set; }
@@ -144,13 +146,61 @@ public sealed class AiQuotaSnapshot
     public bool IsStale { get; set; }
 
     /// <summary>
+    /// 判断快照在指定时刻是否已过期
+    /// </summary>
+    public bool IsExpiredAt(DateTimeOffset now, TimeSpan? maxAge = null)
+    {
+        if (IsStale)
+        {
+            return true;
+        }
+
+        if (FetchedAt != default && now - FetchedAt > (maxAge ?? DefaultStaleAge))
+        {
+            return true;
+        }
+
+        foreach (QuotaWindow window in _windows)
+        {
+            if (window?.ResetsAt is DateTimeOffset resetsAt && resetsAt <= now)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 过滤掉指定来源在界面中隐藏的窗口
+    /// </summary>
+    public IReadOnlyList<QuotaWindow> VisibleWindows()
+    {
+        if (Provider != AiQuotaProviderKind.AntigravityWeb || _windows.Count == 0)
+        {
+            return _windows;
+        }
+
+        var visible = new List<QuotaWindow>(_windows.Count);
+        foreach (QuotaWindow window in _windows)
+        {
+            if (window is not null && !IsHiddenAntigravityWindow(window))
+            {
+                visible.Add(window);
+            }
+        }
+
+        return visible;
+    }
+
+    /// <summary>
     /// 取百分比窗口最紧剩余比例
     /// </summary>
     public double? TightestRemainingPercent()
     {
         double? tightest = null;
 
-        foreach (QuotaWindow window in _windows)
+        foreach (QuotaWindow window in VisibleWindows())
         {
             if (window?.RemainingPercent is not double percent || !double.IsFinite(percent))
             {
@@ -166,6 +216,10 @@ public sealed class AiQuotaSnapshot
 
         return tightest;
     }
+
+    private static bool IsHiddenAntigravityWindow(QuotaWindow window)
+        => (window.Group?.Contains("Claude", StringComparison.OrdinalIgnoreCase) ?? false)
+            || window.Label.Contains("Claude", StringComparison.OrdinalIgnoreCase);
 
     internal AiQuotaSnapshot AsFailure(string message)
     {
