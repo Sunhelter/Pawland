@@ -13,6 +13,10 @@ internal sealed partial class IslandGhostWindow : Window
     private double _lastWidth;
     private double _lastHeight;
     private IslandDockEdge _lastEdge = (IslandDockEdge)(-1);
+    private PixelPoint _lastPosition;
+    private uint _appliedDpi;
+    private bool _hasTarget;
+    private bool _syncingBounds;
     private HwndSource? _source;
 
     public IslandGhostWindow()
@@ -21,12 +25,16 @@ internal sealed partial class IslandGhostWindow : Window
         SourceInitialized += OnSourceInitialized;
     }
 
+    public IntPtr Handle => new WindowInteropHelper(this).Handle;
+
+    public double Scale { get; private set; } = 1.0;
+
     /// <summary>
     /// 预建窗口句柄
     /// </summary>
     public void EnsureHandleCreated()
     {
-        if (new WindowInteropHelper(this).Handle != IntPtr.Zero)
+        if (Handle != IntPtr.Zero)
         {
             return;
         }
@@ -37,10 +45,12 @@ internal sealed partial class IslandGhostWindow : Window
     /// <summary>
     /// 在指定屏幕位置显示贴边刘海虚影
     /// </summary>
-    public void ShowPreview(PixelPoint position, double widthDip, double heightDip, IslandDockEdge edge)
+    public void ShowPreview(PixelPoint position, double widthDip, double heightDip, IslandDockEdge edge, uint targetDpi)
     {
         EnsureHandleCreated();
+        IntPtr handle = Handle;
 
+        bool dipSizeChanged = Math.Abs(Width - widthDip) >= 0.01 || Math.Abs(Height - heightDip) >= 0.01;
         if (Math.Abs(Width - widthDip) >= 0.01)
         {
             Width = widthDip;
@@ -58,17 +68,37 @@ internal sealed partial class IslandGhostWindow : Window
             _lastWidth = widthDip;
             _lastHeight = heightDip;
             _lastEdge = edge;
-
-            FillPath.Data = NotchGeometry.CreateFill(widthDip, heightDip, edge);
-            OutlinePath.Data = NotchGeometry.CreateOutline(widthDip, heightDip, edge);
+            RebuildSurface();
         }
 
-        MoveTo(position);
+        _lastPosition = position;
+        _hasTarget = true;
+
+        uint normalizedDpi = DpiConversion.Normalize(targetDpi);
+        PixelRect targetBounds = WindowMaterial.BuildPhysicalBounds(position, widthDip, heightDip, normalizedDpi);
+
+        // 仅在首次显示、跨到不同 DPI 显示器或槽位尺寸变化时一次性同步物理边界，同屏拖拽移动帧只做纯位移。
+        if (!IsVisible || _appliedDpi != normalizedDpi || dipSizeChanged)
+        {
+            SyncBounds(handle, targetBounds, normalizedDpi);
+        }
+        else
+        {
+            MoveTo(position);
+        }
 
         if (!IsVisible)
         {
             Show();
-            MoveTo(position);
+
+            if (!WindowMaterial.MatchesPhysicalBounds(handle, targetBounds))
+            {
+                SyncBounds(handle, targetBounds, normalizedDpi);
+            }
+            else
+            {
+                MoveTo(position);
+            }
         }
     }
 
@@ -77,9 +107,24 @@ internal sealed partial class IslandGhostWindow : Window
     /// </summary>
     public void HidePreview()
     {
+        _hasTarget = false;
         if (IsVisible)
         {
             Hide();
+        }
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+
+        UpdateScale();
+        RebuildSurface();
+
+        if (!_syncingBounds && IsVisible && _hasTarget)
+        {
+            uint currentDpi = MonitorQuery.DpiForWindow(Handle);
+            SyncBounds(Handle, WindowMaterial.BuildPhysicalBounds(_lastPosition, Width, Height, currentDpi), currentDpi);
         }
     }
 
@@ -93,7 +138,8 @@ internal sealed partial class IslandGhostWindow : Window
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         WindowMaterial.MakeNonActivatingToolWindow(this);
-        WindowHost.TryApplyClickThrough(new WindowInteropHelper(this).Handle);
+        WindowHost.TryApplyClickThrough(Handle);
+        UpdateScale();
 
         if (PresentationSource.FromVisual(this) is HwndSource source)
         {
@@ -102,12 +148,51 @@ internal sealed partial class IslandGhostWindow : Window
         }
     }
 
+    private void UpdateScale()
+    {
+        if (Handle != IntPtr.Zero)
+        {
+            Scale = DpiConversion.Scale(MonitorQuery.DpiForWindow(Handle));
+        }
+    }
+
+    private void RebuildSurface()
+    {
+        if (_lastWidth <= 0.0 || _lastHeight <= 0.0)
+        {
+            return;
+        }
+
+        FillPath.Data = NotchGeometry.CreateFill(_lastWidth, _lastHeight, _lastEdge);
+        OutlinePath.Data = NotchGeometry.CreateOutline(_lastWidth, _lastHeight, _lastEdge);
+    }
+
+    private void SyncBounds(IntPtr handle, PixelRect bounds, uint targetDpi)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _syncingBounds = true;
+        try
+        {
+            if (WindowHost.TrySetBounds(handle, bounds))
+            {
+                _appliedDpi = targetDpi;
+            }
+        }
+        finally
+        {
+            _syncingBounds = false;
+        }
+    }
+
     private void MoveTo(PixelPoint position)
     {
-        IntPtr handle = new WindowInteropHelper(this).Handle;
-        if (handle != IntPtr.Zero)
+        if (Handle != IntPtr.Zero)
         {
-            WindowHost.TryMoveTo(handle, position);
+            WindowHost.TryMoveTo(Handle, position);
         }
     }
 

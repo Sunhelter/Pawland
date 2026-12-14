@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Win32;
+using Pawland.Core.Forms;
 using Pawland.Core.Settings;
 using Pawland.Native.Windowing;
 
@@ -77,6 +78,30 @@ internal static class WindowMaterial
         AppThemeMode.Dark => true,
         _ => IsSystemDarkMode(),
     };
+
+    internal static PixelRect BuildPhysicalBounds(PixelPoint position, double widthDip, double heightDip, uint dpi)
+    {
+        double scale = DpiConversion.Scale(DpiConversion.Normalize(dpi));
+        return new PixelRect(position.X, position.Y, widthDip * scale, heightDip * scale);
+    }
+
+    internal static bool MatchesPhysicalBounds(IntPtr handle, PixelRect expected)
+    {
+        if (!WindowHost.TryGetWindowRect(handle, out PixelRect actual))
+        {
+            return false;
+        }
+
+        double expectedLeft = Math.Round(expected.Left, MidpointRounding.AwayFromZero);
+        double expectedTop = Math.Round(expected.Top, MidpointRounding.AwayFromZero);
+        double expectedWidth = Math.Round(expected.Width, MidpointRounding.AwayFromZero);
+        double expectedHeight = Math.Round(expected.Height, MidpointRounding.AwayFromZero);
+
+        return Math.Abs(actual.Left - expectedLeft) <= 1.0
+            && Math.Abs(actual.Top - expectedTop) <= 1.0
+            && Math.Abs(actual.Width - expectedWidth) <= 1.0
+            && Math.Abs(actual.Height - expectedHeight) <= 1.0;
+    }
 
     private static void SyncThemeVisuals()
     {

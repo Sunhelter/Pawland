@@ -48,11 +48,13 @@ internal sealed class AppShellController : IDisposable
     private IslandPositionMode _positionMode;
     private CapsuleFlyoutModel? _flyoutModel;
 
-    // 拖拽会话：按下时的偏移、位置与起手形态。
+    // 拖拽会话：按下时的归一化锚点、位置、起手形态与上次工作区快照。
     private bool _isDragging;
-    private PixelPoint _grabOffset;
+    private DragAnchor _dragAnchor = DragAnchor.Center;
     private PixelPoint _islandPosition;
     private PixelPoint _islandDragOrigin;
+    private PixelRect _lastWorkArea;
+    private PixelSize _lastCapsuleSize;
     private IslandAppearance _dragOriginAppearance;
     private IslandPositionMode _dragOriginPositionMode;
     private IslandDockEdge _dragOriginDockEdge;
@@ -65,6 +67,9 @@ internal sealed class AppShellController : IDisposable
     private bool _pointerOverCapsule;
     private bool _pointerOverFlyout;
     private bool _cancelKeyRegistered;
+    private bool _topologyReanchorPending;
+    private bool _suppressDpiReanchor;
+    private bool _suppressFlyoutDpiSync;
     private bool _settingsDirty;
     private bool _disposed;
 
@@ -94,6 +99,8 @@ internal sealed class AppShellController : IDisposable
         _flyout.PointerLeft += OnFlyoutLeft;
         _flyout.RefreshRequested += OnRefreshRequested;
         _flyout.PreferredSizeChanged += OnFlyoutPreferredSizeChanged;
+        _flyout.DpiChanged += OnFlyoutDpiChanged;
+        _flyout.PageInteraction += OnFlyoutPageInteraction;
 
         _ghost = new IslandGhostWindow();
 
@@ -128,9 +135,17 @@ internal sealed class AppShellController : IDisposable
         _capsule.EnsureHandleCreated();
         ApplyCapsuleLayout();
 
-        _islandPosition = ResolveRestoredIslandPosition();
+        _suppressDpiReanchor = true;
+        try
+        {
+            _islandPosition = ResolveRestoredIslandPosition();
+            RefreshIslandVisibility();
+        }
+        finally
+        {
+            _suppressDpiReanchor = false;
+        }
 
-        RefreshIslandVisibility();
         _foreground.Start();
         _capsules.Start();
     }
@@ -150,31 +165,42 @@ internal sealed class AppShellController : IDisposable
         _positionMode = _settings.Island.PositionMode;
         _dockEdge = _settings.Island.DockEdge;
 
-        if (_positionMode == IslandPositionMode.Docked)
+        _suppressDpiReanchor = true;
+        try
         {
-            CloseFlyout();
-            SwitchHost(IslandAppearance.NotchAttached);
-            ApplyCapsuleLayout();
-            _islandPosition = ComputeDockedPosition(_dockEdge);
+            if (_positionMode == IslandPositionMode.Docked)
+            {
+                CloseFlyout();
+                SwitchHost(IslandAppearance.NotchAttached);
+                ApplyCapsuleLayout();
+                _islandPosition = ComputeDockedPosition(_dockEdge);
+            }
+            else
+            {
+                // 切到自由移动时保留当前形态与位置（例如顶边刘海不强行变成悬浮岛），仅解除居中约束；
+                // 模块开关或展示模式改变宽度时按旧尺寸中心对齐，避免单侧偏移。
+                PixelSize previousSize = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+                ApplyCapsuleLayout();
+                (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, previousSize));
+                PixelSize targetSize = HostSizeOn(_capsule, monitor);
+
+                _islandPosition = _appearance == IslandAppearance.NotchAttached
+                    ? IslandPlacement.FlushAlongHorizontalEdge(_islandPosition, previousSize, targetSize, workArea, _dockEdge)
+                    : IslandPlacement.SwitchSizeCentered(_islandPosition, previousSize, targetSize, workArea);
+                _lastWorkArea = workArea;
+                _lastCapsuleSize = targetSize;
+            }
+
+            RefreshIslandVisibility();
         }
-        else
+        finally
         {
-            // 切到自由移动时保留当前形态与位置（例如顶边刘海不强行变成悬浮岛），仅解除居中约束；
-            // 模块开关或展示模式改变宽度时按旧尺寸中心对齐，避免单侧偏移。
-            PixelSize previousSize = _capsule.PhysicalSize;
-            ApplyCapsuleLayout();
-            (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, previousSize));
-            PixelSize targetSize = HostSizeOn(_capsule, monitor);
-
-            _islandPosition = _appearance == IslandAppearance.NotchAttached
-                ? IslandPlacement.FlushAlongHorizontalEdge(_islandPosition, previousSize, targetSize, workArea, _dockEdge)
-                : IslandPlacement.SwitchSizeCentered(_islandPosition, previousSize, targetSize, workArea);
+            _suppressDpiReanchor = false;
         }
 
-        RefreshIslandVisibility();
         _capsules.ApplySettings();
         UpdateCapsuleContent();
-        RefreshFlyoutIfVisible();
+        SyncFlyoutIfVisible(rebuildModel: true, syncDpiBounds: true);
         MarkPositionDirty();
         Save();
         PlacementChanged?.Invoke(this, EventArgs.Empty);
@@ -228,7 +254,17 @@ internal sealed class AppShellController : IDisposable
 
         _capsules.Updated -= OnCapsulesUpdated;
         _capsules.RefreshStateChanged -= OnCapsuleRefreshStateChanged;
+
+        DetachCapsule(_floatingCapsule);
+        DetachCapsule(_notchCapsule);
+
+        _flyout.PointerEntered -= OnFlyoutEntered;
+        _flyout.PointerLeft -= OnFlyoutLeft;
+        _flyout.RefreshRequested -= OnRefreshRequested;
         _flyout.PreferredSizeChanged -= OnFlyoutPreferredSizeChanged;
+        _flyout.DpiChanged -= OnFlyoutDpiChanged;
+        _flyout.PageInteraction -= OnFlyoutPageInteraction;
+
         _capsules.SetActive(false);
 
         _foreground.ForegroundWindowChanged -= OnForegroundWindowChanged;
@@ -253,6 +289,17 @@ internal sealed class AppShellController : IDisposable
         capsule.PointerReleased += OnCapsuleReleased;
         capsule.PointerEntered += OnCapsuleEntered;
         capsule.PointerLeft += OnCapsuleLeft;
+        capsule.DpiChanged += OnCapsuleDpiChanged;
+    }
+
+    private void DetachCapsule(IIslandCapsuleHost capsule)
+    {
+        capsule.PointerPressed -= OnCapsulePressed;
+        capsule.PointerMoved -= OnCapsuleMoved;
+        capsule.PointerReleased -= OnCapsuleReleased;
+        capsule.PointerEntered -= OnCapsuleEntered;
+        capsule.PointerLeft -= OnCapsuleLeft;
+        capsule.DpiChanged -= OnCapsuleDpiChanged;
     }
 
     private IIslandCapsuleHost ChooseHost(IslandAppearance appearance)
@@ -317,30 +364,75 @@ internal sealed class AppShellController : IDisposable
     private void OnCapsulesUpdated(object? sender, EventArgs e)
     {
         UpdateCapsuleContent();
-        RefreshFlyoutIfVisible();
+        SyncFlyoutIfVisible(rebuildModel: true, syncDpiBounds: false);
     }
 
-    // 模块开关或展示模式变化后，展开卡片按最新可见页重建，避免停留在已关闭的页。
-    private void RefreshFlyoutIfVisible()
-    {
-        if (!_flyout.IsVisible)
-        {
-            return;
-        }
-
-        _flyoutModel = BuildFlyoutModel();
-        _flyout.SetModel(_flyoutModel);
-        _flyout.MoveTo(ResolveFlyoutPlacement().Position);
-    }
-
-    private void OnFlyoutPreferredSizeChanged(object? sender, EventArgs e)
+    private void SyncFlyoutIfVisible(bool rebuildModel, bool syncDpiBounds)
     {
         if (!_flyout.IsVisible || _isDragging)
         {
             return;
         }
 
-        _flyout.MoveTo(ResolveFlyoutPlacement().Position);
+        (MonitorInfo monitor, PixelRect workArea, PixelRect capsuleBounds, double gap) = GetFlyoutContext();
+        double maxHeightDip = ComputeMaxFlyoutHeightDip(capsuleBounds, workArea, gap, monitor);
+
+        _suppressFlyoutDpiSync = true;
+        try
+        {
+            _flyout.SetMaxHeightLimit(maxHeightDip);
+
+            if (rebuildModel)
+            {
+                _flyoutModel = BuildFlyoutModel();
+                _flyout.SetModel(_flyoutModel);
+            }
+
+            FlyoutPlacement placement = ResolveFlyoutPlacement(monitor, workArea, capsuleBounds, gap);
+            if (syncDpiBounds)
+            {
+                _flyout.AlignToMonitor(placement.Position, monitor.Dpi);
+            }
+            else
+            {
+                _flyout.MoveTo(placement.Position);
+            }
+        }
+        finally
+        {
+            _suppressFlyoutDpiSync = false;
+        }
+    }
+
+    private void OnFlyoutPreferredSizeChanged(object? sender, EventArgs e)
+    {
+        if (!_flyout.IsVisible || _isDragging || _suppressFlyoutDpiSync)
+        {
+            return;
+        }
+
+        (MonitorInfo monitor, PixelRect workArea, PixelRect capsuleBounds, double gap) = GetFlyoutContext();
+        _flyout.MoveTo(ResolveFlyoutPlacement(monitor, workArea, capsuleBounds, gap).Position);
+    }
+
+    private void OnFlyoutDpiChanged(object? sender, EventArgs e)
+    {
+        if (_disposed || !_flyout.IsVisible || _isDragging || _suppressFlyoutDpiSync)
+        {
+            return;
+        }
+
+        SyncFlyoutIfVisible(rebuildModel: false, syncDpiBounds: true);
+    }
+
+    private void OnFlyoutPageInteraction(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _hover.NotifyInteraction(_clock.Elapsed);
     }
 
     private void OnCapsuleRefreshStateChanged(object? sender, EventArgs e)
@@ -408,6 +500,14 @@ internal sealed class AppShellController : IDisposable
 
     private void HideIsland()
     {
+        if (_isDragging)
+        {
+            _isDragging = false;
+            EndCancelHotkey();
+            _floatingCapsule.CancelPointerDrag();
+            _notchCapsule.CancelPointerDrag();
+        }
+
         CloseFlyout();
         _ghost.HidePreview();
         _floatingCapsule.Hide();
@@ -422,6 +522,7 @@ internal sealed class AppShellController : IDisposable
         if (_suppressedByFullScreen)
         {
             _isDragging = false;
+            _capsule.CancelPointerDrag();
             return;
         }
 
@@ -432,7 +533,11 @@ internal sealed class AppShellController : IDisposable
         _dragOriginAppearance = _appearance;
         _dragOriginPositionMode = _positionMode;
         _dragOriginDockEdge = _dockEdge;
-        _grabOffset = new PixelPoint(e.Pointer.X - _islandPosition.X, e.Pointer.Y - _islandPosition.Y);
+
+        PixelSize currentSize = _capsule.PhysicalSize;
+        (_, _lastWorkArea) = MonitorAt(CenterOf(_islandPosition, currentSize));
+        _lastCapsuleSize = currentSize;
+        _dragAnchor = IslandPlacement.CaptureGrabRatio(e.Pointer, _islandPosition, currentSize);
 
         CloseFlyout(immediate: true);
         BeginCancelHotkey();
@@ -445,11 +550,11 @@ internal sealed class AppShellController : IDisposable
             return;
         }
 
-        PixelPoint windowPosition = new(e.Pointer.X - _grabOffset.X, e.Pointer.Y - _grabOffset.Y);
-        PixelSize currentSize = _capsule.PhysicalSize;
-        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(windowPosition, currentSize));
-
-        _islandPosition = WorkAreaGeometry.ClampToWorkArea(windowPosition, currentSize, workArea);
+        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(e.Pointer);
+        _lastWorkArea = workArea;
+        PixelSize targetSize = HostSizeOn(_capsule, monitor);
+        _lastCapsuleSize = targetSize;
+        _islandPosition = IslandPlacement.PositionFromPointer(e.Pointer, _dragAnchor, targetSize, workArea);
         _capsule.MoveTo(_islandPosition);
 
         // 居中模式吸回正中，自由移动模式保留当前水平位置直接贴边。
@@ -457,7 +562,7 @@ internal sealed class AppShellController : IDisposable
         PixelSize notchSize = HostSizeOn(_notchCapsule, monitor);
         IslandDockPlacement preview = IslandDocking.Resolve(
             _islandPosition,
-            currentSize,
+            targetSize,
             workArea,
             threshold,
             notchSize,
@@ -465,7 +570,7 @@ internal sealed class AppShellController : IDisposable
 
         if (preview.Mode == IslandPositionMode.Docked)
         {
-            _ghost.ShowPreview(preview.Position, _notchCapsule.Width, _notchCapsule.Height, preview.Edge);
+            _ghost.ShowPreview(preview.Position, _notchCapsule.Width, _notchCapsule.Height, preview.Edge, monitor.Dpi);
         }
         else
         {
@@ -480,18 +585,21 @@ internal sealed class AppShellController : IDisposable
             return;
         }
 
-        FinishIslandDrag();
+        FinishIslandDrag(e.Pointer);
     }
 
-    private void FinishIslandDrag()
+    private void FinishIslandDrag(PixelPoint pointer)
     {
         _isDragging = false;
         EndCancelHotkey();
         _capsule.CancelPointerDrag();
         _ghost.HidePreview();
 
-        PixelSize currentSize = _capsule.PhysicalSize;
-        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, currentSize));
+        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(pointer);
+        _lastWorkArea = workArea;
+        PixelSize currentSize = HostSizeOn(_capsule, monitor);
+        _islandPosition = IslandPlacement.PositionFromPointer(pointer, _dragAnchor, currentSize, workArea);
+
         double threshold = DpiConversion.ToPixels(_settings.Island.SnapThresholdDip, monitor.Dpi);
         PixelSize notchSize = HostSizeOn(_notchCapsule, monitor);
 
@@ -504,35 +612,46 @@ internal sealed class AppShellController : IDisposable
             notchSize,
             centerAlongEdge: centerAlongEdge);
 
-        if (placement.Mode == IslandPositionMode.Docked)
+        _suppressDpiReanchor = true;
+        try
         {
-            _positionMode = centerAlongEdge ? IslandPositionMode.Docked : IslandPositionMode.Free;
-            _dockEdge = placement.Edge;
-            PixelPoint from = _islandPosition;
-
-            if (_appearance != IslandAppearance.NotchAttached)
+            if (placement.Mode == IslandPositionMode.Docked)
             {
-                from = IslandPlacement.SwitchSizeCentered(_islandPosition, currentSize, notchSize, workArea);
-                SwitchHost(IslandAppearance.NotchAttached);
-            }
+                _positionMode = centerAlongEdge ? IslandPositionMode.Docked : IslandPositionMode.Free;
+                _dockEdge = placement.Edge;
+                PixelPoint from = _islandPosition;
 
-            _capsule.ApplyDockEdge(_dockEdge);
-            ShowIsland(from);
-            StartSpringAnimation(placement.Position, from);
+                if (_appearance != IslandAppearance.NotchAttached)
+                {
+                    from = IslandPlacement.SwitchSizeCentered(_islandPosition, currentSize, notchSize, workArea);
+                    SwitchHost(IslandAppearance.NotchAttached);
+                }
+
+                _lastCapsuleSize = notchSize;
+                _capsule.ApplyDockEdge(_dockEdge);
+                ShowIsland(from);
+                StartSpringAnimation(placement.Position, from);
+            }
+            else
+            {
+                _positionMode = IslandPositionMode.Free;
+                PixelPoint freePosition = placement.Position;
+                PixelSize floatingSize = currentSize;
+
+                if (_appearance != IslandAppearance.FloatingIsland)
+                {
+                    floatingSize = HostSizeOn(_floatingCapsule, monitor);
+                    freePosition = IslandPlacement.SwitchSizeCentered(_islandPosition, currentSize, floatingSize, workArea);
+                    SwitchHost(IslandAppearance.FloatingIsland);
+                }
+
+                _lastCapsuleSize = floatingSize;
+                ShowIsland(freePosition);
+            }
         }
-        else
+        finally
         {
-            _positionMode = IslandPositionMode.Free;
-            PixelPoint freePosition = placement.Position;
-
-            if (_appearance != IslandAppearance.FloatingIsland)
-            {
-                PixelSize floatingSize = HostSizeOn(_floatingCapsule, monitor);
-                freePosition = IslandPlacement.SwitchSizeCentered(_islandPosition, currentSize, floatingSize, workArea);
-                SwitchHost(IslandAppearance.FloatingIsland);
-            }
-
-            ShowIsland(freePosition);
+            _suppressDpiReanchor = false;
         }
 
         MarkPositionDirty();
@@ -642,35 +761,62 @@ internal sealed class AppShellController : IDisposable
             return;
         }
 
-        // 先按内容定高，落点再按新高度计算。
-        _flyoutModel = BuildFlyoutModel();
-        _flyout.SetModel(_flyoutModel);
+        (MonitorInfo monitor, PixelRect workArea, PixelRect capsuleBounds, double gap) = GetFlyoutContext();
+        double maxHeightDip = ComputeMaxFlyoutHeightDip(capsuleBounds, workArea, gap, monitor);
 
-        FlyoutPlacement placement = ResolveFlyoutPlacement();
-        _flyout.ShowAt(placement.Position, placement.Direction);
+        // 先按目标工作区限高与内容定高，落点再按新高度计算。
+        _suppressFlyoutDpiSync = true;
+        try
+        {
+            _flyout.SetMaxHeightLimit(maxHeightDip);
+            _flyoutModel = BuildFlyoutModel();
+            _flyout.SetModel(_flyoutModel);
+
+            FlyoutPlacement placement = ResolveFlyoutPlacement(monitor, workArea, capsuleBounds, gap);
+            _flyout.ShowAt(placement.Position, placement.Direction, monitor.Dpi);
+        }
+        finally
+        {
+            _suppressFlyoutDpiSync = false;
+        }
+
         _hoverTimer.Start();
     }
 
-    // 卡片高度随页面内容变化，落点必须按当前高度重算。
-    private FlyoutPlacement ResolveFlyoutPlacement()
+    private (MonitorInfo Monitor, PixelRect WorkArea, PixelRect CapsuleBounds, double GapPixels) GetFlyoutContext()
     {
-        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, _capsule.PhysicalSize));
-
-        var capsuleBounds = new PixelRect(
-            _islandPosition.X,
-            _islandPosition.Y,
-            _capsule.PhysicalSize.Width,
-            _capsule.PhysicalSize.Height);
-
-        // 隐藏态窗口的 Scale 还停在上一块屏幕。
-        var flyoutSize = new PixelSize(_flyout.Width * monitor.Scale, _flyout.Height * monitor.Scale);
+        PixelSize probeSize = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+        (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, probeSize));
+        PixelSize capsuleSize = HostSizeOn(_capsule, monitor);
+        var capsuleBounds = new PixelRect(_islandPosition.X, _islandPosition.Y, capsuleSize.Width, capsuleSize.Height);
         double gap = DpiConversion.ToPixels(CapsuleLayout.FlyoutGapDipFor(_appearance), monitor.Dpi);
+        return (monitor, workArea, capsuleBounds, gap);
+    }
+
+    private double ComputeMaxFlyoutHeightDip(
+        PixelRect capsuleBounds,
+        PixelRect workArea,
+        double gapPixels,
+        MonitorInfo monitor)
+    {
+        IslandDockEdge? dockEdge = _appearance == IslandAppearance.NotchAttached ? _dockEdge : null;
+        return IslandPlacement.MaxFlyoutHeightDip(capsuleBounds, workArea, gapPixels, monitor.Scale, dockEdge);
+    }
+
+    // 卡片高度随页面内容变化，落点必须按当前高度重算。
+    private FlyoutPlacement ResolveFlyoutPlacement(
+        MonitorInfo monitor,
+        PixelRect workArea,
+        PixelRect capsuleBounds,
+        double gapPixels)
+    {
+        var flyoutSize = new PixelSize(_flyout.Width * monitor.Scale, _flyout.Height * monitor.Scale);
 
         return IslandPlacement.ResolveFlyout(
             capsuleBounds,
             flyoutSize,
             workArea,
-            gap,
+            gapPixels,
             _appearance == IslandAppearance.NotchAttached ? _dockEdge : null);
     }
 
@@ -744,7 +890,10 @@ internal sealed class AppShellController : IDisposable
     }
 
     private bool CoversIslandMonitor(PixelRect fullScreenMonitor)
-        => MonitorQuery.FromPoint(CenterOf(_islandPosition, _capsule.PhysicalSize)).Monitor.IntersectsWith(fullScreenMonitor);
+    {
+        PixelSize probeSize = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+        return MonitorQuery.FromPoint(CenterOf(_islandPosition, probeSize)).Monitor.IntersectsWith(fullScreenMonitor);
+    }
 
     // ---------- 热键与取消 ----------
 
@@ -772,8 +921,111 @@ internal sealed class AppShellController : IDisposable
             CancelDrag();
             handled = true;
         }
+        else if (WindowMessage.IsDisplayTopologyChange(msg, wParam))
+        {
+            ScheduleTopologyReanchor();
+        }
 
         return IntPtr.Zero;
+    }
+
+    private void ScheduleTopologyReanchor()
+    {
+        if (_disposed || _topologyReanchorPending)
+        {
+            return;
+        }
+
+        _topologyReanchorPending = true;
+        _dispatcher.BeginInvoke(ExecutePendingTopologyReanchor, DispatcherPriority.Background);
+    }
+
+    private void ExecutePendingTopologyReanchor()
+    {
+        _topologyReanchorPending = false;
+        if (_disposed)
+        {
+            return;
+        }
+
+        ReanchorIsland();
+    }
+
+    private void OnCapsuleDpiChanged(object? sender, EventArgs e)
+    {
+        if (_disposed || !ReferenceEquals(sender, _capsule))
+        {
+            return;
+        }
+
+        if (_isDragging || _suppressDpiReanchor)
+        {
+            if (!_suppressedByFullScreen)
+            {
+                _capsule.MoveTo(_islandPosition);
+            }
+
+            return;
+        }
+
+        if (_isSpringing)
+        {
+            return;
+        }
+
+        ReanchorIsland();
+    }
+
+    private void ReanchorIsland()
+    {
+        if (_disposed || _suppressDpiReanchor || _isDragging || _isSpringing)
+        {
+            return;
+        }
+
+        PixelSize previousSize = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+        PixelPoint center = CenterOf(_islandPosition, previousSize);
+        MonitorInfo monitor = MonitorQuery.TryFromPoint(center, out MonitorInfo matched)
+            ? matched
+            : MonitorQuery.Primary;
+        PixelRect targetWorkArea = monitor.WorkArea.IsEmpty ? MonitorQuery.PrimaryWorkArea : monitor.WorkArea;
+        PixelSize targetSize = HostSizeOn(_capsule, monitor);
+
+        PixelPoint previousPosition = _islandPosition;
+        PixelPoint nextPosition = IslandPlacement.Reanchor(
+            _positionMode,
+            _appearance,
+            _dockEdge,
+            _islandPosition,
+            previousSize,
+            targetSize,
+            targetWorkArea,
+            _lastWorkArea);
+
+        _islandPosition = nextPosition;
+        _lastWorkArea = targetWorkArea;
+        _lastCapsuleSize = targetSize;
+
+        if (!_suppressedByFullScreen)
+        {
+            _suppressDpiReanchor = true;
+            try
+            {
+                _capsule.MoveTo(_islandPosition);
+            }
+            finally
+            {
+                _suppressDpiReanchor = false;
+            }
+        }
+
+        SyncFlyoutIfVisible(rebuildModel: false, syncDpiBounds: true);
+
+        if (nextPosition != previousPosition)
+        {
+            MarkPositionDirty();
+            PlacementChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void CancelDrag()
@@ -789,11 +1041,25 @@ internal sealed class AppShellController : IDisposable
         _ghost.HidePreview();
         _capsule.CancelPointerDrag();
 
-        _positionMode = _dragOriginPositionMode;
-        _dockEdge = _dragOriginDockEdge;
-        SwitchHost(_dragOriginAppearance);
-        _capsule.ApplyDockEdge(_dockEdge);
-        ShowIsland(_islandDragOrigin);
+        _suppressDpiReanchor = true;
+        try
+        {
+            _positionMode = _dragOriginPositionMode;
+            _dockEdge = _dragOriginDockEdge;
+            SwitchHost(_dragOriginAppearance);
+            _capsule.ApplyDockEdge(_dockEdge);
+
+            PixelSize originProbe = _capsule.PhysicalSize;
+            (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandDragOrigin, originProbe));
+            _lastWorkArea = workArea;
+            _lastCapsuleSize = HostSizeOn(_capsule, monitor);
+
+            ShowIsland(_islandDragOrigin);
+        }
+        finally
+        {
+            _suppressDpiReanchor = false;
+        }
     }
 
     // ---------- 位置与落点 ----------
@@ -807,11 +1073,15 @@ internal sealed class AppShellController : IDisposable
             && double.IsFinite(y))
         {
             var remembered = new PixelPoint(x, y);
-            MonitorInfo monitor = MonitorQuery.FromPoint(CenterOf(remembered, _capsule.PhysicalSize));
-
-            if (WorkAreaGeometry.FitsWithin(remembered, HostSizeOn(_capsule, monitor), monitor.WorkArea))
+            if (MonitorQuery.TryFromPoint(CenterOf(remembered, _capsule.PhysicalSize), out MonitorInfo monitor))
             {
-                return remembered;
+                PixelSize sizeOnMonitor = HostSizeOn(_capsule, monitor);
+                if (WorkAreaGeometry.FitsWithin(remembered, sizeOnMonitor, monitor.WorkArea))
+                {
+                    _lastWorkArea = monitor.WorkArea;
+                    _lastCapsuleSize = sizeOnMonitor;
+                    return remembered;
+                }
             }
         }
 
@@ -821,7 +1091,10 @@ internal sealed class AppShellController : IDisposable
             MonitorInfo primary = MonitorQuery.Primary;
             PixelRect workArea = MonitorQuery.PrimaryWorkArea;
             double offset = DpiConversion.ToPixels(IslandSettings.DefaultSnapThresholdDip, primary.Dpi);
-            return IslandPlacement.CapsuleFor(HostSizeOn(_capsule, primary), workArea, IslandDockEdge.Top, IslandAppearance.FloatingIsland, offset);
+            PixelSize primarySize = HostSizeOn(_capsule, primary);
+            _lastWorkArea = workArea;
+            _lastCapsuleSize = primarySize;
+            return IslandPlacement.CapsuleFor(primarySize, workArea, IslandDockEdge.Top, IslandAppearance.FloatingIsland, offset);
         }
 
         return ComputeDockedPosition(_dockEdge, DefaultProbe());
@@ -830,7 +1103,10 @@ internal sealed class AppShellController : IDisposable
     private PixelPoint ComputeDockedPosition(IslandDockEdge edge, PixelPoint? probe = null)
     {
         (MonitorInfo monitor, PixelRect workArea) = MonitorAt(probe ?? _islandPosition);
-        return IslandPlacement.CapsuleFor(HostSizeOn(_capsule, monitor), workArea, edge, IslandAppearance.NotchAttached, 0.0);
+        PixelSize size = HostSizeOn(_capsule, monitor);
+        _lastWorkArea = workArea;
+        _lastCapsuleSize = size;
+        return IslandPlacement.CapsuleFor(size, workArea, edge, IslandAppearance.NotchAttached, 0.0);
     }
 
     private PixelPoint DefaultProbe()
