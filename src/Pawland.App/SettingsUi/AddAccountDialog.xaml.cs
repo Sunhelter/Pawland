@@ -195,7 +195,7 @@ internal sealed partial class AddAccountDialog : Window
     private void OnInstallScriptClick(object sender, RoutedEventArgs e)
     {
         ShowStatus(SettingsSession.TryOpenUrl(QuotaDetailRows.ScriptInstallUrl)
-            ? "已用默认浏览器打开脚本安装页，安装后返回此处点击「一键配对」。"
+            ? "已用默认浏览器打开脚本安装页，安装后返回此处点击「一键配对」"
             : $"无法自动打开浏览器，请手动访问 {QuotaDetailRows.ScriptInstallUrl}");
     }
 
@@ -211,11 +211,11 @@ internal sealed partial class AddAccountDialog : Window
 
         if (!SettingsSession.TryOpenUrl(uri.AbsoluteUri))
         {
-            ShowStatus("无法自动打开浏览器，请检查默认浏览器设置后重试。");
+            ShowStatus("无法自动打开浏览器，请检查默认浏览器设置后重试");
             return;
         }
 
-        ShowStatus("已打开配对页，篡改猴脚本会自动读取配对码完成配对。");
+        ShowStatus("已打开配对页，篡改猴脚本会自动读取配对码完成配对");
         UpdatePairState();
     }
 
@@ -227,7 +227,7 @@ internal sealed partial class AddAccountDialog : Window
         }
 
         ShowStatus(SettingsSession.TryOpenUrl(url)
-            ? $"已用默认浏览器打开 {url}，完成首次访问后回到这里勾选该项。"
+            ? $"已用默认浏览器打开 {url}，完成首次访问后回到这里勾选该项"
             : $"无法自动打开浏览器，请手动访问 {url}");
     }
 
@@ -241,7 +241,7 @@ internal sealed partial class AddAccountDialog : Window
         string url = SiteUrlOf(service);
 
         ShowStatus(SettingsSession.TryOpenUrl(url)
-            ? $"已用默认浏览器打开 {url}，登录后在浏览器里保持该站点可用即可。"
+            ? $"已用默认浏览器打开 {url}，登录后在浏览器里保持该站点可用即可"
             : $"无法自动打开浏览器，请手动访问 {url}");
     }
 
@@ -334,7 +334,7 @@ internal sealed partial class AddAccountDialog : Window
 
         if (key.Length == 0 && !_session.HasSavedSecret(SecretSlots.OpenCodeGoApiKey))
         {
-            ShowStatus("请先输入 OpenCode Go 的个人 API Key。");
+            ShowStatus("请先输入 OpenCode Go 的个人 API Key");
             return;
         }
 
@@ -342,7 +342,7 @@ internal sealed partial class AddAccountDialog : Window
         {
             if (_session.Composition is not { } composition)
             {
-                ShowStatus("当前无法访问安全存储，无法保存 API Key。");
+                ShowStatus("当前无法访问安全存储，无法保存 API Key");
                 return;
             }
 

@@ -206,32 +206,32 @@ internal sealed class LoggingHttpMessageHandler : DelegatingHandler
         _log = log;
     }
 
-    protected override async Task<HttpResponseMessage> SendAsync(
-        HttpRequestMessage request,
-        CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (!_log.IsEnabled(LogLevel.Debug))
-        {
-            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        }
-
-        long started = Stopwatch.GetTimestamp();
+        bool logging = _log.IsEnabled(LogLevel.Debug);
+        long started = logging ? Stopwatch.GetTimestamp() : 0L;
 
         try
         {
             HttpResponseMessage response = await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
-            Write(request, string.Create(
-                CultureInfo.InvariantCulture,
-                $"-> {(int)response.StatusCode} · {ElapsedMilliseconds(started)} ms"));
+            if (logging)
+            {
+                Write(request, string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"-> {(int)response.StatusCode} · {ElapsedMilliseconds(started)} ms"));
+            }
 
             return response;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Write(request, string.Create(
-                CultureInfo.InvariantCulture,
-                $"-> {ex.GetType().Name}: {ex.Message} · {ElapsedMilliseconds(started)} ms"));
+            if (logging)
+            {
+                Write(request, string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"-> {ex.GetType().Name}: {ex.Message} · {ElapsedMilliseconds(started)} ms"));
+            }
 
             throw;
         }

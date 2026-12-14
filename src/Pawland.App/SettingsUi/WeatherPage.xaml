@@ -4,11 +4,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        分组四：天气服务（ADR-0006、ADR-0007），对照 docs/design/03-4-settings-weather-service.html：
+        分组三：天气服务，对照 docs/design/03-4-settings-weather-service.html：
         总开关置顶，其后「数据来源」「城市」「更新间隔」各一张卡片，卡片间距 6。
-        和风天气的专属 Host 与 API Key 是数据来源卡片内的折叠子区，只在选中和风天气时展开；
+        和风天气的专属 Host 与 API Key 是数据来源卡片内的折叠子区，只在选中和风天气时展开，
+        两个字段各带控制台获取引导与直达链接；
         城市卡片按定位方式互斥显示两行：自动定位展示定位状态，手动选择提供可编辑下拉检索。
-        API Key 仅经 Windows 本地加密保存（ADR-0005），界面永远只显示已配置 / 未配置。
+        API Key 仅经 Windows 本地加密保存，界面只显示已配置 / 未配置。
     -->
     <StackPanel Margin="32,8,32,32">
         <TextBlock Style="{StaticResource SettingsPageTitleStyle}" Text="天气服务" />
@@ -80,15 +81,21 @@
                             BorderThickness="0,1,0,0"
                             CornerRadius="0,0,7,7">
                         <StackPanel>
-                            <!-- 专属 Host -->
+                            <!-- 专属 Host：控制台「设置」页可查看，格式固定为 *.qweatherapi.com -->
                             <Border Padding="16,12">
                                 <StackPanel>
                                     <TextBlock FontSize="13"
                                                FontWeight="Medium"
                                                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                                Text="专属 Host" />
-                                    <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                               Text="和风天气控制台分配的专属请求域名" />
+                                    <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}">
+                                        <Run Text="在和风天气" />
+                                        <Hyperlink Click="OnOpenHostConsoleClick"
+                                                   Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}">
+                                            <Run Text="控制台 → 设置" />
+                                        </Hyperlink>
+                                        <Run Text="页查看，格式为 *.qweatherapi.com，可直接带 https:// 前缀输入，保存后自动规范化" />
+                                    </TextBlock>
                                     <TextBox x:Name="HostBox"
                                              Height="34"
                                              Margin="0,8,0,0"
@@ -102,13 +109,21 @@
 
                             <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
 
-                            <!-- API Key -->
+                            <!-- API Key：控制台「项目」页创建项目后添加「API KEY」类型凭据 -->
                             <Border Padding="16,12">
                                 <StackPanel>
                                     <TextBlock FontSize="13"
                                                FontWeight="Medium"
                                                Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                                Text="API Key" />
+                                    <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}">
+                                        <Run Text="在" />
+                                        <Hyperlink Click="OnOpenKeyConsoleClick"
+                                                   Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}">
+                                            <Run Text="控制台 → 项目" />
+                                        </Hyperlink>
+                                        <Run Text="页创建项目并添加「API KEY」类型凭据" />
+                                    </TextBlock>
                                     <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                                Text="经 Windows 本地加密保存，不写入配置文件，也不会回显明文" />
                                     <Grid Margin="0,8,0,0">
@@ -147,7 +162,7 @@
                                         CornerRadius="4">
                                     <TextBlock FontSize="12"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                               Text="当前实际回退为 Open-Meteo：已选择和风天气，但尚未填写合法的专属 Host。"
+                                               Text="当前实际回退为 Open-Meteo：已选择和风天气，但尚未填写合法的专属 Host"
                                                TextWrapping="Wrap" />
                                 </Border>
                             </Border>
@@ -322,8 +337,9 @@
                 </StackPanel>
             </Border>
 
-            <!-- 数据来源声明 -->
-            <TextBlock Margin="2,10,0,0"
+            <!-- 数据来源声明：随当前实际生效的数据源切换，回退到 Open-Meteo 时只声明 Open-Meteo -->
+            <TextBlock x:Name="OpenMeteoAttributionText"
+                       Margin="2,10,0,0"
                        FontSize="12"
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                        TextWrapping="Wrap">
@@ -334,6 +350,18 @@
                 <Run Text=" · " />
                 <Hyperlink Click="OnLicenseAttributionClick" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}">
                     <Run Text="CC BY 4.0" />
+                </Hyperlink>
+            </TextBlock>
+
+            <TextBlock x:Name="QWeatherAttributionText"
+                       Margin="2,10,0,0"
+                       FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       TextWrapping="Wrap"
+                       Visibility="Collapsed">
+                <Run Text="数据来源声明：" />
+                <Hyperlink Click="OnQWeatherAttributionClick" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}">
+                    <Run Text="和风天气 QWeather" />
                 </Hyperlink>
             </TextBlock>
         </StackPanel>

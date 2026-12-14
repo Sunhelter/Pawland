@@ -13,10 +13,9 @@
         UseLayoutRounding="True"
         WindowStartupLocation="CenterOwner">
     <!--
-        添加账号弹窗（ADR-0007、ADR-0008）。服务与备注同一行，下面按来源切换
-        「篡改猴脚本同步引导」或「API Key 输入」。
+        添加账号弹窗。服务与备注同一行，下面按来源切换「篡改猴脚本同步引导」或「API Key 输入」。
         Google 系三个子产品共享 .google.com 登录态，因此只留一个「Google 账号」入口：
-        弹窗内引导一次 Google 登录，用复选框让用户勾选该账号已开通的子服务（ADR-0008）。
+        弹窗内引导一次 Google 登录，用复选框让用户勾选该账号已开通的子服务。
         网页源的数据由篡改猴脚本在浏览器内采集后经本机桥接推送，弹窗只负责安装/配对引导与站点登录入口。
     -->
     <StackPanel>
@@ -362,6 +361,8 @@
                         <Border Padding="16,14">
                             <StackPanel>
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="API Key" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="首次接入需填入 API Key；再次保存可留空以沿用已保存的 Key" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
                                            Text="经 Windows 本地加密保存，不写入配置文件" />
                                 <PasswordBox x:Name="ApiKeyBox"

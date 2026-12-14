@@ -164,7 +164,7 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         string? error = _session.SaveAndApply();
         if (!string.IsNullOrEmpty(error))
         {
-            SettingsWindow.TryShowHint(this, error.TrimEnd('。'));
+            SettingsWindow.TryShowHint(this, error);
         }
     }
 }

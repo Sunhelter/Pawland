@@ -17,7 +17,7 @@
             </ResourceDictionary.MergedDictionaries>
 
             <!--
-                西文与数字用 Segoe UI Variable（ADR-0006）；中文回退到微软雅黑，
+                西文与数字用 Segoe UI Variable；中文回退到微软雅黑，
                 避免 Segoe 缺字时被系统换成宋体一类衬线字体。
             -->
             <FontFamily x:Key="AppFontFamily">Segoe UI Variable Text, Microsoft YaHei UI, Microsoft YaHei, Segoe UI</FontFamily>

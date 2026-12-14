@@ -4,7 +4,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="{DynamicResource AppFontFamily}">
     <!--
-        单个已接入来源的卡片（ADR-0006、ADR-0007）。对照 docs/design/03-5-settings-model-usage.html：
+        单个已接入来源的卡片。对照 docs/design/03-5-settings-model-usage.html：
         标题行是「图标 · 名称与一行摘要 · 开关 · 展开箭头」，展开后给各窗口的横向进度条与单源操作。
         进度条填充按已用比例取三档语义色；凭据只显示状态与时间，不回显任何明文。
     -->

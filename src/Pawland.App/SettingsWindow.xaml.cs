@@ -70,13 +70,16 @@ internal sealed partial class SettingsWindow : Window
     /// </summary>
     internal void ShowHint(string? text)
     {
-        if (string.IsNullOrWhiteSpace(text))
+        // 浮层提示统一不带句末句号，避免同一入口出现两种标点口径。
+        string normalized = text?.Trim().TrimEnd('。') ?? string.Empty;
+
+        if (normalized.Length == 0)
         {
             HideHint();
             return;
         }
 
-        HintToastText.Text = text;
+        HintToastText.Text = normalized;
         HintToast.Visibility = Visibility.Visible;
         HintToast.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(120)));
 
