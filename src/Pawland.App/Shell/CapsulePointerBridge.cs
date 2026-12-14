@@ -23,6 +23,8 @@ internal interface IIslandCapsuleHost
 
     event EventHandler? PointerLeft;
 
+    event EventHandler? DpiChanged;
+
     IntPtr Handle { get; }
 
     double Scale { get; }
@@ -89,6 +91,7 @@ internal sealed class CapsulePointerBridge
         _window.LostMouseCapture += OnLostMouseCapture;
         _window.MouseEnter += OnMouseEnter;
         _window.MouseLeave += OnMouseLeave;
+        _window.Closed += OnWindowClosed;
     }
 
     public event EventHandler<ShellPointerEventArgs>? Pressed;
@@ -186,4 +189,17 @@ internal sealed class CapsulePointerBridge
     private void OnMouseEnter(object sender, MouseEventArgs e) => Entered?.Invoke(this, EventArgs.Empty);
 
     private void OnMouseLeave(object sender, MouseEventArgs e) => Left?.Invoke(this, EventArgs.Empty);
+
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        StopDragSession();
+
+        _window.MouseLeftButtonDown -= OnMouseLeftButtonDown;
+        _window.MouseMove -= OnMouseMove;
+        _window.MouseLeftButtonUp -= OnMouseLeftButtonUp;
+        _window.LostMouseCapture -= OnLostMouseCapture;
+        _window.MouseEnter -= OnMouseEnter;
+        _window.MouseLeave -= OnMouseLeave;
+        _window.Closed -= OnWindowClosed;
+    }
 }

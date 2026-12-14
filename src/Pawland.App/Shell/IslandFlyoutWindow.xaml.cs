@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -45,14 +46,21 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     private const string DotIdleBrushKey = "ControlStrokeColorDefaultBrush";
 
+    private readonly FlyoutWheelGate _wheelGate = new();
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+
     // 代次未变才隐藏，避免迟到的 Completed 误关闭。
     private int _transitionId;
 
     // 切页代次，连续点击时只让最后一次动画生效。
     private int _pageTransitionId;
 
-    // 会话内记忆的当前页，模块关闭后由模型可用性回退。
+    // 会话内记忆的当前页与目标页，70 ms 淡出期间连点按最新目标计算方向。
     private FlyoutPage _currentPage = FlyoutPage.Weather;
+    private FlyoutPage _targetPage = FlyoutPage.Weather;
+    private double _maxHeightLimitDip = MaxWindowHeight;
+    private uint _appliedDpi;
+    private bool _syncingBounds;
 
     private CapsuleFlyoutModel? _model;
 
@@ -73,6 +81,10 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     public event EventHandler? PreferredSizeChanged;
 
+    public new event EventHandler? DpiChanged;
+
+    public event EventHandler? PageInteraction;
+
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
     public double Scale { get; private set; } = 1.0;
@@ -82,6 +94,24 @@ internal sealed partial class IslandFlyoutWindow : Window
     // 提前建句柄，反复显隐不重建。
     public void EnsureHandleCreated() => _ = new WindowInteropHelper(this).EnsureHandle();
 
+    /// <summary>
+    /// 设置当前工作区允许的展开卡片最大高度
+    /// </summary>
+    public void SetMaxHeightLimit(double maxHeightDip)
+    {
+        double clamped = double.IsFinite(maxHeightDip) && maxHeightDip >= 1.0
+            ? Math.Min(maxHeightDip, MaxWindowHeight)
+            : MaxWindowHeight;
+
+        if (Math.Abs(_maxHeightLimitDip - clamped) < 0.5)
+        {
+            return;
+        }
+
+        _maxHeightLimitDip = clamped;
+        UpdatePreferredHeight();
+    }
+
     public void SetModel(CapsuleFlyoutModel model)
     {
         ArgumentNullException.ThrowIfNull(model);
@@ -90,9 +120,10 @@ internal sealed partial class IslandFlyoutWindow : Window
         DataContext = model;
 
         // 模块关闭后不停留在空白页，直接回退到仍可展示的一页。
-        if (FlyoutPager.Resolve(model.HasWeatherPage, model.HasQuotaPage, _currentPage) is FlyoutPage resolved)
+        if (FlyoutPager.Resolve(model.HasWeatherPage, model.HasQuotaPage, _targetPage) is FlyoutPage resolved)
         {
             _currentPage = resolved;
+            _targetPage = resolved;
         }
 
         // 数据刷新可能落在切页动画中途，先归位再加新状态。
@@ -101,22 +132,67 @@ internal sealed partial class IslandFlyoutWindow : Window
         UpdatePreferredHeight();
     }
 
-    public void ShowAt(PixelPoint position, FlyoutDirection direction)
+    public void ShowAt(PixelPoint position, FlyoutDirection direction, uint targetDpi)
     {
-        MoveTo(position);
+        EnsureHandleCreated();
+        IntPtr handle = Handle;
+
+        uint normalizedDpi = DpiConversion.Normalize(targetDpi);
+        PixelRect targetBounds = WindowMaterial.BuildPhysicalBounds(position, Width, Height, normalizedDpi);
+
+        if (!IsVisible || _appliedDpi != normalizedDpi)
+        {
+            SyncBounds(handle, targetBounds, normalizedDpi);
+        }
+        else
+        {
+            MoveTo(position);
+        }
 
         if (!IsVisible)
         {
             Show();
+
+            if (!WindowMaterial.MatchesPhysicalBounds(handle, targetBounds))
+            {
+                SyncBounds(handle, targetBounds, normalizedDpi);
+            }
+            else
+            {
+                MoveTo(position);
+            }
         }
 
-        // 建好后再定位一次，保证落点。
-        MoveTo(position);
         PlayEnterAnimation(direction);
+    }
+
+    /// <summary>
+    /// 在跨屏或缩放变更后一次性对齐卡片物理边界
+    /// </summary>
+    public void AlignToMonitor(PixelPoint position, uint targetDpi)
+    {
+        if (Handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        uint normalizedDpi = DpiConversion.Normalize(targetDpi);
+        PixelRect targetBounds = WindowMaterial.BuildPhysicalBounds(position, Width, Height, normalizedDpi);
+
+        if (_appliedDpi != normalizedDpi || !WindowMaterial.MatchesPhysicalBounds(Handle, targetBounds))
+        {
+            SyncBounds(Handle, targetBounds, normalizedDpi);
+        }
+        else
+        {
+            MoveTo(position);
+        }
     }
 
     public void FadeOutAndHide()
     {
+        _wheelGate.Reset();
+
         if (!IsVisible)
         {
             return;
@@ -172,8 +248,33 @@ internal sealed partial class IslandFlyoutWindow : Window
     {
         base.OnDpiChanged(oldDpi, newDpi);
 
-        // 按新 DPI 重新换算。
+        // 按新 DPI 重新换算并通知协调器重算限高与落点。
         Scale = DpiConversion.Scale(MonitorQuery.DpiForWindow(Handle));
+        if (!_syncingBounds)
+        {
+            DpiChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void SyncBounds(IntPtr handle, PixelRect bounds, uint targetDpi)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        _syncingBounds = true;
+        try
+        {
+            if (WindowHost.TrySetBounds(handle, bounds))
+            {
+                _appliedDpi = targetDpi;
+            }
+        }
+        finally
+        {
+            _syncingBounds = false;
+        }
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -228,6 +329,8 @@ internal sealed partial class IslandFlyoutWindow : Window
     private void ResetPageAnimation()
     {
         _pageTransitionId++;
+        _targetPage = _currentPage;
+        _wheelGate.Reset();
         SlideHost.BeginAnimation(UIElement.OpacityProperty, null);
         SlideHost.Opacity = 1.0;
         PageSlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
@@ -300,7 +403,9 @@ internal sealed partial class IslandFlyoutWindow : Window
             + content.DesiredSize.Height
             + FooterPanel.DesiredSize.Height;
 
-        double target = Math.Clamp(Math.Ceiling(height), MinWindowHeight, MaxWindowHeight);
+        double effectiveMax = _maxHeightLimitDip;
+        double effectiveMin = Math.Min(MinWindowHeight, effectiveMax);
+        double target = Math.Clamp(Math.Ceiling(height), effectiveMin, effectiveMax);
         if (Math.Abs(target - Height) < 0.5)
         {
             return;
@@ -310,19 +415,26 @@ internal sealed partial class IslandFlyoutWindow : Window
         PreferredSizeChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void GoToPage(FlyoutPage target, bool animate)
+    private void GoToPage(FlyoutPage target, int stepDelta, bool animate)
     {
         if (_model is null || !FlyoutPager.IsAvailable(target, _model.HasWeatherPage, _model.HasQuotaPage))
         {
             return;
         }
 
-        if (target == _currentPage)
+        if (target == _targetPage)
         {
             return;
         }
 
-        bool forward = target == FlyoutPage.Quota;
+        int slideDirection = FlyoutPager.SlideDirection(stepDelta);
+        if (slideDirection == 0)
+        {
+            return;
+        }
+
+        _targetPage = target;
+        PageInteraction?.Invoke(this, EventArgs.Empty);
 
         if (!animate || !IsVisible)
         {
@@ -352,7 +464,7 @@ internal sealed partial class IslandFlyoutWindow : Window
             UpdatePreferredHeight();
 
             PageSlideTransform.BeginAnimation(TranslateTransform.XProperty, null);
-            PageSlideTransform.X = forward ? PageSlideOffset : -PageSlideOffset;
+            PageSlideTransform.X = slideDirection > 0 ? PageSlideOffset : -PageSlideOffset;
 
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             PageSlideTransform.BeginAnimation(
@@ -367,27 +479,38 @@ internal sealed partial class IslandFlyoutWindow : Window
         SlideHost.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 
-    // 仅两页，前后切换互为对方的唯一有效页。
-    private void StepPage()
+    private void StepPage(int stepDelta)
     {
         if (_model is not CapsuleFlyoutModel model
-            || FlyoutPager.Step(_currentPage, 1, model.HasWeatherPage, model.HasQuotaPage) is not FlyoutPage target)
+            || stepDelta == 0
+            || FlyoutPager.Step(_targetPage, stepDelta, model.HasWeatherPage, model.HasQuotaPage) is not FlyoutPage target)
         {
             return;
         }
 
-        GoToPage(target, animate: true);
+        GoToPage(target, stepDelta, animate: true);
     }
 
-    // 内容可滚动时滚轮留给内容，不再触发切页。
+    // 内容可滚动时滚轮留给内容并重置门控，避免残留刻度误触切页。
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
-        if (_model?.ShowPager != true || e.Delta == 0 || IsPointerOverScrollableContent(e.OriginalSource))
+        if (_model?.ShowPager != true || e.Delta == 0)
         {
             return;
         }
 
-        StepPage();
+        if (IsPointerOverScrollableContent(e.OriginalSource))
+        {
+            _wheelGate.Reset();
+            return;
+        }
+
+        int direction = _wheelGate.Consume(e.Delta, _clock.Elapsed);
+        if (direction != 0)
+        {
+            StepPage(direction);
+        }
+
         e.Handled = true;
     }
 
@@ -413,13 +536,24 @@ internal sealed partial class IslandFlyoutWindow : Window
         return false;
     }
 
-    private void OnPreviousClick(object sender, RoutedEventArgs e) => StepPage();
+    private void OnPreviousClick(object sender, RoutedEventArgs e) => StepPage(-1);
 
-    private void OnNextClick(object sender, RoutedEventArgs e) => StepPage();
+    private void OnNextClick(object sender, RoutedEventArgs e) => StepPage(1);
 
-    private void OnWeatherDotClick(object sender, MouseButtonEventArgs e) => GoToPage(FlyoutPage.Weather, animate: true);
+    private void OnWeatherDotClick(object sender, MouseButtonEventArgs e) => GoToDotPage(FlyoutPage.Weather);
 
-    private void OnQuotaDotClick(object sender, MouseButtonEventArgs e) => GoToPage(FlyoutPage.Quota, animate: true);
+    private void OnQuotaDotClick(object sender, MouseButtonEventArgs e) => GoToDotPage(FlyoutPage.Quota);
+
+    private void GoToDotPage(FlyoutPage target)
+    {
+        if (target == _targetPage)
+        {
+            return;
+        }
+
+        int stepDelta = target > _targetPage ? 1 : -1;
+        GoToPage(target, stepDelta, animate: true);
+    }
 
     private void OnRefreshClick(object sender, RoutedEventArgs e)
         => RefreshRequested?.Invoke(this, EventArgs.Empty);

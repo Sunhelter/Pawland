@@ -54,6 +54,8 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         remove => _pointer.Left -= value;
     }
 
+    public new event EventHandler? DpiChanged;
+
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
     public double Scale { get; private set; } = 1.0;
@@ -145,8 +147,10 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
     {
         base.OnDpiChanged(oldDpi, newDpi);
 
-        // 跨屏后物理尺寸变化。
+        // 跨屏后物理尺寸与矢量轮廓变化。
         UpdateScale();
+        RebuildSurface();
+        DpiChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
