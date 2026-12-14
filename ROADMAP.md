@@ -42,7 +42,7 @@
 
 **目标**：按 v1.0.0 实际产品形态与全新 UI 设计重构官网（`pawland.yysubs.com`），替代当前占位页，并为 Microsoft Store 提审提供正式的产品主页与隐私政策页面。
 
-- [ ] **官网视觉重设计与设计稿归档**：基于 Phase 3 定型后的灵动岛实际画面与功能重新设计官网 UI，同步更新 `website/DESIGN.md` 与 `website/design/`。
+- [x] **官网视觉重设计与设计稿归档**：基于 Phase 3 定型后的灵动岛实际画面与功能重新设计官网 UI，同步更新 `website/DESIGN.md` 与 `website/design/`（含首页 `pawland.html` 与隐私政策页 `privacy.html`）。
 - [ ] **真实功能展示与下载引导重构**：在 `website/`（Vue 3 + Vite + TypeScript）按 v1.0.0 真实能力重构页面，预留 Microsoft Store 与 GitHub Release 下载入口及桌面小猫后续更新预告。
 - [ ] **隐私政策与商店合规页**：补齐独立隐私政策页面（供 Microsoft Store 提审填写）与支持入口，通过 `pnpm build` 并经 Cloudflare Workers 发布上线。
 
