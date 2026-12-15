@@ -1,14 +1,8 @@
 <script setup lang="ts">
 import { VfkAnchorButton } from '@yysubs/vue-fluent-kit/anchor-button'
-import { navigate } from '../router'
 import { site, type PlaceholderCopy } from '../site'
 
 defineProps<{ page: PlaceholderCopy }>()
-
-function goHome(event: MouseEvent): void {
-  event.preventDefault()
-  navigate('/')
-}
 </script>
 
 <template>
@@ -18,12 +12,7 @@ function goHome(event: MouseEvent): void {
       <h1 id="page-title" class="placeholder-title">{{ page.title }}</h1>
       <p class="placeholder-desc">{{ page.description }}</p>
       <div class="placeholder-actions">
-        <VfkAnchorButton
-          href="/"
-          appearance="primary"
-          class="paw-button"
-          @click="goHome"
-        >
+        <VfkAnchorButton href="/" appearance="primary" class="paw-button">
           返回首页
         </VfkAnchorButton>
         <VfkAnchorButton

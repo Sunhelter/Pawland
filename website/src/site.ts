@@ -56,7 +56,7 @@ export const features: FeatureItem[] = [
     eyebrow: 'NATIVE DYNAMIC ISLAND',
     title: '双形态原生灵动岛',
     description:
-      '悬浮岛与 0px 贴边物理刘海随吸附阈值自动切换，拖近顶边或底边出现刘海虚影、松手弹簧吸附。支持混合 DPI 多屏拖拽与工作区变更自动重锚、全屏自动避让，静止时完全停止渲染（~0% CPU）。',
+      '悬浮岛与 0 px 贴边物理刘海随吸附阈值自动切换，拖近顶边或底边出现刘海虚影、松手弹簧吸附。支持混合 DPI 多屏拖拽与工作区变更自动重锚、全屏自动避让，静止时完全停止渲染（~0% CPU）。',
     span: 7,
     surface: 'base',
     meta: [

@@ -22,7 +22,7 @@ website/
 │   └── privacy.html        # 隐私政策页静态设计稿（可直接浏览器打开预览，不参与构建）
 ├── index.html              # 入口，页面 meta / favicon / 防白闪主题脚本
 ├── wrangler.jsonc          # Cloudflare Workers 配置
-├── public/logo.png         # 来自 assets/logo 的副本
+├── public/logo.png         # 复制自 assets/logo/pawland-logo-512.png
 └── src/
     ├── App.vue             # 顶栏 / 路由页面 / 页脚布局
     ├── main.ts             # 样式与主题初始化、挂载入口

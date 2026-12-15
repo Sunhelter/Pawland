@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { VfkTab, VfkTabList } from '@yysubs/vue-fluent-kit/tabs'
 import { VfkThemeProvider } from '@yysubs/vue-fluent-kit/theme'
+import { resolveUsageTone } from '../usage'
 import SiteIcon from './SiteIcon.vue'
 import UsageRing from './UsageRing.vue'
 
@@ -47,6 +48,9 @@ function setPage(page: CardPage): void {
 
 function toggleUsageStyle(): void {
   usageStyle.value = usageStyle.value === 'ring' ? 'numeric' : 'ring'
+  if (cardPage.value !== 2) {
+    cardPage.value = 2
+  }
 }
 
 function toggleIslandTheme(): void {
@@ -87,7 +91,7 @@ function refreshUpdatedAt(): void {
           </VfkTab>
         </VfkTabList>
 
-        <div class="telemetry" role="status">
+        <div class="telemetry">
           <span class="telemetry-dot" aria-hidden="true" />
           <span class="mono tabular">静止 0% CPU · 置顶不抢焦点</span>
         </div>
@@ -153,7 +157,7 @@ function refreshUpdatedAt(): void {
                   <img class="card-logo" src="/logo.png" alt="" width="28" height="28" />
                   <div class="card-title-group">
                     <span class="card-title">爪爪岛</span>
-                    <span class="card-updated mono tabular">更新于 {{ updatedAt }}</span>
+                    <span class="card-updated mono tabular" role="status">更新于 {{ updatedAt }}</span>
                   </div>
                 </div>
                 <button
@@ -188,7 +192,11 @@ function refreshUpdatedAt(): void {
                           :tick-angle="source.tickAngle"
                           :label="`${source.name} 用量`"
                         />
-                        <div v-else class="usage-numeric">
+                        <div
+                          v-else
+                          class="usage-numeric"
+                          :class="`usage-numeric--${resolveUsageTone(source.outer, source.inner)}`"
+                        >
                           <span class="usage-numeric-value mono tabular">{{ source.outer }}%</span>
                           <div class="usage-bar" aria-hidden="true">
                             <span class="usage-bar-fill" :style="{ width: `${source.outer}%` }" />
@@ -418,7 +426,6 @@ function refreshUpdatedAt(): void {
   --island-bg: #342f2e;
   --island-fg: #f8efed;
   --island-border: #8d7168;
-  --island-logo-bg: #ffffff;
   --island-divider: #8d7168;
   --island-accent: #ffb59d;
   --mini-ring-track: rgba(248, 239, 237, 0.22);
@@ -440,7 +447,6 @@ function refreshUpdatedAt(): void {
   --island-bg: #ffffff;
   --island-fg: #1e1b1a;
   --island-border: #e1bfb5;
-  --island-logo-bg: #f5ecea;
   --island-divider: #e1bfb5;
   --island-accent: #9b2f00;
   --mini-ring-track: rgba(141, 113, 104, 0.28);
@@ -536,11 +542,13 @@ function refreshUpdatedAt(): void {
 .island-logo {
   width: 20px;
   height: 20px;
-  padding: 2px;
-  border-radius: 50%;
-  background: var(--island-logo-bg);
   object-fit: contain;
   flex-shrink: 0;
+}
+
+.island-preview[data-vfk-theme='dark'] .island-logo,
+.island-preview[data-vfk-theme='dark'] .card-logo {
+  filter: invert(1);
 }
 
 .island-weather {
@@ -617,10 +625,6 @@ function refreshUpdatedAt(): void {
 .card-logo {
   width: 28px;
   height: 28px;
-  padding: 2px;
-  border-radius: 50%;
-  background: var(--card-bg);
-  border: 1px solid var(--card-line);
   object-fit: contain;
   flex-shrink: 0;
 }
@@ -728,9 +732,22 @@ function refreshUpdatedAt(): void {
   padding: 4px 0;
 }
 
+.usage-numeric--normal {
+  --usage-tone-color: var(--usage-normal);
+}
+
+.usage-numeric--warning {
+  --usage-tone-color: var(--usage-warning);
+}
+
+.usage-numeric--danger {
+  --usage-tone-color: var(--usage-danger);
+}
+
 .usage-numeric-value {
   font-size: 18px;
   line-height: 26px;
+  color: var(--usage-tone-color);
 }
 
 .usage-bar {
@@ -745,7 +762,7 @@ function refreshUpdatedAt(): void {
   display: block;
   height: 100%;
   border-radius: 9999px;
-  background: var(--card-accent);
+  background: var(--usage-tone-color);
 }
 
 .usage-name {

@@ -2,16 +2,23 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { VfkAnchorButton } from '@yysubs/vue-fluent-kit/anchor-button'
 import { VfkButton } from '@yysubs/vue-fluent-kit/button'
+import { useRoute } from '../router'
 import { navItems, site } from '../site'
 import { persistThemeMode, useTheme } from '../theme'
 import SiteIcon from './SiteIcon.vue'
 
 const { resolvedTheme, setTheme } = useTheme()
+const route = useRoute()
 const menuOpen = ref(false)
+let desktopQuery: MediaQueryList | null = null
 
 const isDark = computed(() => resolvedTheme.value === 'dark')
 const themeLabel = computed(() => (isDark.value ? '切换到浅色主题' : '切换到深色主题'))
 const themeIcon = computed(() => (isDark.value ? 'sun' : 'moon'))
+
+function isCurrentPage(href: string): boolean {
+  return href === route.value
+}
 
 function toggleTheme(): void {
   const next = isDark.value ? 'light' : 'dark'
@@ -29,12 +36,21 @@ function handleKeydown(event: KeyboardEvent): void {
   }
 }
 
+function handleDesktopChange(event: MediaQueryListEvent): void {
+  if (event.matches) {
+    menuOpen.value = false
+  }
+}
+
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
+  desktopQuery = window.matchMedia('(min-width: 901px)')
+  desktopQuery.addEventListener('change', handleDesktopChange)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown)
+  desktopQuery?.removeEventListener('change', handleDesktopChange)
 })
 </script>
 
@@ -47,7 +63,13 @@ onBeforeUnmount(() => {
       </a>
 
       <nav class="desktop-nav" aria-label="主导航">
-        <a v-for="item in navItems" :key="item.href" :href="item.href" class="nav-link">
+        <a
+          v-for="item in navItems"
+          :key="item.href"
+          :href="item.href"
+          class="nav-link"
+          :aria-current="isCurrentPage(item.href) ? 'page' : undefined"
+        >
           {{ item.label }}
         </a>
       </nav>
@@ -102,7 +124,13 @@ onBeforeUnmount(() => {
       aria-label="移动端主导航"
       @click="closeMenu"
     >
-      <a v-for="item in navItems" :key="item.href" :href="item.href" class="mobile-nav-link">
+      <a
+        v-for="item in navItems"
+        :key="item.href"
+        :href="item.href"
+        class="mobile-nav-link"
+        :aria-current="isCurrentPage(item.href) ? 'page' : undefined"
+      >
         {{ item.label }}
       </a>
     </nav>
@@ -172,6 +200,11 @@ onBeforeUnmount(() => {
   color: var(--on-surface);
 }
 
+.nav-link[aria-current='page'],
+.nav-link[aria-current='page']:hover {
+  color: var(--primary);
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -223,6 +256,11 @@ onBeforeUnmount(() => {
 
   .mobile-nav-link:hover {
     color: var(--on-surface);
+  }
+
+  .mobile-nav-link[aria-current='page'],
+  .mobile-nav-link[aria-current='page']:hover {
+    color: var(--primary);
   }
 }
 </style>

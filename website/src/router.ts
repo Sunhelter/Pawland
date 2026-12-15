@@ -12,9 +12,10 @@ const currentPath = ref<RoutePath>('/')
 let initialized = false
 
 function normalizePath(pathname: string): RoutePath | null {
-  if (pathname === '/' || pathname === '') return '/'
-  if (pathname === '/privacy') return '/privacy'
-  if (pathname === '/support') return '/support'
+  const normalized = pathname.replace(/\/+$/, '') || '/'
+  if (normalized === '/') return '/'
+  if (normalized === '/privacy') return '/privacy'
+  if (normalized === '/support') return '/support'
   return null
 }
 
@@ -23,7 +24,13 @@ function setTitle(path: RoutePath): void {
 }
 
 function scrollToAnchor(hash: string, behavior: ScrollBehavior = 'smooth'): void {
-  const id = decodeURIComponent(hash.replace(/^#/, ''))
+  const raw = hash.replace(/^#/, '')
+  let id = raw
+  try {
+    id = decodeURIComponent(raw)
+  } catch {
+    id = raw
+  }
   if (!id) return
   const target = document.getElementById(id)
   if (target) {
@@ -69,17 +76,37 @@ function handlePopState(): void {
   }
 }
 
+function findLinkElement(event: MouseEvent): HTMLElement | null {
+  const path = event.composedPath()
+  for (const node of path) {
+    if (!(node instanceof HTMLElement)) continue
+    if (node.tagName === 'A' || node.tagName === 'FLUENT-ANCHOR-BUTTON') {
+      return node
+    }
+  }
+  const target = event.target as Element | null
+  return (target?.closest?.('a, fluent-anchor-button') as HTMLElement | null) ?? null
+}
+
+function readLinkAttribute(anchor: HTMLElement, name: string): string | null {
+  const attr = anchor.getAttribute(name)
+  if (attr !== null) return attr
+  const value = (anchor as HTMLElement & Record<string, unknown>)[name]
+  return typeof value === 'string' ? value : null
+}
+
 function handleDocumentClick(event: MouseEvent): void {
   if (event.defaultPrevented || event.button !== 0) return
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
 
-  const target = event.target as Element | null
-  const anchor = target?.closest?.('a')
+  const anchor = findLinkElement(event)
   if (!anchor) return
-  if (anchor.target && anchor.target !== '_self') return
+
+  const target = readLinkAttribute(anchor, 'target')
+  if (target && target !== '_self') return
   if (anchor.hasAttribute('download')) return
 
-  const href = anchor.getAttribute('href')
+  const href = readLinkAttribute(anchor, 'href')
   if (!href) return
 
   if (href.startsWith('#')) {

@@ -164,22 +164,6 @@
   --colorBrandStroke1: #ffb59d;
 }
 
-/* 品牌 Token 由 applyBrandTokens 内联写在 html 上，body 级覆盖用于修正深色语义 */
-html[data-vfk-theme='dark'] body {
-  --colorBrandBackground: #ffb59d;
-  --colorBrandBackgroundHover: #ffc8b4;
-  --colorBrandBackgroundPressed: #ffdccf;
-  --colorBrandBackgroundSelected: #ffb59d;
-  --colorBrandForeground1: #ffb59d;
-  --colorBrandForeground2: #ffc8b4;
-  --colorBrandForegroundLink: #ffb59d;
-  --colorBrandForegroundLinkHover: #ffc8b4;
-  --colorCompoundBrandBackground: #ffb59d;
-  --colorCompoundBrandStroke: #ffb59d;
-  --colorBrandStroke1: #ffb59d;
-  --colorNeutralForegroundOnBrand: #5d1800;
-}
-
 *,
 *::before,
 *::after {
@@ -262,6 +246,12 @@ button {
   flex-shrink: 0;
 }
 
+/* 新版 logo 为黑色线稿，深色主题下直接反色，避免额外底衬压缩尺寸 */
+html[data-vfk-theme='dark'] .brand-logo,
+html[data-vfk-theme='dark'] .footer-logo {
+  filter: invert(1);
+}
+
 /* Fluent 按钮公共外观：仅调整尺寸与字重，颜色交由 Fluent Token 控制 */
 .paw-button {
   min-height: 40px;
@@ -289,12 +279,6 @@ button {
   max-width: 36px;
   min-height: 36px;
   padding: 0;
-}
-
-/* 仅图标按钮内的内联 SVG 使用描边图标，覆盖 kit 对官方填充图标的填充色 */
-fluent-button.paw-button[icon-only] > .vfk-slot-inline > svg.site-icon,
-fluent-toggle-button.paw-button[icon-only] > .vfk-slot-inline > svg.site-icon {
-  fill: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

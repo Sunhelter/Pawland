@@ -16,13 +16,14 @@
       property="og:description"
       content="安静贴在屏幕边缘，天气与模型用量一眼可见。"
     />
-    <meta property="og:image" content="/logo.png" />
+    <meta property="og:image" content="https://pawland.yysubs.com/logo.png" />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="Pawland · 爪爪岛 — Windows 11 原生桌面灵动岛" />
     <meta name="twitter:description" content="安静贴在屏幕边缘，天气与模型用量一眼可见。" />
     <script>
       // 首帧前同步解析主题，避免深色模式刷新时白闪
       (function () {
+        var meta = document.querySelector('meta[name="theme-color"]')
         try {
           var saved = localStorage.getItem('pawland-theme')
           var mode = saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system'
@@ -30,8 +31,10 @@
             mode === 'dark' ||
             (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
           document.documentElement.setAttribute('data-vfk-theme', dark ? 'dark' : 'light')
+          if (meta) meta.setAttribute('content', dark ? '#161312' : '#FFF8F6')
         } catch {
           document.documentElement.setAttribute('data-vfk-theme', 'light')
+          if (meta) meta.setAttribute('content', '#FFF8F6')
         }
       })()
     </script>

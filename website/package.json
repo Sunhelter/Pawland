@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@yysubs/vue-fluent-kit": "^1.0.0",
+    "@yysubs/vue-fluent-kit": "^1.0.1",
     "vue": "^3.5.46"
   },
   "devDependencies": {

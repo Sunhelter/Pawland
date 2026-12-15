@@ -1,6 +1,10 @@
+import { watch } from 'vue'
 import { useTheme, type BrandVariants } from '@yysubs/vue-fluent-kit/theme'
 
 export const THEME_STORAGE_KEY = 'pawland-theme'
+
+const THEME_COLOR_LIGHT = '#FFF8F6'
+const THEME_COLOR_DARK = '#161312'
 
 /** 赤陶红 16 级品牌色阶，对齐 DESIGN.md 的 #9B2F00 / #C2410C / #FFB59D */
 export const pawlandBrand: BrandVariants = {
@@ -38,18 +42,33 @@ function readStoredMode(): ThemeMode | null {
   return null
 }
 
+function syncThemeColor(isDark: boolean): void {
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) {
+    meta.setAttribute('content', isDark ? THEME_COLOR_DARK : THEME_COLOR_LIGHT)
+  }
+}
+
 /** 初始化全局主题与品牌色，需在挂载前调用一次 */
 export function initTheme(): void {
   if (initialized) return
   initialized = true
 
-  const { setTheme, applyBrandTokens } = useTheme()
+  const { setTheme, applyBrandTokens, resolvedTheme } = useTheme()
   applyBrandTokens(pawlandBrand)
 
   const saved = readStoredMode()
   if (saved) {
     setTheme(saved)
   }
+
+  watch(
+    resolvedTheme,
+    (theme) => {
+      syncThemeColor(theme === 'dark')
+    },
+    { immediate: true },
+  )
 }
 
 export function persistThemeMode(mode: ThemeMode): void {
