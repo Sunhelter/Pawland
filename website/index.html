@@ -4,14 +4,37 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/logo.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Pawland 爪爪岛 · 桌面灵动岛与小猫</title>
+    <title>Pawland · 爪爪岛 — Windows 11 原生桌面灵动岛</title>
     <meta
       name="description"
-      content="Pawland（爪爪岛）是一款基于 C# + WPF + .NET 10 的开源 Windows 桌面工具：轻量灵动岛，外加一只陪你敲键盘的小猫。"
+      content="Pawland（爪爪岛）是一款开源的 Windows 11 原生桌面灵动岛：置顶不抢焦点、全屏自动避让、高 DPI 多屏自适应，静止时停止渲染，CPU 占用接近 0%，天气与模型用量一眼可见。"
     />
-    <meta property="og:title" content="Pawland 爪爪岛" />
-    <meta property="og:description" content="轻量克制的 Windows 桌面灵动岛，外加一只陪你敲键盘的小猫。" />
+    <meta name="theme-color" content="#FFF8F6" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Pawland · 爪爪岛 — Windows 11 原生桌面灵动岛" />
+    <meta
+      property="og:description"
+      content="安静贴在屏幕边缘，天气与模型用量一眼可见。"
+    />
     <meta property="og:image" content="/logo.png" />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Pawland · 爪爪岛 — Windows 11 原生桌面灵动岛" />
+    <meta name="twitter:description" content="安静贴在屏幕边缘，天气与模型用量一眼可见。" />
+    <script>
+      // 首帧前同步解析主题，避免深色模式刷新时白闪
+      (function () {
+        try {
+          var saved = localStorage.getItem('pawland-theme')
+          var mode = saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system'
+          var dark =
+            mode === 'dark' ||
+            (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.setAttribute('data-vfk-theme', dark ? 'dark' : 'light')
+        } catch {
+          document.documentElement.setAttribute('data-vfk-theme', 'light')
+        }
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

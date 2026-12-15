@@ -45,20 +45,20 @@
    - **配置归一化与时区**：配置根对象 `Normalize()` 须覆盖全部子配置（含 `Pet`）；所有面向用户的绝对时间或恢复时间必须调用 `.ToLocalTime()` 转为本地时区展示。
    - **单一真源与死代码清理**：来源名称映射、样式常量、原子 JSON 写入与退避算法等不得跨类/跨文件多份复制；架构迭代后废弃的分支、正则、常量与方法须随对应 PR 一并清理。
 
-### 2.3 WPF / XAML 与性能红线（ADR-0006）
+### 2.3 WPF / XAML 与性能边界（ADR-0006）
 
 1. **禁止覆盖 Fluent 2 隐式样式**：`.NET 10` WPF 原生 Fluent 主题依赖应用级隐式样式，严禁为 `TextBox`、`PasswordBox`、`ComboBox`、`Button`、`Slider`、`CheckBox` 等标准控件声明自定义覆写 `Style`（包括 `BasedOn="{StaticResource {x:Type ...}}"`）；局部宽高与边距直接写在控件属性上，仅允许引用内置命名样式（如 `AccentButtonStyle`）或样式化外层容器与具名专有控件样式。
 2. **禁止每帧修改窗口尺寸**：收起态与展开态各自保持规整尺寸，仅在内容模块开关变化或设置切换时重新布局，严禁在动画帧中调用 `SetWindowPos` 修改宽高。
 3. **非激活与精准穿透**：桌面悬浮窗口必须设置 `ShowActivated="False"` 与 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`；异形透明窗口在 `WM_NCHITTEST` 中对可视轮廓外区域返回 `HTTRANSPARENT`。
 4. **静止零功耗**：`CompositionTarget.Rendering` 在弹簧或动画收敛当帧必须立即取消订阅；所有 `DispatcherTimer` 仅在活跃交互或倒计时窗口期运行，到达终态、窗口关闭或控件 `Detach()` 时必须立即停表并解绑事件。
-5. **设置页视觉一致**：设置页根容器外边距统一为 `32,8,32,32`；标准输入/按钮/下拉控件高度统一 `34px`；动态时间、百分比与计数统一启用 `Typography.NumeralAlignment="Tabular"`；非模态提示统一走设置窗口顶部浮层 `ShowHint`。
+5. **设置页视觉一致**：设置页根容器外边距统一为 `32,8,32,32`；标准输入/按钮/下拉控件高度统一 `34px`；动态时间、百分比与计数统一启用 `Typography.NumeralAlignment="Tabular"`；非模态提示统一使用设置窗口顶部浮层 `ShowHint`。
 
 ### 2.4 篡改猴用户脚本规范（ADR-0008）
 
 1. **DOM 与注入安全**：严禁使用 `innerHTML`、`outerHTML`、`insertAdjacentHTML`、`document.write`、`eval` 与 `new Function`，所有页面元素构建一律使用 `document.createElement` 与 `textContent`。
 2. **最小权限与零泄露**：严禁申请 `GM_cookie`；`@match` 与 `@connect` 严格限定于受支持站点与本机回环页；禁止在控制台打印、本地同步日志或发往 `127.0.0.1` 的请求体中写入 Cookie、`SAPISID`、`userToken`、`SNlM0e` 或整页 HTML。
 3. **页面边界与状态闭环**：`/settings` 控制台页面严禁启动后台定时轮询；异步查询接口须具备请求序号保护，避免慢响应覆盖最新状态；样式变量不得闲置，提示色调须与语义匹配（警告用警告色、错误用错误色）。
-4. **语法与版本同步**：统一 2 空格缩进，使用 `const` / `let`（禁用 `var`），语句末尾保持分号，及时清理死参数与冗余状态字段；每次修改脚本须递增 `@version`（同步更新脚本内 `SCRIPT_VERSION` 回退值及 `script/README.md`），并在提交前通过 `node --check`。
+4. **语法与版本同步**：统一 2 空格缩进，使用 `const` / `let`（禁用 `var`），语句末尾保持分号，及时清理废弃参数与冗余状态字段；每次修改脚本须递增 `@version`（同步更新脚本内 `SCRIPT_VERSION` 回退值及 `script/README.md`），并在提交前通过 `node --check`。
 
 ### 2.5 测试与 Git 规范
 

@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@yysubs/vue-fluent-kit':
+        specifier: ^1.0.0
+        version: 1.0.0(@microsoft/fast-element@3.1.4)(@microsoft/focusgroup-polyfill@1.6.0)(vue@3.5.46(typescript@6.0.3))
       vue:
         specifier: ^3.5.46
         version: 3.5.46(typescript@6.0.3)
@@ -50,8 +53,24 @@ packages:
     resolution: {integrity: sha512-/XKpKDakL//LZ66bq1XsZOswuqeI5MZqPLDu18o3XdkU1fNJ7bdPtzgnc4ZNS+bBGHV0FJG8jjb8SwcC3nNVQQ==}
     engines: {node: '>=6.9.0'}
 
+  '@fluentui/tokens@1.0.0-alpha.25':
+    resolution: {integrity: sha512-4CiBaJELy/aJV0Gjkw9kZwd4fmUnm5jyvYrTbngHmT31vCMcSZ9gcm1yzJUc5/QtIZ4rEXctXJ4cXE+EQxQxZw==}
+
+  '@fluentui/web-components@3.2.6':
+    resolution: {integrity: sha512-fGtZc+3D1w5eGunbD2dk7qGdNPxDrgkJubl8OHI+vwGZ8+iVhaeICLSQRjI6kTeEhOFUceSpHmldGNvqJ/mkwg==}
+    engines: {node: ^22.0.0 || ^24.0.0 || ^26.0.0}
+    peerDependencies:
+      '@microsoft/fast-element': ^3.0.0
+      '@microsoft/focusgroup-polyfill': ^1.5.0
+
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
+
+  '@microsoft/fast-element@3.1.4':
+    resolution: {integrity: sha512-HiMkg6p4FtJjUpWWf9L8PZDLTwh1eJ5VoxQPc0GZRqnsjn6fkkDMc10QRclwcqeqjIfalSY3ZScqf2YcTEqkzw==}
+
+  '@microsoft/focusgroup-polyfill@1.6.0':
+    resolution: {integrity: sha512-SlJO8FKrdFdSEXtNTNPTlCeqyqbpyLf6suYHTK7G8WYXZf8/BWK0ucERiPgrUIpNewfQjV82BahSOW/p8YNJ1A==}
 
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
@@ -154,6 +173,9 @@ packages:
   '@rolldown/pluginutils@1.1.1':
     resolution: {integrity: sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA==}
 
+  '@swc/helpers@0.5.24':
+    resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
+
   '@types/node@26.6.11':
     resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
 
@@ -226,6 +248,11 @@ packages:
         optional: true
       vue:
         optional: true
+
+  '@yysubs/vue-fluent-kit@1.0.0':
+    resolution: {integrity: sha512-0z9cwiHmCpBgCWxkf0r9XiXcRMPB/99CBFB458eA7HFLxm8Ysqut2OSz55KC8KQoTXJtA4rWev8OmEmNy6MXUw==}
+    peerDependencies:
+      vue: ^3.5.0
 
   alien-signals@3.2.1:
     resolution: {integrity: sha512-I8FjmltrfnDFoZedi5CG8DghVYNhzb/Ijluz7tCSJH0xpd0484Kowhbb1XDYOxfJpU1p5wnM2X54dA+IfGyD1g==}
@@ -372,6 +399,9 @@ packages:
     resolution: {integrity: sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g==}
     engines: {node: '>=12.0.0'}
 
+  tslib@2.9.1:
+    resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
+
   typescript@6.0.3:
     resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
     engines: {node: '>=14.17'}
@@ -468,7 +498,22 @@ snapshots:
       '@babel/helper-string-parser': 7.29.15
       '@babel/helper-validator-identifier': 7.29.7
 
+  '@fluentui/tokens@1.0.0-alpha.25':
+    dependencies:
+      '@swc/helpers': 0.5.24
+
+  '@fluentui/web-components@3.2.6(@microsoft/fast-element@3.1.4)(@microsoft/focusgroup-polyfill@1.6.0)':
+    dependencies:
+      '@fluentui/tokens': 1.0.0-alpha.25
+      '@microsoft/fast-element': 3.1.4
+      '@microsoft/focusgroup-polyfill': 1.6.0
+      tslib: 2.9.1
+
   '@jridgewell/sourcemap-codec@1.6.0': {}
+
+  '@microsoft/fast-element@3.1.4': {}
+
+  '@microsoft/focusgroup-polyfill@1.6.0': {}
 
   '@oxc-project/types@0.160.0': {}
 
@@ -523,6 +568,8 @@ snapshots:
     optional: true
 
   '@rolldown/pluginutils@1.1.1': {}
+
+  '@swc/helpers@0.5.24': {}
 
   '@types/node@26.6.11':
     dependencies:
@@ -626,6 +673,15 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
       vue: 3.5.46(typescript@6.0.3)
+
+  '@yysubs/vue-fluent-kit@1.0.0(@microsoft/fast-element@3.1.4)(@microsoft/focusgroup-polyfill@1.6.0)(vue@3.5.46(typescript@6.0.3))':
+    dependencies:
+      '@fluentui/tokens': 1.0.0-alpha.25
+      '@fluentui/web-components': 3.2.6(@microsoft/fast-element@3.1.4)(@microsoft/focusgroup-polyfill@1.6.0)
+      vue: 3.5.46(typescript@6.0.3)
+    transitivePeerDependencies:
+      - '@microsoft/fast-element'
+      - '@microsoft/focusgroup-polyfill'
 
   alien-signals@3.2.1: {}
 
@@ -744,6 +800,8 @@ snapshots:
     dependencies:
       fdir: 6.5.0(picomatch@4.0.7)
       picomatch: 4.0.7
+
+  tslib@2.9.1: {}
 
   typescript@6.0.3: {}
 

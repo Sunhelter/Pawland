@@ -1,0 +1,132 @@
+import { nextTick, ref, type Ref } from 'vue'
+
+export type RoutePath = '/' | '/privacy' | '/support'
+
+export const ROUTE_TITLES: Record<RoutePath, string> = {
+  '/': 'Pawland · 爪爪岛 — Windows 11 原生桌面灵动岛',
+  '/privacy': '隐私政策 — Pawland · 爪爪岛',
+  '/support': '使用支持 — Pawland · 爪爪岛',
+}
+
+const currentPath = ref<RoutePath>('/')
+let initialized = false
+
+function normalizePath(pathname: string): RoutePath | null {
+  if (pathname === '/' || pathname === '') return '/'
+  if (pathname === '/privacy') return '/privacy'
+  if (pathname === '/support') return '/support'
+  return null
+}
+
+function setTitle(path: RoutePath): void {
+  document.title = ROUTE_TITLES[path]
+}
+
+function scrollToAnchor(hash: string, behavior: ScrollBehavior = 'smooth'): void {
+  const id = decodeURIComponent(hash.replace(/^#/, ''))
+  if (!id) return
+  const target = document.getElementById(id)
+  if (target) {
+    target.scrollIntoView({ behavior, block: 'start' })
+  }
+}
+
+export function useRoute(): Ref<RoutePath> {
+  return currentPath
+}
+
+export function navigate(path: string, hash = ''): void {
+  const resolved = normalizePath(path) ?? '/'
+  const normalizedHash = hash && hash !== '#' ? (hash.startsWith('#') ? hash : `#${hash}`) : ''
+  const url = `${resolved}${normalizedHash}`
+
+  if (window.location.pathname !== resolved || window.location.hash !== normalizedHash) {
+    window.history.pushState(null, '', url)
+  }
+
+  const pathChanged = currentPath.value !== resolved
+  currentPath.value = resolved
+  setTitle(resolved)
+
+  if (normalizedHash) {
+    nextTick(() => {
+      requestAnimationFrame(() => scrollToAnchor(normalizedHash))
+    })
+  } else if (pathChanged) {
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+}
+
+function handlePopState(): void {
+  const resolved = normalizePath(window.location.pathname) ?? '/'
+  currentPath.value = resolved
+  setTitle(resolved)
+
+  if (window.location.hash) {
+    nextTick(() => {
+      requestAnimationFrame(() => scrollToAnchor(window.location.hash, 'auto'))
+    })
+  }
+}
+
+function handleDocumentClick(event: MouseEvent): void {
+  if (event.defaultPrevented || event.button !== 0) return
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+
+  const target = event.target as Element | null
+  const anchor = target?.closest?.('a')
+  if (!anchor) return
+  if (anchor.target && anchor.target !== '_self') return
+  if (anchor.hasAttribute('download')) return
+
+  const href = anchor.getAttribute('href')
+  if (!href) return
+
+  if (href.startsWith('#')) {
+    event.preventDefault()
+    if (currentPath.value === '/') {
+      if (window.location.hash !== href) {
+        window.history.pushState(null, '', `/${href}`)
+      }
+      // 等待同次点击引发的布局变化（例如移动端菜单收起）完成后再滚动
+      nextTick(() => {
+        requestAnimationFrame(() => scrollToAnchor(href))
+      })
+    } else {
+      navigate('/', href)
+    }
+    return
+  }
+
+  if (href === '/' || href === '/privacy' || href === '/support' || href.startsWith('/#')) {
+    event.preventDefault()
+    const [path, hash] = href.split('#')
+    navigate(path || '/', hash ? `#${hash}` : '')
+  }
+}
+
+export function initRouter(): void {
+  if (initialized || typeof window === 'undefined') return
+  initialized = true
+
+  const resolved = normalizePath(window.location.pathname)
+  if (!resolved) {
+    window.history.replaceState(null, '', '/')
+    currentPath.value = '/'
+  } else {
+    currentPath.value = resolved
+  }
+  setTitle(currentPath.value)
+
+  window.addEventListener('popstate', handlePopState)
+  document.addEventListener('click', handleDocumentClick)
+}
+
+/** 首次进入带锚点的地址时，等待页面渲染完成后滚动到目标区块 */
+export function restoreInitialHash(): void {
+  const hash = window.location.hash
+  if (!hash || currentPath.value !== '/') return
+  nextTick(() => {
+    requestAnimationFrame(() => scrollToAnchor(hash, 'auto'))
+  })
+}

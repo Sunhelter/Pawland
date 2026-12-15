@@ -1,26 +1,183 @@
-:root {
-  /* 配色取自 logo：深藏青主体 + 薄荷爪印 / 粉色耳朵 / 黄色太阳 */
-  --bg: #0b1422;
-  --bg-soft: #101c30;
-  --surface: rgba(255, 255, 255, 0.04);
-  --border: rgba(150, 175, 215, 0.16);
-  --text: #e6ecf7;
-  --text-muted: #8fa3c0;
-  --mint: #6fe3b0;
-  --pink: #ff9fb2;
-  --sun: #ffc93c;
+/* Pawland Editorial Paper 设计 Token：浅色纸张为默认，深色通过 data-vfk-theme='dark' 切换 */
+:root,
+[data-vfk-theme='light'] {
+  color-scheme: light;
 
-  --radius: 16px;
-  --max-width: 1080px;
+  /* 字体栈：优先 DM Sans / Noto Sans SC / DM Mono，缺失时回退系统字体 */
+  --font-display: 'DM Sans', 'Noto Sans SC', 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif;
+  --font-body: 'Noto Sans SC', 'DM Sans', 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif;
+  --font-mono: 'DM Mono', 'Noto Sans SC', 'Cascadia Mono', Consolas, 'SFMono-Regular', ui-monospace, monospace;
 
-  font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
-  font-size: 16px;
-  line-height: 1.65;
-  color: var(--text);
-  background-color: var(--bg);
+  /* Pawland Editorial Paper 色彩令牌（浅色） */
+  --background: #fff8f6;
+  --surface: #fff8f6;
+  --surface-dim: #e1d8d6;
+  --surface-variant: #ffdbd0;
+  --on-surface: #1e1b1a;
+  --on-surface-variant: #59413a;
+  --outline: #8d7168;
+  --outline-variant: #e1bfb5;
+  --surface-container-lowest: #ffffff;
+  --surface-container-low: #fbf2f0;
+  --surface-container: #f5ecea;
+  --surface-container-high: #efe6e4;
+  --surface-container-highest: #e9e1df;
+  --primary: #9b2f00;
+  --on-primary: #ffffff;
+  --primary-container: #c2410c;
+  --on-primary-container: #ffece7;
+  --secondary: #924a31;
+  --on-secondary: #ffffff;
+  --tertiary: #0051af;
+  --on-tertiary: #ffffff;
+  --tertiary-container: #0069de;
+  --error: #ba1a1a;
+  --on-error: #ffffff;
+  --error-container: #ffdad6;
+  --inverse-surface: #342f2e;
+  --inverse-on-surface: #f8efed;
+  --inverse-primary: #ffb59d;
+
+  /* 组件语义表面 */
+  --panel-bg: var(--surface-container-lowest);
+  --stage-bg: var(--surface-container-low);
+  --control-surface: var(--surface-container-lowest);
+  --card-base: var(--surface-container-lowest);
+  --card-low: var(--surface-container-low);
+
+  /* 模型用量三档语义色（浅底） */
+  --usage-normal: #107c10;
+  --usage-warning: #b45309;
+  --usage-warning-arc: #eab308;
+  --usage-danger: #ba1a1a;
+
+  /* 将 Fluent 2 中性 Token 对齐暖纸张表面 */
+  --fontFamilyBase: var(--font-body);
+  --fontFamilyMonospace: var(--font-mono);
+  --fontFamilyNumeric: var(--font-body);
+  --colorNeutralForeground1: #1e1b1a;
+  --colorNeutralForeground1Hover: #1e1b1a;
+  --colorNeutralForeground1Pressed: #1e1b1a;
+  --colorNeutralForeground1Selected: #1e1b1a;
+  --colorNeutralForeground2: #59413a;
+  --colorNeutralForeground2Hover: #1e1b1a;
+  --colorNeutralForeground2Pressed: #1e1b1a;
+  --colorNeutralForeground2Selected: #1e1b1a;
+  --colorNeutralForeground3: #59413a;
+  --colorNeutralForegroundDisabled: #8d7168;
+  --colorNeutralForegroundOnBrand: #ffffff;
+  --colorNeutralBackground1: #ffffff;
+  --colorNeutralBackground1Hover: #fbf2f0;
+  --colorNeutralBackground1Pressed: #f5ecea;
+  --colorNeutralBackground1Selected: #f5ecea;
+  --colorNeutralBackgroundDisabled: #f5ecea;
+  --colorNeutralStroke1: #e1bfb5;
+  --colorNeutralStroke1Hover: #c2410c;
+  --colorNeutralStroke1Pressed: #9b2f00;
+  --colorNeutralStrokeDisabled: #e1bfb5;
+  --colorStrokeFocus2: #9b2f00;
+  --colorSubtleBackgroundHover: #fbf2f0;
+  --colorSubtleBackgroundPressed: #f5ecea;
+}
+
+[data-vfk-theme='dark'] {
   color-scheme: dark;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
+
+  /* Pawland Editorial Paper 色彩令牌（深色） */
+  --background: #161312;
+  --surface: #161312;
+  --surface-dim: #161312;
+  --surface-variant: #59413a;
+  --on-surface: #e9e1df;
+  --on-surface-variant: #e1bfb5;
+  --outline: #a88a81;
+  --outline-variant: #59413a;
+  --surface-container-lowest: #110d0d;
+  --surface-container-low: #1e1b1a;
+  --surface-container: #231f1e;
+  --surface-container-high: #2d2928;
+  --surface-container-highest: #383433;
+  --primary: #ffb59d;
+  --on-primary: #5d1800;
+  --primary-container: #c2410c;
+  --on-primary-container: #ffece7;
+  --secondary: #ffb59d;
+  --on-secondary: #581e08;
+  --tertiary: #adc6ff;
+  --on-tertiary: #002e69;
+  --tertiary-container: #0069de;
+  --error: #ffb4ab;
+  --on-error: #690005;
+  --error-container: #93000a;
+  --inverse-surface: #e9e1df;
+  --inverse-on-surface: #342f2e;
+  --inverse-primary: #ac3400;
+
+  --panel-bg: var(--surface-container-low);
+  --stage-bg: var(--surface-container);
+  --control-surface: var(--surface-container);
+  --card-base: var(--surface-container-low);
+  --card-low: var(--surface-container);
+
+  /* 模型用量三档语义色（深底） */
+  --usage-normal: #4ade80;
+  --usage-warning: #facc15;
+  --usage-warning-arc: #facc15;
+  --usage-danger: #f87171;
+
+  /* 将 Fluent 2 中性 Token 对齐深色纸张表面 */
+  --colorNeutralForeground1: #e9e1df;
+  --colorNeutralForeground1Hover: #e9e1df;
+  --colorNeutralForeground1Pressed: #e9e1df;
+  --colorNeutralForeground1Selected: #e9e1df;
+  --colorNeutralForeground2: #e1bfb5;
+  --colorNeutralForeground2Hover: #e9e1df;
+  --colorNeutralForeground2Pressed: #e9e1df;
+  --colorNeutralForeground2Selected: #e9e1df;
+  --colorNeutralForeground3: #e1bfb5;
+  --colorNeutralForegroundDisabled: #a88a81;
+  --colorNeutralForegroundOnBrand: #5d1800;
+  --colorNeutralBackground1: #1e1b1a;
+  --colorNeutralBackground1Hover: #231f1e;
+  --colorNeutralBackground1Pressed: #2d2928;
+  --colorNeutralBackground1Selected: #2d2928;
+  --colorNeutralBackgroundDisabled: #231f1e;
+  --colorNeutralStroke1: #59413a;
+  --colorNeutralStroke1Hover: #ffb59d;
+  --colorNeutralStroke1Pressed: #ffb59d;
+  --colorNeutralStrokeDisabled: #59413a;
+  --colorStrokeFocus2: #ffb59d;
+  --colorSubtleBackgroundHover: #231f1e;
+  --colorSubtleBackgroundPressed: #2d2928;
+
+  /* 覆盖品牌色阶生成的深色主按钮语义，确保浅赤陶底配深棕文字 */
+  --colorBrandBackground: #ffb59d;
+  --colorBrandBackgroundHover: #ffc8b4;
+  --colorBrandBackgroundPressed: #ffdccf;
+  --colorBrandBackgroundSelected: #ffb59d;
+  --colorBrandForeground1: #ffb59d;
+  --colorBrandForeground2: #ffc8b4;
+  --colorBrandForegroundLink: #ffb59d;
+  --colorBrandForegroundLinkHover: #ffc8b4;
+  --colorCompoundBrandBackground: #ffb59d;
+  --colorCompoundBrandStroke: #ffb59d;
+  --colorBrandStroke1: #ffb59d;
+}
+
+/* 品牌 Token 由 applyBrandTokens 内联写在 html 上，body 级覆盖用于修正深色语义 */
+html[data-vfk-theme='dark'] body {
+  --colorBrandBackground: #ffb59d;
+  --colorBrandBackgroundHover: #ffc8b4;
+  --colorBrandBackgroundPressed: #ffdccf;
+  --colorBrandBackgroundSelected: #ffb59d;
+  --colorBrandForeground1: #ffb59d;
+  --colorBrandForeground2: #ffc8b4;
+  --colorBrandForegroundLink: #ffb59d;
+  --colorBrandForegroundLinkHover: #ffc8b4;
+  --colorCompoundBrandBackground: #ffb59d;
+  --colorCompoundBrandStroke: #ffb59d;
+  --colorBrandStroke1: #ffb59d;
+  --colorNeutralForegroundOnBrand: #5d1800;
 }
 
 *,
@@ -29,26 +186,47 @@
   box-sizing: border-box;
 }
 
+html {
+  background-color: var(--surface);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   min-height: 100svh;
-  background:
-    radial-gradient(680px 420px at 18% -8%, rgba(111, 227, 176, 0.14), transparent 70%),
-    radial-gradient(620px 400px at 88% 4%, rgba(255, 159, 178, 0.12), transparent 70%),
-    var(--bg);
+  background-color: var(--surface);
+  color: var(--on-surface);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.625;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  transition:
+    background-color 160ms ease-out,
+    color 160ms ease-out;
+}
+
+#app {
+  min-height: 100svh;
 }
 
 h1,
 h2,
-h3 {
-  margin: 0;
-  font-weight: 650;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
-}
-
+h3,
+h4,
 p {
   margin: 0;
+}
+
+img,
+svg {
+  display: block;
+}
+
+img {
+  max-width: 100%;
 }
 
 a {
@@ -56,7 +234,76 @@ a {
   text-decoration: none;
 }
 
-img {
-  display: block;
-  max-width: 100%;
+button {
+  font: inherit;
+  color: inherit;
+}
+
+::selection {
+  background: var(--surface-variant);
+  color: var(--on-surface);
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.site-icon {
+  flex-shrink: 0;
+}
+
+/* Fluent 按钮公共外观：仅调整尺寸与字重，颜色交由 Fluent Token 控制 */
+.paw-button {
+  min-height: 40px;
+  padding: 0 20px;
+  border-radius: 4px;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  --icon-spacing: 8px;
+  transition-duration: 120ms;
+  transition-timing-function: ease-out;
+}
+
+.paw-button--compact {
+  min-height: 36px;
+  padding: 0 16px;
+  --icon-spacing: 4px;
+}
+
+.paw-button--icon {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  min-height: 36px;
+  padding: 0;
+}
+
+/* 仅图标按钮内的内联 SVG 使用描边图标，覆盖 kit 对官方填充图标的填充色 */
+fluent-button.paw-button[icon-only] > .vfk-slot-inline > svg.site-icon,
+fluent-toggle-button.paw-button[icon-only] > .vfk-slot-inline > svg.site-icon {
+  fill: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
