@@ -21,11 +21,13 @@ public sealed class PawlandPathsTests : IDisposable
     {
         _directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
         PawlandPaths.ResetSettingsDirectory();
+        PawlandPaths.ResetDefaultSettingsDirectory();
     }
 
     public void Dispose()
     {
         PawlandPaths.ResetSettingsDirectory();
+        PawlandPaths.ResetDefaultSettingsDirectory();
 
         try
         {
@@ -74,6 +76,41 @@ public sealed class PawlandPathsTests : IDisposable
     {
         Assert.Throws<ArgumentException>(() => PawlandPaths.ConfigureSettingsDirectory("  "));
         Assert.Throws<ArgumentNullException>(() => PawlandPaths.ConfigureSettingsDirectory(null!));
+    }
+
+    [Fact]
+    public void ConfigureDefaultSettingsDirectory_OverridesDefaultAndPreservesCustomDetection()
+    {
+        string standardDefault = PawlandPaths.DefaultSettingsDirectory;
+        string packagedDefault = Path.Combine(_directory, "LocalCache", "Roaming", "Pawland");
+        string customDir = Path.Combine(_directory, "CustomStore");
+
+        PawlandPaths.ConfigureDefaultSettingsDirectory(packagedDefault + Path.DirectorySeparatorChar);
+
+        string normalizedPackaged = Path.TrimEndingDirectorySeparator(Path.GetFullPath(packagedDefault));
+        Assert.Equal(normalizedPackaged, PawlandPaths.DefaultSettingsDirectory);
+        Assert.Equal(normalizedPackaged, PawlandPaths.SettingsDirectory);
+        Assert.False(PawlandPaths.IsCustomSettingsDirectory);
+        Assert.Equal(Path.Combine(normalizedPackaged, "settings.json"), PawlandPaths.SettingsFile);
+
+        PawlandPaths.ConfigureSettingsDirectory(customDir);
+        Assert.True(PawlandPaths.IsCustomSettingsDirectory);
+        Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(customDir)), PawlandPaths.SettingsDirectory);
+
+        PawlandPaths.ResetSettingsDirectory();
+        Assert.False(PawlandPaths.IsCustomSettingsDirectory);
+        Assert.Equal(normalizedPackaged, PawlandPaths.SettingsDirectory);
+
+        PawlandPaths.ResetDefaultSettingsDirectory();
+        Assert.Equal(standardDefault, PawlandPaths.DefaultSettingsDirectory);
+        Assert.Equal(standardDefault, PawlandPaths.SettingsDirectory);
+    }
+
+    [Fact]
+    public void ConfigureDefaultSettingsDirectory_RejectsBlankInput()
+    {
+        Assert.Throws<ArgumentException>(() => PawlandPaths.ConfigureDefaultSettingsDirectory("  "));
+        Assert.Throws<ArgumentNullException>(() => PawlandPaths.ConfigureDefaultSettingsDirectory(null!));
     }
 }
 

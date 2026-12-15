@@ -51,6 +51,11 @@ public partial class App : Application
 
         _singleInstance.ActivationRequested += OnActivationRequested;
 
+        if (PackageEnvironment.TryGetPackagedRoamingDirectory(profile.AppFolderName) is { } packagedDefaultDir)
+        {
+            PawlandPaths.ConfigureDefaultSettingsDirectory(packagedDefaultDir);
+        }
+
         _storageLocator = CreateStorageLocator();
         StorageLocationResolution storageResolution = _storageLocator.Resolve();
         PawlandPaths.ConfigureSettingsDirectory(storageResolution.ActiveDirectory);

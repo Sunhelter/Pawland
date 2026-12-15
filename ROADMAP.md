@@ -50,7 +50,7 @@
 
 **目标**：完成 MSIX 打包、商店提审与首版上架，建立稳定的商店分发与自动更新通道。
 
-- [ ] **MSIX 打包与兼容性验证**：配置 x64 MSIX 打包工程（`runFullTrust`、`windows.startupTask`、应用图标与 Visual Assets），在 Windows 11 真机验证 `%APPDATA%\Pawland\` 读写、DPAPI 本地加密、`127.0.0.1` 回环桥接与开机自启动。
+- [x] **MSIX 打包与兼容性验证**：配置 x64 MSIX 打包工程（`runFullTrust`、`windows.startupTask`、应用图标与 Visual Assets），在 Windows 11 真机验证 `%APPDATA%\Pawland\` 读写、DPAPI 本地加密、`127.0.0.1` 回环桥接与开机自启动。
 - [ ] **CI 构建与双渠道产物**：配置 GitHub Actions 自动构建 MSIX 上传包与便携 ZIP，规范版本号与 Release 发布流程。
 - [ ] **Microsoft Store 提审与上架**：关联已上线的官网隐私政策页，准备商店描述、真机截图与年龄分级，完成端到端验收并提交审核上架；过审后在官网回填商店直链。
 

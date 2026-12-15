@@ -1,0 +1,3 @@
+<Project>
+  <!-- 隔离仓库根目录 Directory.Build.props，避免 .wapproj 继承 C# 分析器属性。 -->
+</Project>

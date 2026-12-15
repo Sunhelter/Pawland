@@ -34,6 +34,19 @@ packages/
 *.publishsettings
 *.pubxml.user
 
+# MSIX 打包产物与临时签名证书
+packaging/msix/out/
+packaging/msix/AppPackages/
+packaging/msix/BundleArtifacts/
+*.msix
+*.msixupload
+*.msixbundle
+*.appx
+*.appxbundle
+*.appxsym
+*.pfx
+*.cer
+
 # 日志
 *.log
 logs/

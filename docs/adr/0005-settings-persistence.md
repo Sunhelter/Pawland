@@ -6,7 +6,7 @@
 ## 现状与约束
 
 - **分层与序列化**：配置模型 `PawlandSettings`（含 `Version`、`ThemeMode` 与 `Startup` / `Island` / `Diagnostics` 分组）、`ISettingsStore` 与 `JsonSettingsStore` 均位于 `Pawland.Core.Settings`，通过 `System.Text.Json` 源生成上下文 `SettingsJsonContext` 序列化（`camelCase`、缩进、跳过注释、允许尾随逗号、属性名大小写不敏感、枚举按名称序列化）。
-- **路径与原子写入**：默认根目录由 `PawlandPaths.DefaultSettingsDirectory` 提供（正式版 `%APPDATA%\Pawland`，开发版 `%APPDATA%\Pawland-Dev`）；`PawlandPaths` 支持启动阶段通过 `ConfigureSettingsDirectory` / `ResetSettingsDirectory` 切换生效根目录，联动 `SettingsFile`、`CredentialsDirectory`、`CacheDirectory` 与 `LogsDirectory`。`Save` 在锁内串行执行：先写同目录 `<文件名>.<guid>.tmp` 并 `Flush(flushToDisk: true)`，直接调用 `File.Replace` 替换目标并将旧文件留为 `settings.json.bak`；仅在目标缺失抛 `FileNotFoundException` 时回退 `File.Move(..., overwrite: true)`。
+- **路径与原子写入**：默认根目录由 `PawlandPaths.DefaultSettingsDirectory` 提供（非打包环境为正式版 `%APPDATA%\Pawland`、开发版 `%APPDATA%\Pawland-Dev`；MSIX 打包环境在启动阶段通过 `PackageEnvironment.TryGetPackagedRoamingDirectory` 与 `PawlandPaths.ConfigureDefaultSettingsDirectory` 映射至 `%LOCALAPPDATA%\Packages\<PFN>\LocalCache\Roaming\<AppFolderName>`，与系统 VFS 重定向物理位置保持一致，确保「打开文件夹」经 `explorer.exe` 直接定位到真实目录）。`PawlandPaths` 支持启动阶段通过 `ConfigureSettingsDirectory` / `ResetSettingsDirectory` 切换生效根目录，联动 `SettingsFile`、`CredentialsDirectory`、`CacheDirectory` 与 `LogsDirectory`。`Save` 在锁内串行执行：先写同目录 `<文件名>.<guid>.tmp` 并 `Flush(flushToDisk: true)`，直接调用 `File.Replace` 替换目标并将旧文件留为 `settings.json.bak`；仅在目标缺失抛 `FileNotFoundException` 时回退 `File.Move(..., overwrite: true)`。
 - **自定义存储目录与引导指针**：
   - `PawlandStorageLocator` 在启动获取单实例锁之后、装配配置与胶囊服务之前解析生效根目录，按以下优先级读取引导指针（经 `AtomicFile.WriteJson` 读写 `dataDirectory` 字段），遇到损坏或非法路径时安全回退：
     1. 非打包环境下程序目录（`AppContext.BaseDirectory`）旁的 `pawland-storage.json`（支持相对路径与绝对路径，适配便携版整体拷贝随行）；
