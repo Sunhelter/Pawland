@@ -130,7 +130,7 @@ function refreshUpdatedAt(): void {
                     mini
                     :outer="source.outer"
                     :inner="source.inner"
-                    :label="`${source.name} 用量`"
+                    :label="`${source.name} 用量 ${source.outer}% / ${source.inner}%`"
                   />
                 </div>
                 <span class="island-balance mono tabular">1,280 · ¥42.50</span>

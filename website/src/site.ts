@@ -26,9 +26,9 @@ export interface NavItem {
 }
 
 export const navItems: NavItem[] = [
-  { label: '功能演示', href: '#demo' },
-  { label: '核心特性', href: '#features' },
-  { label: '下载安装', href: '#download' },
+  { label: '功能演示', href: '/#demo' },
+  { label: '核心特性', href: '/#features' },
+  { label: '下载安装', href: '/#download' },
   { label: '隐私政策', href: '/privacy' },
   { label: '使用支持', href: '/support' },
 ]

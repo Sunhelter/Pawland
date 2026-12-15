@@ -95,6 +95,13 @@ function readLinkAttribute(anchor: HTMLElement, name: string): string | null {
   return typeof value === 'string' ? value : null
 }
 
+function isFluentAnchorElement(anchor: HTMLElement): boolean {
+  return (
+    anchor.tagName === 'FLUENT-ANCHOR-BUTTON' ||
+    anchor.parentElement?.tagName === 'FLUENT-ANCHOR-BUTTON'
+  )
+}
+
 function handleDocumentClick(event: MouseEvent): void {
   if (event.defaultPrevented || event.button !== 0) return
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -109,26 +116,35 @@ function handleDocumentClick(event: MouseEvent): void {
   const href = readLinkAttribute(anchor, 'href')
   if (!href) return
 
-  if (href.startsWith('#')) {
+  const fluentAnchor = isFluentAnchorElement(anchor)
+
+  if (href.startsWith('#') && href.length > 1) {
     event.preventDefault()
-    if (currentPath.value === '/') {
-      if (window.location.hash !== href) {
-        window.history.pushState(null, '', `/${href}`)
-      }
-      // 等待同次点击引发的布局变化（例如移动端菜单收起）完成后再滚动
-      nextTick(() => {
-        requestAnimationFrame(() => scrollToAnchor(href))
-      })
-    } else {
-      navigate('/', href)
+    if (fluentAnchor) {
+      // 阻止 fluent-anchor-button 在目标阶段触发内部代理 <a> 的原生跳转
+      event.stopPropagation()
     }
+    const targetUrl = `${currentPath.value}${href}`
+    if (window.location.hash !== href) {
+      window.history.pushState(null, '', targetUrl)
+    }
+    // 等待同次点击引发的布局变化（例如移动端菜单收起）完成后再滚动
+    nextTick(() => {
+      requestAnimationFrame(() => scrollToAnchor(href))
+    })
     return
   }
 
-  if (href === '/' || href === '/privacy' || href === '/support' || href.startsWith('/#')) {
-    event.preventDefault()
+  if (href.startsWith('/') && !href.startsWith('//')) {
     const [path, hash] = href.split('#')
-    navigate(path || '/', hash ? `#${hash}` : '')
+    const resolved = normalizePath(path || '/')
+    if (!resolved) return
+
+    event.preventDefault()
+    if (fluentAnchor) {
+      event.stopPropagation()
+    }
+    navigate(resolved, hash ? `#${hash}` : '')
   }
 }
 
@@ -146,13 +162,14 @@ export function initRouter(): void {
   setTitle(currentPath.value)
 
   window.addEventListener('popstate', handlePopState)
-  document.addEventListener('click', handleDocumentClick)
+  // 在捕获阶段拦截，确保早于 fluent-anchor-button 自身 clickHandler 触发原生代理跳转
+  document.addEventListener('click', handleDocumentClick, true)
 }
 
 /** 首次进入带锚点的地址时，等待页面渲染完成后滚动到目标区块 */
 export function restoreInitialHash(): void {
   const hash = window.location.hash
-  if (!hash || currentPath.value !== '/') return
+  if (!hash) return
   nextTick(() => {
     requestAnimationFrame(() => scrollToAnchor(hash, 'auto'))
   })

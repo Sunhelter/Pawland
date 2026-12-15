@@ -6,7 +6,10 @@ export const THEME_STORAGE_KEY = 'pawland-theme'
 const THEME_COLOR_LIGHT = '#FFF8F6'
 const THEME_COLOR_DARK = '#161312'
 
-/** 赤陶红 16 级品牌色阶，对齐 DESIGN.md 的 #9B2F00 / #C2410C / #FFB59D */
+/**
+ * 赤陶红 16 级品牌色阶，对齐 DESIGN.md 的 #9B2F00 / #C2410C / #FFB59D。
+ * 70（#C2410C）与 80（#9B2F00）刻意调换深浅，以适配 Fluent 浅色主按钮默认取 80、悬浮取 70 的映射。
+ */
 export const pawlandBrand: BrandVariants = {
   10: '#1F0900',
   20: '#351000',
