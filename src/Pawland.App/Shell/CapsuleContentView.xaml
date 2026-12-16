@@ -2,8 +2,7 @@
              x:ClassModifier="internal"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:Pawland.App.Shell"
-             Background="Transparent">
+             xmlns:local="clr-namespace:Pawland.App.Shell">
     <!--
         收起态内容层：悬浮岛与物理刘海共用，槽位顺序固定为 Pawland 标识 · 天气 · 模型用量。
         每个槽位宽度由 Core 的档位常量给定，内部内容居中，因此数值长度变化既不推开边界，

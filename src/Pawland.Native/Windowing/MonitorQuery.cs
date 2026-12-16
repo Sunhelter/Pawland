@@ -70,6 +70,12 @@ public static class CursorQuery
 
         return (WindowingInterop.GetAsyncKeyState(button) & 0x8000) != 0;
     }
+
+    /// <summary>
+    /// 检查 Alt 修饰键是否处于按下状态
+    /// </summary>
+    public static bool IsAltDown()
+        => (WindowingInterop.GetAsyncKeyState(WindowingInterop.VK_MENU) & 0x8000) != 0;
 }
 
 /// <summary>

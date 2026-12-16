@@ -94,4 +94,21 @@ public sealed class ForegroundWindowWatcherTests
 
         Assert.False(raised);
     }
+
+    [Fact]
+    public void OnWinEvent_LocationChange_ForwardsOnlyForegroundTopLevelWindow()
+    {
+        var foreground = new IntPtr(0x2222);
+        using var watcher = new ForegroundWindowWatcher(() => foreground);
+        var received = new List<IntPtr>();
+        watcher.ForegroundLocationChanged += (_, e) => received.Add(e.Handle);
+
+        // 非顶层窗口对象（光标、子控件）与后台窗口的几何变化应被过滤。
+        watcher.OnWinEvent(IntPtr.Zero, 0x800B, foreground, -9, 0, 0, 0);
+        watcher.OnWinEvent(IntPtr.Zero, 0x800B, foreground, 0, 1, 0, 0);
+        watcher.OnWinEvent(IntPtr.Zero, 0x800B, new IntPtr(0x3333), 0, 0, 0, 0);
+        watcher.OnWinEvent(IntPtr.Zero, 0x800B, foreground, 0, 0, 0, 0);
+
+        Assert.Equal([foreground], received);
+    }
 }

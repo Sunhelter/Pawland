@@ -173,20 +173,39 @@ internal static unsafe partial class WindowingInterop
     // DWMWA_EXTENDED_FRAME_BOUNDS：不含 DWM 不可见边框的可视范围，用于还原真实几何。
     internal const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 
-    // EVENT_SYSTEM_FOREGROUND：前台窗口变化；OUTOFCONTEXT 在安装线程回调而不注入目标进程，
-    // SKIPOWNPROCESS 跳过本进程事件，避免自绘窗口切换时自我触发。
+    // EVENT_SYSTEM_FOREGROUND：前台窗口变化；EVENT_OBJECT_LOCATIONCHANGE：窗口位置或尺寸变化（含同窗口进出全屏）；
+    // OUTOFCONTEXT 在安装线程回调而不注入目标进程，SKIPOWNPROCESS 跳过本进程事件。
     internal const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+    internal const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
     internal const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     internal const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
 
     internal const int WM_SETTINGCHANGE = 0x001A;
+    internal const int WM_WINDOWPOSCHANGED = 0x0047;
     internal const int WM_DISPLAYCHANGE = 0x007E;
     internal const int WM_NCHITTEST = 0x0084;
+    internal const int WM_INPUT = 0x00FF;
+    internal const int WM_WTSSESSION_CHANGE = 0x02B1;
     internal const int WM_DPICHANGED = 0x02E0;
     internal const int WM_HOTKEY = 0x0312;
 
+    // SetLayeredWindowAttributes 使用整体透明度位。
+    internal const uint LWA_ALPHA = 0x0000_0002;
+
+    // 原始鼠标输入设备订阅参数：HID 通用桌面鼠标，后台接收且不拦截系统输入。
+    internal const ushort HID_USAGE_PAGE_GENERIC = 0x0001;
+    internal const ushort HID_USAGE_GENERIC_MOUSE = 0x0002;
+    internal const uint RIDEV_REMOVE = 0x0000_0001;
+    internal const uint RIDEV_INPUTSINK = 0x0000_0100;
+
     // SystemParametersInfo 动作码，用于识别 WM_SETTINGCHANGE 中的工作区变更。
     internal const int SPI_SETWORKAREA = 0x002F;
+
+    // 会话恢复事件码，对应解锁与本地/远程桌面重连。
+    internal const int WTS_CONSOLE_CONNECT = 0x1;
+    internal const int WTS_REMOTE_CONNECT = 0x3;
+    internal const int WTS_SESSION_UNLOCK = 0x8;
+    internal const uint NOTIFY_FOR_THIS_SESSION = 0;
 
     // MOD_NOREPEAT：按住热键不重复投递 WM_HOTKEY；VK_ESCAPE 为取消拖拽的按键。
     internal const uint MOD_NOREPEAT = 0x4000;
@@ -195,10 +214,11 @@ internal static unsafe partial class WindowingInterop
     // ShowWindow 还原最小化窗口命令。
     internal const int SW_RESTORE = 9;
 
-    // 物理鼠标主键状态查询（兼容左右键交换）。
+    // 物理鼠标主键与修饰键状态查询（兼容左右键交换）。
     internal const int SM_SWAPBUTTON = 23;
     internal const int VK_LBUTTON = 0x01;
     internal const int VK_RBUTTON = 0x02;
+    internal const int VK_MENU = 0x12;
 
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     internal static partial IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
@@ -209,6 +229,14 @@ internal static unsafe partial class WindowingInterop
     [LibraryImport("user32.dll", EntryPoint = "SetWindowPos", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool RegisterRawInputDevices(ref RAWINPUTDEVICE pRawInputDevices, uint uiNumDevices, uint cbSize);
 
     [LibraryImport("dwmapi.dll")]
     internal static partial int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, int* pvAttribute, int cbAttribute);
@@ -285,6 +313,14 @@ internal static unsafe partial class WindowingInterop
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool SetForegroundWindow(IntPtr hWnd);
+
+    [LibraryImport("wtsapi32.dll", EntryPoint = "WTSRegisterSessionNotification", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool WTSRegisterSessionNotification(IntPtr hWnd, uint dwFlags);
+
+    [LibraryImport("wtsapi32.dll", EntryPoint = "WTSUnRegisterSessionNotification", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool WTSUnRegisterSessionNotification(IntPtr hWnd);
 }
 
 /// <summary>
@@ -358,4 +394,16 @@ internal struct MONITORINFO
     internal RECT rcMonitor;
     internal RECT rcWork;
     internal uint dwFlags;
+}
+
+/// <summary>
+/// 原始输入设备登记结构
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RAWINPUTDEVICE
+{
+    internal ushort usUsagePage;
+    internal ushort usUsage;
+    internal uint dwFlags;
+    internal IntPtr hwndTarget;
 }

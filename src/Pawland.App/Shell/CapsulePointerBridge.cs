@@ -25,6 +25,8 @@ internal interface IIslandCapsuleHost
 
     event EventHandler? DpiChanged;
 
+    event EventHandler? TopMostLost;
+
     IntPtr Handle { get; }
 
     double Scale { get; }
@@ -54,6 +56,10 @@ internal interface IIslandCapsuleHost
     void ShowAt(PixelPoint position);
 
     void MoveTo(PixelPoint position);
+
+    void EnsureTopMost();
+
+    void SetPassThroughVisual(bool passThrough, bool faded);
 
     void Hide();
 

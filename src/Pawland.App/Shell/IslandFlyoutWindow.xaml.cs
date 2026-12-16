@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Pawland.App.Capsules;
+using Pawland.App.SettingsUi;
 using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
 using Pawland.Native.Windowing;
@@ -61,6 +63,7 @@ internal sealed partial class IslandFlyoutWindow : Window
     private double _maxHeightLimitDip = MaxWindowHeight;
     private uint _appliedDpi;
     private bool _syncingBounds;
+    private bool _blankPointerDown;
 
     private CapsuleFlyoutModel? _model;
 
@@ -71,6 +74,8 @@ internal sealed partial class IslandFlyoutWindow : Window
         SourceInitialized += OnSourceInitialized;
         MouseEnter += OnMouseEnter;
         MouseLeave += OnMouseLeave;
+        RootPanel.MouseLeftButtonDown += OnRootMouseLeftButtonDown;
+        RootPanel.MouseLeftButtonUp += OnRootMouseLeftButtonUp;
     }
 
     public event EventHandler? PointerEntered;
@@ -84,6 +89,10 @@ internal sealed partial class IslandFlyoutWindow : Window
     public new event EventHandler? DpiChanged;
 
     public event EventHandler? PageInteraction;
+
+    public event EventHandler<SettingsSection>? OpenSettingsRequested;
+
+    public event EventHandler? Dismissed;
 
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
@@ -112,7 +121,7 @@ internal sealed partial class IslandFlyoutWindow : Window
         UpdatePreferredHeight();
     }
 
-    public void SetModel(CapsuleFlyoutModel model)
+    public void SetModel(CapsuleFlyoutModel model, FlyoutPage? preferredPage = null)
     {
         ArgumentNullException.ThrowIfNull(model);
 
@@ -120,7 +129,8 @@ internal sealed partial class IslandFlyoutWindow : Window
         DataContext = model;
 
         // 模块关闭后不停留在空白页，直接回退到仍可展示的一页。
-        if (FlyoutPager.Resolve(model.HasWeatherPage, model.HasQuotaPage, _targetPage) is FlyoutPage resolved)
+        FlyoutPage desired = preferredPage ?? _targetPage;
+        if (FlyoutPager.Resolve(model.HasWeatherPage, model.HasQuotaPage, desired) is FlyoutPage resolved)
         {
             _currentPage = resolved;
             _targetPage = resolved;
@@ -130,6 +140,20 @@ internal sealed partial class IslandFlyoutWindow : Window
         ResetPageAnimation();
         ApplyPageState();
         UpdatePreferredHeight();
+    }
+
+    /// <summary>
+    /// 切换到指定详情页
+    /// </summary>
+    public void SwitchToPage(FlyoutPage target)
+    {
+        if (target == _targetPage)
+        {
+            return;
+        }
+
+        int stepDelta = target > _targetPage ? 1 : -1;
+        GoToPage(target, stepDelta, animate: true);
     }
 
     public void ShowAt(PixelPoint position, FlyoutDirection direction, uint targetDpi)
@@ -163,6 +187,7 @@ internal sealed partial class IslandFlyoutWindow : Window
             }
         }
 
+        EnsureTopMost();
         PlayEnterAnimation(direction);
     }
 
@@ -215,6 +240,7 @@ internal sealed partial class IslandFlyoutWindow : Window
 
             ResetPageAnimation();
             Hide();
+            Dismissed?.Invoke(this, EventArgs.Empty);
         };
 
         RootPanel.BeginAnimation(UIElement.OpacityProperty, fade);
@@ -226,6 +252,7 @@ internal sealed partial class IslandFlyoutWindow : Window
     public void HideImmediate()
     {
         _transitionId++;
+        _blankPointerDown = false;
         RootPanel.BeginAnimation(UIElement.OpacityProperty, null);
         RootPanel.Opacity = 0.0;
         ResetPageAnimation();
@@ -233,6 +260,7 @@ internal sealed partial class IslandFlyoutWindow : Window
         if (IsVisible)
         {
             Hide();
+            Dismissed?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -241,6 +269,14 @@ internal sealed partial class IslandFlyoutWindow : Window
         if (Handle != IntPtr.Zero)
         {
             WindowHost.TryMoveTo(Handle, position);
+        }
+    }
+
+    public void EnsureTopMost()
+    {
+        if (Handle != IntPtr.Zero)
+        {
+            WindowHost.TrySetTopMost(Handle, topMost: true);
         }
     }
 
@@ -540,9 +576,82 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     private void OnNextClick(object sender, RoutedEventArgs e) => StepPage(1);
 
-    private void OnWeatherDotClick(object sender, MouseButtonEventArgs e) => GoToDotPage(FlyoutPage.Weather);
+    private void OnWeatherDotClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        GoToDotPage(FlyoutPage.Weather);
+    }
 
-    private void OnQuotaDotClick(object sender, MouseButtonEventArgs e) => GoToDotPage(FlyoutPage.Quota);
+    private void OnQuotaDotClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        GoToDotPage(FlyoutPage.Quota);
+    }
+
+    private void OnRootMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        => _blankPointerDown = IsBlankClickTarget(e.OriginalSource);
+
+    private void OnRootMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        bool shouldOpen = _blankPointerDown && IsBlankClickTarget(e.OriginalSource);
+        _blankPointerDown = false;
+
+        if (shouldOpen)
+        {
+            e.Handled = true;
+            OpenSettingsRequested?.Invoke(this, ResolveCurrentSettingsSection());
+        }
+    }
+
+    private SettingsSection ResolveCurrentSettingsSection()
+    {
+        if (_model is null)
+        {
+            return SettingsSection.Island;
+        }
+
+        if (_currentPage == FlyoutPage.Weather && _model.HasWeatherPage)
+        {
+            return SettingsSection.Weather;
+        }
+
+        if (_currentPage == FlyoutPage.Quota && _model.HasQuotaPage)
+        {
+            return SettingsSection.AiQuota;
+        }
+
+        return SettingsSection.Island;
+    }
+
+    // 仅在点击卡片外框、留白与页内空白处时触发设置，排除按钮、滚动条、指示点与数据子卡片。
+    private bool IsBlankClickTarget(object? source)
+    {
+        DependencyObject? node = source as DependencyObject;
+        if (node is null)
+        {
+            return false;
+        }
+
+        while (node is not null && !ReferenceEquals(node, RootPanel))
+        {
+            if (node is ButtonBase or ScrollBar
+                || ReferenceEquals(node, WeatherDot)
+                || ReferenceEquals(node, QuotaDot)
+                || (node is Border border && border.TemplatedParent is not ScrollViewer))
+            {
+                return false;
+            }
+
+            node = node switch
+            {
+                Visual or System.Windows.Media.Media3D.Visual3D => VisualTreeHelper.GetParent(node),
+                ContentElement => LogicalTreeHelper.GetParent(node),
+                _ => null,
+            };
+        }
+
+        return ReferenceEquals(node, RootPanel);
+    }
 
     private void GoToDotPage(FlyoutPage target)
     {
@@ -560,5 +669,9 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     private void OnMouseEnter(object sender, MouseEventArgs e) => PointerEntered?.Invoke(this, EventArgs.Empty);
 
-    private void OnMouseLeave(object sender, MouseEventArgs e) => PointerLeft?.Invoke(this, EventArgs.Empty);
+    private void OnMouseLeave(object sender, MouseEventArgs e)
+    {
+        _blankPointerDown = false;
+        PointerLeft?.Invoke(this, EventArgs.Empty);
+    }
 }

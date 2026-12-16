@@ -55,8 +55,17 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         WeatherCapsuleCheck.IsChecked = island.WeatherCapsuleEnabled;
         AiQuotaCapsuleCheck.IsChecked = island.AiQuotaCapsuleEnabled;
 
+        ClickThroughOption.IsChecked = island.InteractionMode == IslandInteractionMode.ClickThrough;
+        DirectInteractionOption.IsChecked = island.InteractionMode == IslandInteractionMode.Direct;
+        HoverWakeSlider.Value = Math.Clamp(
+            island.HoverWakeSeconds,
+            IslandSettings.MinHoverWakeSeconds,
+            IslandSettings.MaxHoverWakeSeconds);
+
         UpdateModuleRows(island);
+        UpdateInteractionRows(island);
         UpdateSnapThresholdText();
+        UpdateHoverWakeText();
 
         _loading = wasLoading;
     }
@@ -128,6 +137,42 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
         ApplyNow();
     }
 
+    private void OnInteractionModeChecked(object sender, RoutedEventArgs e)
+    {
+        if (_loading || !SettingsWindow.TryReadTag(sender, out string tag))
+        {
+            return;
+        }
+
+        IslandSettings island = _session.Settings.Island;
+        island.InteractionMode = tag switch
+        {
+            "ClickThrough" => IslandInteractionMode.ClickThrough,
+            "Direct" => IslandInteractionMode.Direct,
+            _ => island.InteractionMode,
+        };
+
+        UpdateInteractionRows(island);
+        ApplyNow();
+    }
+
+    private void OnHoverWakeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        double rounded = Math.Clamp(
+            Math.Round(e.NewValue * 2.0, MidpointRounding.AwayFromZero) / 2.0,
+            IslandSettings.MinHoverWakeSeconds,
+            IslandSettings.MaxHoverWakeSeconds);
+
+        UpdateHoverWakeText();
+        _session.Settings.Island.HoverWakeSeconds = rounded;
+        ScheduleApply();
+    }
+
     private void OnApplyTimerTick(object? sender, EventArgs e)
     {
         _applyTimer.Stop();
@@ -149,6 +194,22 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
     {
         double value = Math.Round(SnapThresholdSlider.Value);
         SnapThresholdText.Text = string.Create(CultureInfo.InvariantCulture, $"{(int)value} px");
+    }
+
+    private void UpdateInteractionRows(IslandSettings island)
+    {
+        Visibility visibility = island.InteractionMode == IslandInteractionMode.ClickThrough
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        HoverWakeDivider.Visibility = visibility;
+        HoverWakeRow.Visibility = visibility;
+    }
+
+    private void UpdateHoverWakeText()
+    {
+        double value = Math.Round(HoverWakeSlider.Value * 2.0, MidpointRounding.AwayFromZero) / 2.0;
+        HoverWakeText.Text = string.Create(CultureInfo.InvariantCulture, $"{value:0.0} 秒");
     }
 
     private void ScheduleApply()

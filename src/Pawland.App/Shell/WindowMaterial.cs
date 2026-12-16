@@ -30,6 +30,36 @@ internal static class WindowMaterial
         WindowHost.TrySetTopMost(handle, topMost: true);
     }
 
+    internal static void ObserveTopMostLoss(Window window, Action onTopMostLost)
+    {
+        if (PresentationSource.FromVisual(window) is not HwndSource source)
+        {
+            return;
+        }
+
+        HwndSourceHook hook = (IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+        {
+            if (msg == WindowMessage.WindowPosChanged
+                && window.IsVisible
+                && WindowHost.TryGetExtendedStyle(hwnd, out int exStyle)
+                && !ExtendedWindowStyle.HasTopMost(exStyle))
+            {
+                onTopMostLost();
+            }
+
+            return IntPtr.Zero;
+        };
+
+        source.AddHook(hook);
+        window.Closed += (_, _) =>
+        {
+            if (!source.IsDisposed)
+            {
+                source.RemoveHook(hook);
+            }
+        };
+    }
+
     internal static void ApplyBackdrop(Window window, SystemBackdropType backdrop)
     {
         IntPtr handle = new WindowInteropHelper(window).Handle;
