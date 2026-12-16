@@ -3,13 +3,14 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Pawland 爪爪岛官网（Vue 3 + Vite 占位页）",
+  "description": "Pawland · 爪爪岛官网（Vue 3 + Vite + TypeScript）",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@yysubs/vue-fluent-kit": "^1.0.1",
     "vue": "^3.5.46"
   },
   "devDependencies": {
