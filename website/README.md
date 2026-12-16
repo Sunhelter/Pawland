@@ -44,10 +44,10 @@ website/
     │   └── SpecsStrip.vue      # 技术参数条
     └── pages/
         ├── HomePage.vue        # 首页
-        └── PlaceholderPage.vue # /privacy 与 /support 过渡视图
+        ├── PrivacyPage.vue     # 隐私政策页（/privacy）
+        └── SupportPage.vue     # 使用支持页（/support）
 ```
 
 ## 待办
 
-- 按 [design/privacy.html](./design/privacy.html) 补齐 `/privacy` 隐私政策页与 `/support` 支持页（供 Microsoft Store 提审使用）。
 - Microsoft Store 过审后在 `src/site.ts` 回填 `storeUrl` 正式商店直链，下载卡片按钮会自动启用。
