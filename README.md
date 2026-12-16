@@ -1,58 +1,71 @@
 <div align="center">
 
-<img src="assets/logo/pawland-logo-512.png" width="112" alt="岛仔" />
+<img src="assets/logo/pawland-logo-512.png" width="108" alt="Pawland · 爪爪岛" />
 
 # Pawland · 爪爪岛
 
-**一只会藏进屏幕边缘、变成灵动岛的小猫。**
+**屏幕边缘的 Windows 原生灵动岛，抬眼查看实时天气与多平台模型用量。**
 
-**Pawland** 是一款基于 **C# + WPF + .NET 10** 构建的开源 Windows 11 桌面灵动岛与桌面伴侣工具，采用原生 Fluent 2 设计（Mica / Acrylic），聚合展示天气与模型用量；空闲时停止渲染，CPU 占用接近 0%。
+[官方网站](https://pawland.yysubs.com) · [下载发布](https://github.com/Sunhelter/Pawland/releases) · [反馈问题](https://github.com/Sunhelter/Pawland/issues) · [开发路线图](./ROADMAP.md)
 
-[官网](https://pawland.yysubs.com) · [反馈问题](https://github.com/Sunhelter/Pawland/issues)
+<br />
+
+<img src="assets/showcase/01-hero.jpg" alt="Pawland · 爪爪岛 — 屏幕边缘的原生灵动岛" width="100%" />
 
 </div>
 
-## 当前已实现能力
+## 为什么选择 Pawland
 
-- **原生 Fluent 2 灵动岛**：支持物理刘海附着态（自绘抗锯齿反向圆角）与悬浮岛形态（原生 Acrylic）按位置自动切换、顶 / 底边居中吸附与工作区自由移动、可调贴边吸附阈值（拖拽进阈值显示贴边虚影）；`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` 置顶不抢焦点，悬停展开卡片，切窗自动收起、全屏应用覆盖自动避让。
-- **模型用量监控**：支持 **Gemini / Antigravity / Stitch / WorkBuddy / DeepSeek / OpenCode Go** 6 个来源。OpenCode Go 通过个人 API Key（经 Windows 本地加密保存）直连；其余 5 个网页源由[篡改猴桥接脚本](./script/README.md)在浏览器内原位采集并经本机 `127.0.0.1` 回环推送（Cookie 不离开浏览器），支持统一「Google 账号」聚合卡片与本机 `/settings` 可视化脚本控制台。
-- **天气服务与双路径定位**：支持 **Open-Meteo**（免 Key）与 **和风天气**（专属 Host + 本地加密 API Key + 官方错误码熔断），设置页内置两款数据源的获取引导与控制台直达入口；Core 层已内置 2,849 条中国大陆区县级 `WGS-84` 坐标与拼音对照表，其他地区接入免 Key 公共服务与独立自动定位服务。
-- **设置窗口与工程基建**：Windows 11 原生 Mica 设置窗口，分组为「通用设置 / 灵动岛 / 天气服务 / 模型用量」；配置与日志默认保存在 `%APPDATA%\Pawland\`，可在「通用设置」中更改存储目录（迁移既有配置后重启生效）；诊断日志按天记录，支持容量上限与留存期限自动清理；凭据经 Windows 本地加密保存，不写入配置文件。
-- **系统集成**：外观主题支持「跟随系统 / 浅色 / 深色」三档切换并覆盖设置窗口与灵动岛；支持开机自启动（商店版由系统启动任务托管，便携版写入当前用户启动项）、单实例防多开（重复启动唤起已有实例并退出新进程）与开发版隔离（独立配置目录、单实例锁与回环桥接端口）。
-- **桌面小猫**：已移除待后续重新设计。
+Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它安静地停靠在屏幕边缘，不打断你的专注，只在需要时轻巧展开，把常用的天气与模型用量收拢在一次抬眼之间。
 
-## 仓库结构
+- **融入系统体验**：采用 Windows 11 原生 Fluent 2 外观，支持「跟随系统 / 浅色 / 深色」三档主题，质感自然不突兀。
+- **轻巧不打扰**：置顶不抢焦点，默认鼠标穿透不遮挡后方窗口，遇到全屏应用自动避让；静止时几乎零 CPU 占用。
+- **开箱即用，可便携**：支持开机自启动与自定义数据保存目录，可随目录携带配置，贴合不同使用习惯。
 
-```
-Pawland/
-├── Pawland.sln
-├── Directory.Build.props      # 全仓库共享编译设置
-├── global.json                # .NET SDK 版本锚定
-├── assets/logo/               # 项目 logo（透明底 PNG 母版 + 多尺寸 ico）
-├── src/
-│   ├── Pawland.Core/          # 纯逻辑层（弹簧、布局、配置、定位、天气、模型用量与桥接）
-│   ├── Pawland.Native/        # Win32 / WinRT 封装（窗口材质、穿透、托盘、DPAPI）
-│   └── Pawland.App/           # WPF 主程序（灵动岛、托盘、设置窗口）
-├── tests/
-│   ├── Pawland.Tests/         # xunit.v3 单元测试（Pawland.Core，AnyCPU）
-│   └── Pawland.Native.Tests/  # xunit.v3 单元测试（Pawland.Native，x64）
-├── script/                    # 篡改猴用户脚本（独立于 .NET 解决方案）
-├── tools/                     # 离线数据生成脚本（如内置区划坐标表）
-├── website/                   # 官网（Vue 3 + Vite + TypeScript，独立前端工程）
-└── docs/                      # 架构决策文档与开发规范
-```
+## 核心功能一览
 
-## 技术栈与环境要求
+### 贴边成刘海，悬停即展开
 
-- **运行环境**：Windows 10（1903 及以上）或 Windows 11 x64，[.NET 10 SDK](https://dotnet.microsoft.com/download)
-- **框架与测试**：`.NET 10` / WPF 原生 Fluent 2 + xunit.v3（Microsoft.Testing.Platform，通过 `dotnet test` 进程内直接执行）
+支持顶部居中、底部居中与工作区自由移动：靠近屏幕边缘时自动吸附为贴边刘海，拖离边缘则切换为圆角悬浮岛。穿透模式下鼠标悬停片刻或按住 `Alt` 即可唤醒展开卡片，离开后自动收起。
 
-## 文档导航
+<img src="assets/showcase/04-island-interaction.jpg" alt="贴边成刘海，悬停即展开" width="100%" />
 
-- 架构与文档索引：[docs/README.md](./docs/README.md)
-- 代码、注释与文案规范：[docs/coding-and-copy-standards.md](./docs/coding-and-copy-standards.md)
-- 开发路线与里程碑：[ROADMAP.md](./ROADMAP.md)
-- 架构约束与协作规范：[AGENTS.md](./AGENTS.md)
+### 多账号模型用量，一眼掌握
+
+聚合监控 **Gemini、Antigravity、Stitch、WorkBuddy、DeepSeek、OpenCode Go** 六个来源，统一呈现额度占比、周期进度、积分与充值余额。收起态支持单源轮播或全部铺开，展开卡片支持「双环」与「数值」两种展示风格。
+
+<img src="assets/showcase/02-ai-quota.jpg" alt="多账号模型用量，一眼掌握" width="100%" />
+
+### 抬眼见天气，区县离线秒查
+
+内置 2,849 条中国大陆区县坐标，支持中文、拼音与简拼快速搜索，也可开启自动定位。提供免 API Key 的 **Open-Meteo** 与 **和风天气** 双数据源，展开卡片即可查看当日温差、降水概率、风向风力与相对湿度；关闭天气模块时保持网络静默。
+
+<img src="assets/showcase/03-weather.jpg" alt="抬眼见天气，区县离线秒查" width="100%" />
+
+### 凭据留在本机，零遥测更安心
+
+- **本地回环同步**：网页端模型用量由配套的「[Pawland 额度同步桥接](./script/README.md)」篡改猴脚本在浏览器内完成采集，仅向本机 `127.0.0.1` 推送只读用量数据，登录 Cookie 始终不离开浏览器。
+- **Windows 本地加密**：OpenCode Go 与和风天气的 API Key 均经 Windows 本地加密保存，不写入明文配置文件。
+- **开源透明**：无云端账号体系，无后台遥测上报。
+
+<img src="assets/showcase/05-privacy-local.jpg" alt="凭据留在本机，零遥测更安心" width="100%" />
+
+## 获取与使用
+
+- **系统要求**：Windows 10（1903 及以上）或 Windows 11（64 位）
+- **安装应用**：前往 [官方网站](https://pawland.yysubs.com) 或 [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) 获取最新安装包或便携版
+- **同步网页端模型用量**（可选）：在浏览器安装「篡改猴」扩展与 [Pawland 额度同步桥接](./script/README.md)，随后在 Pawland 设置的「模型用量」页点击「一键配对」即可自动同步
+
+> **关于桌面小猫**：桌面小猫功能正在重新设计，将在后续版本中回归，进展见 [开发路线图](./ROADMAP.md)。
+
+## 文档与参与开发
+
+Pawland 使用 C#、WPF 与 .NET 10 构建。如果你想了解项目架构、本地编译或参与贡献，可查阅以下文档：
+
+- 架构与规范索引：[docs/README.md](./docs/README.md)
+- 工程约定与构建命令：[AGENTS.md](./AGENTS.md)
+- 代码与文案规范：[docs/coding-and-copy-standards.md](./docs/coding-and-copy-standards.md)
+- 发展规划与里程碑：[ROADMAP.md](./ROADMAP.md)
 
 ## 致谢与许可
 
