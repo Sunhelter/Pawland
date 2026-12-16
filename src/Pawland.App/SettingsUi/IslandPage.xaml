@@ -147,5 +147,83 @@
                 </Border>
             </Border>
         </StackPanel>
+
+        <!-- 交互方式 -->
+        <StackPanel Style="{StaticResource SettingsSectionStyle}">
+            <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="交互方式" />
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel>
+                    <Border Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="鼠标交互" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="默认穿透不遮挡后方窗口，按住 Alt 或悬停停留后唤醒" />
+                            </StackPanel>
+
+                            <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="ClickThroughOption"
+                                                 Checked="OnInteractionModeChecked"
+                                                 Content="鼠标穿透"
+                                                 GroupName="IslandInteraction"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="ClickThrough" />
+                                    <RadioButton x:Name="DirectInteractionOption"
+                                                 Checked="OnInteractionModeChecked"
+                                                 Content="常规交互"
+                                                 GroupName="IslandInteraction"
+                                                 Style="{StaticResource SettingsSegmentStyle}"
+                                                 Tag="Direct" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <Border x:Name="HoverWakeDivider"
+                            Margin="16,0"
+                            Style="{StaticResource SettingsDividerStyle}" />
+
+                    <Border x:Name="HoverWakeRow" Style="{StaticResource SettingsRowStyle}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="悬停唤醒延迟" />
+                                <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                           Text="穿透模式下鼠标停留后自动展开卡片的时间，默认 1.5 秒" />
+                            </StackPanel>
+
+                            <Slider x:Name="HoverWakeSlider"
+                                    Grid.Column="1"
+                                    Margin="0,0,12,0"
+                                    VerticalAlignment="Center"
+                                    IsSnapToTickEnabled="True"
+                                    Maximum="5"
+                                    Minimum="0.5"
+                                    TickFrequency="0.5"
+                                    ValueChanged="OnHoverWakeChanged" />
+                            <TextBlock x:Name="HoverWakeText"
+                                       Grid.Column="2"
+                                       MinWidth="48"
+                                       VerticalAlignment="Center"
+                                       Style="{StaticResource SettingsNumeralStyle}"
+                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                       Text="1.5 秒"
+                                       TextAlignment="Right" />
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </StackPanel>
     </StackPanel>
 </UserControl>

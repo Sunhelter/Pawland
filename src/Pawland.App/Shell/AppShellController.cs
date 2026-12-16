@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Pawland.App.Capsules;
+using Pawland.App.SettingsUi;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Forms;
@@ -22,6 +23,9 @@ internal sealed class AppShellController : IDisposable
     // 仅在有展开卡片时运行。
     private static readonly TimeSpan HoverCheckInterval = TimeSpan.FromMilliseconds(60);
 
+    // 仅在穿透模式下指针停留在灵动岛上方时运行，离开或唤醒后立即停止。
+    private static readonly TimeSpan PassThroughCheckInterval = TimeSpan.FromMilliseconds(60);
+
     // 置顶位丢失回调的冷却窗口，防止异常外部窗口持续剥离置顶时陷入循环。
     private static readonly TimeSpan TopMostLossCooldown = TimeSpan.FromMilliseconds(250);
 
@@ -35,6 +39,7 @@ internal sealed class AppShellController : IDisposable
 
     private readonly Spring2D _spring = new();
     private readonly HoverLatch _hover = new();
+    private readonly ClickThroughGate _clickThrough = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
     private readonly IslandCapsuleWindow _floatingCapsule;
@@ -44,6 +49,7 @@ internal sealed class AppShellController : IDisposable
     private readonly HwndSource _messageSource;
     private readonly uint _taskbarCreatedMessage;
     private readonly DispatcherTimer _hoverTimer;
+    private readonly DispatcherTimer _passThroughTimer;
     private readonly ForegroundWindowWatcher _foreground = new();
 
     private IIslandCapsuleHost _capsule;
@@ -70,8 +76,13 @@ internal sealed class AppShellController : IDisposable
     private bool _suppressedByFullScreen;
     private bool _pointerOverCapsule;
     private bool _pointerOverFlyout;
+    private bool _flyoutClosing;
     private bool _cancelKeyRegistered;
     private bool _sessionRegistered;
+    private bool _rawMouseRegistered;
+    private bool _lastPassThrough;
+    private bool _lastFadeVisual;
+    private bool _cursorOverIslandInPassThrough;
     private bool _foregroundRefreshPending;
     private bool _fullScreenRefreshPending;
     private bool _topMostRestorePending;
@@ -110,6 +121,8 @@ internal sealed class AppShellController : IDisposable
         _flyout.PreferredSizeChanged += OnFlyoutPreferredSizeChanged;
         _flyout.DpiChanged += OnFlyoutDpiChanged;
         _flyout.PageInteraction += OnFlyoutPageInteraction;
+        _flyout.OpenSettingsRequested += OnFlyoutOpenSettingsRequested;
+        _flyout.Dismissed += OnFlyoutDismissed;
 
         _ghost = new IslandGhostWindow();
 
@@ -126,6 +139,9 @@ internal sealed class AppShellController : IDisposable
         _hoverTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = HoverCheckInterval };
         _hoverTimer.Tick += OnHoverTick;
 
+        _passThroughTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = PassThroughCheckInterval };
+        _passThroughTimer.Tick += OnPassThroughTick;
+
         _foreground.ForegroundWindowChanged += OnForegroundWindowChanged;
         _foreground.ForegroundLocationChanged += OnForegroundLocationChanged;
 
@@ -134,6 +150,8 @@ internal sealed class AppShellController : IDisposable
     }
 
     public event EventHandler? PlacementChanged;
+
+    public event EventHandler<SettingsSection>? OpenSettingsRequested;
 
     /// <summary>
     /// 启动常驻灵动岛
@@ -158,6 +176,8 @@ internal sealed class AppShellController : IDisposable
         }
 
         _sessionRegistered = SessionNotification.TryRegister(_messageSource.Handle);
+        SyncRawMouseInput();
+        EvaluateClickThrough();
         _foreground.Start();
         _capsules.Start();
     }
@@ -213,6 +233,8 @@ internal sealed class AppShellController : IDisposable
         _capsules.ApplySettings();
         UpdateCapsuleContent();
         SyncFlyoutIfVisible(rebuildModel: true, syncDpiBounds: true);
+        SyncRawMouseInput();
+        EvaluateClickThrough();
         MarkPositionDirty();
         Save();
         PlacementChanged?.Invoke(this, EventArgs.Empty);
@@ -263,6 +285,7 @@ internal sealed class AppShellController : IDisposable
         _floatingCapsule.CancelPointerDrag();
         _notchCapsule.CancelPointerDrag();
         _hoverTimer.Stop();
+        _passThroughTimer.Stop();
 
         _capsules.Updated -= OnCapsulesUpdated;
         _capsules.RefreshStateChanged -= OnCapsuleRefreshStateChanged;
@@ -276,6 +299,8 @@ internal sealed class AppShellController : IDisposable
         _flyout.PreferredSizeChanged -= OnFlyoutPreferredSizeChanged;
         _flyout.DpiChanged -= OnFlyoutDpiChanged;
         _flyout.PageInteraction -= OnFlyoutPageInteraction;
+        _flyout.OpenSettingsRequested -= OnFlyoutOpenSettingsRequested;
+        _flyout.Dismissed -= OnFlyoutDismissed;
 
         _capsules.SetActive(false);
 
@@ -284,6 +309,12 @@ internal sealed class AppShellController : IDisposable
         _foreground.Dispose();
 
         EndCancelHotkey();
+        if (_rawMouseRegistered)
+        {
+            RawMouseInput.TryUnregister();
+            _rawMouseRegistered = false;
+        }
+
         if (_sessionRegistered)
         {
             SessionNotification.TryUnregister(_messageSource.Handle);
@@ -456,6 +487,17 @@ internal sealed class AppShellController : IDisposable
         _hover.NotifyInteraction(_clock.Elapsed);
     }
 
+    private void OnFlyoutOpenSettingsRequested(object? sender, SettingsSection section)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        CloseFlyout(immediate: true);
+        OpenSettingsRequested?.Invoke(this, section);
+    }
+
     private void OnCapsuleRefreshStateChanged(object? sender, EventArgs e)
         => _flyoutModel?.SetRefreshing(_capsules.IsRefreshing);
 
@@ -517,6 +559,8 @@ internal sealed class AppShellController : IDisposable
         _capsule.ShowAt(position);
         UpdateCapsuleContent();
         _capsules.SetActive(true);
+        SyncRawMouseInput();
+        EvaluateClickThrough();
     }
 
     private void HideIsland()
@@ -528,6 +572,11 @@ internal sealed class AppShellController : IDisposable
             _floatingCapsule.CancelPointerDrag();
             _notchCapsule.CancelPointerDrag();
         }
+
+        _passThroughTimer.Stop();
+        _clickThrough.Reset();
+        _cursorOverIslandInPassThrough = false;
+        SyncRawMouseInput();
 
         CloseFlyout();
         _ghost.HidePreview();
@@ -677,6 +726,7 @@ internal sealed class AppShellController : IDisposable
 
         MarkPositionDirty();
         Save();
+        EvaluateClickThrough();
         PlacementChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -691,6 +741,7 @@ internal sealed class AppShellController : IDisposable
         _appearance = target;
         _capsule = ChooseHost(target);
         _capsule.EnsureHandleCreated();
+        _capsule.SetPassThroughVisual(_lastPassThrough, _lastFadeVisual);
     }
 
     // ---------- 弹簧吸附 ----------
@@ -748,7 +799,10 @@ internal sealed class AppShellController : IDisposable
     {
         _pointerOverCapsule = true;
         _hover.NotifyPointerInside();
-        OpenFlyout();
+        if (!_flyout.IsVisible || _flyoutClosing)
+        {
+            OpenFlyout();
+        }
     }
 
     private void OnCapsuleLeft(object? sender, EventArgs e)
@@ -758,6 +812,8 @@ internal sealed class AppShellController : IDisposable
         {
             _hover.NotifyPointerOutside(_clock.Elapsed);
         }
+
+        EvaluateClickThrough();
     }
 
     private void OnFlyoutEntered(object? sender, EventArgs e)
@@ -773,6 +829,14 @@ internal sealed class AppShellController : IDisposable
         {
             _hover.NotifyPointerOutside(_clock.Elapsed);
         }
+
+        EvaluateClickThrough();
+    }
+
+    private void OnFlyoutDismissed(object? sender, EventArgs e)
+    {
+        _flyoutClosing = false;
+        EvaluateClickThrough();
     }
 
     private void OpenFlyout()
@@ -781,6 +845,8 @@ internal sealed class AppShellController : IDisposable
         {
             return;
         }
+
+        _flyoutClosing = false;
 
         (MonitorInfo monitor, PixelRect workArea, PixelRect capsuleBounds, double gap) = GetFlyoutContext();
         double maxHeightDip = ComputeMaxFlyoutHeightDip(capsuleBounds, workArea, gap, monitor);
@@ -791,7 +857,7 @@ internal sealed class AppShellController : IDisposable
         {
             _flyout.SetMaxHeightLimit(maxHeightDip);
             _flyoutModel = BuildFlyoutModel();
-            _flyout.SetModel(_flyoutModel);
+            _flyout.SetModel(_flyoutModel, ResolveHoveredFlyoutPage());
 
             FlyoutPlacement placement = ResolveFlyoutPlacement(monitor, workArea, capsuleBounds, gap);
             _flyout.ShowAt(placement.Position, placement.Direction, monitor.Dpi);
@@ -845,6 +911,7 @@ internal sealed class AppShellController : IDisposable
     {
         if (immediate)
         {
+            _flyoutClosing = false;
             _flyout.HideImmediate();
             _hoverTimer.Stop();
             _hover.Reset();
@@ -854,10 +921,12 @@ internal sealed class AppShellController : IDisposable
 
         if (!_flyout.IsVisible)
         {
+            _flyoutClosing = false;
             _hoverTimer.Stop();
             return;
         }
 
+        _flyoutClosing = true;
         _flyout.FadeOutAndHide();
         _hoverTimer.Stop();
         _hover.Reset();
@@ -866,6 +935,14 @@ internal sealed class AppShellController : IDisposable
 
     private void OnHoverTick(object? sender, EventArgs e)
     {
+        if (_pointerOverCapsule && !_isDragging && _flyout.IsVisible && !_flyoutClosing)
+        {
+            if (ResolveHoveredFlyoutPage() is FlyoutPage hoveredPage)
+            {
+                _flyout.SwitchToPage(hoveredPage);
+            }
+        }
+
         if (_pointerOverCapsule || _pointerOverFlyout)
         {
             _hover.NotifyPointerInside();
@@ -879,6 +956,174 @@ internal sealed class AppShellController : IDisposable
             CloseFlyout();
         }
     }
+
+    private FlyoutPage? ResolveHoveredFlyoutPage()
+    {
+        if (CursorQuery.TryGetPosition() is not PixelPoint pointer)
+        {
+            return null;
+        }
+
+        PixelSize size = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+        if (!ContainsPoint(_islandPosition, size, pointer))
+        {
+            return null;
+        }
+
+        double scale = _capsule.Scale > 0.0 ? _capsule.Scale : 1.0;
+        double localXDip = (pointer.X - _islandPosition.X) / scale;
+        CapsuleSlot slot = CapsuleLayout.SlotAt(
+            localXDip,
+            _appearance,
+            _settings.Island.IsWeatherShownOnIsland,
+            _settings.Island.IsAiQuotaShownOnIsland);
+
+        return slot switch
+        {
+            CapsuleSlot.Weather => FlyoutPage.Weather,
+            CapsuleSlot.AiQuota => FlyoutPage.Quota,
+            _ => null,
+        };
+    }
+
+    // ---------- 鼠标穿透与唤醒 ----------
+
+    private void SyncRawMouseInput()
+    {
+        bool shouldRegister = !_disposed
+            && !_suppressedByFullScreen
+            && _settings.Island.InteractionMode == IslandInteractionMode.ClickThrough;
+
+        if (shouldRegister == _rawMouseRegistered)
+        {
+            return;
+        }
+
+        if (shouldRegister)
+        {
+            _rawMouseRegistered = RawMouseInput.TryRegister(_messageSource.Handle);
+        }
+        else
+        {
+            RawMouseInput.TryUnregister();
+            _rawMouseRegistered = false;
+        }
+    }
+
+    private void OnRawMouseInput()
+    {
+        if (_disposed || _suppressedByFullScreen || _isDragging)
+        {
+            return;
+        }
+
+        bool overIsland = IsCursorOverIsland();
+        if (!overIsland && !_cursorOverIslandInPassThrough && !_clickThrough.IsAwakened)
+        {
+            return;
+        }
+
+        // 穿透态唤醒后若指针直接划出窗口，同步修正悬停状态以确保卡片正常收起。
+        if (_clickThrough.IsAwakened && !overIsland && _pointerOverCapsule)
+        {
+            _pointerOverCapsule = false;
+            if (!_pointerOverFlyout)
+            {
+                _hover.NotifyPointerOutside(_clock.Elapsed);
+            }
+        }
+
+        EvaluateClickThrough(overIslandOverride: overIsland);
+    }
+
+    private void OnPassThroughTick(object? sender, EventArgs e) => EvaluateClickThrough();
+
+    private void EvaluateClickThrough(bool? overIslandOverride = null)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        IslandInteractionMode mode = _settings.Island.InteractionMode;
+        bool overIsland = !_suppressedByFullScreen && (overIslandOverride ?? IsCursorOverIsland());
+        bool overFlyout = _pointerOverFlyout || IsCursorOverFlyout();
+        bool flyoutOpen = _flyout.IsVisible && !_flyoutClosing;
+        bool altDown = mode == IslandInteractionMode.ClickThrough && overIsland && CursorQuery.IsAltDown();
+        bool buttonDown = mode == IslandInteractionMode.ClickThrough && overIsland && CursorQuery.IsPrimaryButtonDown();
+        TimeSpan dwell = TimeSpan.FromSeconds(_settings.Island.HoverWakeSeconds);
+
+        ClickThroughDecision decision = _clickThrough.Evaluate(
+            mode,
+            overIsland,
+            overFlyout,
+            altDown,
+            _isDragging,
+            flyoutOpen,
+            buttonDown,
+            _clock.Elapsed,
+            dwell);
+
+        _cursorOverIslandInPassThrough = decision.PassThrough && overIsland;
+
+        if (_lastPassThrough != decision.PassThrough || _lastFadeVisual != decision.FadeVisual)
+        {
+            _lastPassThrough = decision.PassThrough;
+            _lastFadeVisual = decision.FadeVisual;
+            _floatingCapsule.SetPassThroughVisual(decision.PassThrough, decision.FadeVisual);
+            _notchCapsule.SetPassThroughVisual(decision.PassThrough, decision.FadeVisual);
+        }
+
+        if (decision.NeedsDwellTimer)
+        {
+            if (!_passThroughTimer.IsEnabled)
+            {
+                _passThroughTimer.Start();
+            }
+        }
+        else if (_passThroughTimer.IsEnabled)
+        {
+            _passThroughTimer.Stop();
+        }
+
+        if (decision.ShouldOpenFlyout && !_isDragging && !_suppressedByFullScreen)
+        {
+            _pointerOverCapsule = true;
+            _hover.NotifyPointerInside();
+            OpenFlyout();
+        }
+    }
+
+    private bool IsCursorOverIsland()
+    {
+        if (_suppressedByFullScreen || CursorQuery.TryGetPosition() is not PixelPoint pointer)
+        {
+            return false;
+        }
+
+        PixelSize size = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+        return ContainsPoint(_islandPosition, size, pointer);
+    }
+
+    private bool IsCursorOverFlyout()
+    {
+        if (!_flyout.IsVisible
+            || _flyoutClosing
+            || CursorQuery.TryGetPosition() is not PixelPoint pointer
+            || !WindowHost.TryGetWindowRect(_flyout.Handle, out PixelRect rect))
+        {
+            return false;
+        }
+
+        return ContainsPoint(new PixelPoint(rect.Left, rect.Top), new PixelSize(rect.Width, rect.Height), pointer);
+    }
+
+    private static bool ContainsPoint(PixelPoint origin, PixelSize size, PixelPoint point)
+        => !size.IsEmpty
+            && point.X >= origin.X
+            && point.X < origin.X + size.Width
+            && point.Y >= origin.Y
+            && point.Y < origin.Y + size.Height;
 
     // ---------- 前台切换与全屏避让 ----------
 
@@ -1051,6 +1296,10 @@ internal sealed class AppShellController : IDisposable
         {
             CancelDrag();
             handled = true;
+        }
+        else if (RawMouseInput.IsInputMessage(msg))
+        {
+            OnRawMouseInput();
         }
         else if (_taskbarCreatedMessage != 0 && unchecked((uint)msg) == _taskbarCreatedMessage)
         {

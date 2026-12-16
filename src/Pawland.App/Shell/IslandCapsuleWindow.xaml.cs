@@ -11,7 +11,11 @@ namespace Pawland.App.Shell;
 /// </summary>
 internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
 {
+    private const double FadedOpacity = 0.28;
+
     private readonly CapsulePointerBridge _pointer;
+    private bool _passThrough;
+    private bool _faded;
 
     public IslandCapsuleWindow()
     {
@@ -133,6 +137,18 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
         }
     }
 
+    public void SetPassThroughVisual(bool passThrough, bool faded)
+    {
+        if (_passThrough == passThrough && _faded == faded)
+        {
+            return;
+        }
+
+        _passThrough = passThrough;
+        _faded = faded;
+        ApplyPassThroughVisual();
+    }
+
     public void CancelPointerDrag() => _pointer.CancelDrag();
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -149,7 +165,16 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
         WindowMaterial.MakeNonActivatingToolWindow(this);
         WindowMaterial.ApplyBackdrop(this, SystemBackdropType.TransientWindow);
         WindowMaterial.ObserveTopMostLoss(this, () => TopMostLost?.Invoke(this, EventArgs.Empty));
+        ApplyPassThroughVisual();
         UpdateScale();
+    }
+
+    private void ApplyPassThroughVisual()
+    {
+        if (Handle != IntPtr.Zero)
+        {
+            WindowHost.TrySetLayeredVisualState(Handle, _passThrough, _faded ? FadedOpacity : 1.0);
+        }
     }
 
     private void UpdateScale()

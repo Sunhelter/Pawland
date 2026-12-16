@@ -59,6 +59,8 @@ internal interface IIslandCapsuleHost
 
     void EnsureTopMost();
 
+    void SetPassThroughVisual(bool passThrough, bool faded);
+
     void Hide();
 
     void CancelPointerDrag();

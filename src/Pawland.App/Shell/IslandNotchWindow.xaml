@@ -21,7 +21,7 @@
         填充与描边分两条几何：贴屏一侧不描边，避免在屏幕边缘拉出一条发亮的线。
         窗口本身透明，鼠标落在轮廓之外时由 WPF 的透明命中测试直接穿透。
     -->
-    <Grid>
+    <Grid x:Name="RootGrid">
         <Path x:Name="SurfacePath"
               HorizontalAlignment="Left"
               VerticalAlignment="Top"

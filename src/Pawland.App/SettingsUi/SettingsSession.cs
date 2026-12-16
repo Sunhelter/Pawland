@@ -8,6 +8,17 @@ using Pawland.Core.Settings;
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
+/// 设置窗口导航页标识
+/// </summary>
+internal enum SettingsSection
+{
+    General = 0,
+    Island = 1,
+    Weather = 2,
+    AiQuota = 3,
+}
+
+/// <summary>
 /// 设置窗口导航页契约
 /// </summary>
 internal interface ISettingsPage

@@ -47,6 +47,25 @@ public sealed class WindowHostTests
         Assert.Equal(0, bogusStyle);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TrySetClickThrough_WithZeroOrBogusHandle_ReturnsFalse(bool enabled)
+    {
+        Assert.False(WindowHost.TrySetClickThrough(IntPtr.Zero, enabled));
+        Assert.False(WindowHost.TrySetClickThrough(new IntPtr(0x1234), enabled));
+    }
+
+    [Theory]
+    [InlineData(true, double.NaN)]
+    [InlineData(false, double.PositiveInfinity)]
+    [InlineData(true, 0.3)]
+    public void TrySetLayeredVisualState_WithInvalidHandleOrOpacity_ReturnsFalse(bool clickThrough, double opacity)
+    {
+        Assert.False(WindowHost.TrySetLayeredVisualState(IntPtr.Zero, clickThrough, opacity));
+        Assert.False(WindowHost.TrySetLayeredVisualState(new IntPtr(0x1234), clickThrough, opacity));
+    }
+
     [Fact]
     public void TryMoveTo_WithZeroHandle_ReturnsFalse()
     {

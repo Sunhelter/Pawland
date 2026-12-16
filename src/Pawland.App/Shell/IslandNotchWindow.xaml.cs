@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
 using Pawland.Native.Windowing;
@@ -12,8 +13,13 @@ namespace Pawland.App.Shell;
 /// </summary>
 internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
 {
+    private const double FadedOpacity = 0.28;
+    private static readonly Duration FadeDuration = new(TimeSpan.FromMilliseconds(120));
+
     private readonly CapsulePointerBridge _pointer;
     private IslandDockEdge _dockEdge = IslandDockEdge.Top;
+    private bool _passThrough;
+    private bool _faded;
 
     public IslandNotchWindow()
     {
@@ -152,6 +158,24 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         }
     }
 
+    public void SetPassThroughVisual(bool passThrough, bool faded)
+    {
+        if (_passThrough != passThrough)
+        {
+            _passThrough = passThrough;
+            if (Handle != IntPtr.Zero)
+            {
+                WindowHost.TrySetClickThrough(Handle, passThrough);
+            }
+        }
+
+        if (_faded != faded)
+        {
+            _faded = faded;
+            AnimateFade(faded);
+        }
+    }
+
     public void CancelPointerDrag() => _pointer.CancelDrag();
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -169,8 +193,22 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         // 分层窗口与原生 Acrylic 互斥。
         WindowMaterial.MakeNonActivatingToolWindow(this);
         WindowMaterial.ObserveTopMostLoss(this, () => TopMostLost?.Invoke(this, EventArgs.Empty));
+        if (_passThrough)
+        {
+            WindowHost.TrySetClickThrough(Handle, enabled: true);
+        }
+
         UpdateScale();
         RebuildSurface();
+    }
+
+    private void AnimateFade(bool faded)
+    {
+        var animation = new DoubleAnimation(faded ? FadedOpacity : 1.0, FadeDuration)
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        RootGrid.BeginAnimation(OpacityProperty, animation);
     }
 
     // 按尺寸与停靠边重建填充与描边两条轮廓。

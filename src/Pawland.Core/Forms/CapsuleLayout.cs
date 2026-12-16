@@ -166,6 +166,51 @@ public static class CapsuleLayout
     // 刘海附着态同样保留间距，避免卡片顶边与岛体圆角贴成一片。
     public static double FlyoutGapDipFor(IslandAppearance appearance)
         => IslandPlacement.DefaultFlyoutGapDip;
+
+    /// <summary>
+    /// 按胶囊内水平逻辑坐标判定命中的槽位
+    /// </summary>
+    public static CapsuleSlot SlotAt(
+        double localXDip,
+        IslandAppearance appearance,
+        bool weatherEnabled,
+        bool quotaEnabled)
+    {
+        if (!double.IsFinite(localXDip))
+        {
+            return CapsuleSlot.Logo;
+        }
+
+        double inset = appearance == IslandAppearance.NotchAttached
+            ? ContentPadding + NotchHorizontalFlareDip
+            : ContentPadding;
+        double afterLogo = inset + LogoSize;
+
+        // 图标与首槽位之间的间距按中点划分，避免靠近边缘时误落回图标区。
+        double firstSlotBoundary = afterLogo + (SlotGap / 2.0);
+        if (localXDip < firstSlotBoundary)
+        {
+            return CapsuleSlot.Logo;
+        }
+
+        if (weatherEnabled && quotaEnabled)
+        {
+            double dividerCenter = afterLogo + SlotGap + WeatherSlotWidth + DividerLead + (DividerWidth / 2.0);
+            return localXDip < dividerCenter ? CapsuleSlot.Weather : CapsuleSlot.AiQuota;
+        }
+
+        if (weatherEnabled)
+        {
+            return CapsuleSlot.Weather;
+        }
+
+        if (quotaEnabled)
+        {
+            return CapsuleSlot.AiQuota;
+        }
+
+        return CapsuleSlot.Logo;
+    }
 }
 
 /// <summary>

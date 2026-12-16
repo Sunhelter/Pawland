@@ -1,12 +1,31 @@
+using System.Runtime.InteropServices;
+using Pawland.Native.Interop;
 using Pawland.Native.Windowing;
 
 namespace Pawland.Native.Tests;
 
 /// <summary>
-/// 会话恢复与任务栏重建消息封装测试
+/// 会话恢复、任务栏重建与原始鼠标输入封装测试
 /// </summary>
 public sealed class ShellNotificationsTests
 {
+    private const int ExpectedRawInputDeviceSizeOnX64 = 16;
+
+    [Fact]
+    public unsafe void RawInputDeviceLayout_MatchesWinUserHeaderOnX64()
+    {
+        Assert.Equal(ExpectedRawInputDeviceSizeOnX64, sizeof(RAWINPUTDEVICE));
+        Assert.Equal(8, Marshal.OffsetOf<RAWINPUTDEVICE>(nameof(RAWINPUTDEVICE.hwndTarget)).ToInt32());
+    }
+
+    [Fact]
+    public void RawMouseInput_ZeroHandleReturnsFalse_AndMatchesInputMessage()
+    {
+        Assert.False(RawMouseInput.TryRegister(IntPtr.Zero));
+        Assert.True(RawMouseInput.IsInputMessage(0x00FF));
+        Assert.False(RawMouseInput.IsInputMessage(0x0000));
+    }
+
     [Fact]
     public void RegisterTaskbarCreated_ReturnsNonZeroMessageId()
     {

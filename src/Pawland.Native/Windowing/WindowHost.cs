@@ -11,6 +11,8 @@ public static class WindowMessage
 {
     public const int HitTest = WindowingInterop.WM_NCHITTEST;
 
+    public const int Input = WindowingInterop.WM_INPUT;
+
     public const int Hotkey = WindowingInterop.WM_HOTKEY;
 
     public const int SettingChange = WindowingInterop.WM_SETTINGCHANGE;
@@ -53,6 +55,8 @@ public static class ExtendedWindowStyle
 
     public const int Transparent = 0x0000_0020;
 
+    public const int Layered = 0x0008_0000;
+
     public const int NoActivate = 0x0800_0000;
 
     // WS_EX_TOPMOST 仅用于查询样式位，置顶实际通过 SetWindowPos 设置。
@@ -74,6 +78,10 @@ public static class ExtendedWindowStyle
         => (exStyle & NonActivatingToolWindowMask) == NonActivatingToolWindowMask;
 
     public static bool HasTopMost(int exStyle) => (exStyle & TopMost) == TopMost;
+
+    public static bool HasLayered(int exStyle) => (exStyle & Layered) == Layered;
+
+    public static bool HasTransparent(int exStyle) => (exStyle & Transparent) == Transparent;
 }
 
 /// <summary>
@@ -116,7 +124,12 @@ public static class WindowHost
                 | WindowingInterop.SWP_FRAMECHANGED);
     }
 
-    public static bool TryApplyClickThrough(IntPtr handle)
+    public static bool TryApplyClickThrough(IntPtr handle) => TrySetClickThrough(handle, enabled: true);
+
+    /// <summary>
+    /// 切换分层透明窗口的鼠标穿透样式位
+    /// </summary>
+    public static bool TrySetClickThrough(IntPtr handle, bool enabled)
     {
         if (handle == IntPtr.Zero)
         {
@@ -129,24 +142,70 @@ public static class WindowHost
             return false;
         }
 
-        int updated = current.Value | ExtendedWindowStyle.Transparent;
-        if (updated != current.Value && !WriteExtendedStyle(handle, updated))
+        int updated = enabled
+            ? current.Value | ExtendedWindowStyle.Transparent
+            : current.Value & ~ExtendedWindowStyle.Transparent;
+
+        if (updated == current.Value)
+        {
+            return true;
+        }
+
+        if (!WriteExtendedStyle(handle, updated))
         {
             return false;
         }
 
-        return WindowingInterop.SetWindowPos(
-            handle,
-            IntPtr.Zero,
-            0,
-            0,
-            0,
-            0,
-            WindowingInterop.SWP_NOMOVE
-                | WindowingInterop.SWP_NOSIZE
-                | WindowingInterop.SWP_NOZORDER
-                | WindowingInterop.SWP_NOACTIVATE
-                | WindowingInterop.SWP_FRAMECHANGED);
+        return RefreshWindowFrame(handle);
+    }
+
+    /// <summary>
+    /// 同步非分层窗口的鼠标穿透与整体透明度
+    /// </summary>
+    public static bool TrySetLayeredVisualState(IntPtr handle, bool clickThrough, double opacity)
+    {
+        if (handle == IntPtr.Zero || !double.IsFinite(opacity))
+        {
+            return false;
+        }
+
+        int? current = ReadStyle(handle, WindowingInterop.GWL_EXSTYLE);
+        if (current is null)
+        {
+            return false;
+        }
+
+        double clamped = Math.Clamp(opacity, 0.0, 1.0);
+        byte alpha = (byte)Math.Round(clamped * 255.0, MidpointRounding.AwayFromZero);
+        bool needsLayered = clickThrough || alpha < 255;
+
+        int updated = current.Value;
+        updated = needsLayered
+            ? updated | ExtendedWindowStyle.Layered
+            : updated & ~ExtendedWindowStyle.Layered;
+        updated = clickThrough
+            ? updated | ExtendedWindowStyle.Transparent
+            : updated & ~ExtendedWindowStyle.Transparent;
+
+        if (updated != current.Value)
+        {
+            if (!WriteExtendedStyle(handle, updated))
+            {
+                return false;
+            }
+
+            if (!RefreshWindowFrame(handle))
+            {
+                return false;
+            }
+        }
+
+        if (needsLayered)
+        {
+            return WindowingInterop.SetLayeredWindowAttributes(handle, 0, alpha, WindowingInterop.LWA_ALPHA);
+        }
+
+        return true;
     }
 
     public static bool TrySetTopMost(IntPtr handle, bool topMost)
@@ -307,6 +366,19 @@ public static class WindowHost
 
         return unchecked((int)value.ToInt64());
     }
+
+    private static bool RefreshWindowFrame(IntPtr handle) => WindowingInterop.SetWindowPos(
+        handle,
+        IntPtr.Zero,
+        0,
+        0,
+        0,
+        0,
+        WindowingInterop.SWP_NOMOVE
+            | WindowingInterop.SWP_NOSIZE
+            | WindowingInterop.SWP_NOZORDER
+            | WindowingInterop.SWP_NOACTIVATE
+            | WindowingInterop.SWP_FRAMECHANGED);
 
     private static bool WriteExtendedStyle(IntPtr handle, int exStyle)
     {
