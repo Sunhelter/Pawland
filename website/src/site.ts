@@ -111,24 +111,3 @@ export const specs: SpecItem[] = [
   { label: '空闲资源占用', value: '~0% CPU（停止渲染）', tabular: true },
   { label: '隐私与安全', value: '零遥测 · Windows 本地加密' },
 ]
-
-export interface PlaceholderCopy {
-  eyebrow: string
-  title: string
-  description: string
-}
-
-export const placeholderPages: Record<'/privacy' | '/support', PlaceholderCopy> = {
-  '/privacy': {
-    eyebrow: 'PRIVACY POLICY',
-    title: '隐私政策',
-    description:
-      'Pawland 隐私政策正文正在整理中，将在 v1.0.0 正式发布前补充完整的本地数据、网络请求与第三方服务说明。',
-  },
-  '/support': {
-    eyebrow: 'SUPPORT',
-    title: '使用支持',
-    description:
-      '安装指引、Pawland 额度同步桥接配对说明与常见问题正在整理中，将在 v1.0.0 正式发布前补充完整。',
-  },
-}
