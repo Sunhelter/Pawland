@@ -91,10 +91,17 @@ public sealed class IslandSettings
     public const double MinSnapThresholdDip = 0.0;
     public const double MaxSnapThresholdDip = 64.0;
 
+    public const double DefaultHoverWakeSeconds = 1.5;
+    public const double MinHoverWakeSeconds = 0.5;
+    public const double MaxHoverWakeSeconds = 5.0;
+
     [JsonConverter(typeof(IslandAppearanceJsonConverter))]
     public IslandAppearance Appearance { get; set; } = IslandAppearance.NotchAttached;
     public IslandPositionMode PositionMode { get; set; } = IslandPositionMode.Docked;
     public IslandDockEdge DockEdge { get; set; } = IslandDockEdge.Top;
+
+    public IslandInteractionMode InteractionMode { get; set; } = IslandInteractionMode.ClickThrough;
+    public double HoverWakeSeconds { get; set; } = DefaultHoverWakeSeconds;
 
     public double SnapThresholdDip { get; set; } = DefaultSnapThresholdDip;
 
@@ -136,6 +143,15 @@ public sealed class IslandSettings
             DockEdge = IslandDockEdge.Top;
         }
 
+        if (!Enum.IsDefined(InteractionMode))
+        {
+            InteractionMode = IslandInteractionMode.ClickThrough;
+        }
+
+        HoverWakeSeconds = double.IsFinite(HoverWakeSeconds)
+            ? Math.Clamp(Math.Round(HoverWakeSeconds * 2.0, MidpointRounding.AwayFromZero) / 2.0, MinHoverWakeSeconds, MaxHoverWakeSeconds)
+            : DefaultHoverWakeSeconds;
+
         SnapThresholdDip = double.IsFinite(SnapThresholdDip)
             ? Math.Clamp(SnapThresholdDip, MinSnapThresholdDip, MaxSnapThresholdDip)
             : DefaultSnapThresholdDip;
@@ -153,6 +169,15 @@ public sealed class IslandSettings
         Weather.Normalize();
         AiQuota.Normalize();
     }
+}
+
+/// <summary>
+/// 灵动岛鼠标交互模式
+/// </summary>
+public enum IslandInteractionMode
+{
+    ClickThrough = 0,
+    Direct = 1,
 }
 
 /// <summary>

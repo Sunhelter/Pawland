@@ -51,6 +51,11 @@ public partial class App : Application
 
         _singleInstance.ActivationRequested += OnActivationRequested;
 
+        if (PackageEnvironment.TryGetPackagedRoamingDirectory(profile.AppFolderName) is { } packagedDefaultDir)
+        {
+            PawlandPaths.ConfigureDefaultSettingsDirectory(packagedDefaultDir);
+        }
+
         _storageLocator = CreateStorageLocator();
         StorageLocationResolution storageResolution = _storageLocator.Resolve();
         PawlandPaths.ConfigureSettingsDirectory(storageResolution.ActiveDirectory);
@@ -77,6 +82,7 @@ public partial class App : Application
 
         _shell = new AppShellController(_settings, _settingsStore, _capsuleCoordinator);
         _shell.PlacementChanged += (_, _) => _settingsWindow?.UpdateIslandPlacement();
+        _shell.OpenSettingsRequested += OnShellOpenSettingsRequested;
 
         // 恢复上次的定位与位置。
         _shell.Start();
@@ -124,7 +130,9 @@ public partial class App : Application
 
     private void OnOpenSettingsRequested(object? sender, EventArgs e) => OpenSettings();
 
-    private void OpenSettings()
+    private void OnShellOpenSettingsRequested(object? sender, SettingsSection section) => OpenSettings(section);
+
+    private void OpenSettings(SettingsSection? section = null)
     {
         if (_settingsWindow is null)
         {
@@ -148,6 +156,11 @@ public partial class App : Application
                     Shutdown();
                 }
             };
+        }
+
+        if (section is SettingsSection target)
+        {
+            _settingsWindow.NavigateTo(target);
         }
 
         if (_settingsWindow.WindowState == WindowState.Minimized)

@@ -206,6 +206,7 @@ internal sealed partial class SettingsJsonContext : JsonSerializerContext
 public static class PawlandPaths
 {
     private static readonly Lock DirectoryGate = new();
+    private static string? _configuredDefaultSettingsDirectory;
     private static string? _configuredSettingsDirectory;
 
     public static string AppFolderName => AppBuildProfile.Current.AppFolderName;
@@ -214,9 +215,16 @@ public static class PawlandPaths
     public const string CacheFolderName = "cache";
     public const string LogsFolderName = "logs";
 
-    public static string DefaultSettingsDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        AppFolderName);
+    public static string DefaultSettingsDirectory
+    {
+        get
+        {
+            lock (DirectoryGate)
+            {
+                return _configuredDefaultSettingsDirectory ?? GetStandardDefaultSettingsDirectory();
+            }
+        }
+    }
 
     public static string SettingsDirectory
     {
@@ -224,7 +232,9 @@ public static class PawlandPaths
         {
             lock (DirectoryGate)
             {
-                return _configuredSettingsDirectory ?? DefaultSettingsDirectory;
+                return _configuredSettingsDirectory
+                    ?? _configuredDefaultSettingsDirectory
+                    ?? GetStandardDefaultSettingsDirectory();
             }
         }
     }
@@ -236,6 +246,31 @@ public static class PawlandPaths
     public static string CredentialsDirectory => Path.Combine(SettingsDirectory, CredentialsFolderName);
     public static string CacheDirectory => Path.Combine(SettingsDirectory, CacheFolderName);
     public static string LogsDirectory => Path.Combine(SettingsDirectory, LogsFolderName);
+
+    /// <summary>
+    /// 设置当前进程使用的默认数据根目录
+    /// </summary>
+    public static void ConfigureDefaultSettingsDirectory(string directory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+
+        string normalized = StoragePathRules.NormalizeDirectoryPath(directory);
+        lock (DirectoryGate)
+        {
+            _configuredDefaultSettingsDirectory = normalized;
+        }
+    }
+
+    /// <summary>
+    /// 恢复系统标准的默认数据根目录
+    /// </summary>
+    public static void ResetDefaultSettingsDirectory()
+    {
+        lock (DirectoryGate)
+        {
+            _configuredDefaultSettingsDirectory = null;
+        }
+    }
 
     /// <summary>
     /// 设置当前进程生效的数据根目录
@@ -261,4 +296,8 @@ public static class PawlandPaths
             _configuredSettingsDirectory = null;
         }
     }
+
+    private static string GetStandardDefaultSettingsDirectory() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        AppFolderName);
 }

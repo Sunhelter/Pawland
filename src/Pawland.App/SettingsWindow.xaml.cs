@@ -48,10 +48,10 @@ internal sealed partial class SettingsWindow : Window
 
         var entries = new List<NavEntry>
         {
-            AddPage("通用设置", NavIcons.General, new GeneralPage(session)),
-            AddPage("灵动岛", NavIcons.Island, new IslandPage(session)),
-            AddPage("天气服务", NavIcons.Weather, new WeatherPage(session)),
-            AddPage("模型用量", NavIcons.AiQuota, new AiQuotaPage(session)),
+            AddPage(SettingsSection.General, "通用设置", NavIcons.General, new GeneralPage(session)),
+            AddPage(SettingsSection.Island, "灵动岛", NavIcons.Island, new IslandPage(session)),
+            AddPage(SettingsSection.Weather, "天气服务", NavIcons.Weather, new WeatherPage(session)),
+            AddPage(SettingsSection.AiQuota, "模型用量", NavIcons.AiQuota, new AiQuotaPage(session)),
         };
 
         NavList.ItemsSource = entries;
@@ -64,6 +64,36 @@ internal sealed partial class SettingsWindow : Window
     /// 同步灵动岛拖拽后的定位形态
     /// </summary>
     public void UpdateIslandPlacement() => _session.NotifyPlacementChanged();
+
+    /// <summary>
+    /// 切换到指定设置导航页
+    /// </summary>
+    public void NavigateTo(SettingsSection section)
+    {
+        if (NavList.ItemsSource is not IEnumerable<NavEntry> entries)
+        {
+            return;
+        }
+
+        foreach (NavEntry entry in entries)
+        {
+            if (entry.Section != section)
+            {
+                continue;
+            }
+
+            if (ReferenceEquals(NavList.SelectedItem, entry))
+            {
+                entry.Page.Refresh();
+            }
+            else
+            {
+                NavList.SelectedItem = entry;
+            }
+
+            return;
+        }
+    }
 
     /// <summary>
     /// 在主题切换重套模板前后保留内容区滚动位置
@@ -175,10 +205,10 @@ internal sealed partial class SettingsWindow : Window
         WindowMaterial.ApplyBackdrop(this, SystemBackdropType.MainWindow);
     }
 
-    private NavEntry AddPage(string title, Geometry icon, ISettingsPage page)
+    private NavEntry AddPage(SettingsSection section, string title, Geometry icon, ISettingsPage page)
     {
         _pages.Add(page);
-        return new NavEntry(title, icon, page);
+        return new NavEntry(section, title, icon, page);
     }
 
     private void OnHintTimerTick(object? sender, EventArgs e)
@@ -251,7 +281,7 @@ internal sealed partial class SettingsWindow : Window
         _session.Dispose();
     }
 
-    private sealed record NavEntry(string Title, Geometry Icon, ISettingsPage Page);
+    private sealed record NavEntry(SettingsSection Section, string Title, Geometry Icon, ISettingsPage Page);
 }
 
 /// <summary>

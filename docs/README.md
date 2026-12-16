@@ -14,6 +14,7 @@
 | [adr/0006-fluent2-ui-design.md](./adr/0006-fluent2-ui-design.md) | Windows 11 Fluent 2 设计规范（Mica / Acrylic） |
 | [adr/0007-info-capsules.md](./adr/0007-info-capsules.md) | 信息胶囊架构（双路径定位、天气与模型用量） |
 | [adr/0008-userscript-quota-bridge.md](./adr/0008-userscript-quota-bridge.md) | 模型用量篡改猴脚本与本地回环桥接 |
+| [adr/0009-msix-packaging.md](./adr/0009-msix-packaging.md) | MSIX 打包与 Microsoft Store 分发架构 |
 | [coding-and-copy-standards.md](./coding-and-copy-standards.md) | 代码、注释与文案规范 |
 | [../README.md](../README.md) | 项目介绍、当前能力与开发环境 |
 | [../ROADMAP.md](../ROADMAP.md) | 开发路线图与里程碑 |

@@ -11,7 +11,11 @@ namespace Pawland.App.Shell;
 /// </summary>
 internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
 {
+    private const double FadedOpacity = 0.28;
+
     private readonly CapsulePointerBridge _pointer;
+    private bool _passThrough;
+    private bool _faded;
 
     public IslandCapsuleWindow()
     {
@@ -52,6 +56,8 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
     }
 
     public new event EventHandler? DpiChanged;
+
+    public event EventHandler? TopMostLost;
 
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
@@ -110,8 +116,9 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
             Show();
         }
 
-        // Show 后才映射，再定位一次避免闪帧。
+        // Show 后才映射，再定位一次避免闪帧，并恢复置顶 Z 序。
         MoveTo(position);
+        EnsureTopMost();
     }
 
     public void MoveTo(PixelPoint position)
@@ -120,6 +127,26 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
         {
             WindowHost.TryMoveTo(Handle, position);
         }
+    }
+
+    public void EnsureTopMost()
+    {
+        if (Handle != IntPtr.Zero)
+        {
+            WindowHost.TrySetTopMost(Handle, topMost: true);
+        }
+    }
+
+    public void SetPassThroughVisual(bool passThrough, bool faded)
+    {
+        if (_passThrough == passThrough && _faded == faded)
+        {
+            return;
+        }
+
+        _passThrough = passThrough;
+        _faded = faded;
+        ApplyPassThroughVisual();
     }
 
     public void CancelPointerDrag() => _pointer.CancelDrag();
@@ -137,7 +164,17 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
     {
         WindowMaterial.MakeNonActivatingToolWindow(this);
         WindowMaterial.ApplyBackdrop(this, SystemBackdropType.TransientWindow);
+        WindowMaterial.ObserveTopMostLoss(this, () => TopMostLost?.Invoke(this, EventArgs.Empty));
+        ApplyPassThroughVisual();
         UpdateScale();
+    }
+
+    private void ApplyPassThroughVisual()
+    {
+        if (Handle != IntPtr.Zero)
+        {
+            WindowHost.TrySetLayeredVisualState(Handle, _passThrough, _faded ? FadedOpacity : 1.0);
+        }
     }
 
     private void UpdateScale()

@@ -1,7 +1,6 @@
 using System.Security;
 using Microsoft.Win32;
 using Windows.ApplicationModel;
-using Pawland.Native.Interop;
 
 namespace Pawland.Native.Hosting;
 
@@ -56,13 +55,7 @@ public sealed class StartupRegistration
     /// <summary>
     /// 检测当前进程是否运行于 MSIX 打包环境
     /// </summary>
-    public static bool IsPackagedEnvironment()
-    {
-        uint length = 0;
-        int result = HostingInterop.GetCurrentPackageFullName(ref length, IntPtr.Zero);
-        return result != HostingInterop.APPMODEL_ERROR_NO_PACKAGE
-            && (result == HostingInterop.ERROR_SUCCESS || result == HostingInterop.ERROR_INSUFFICIENT_BUFFER);
-    }
+    public static bool IsPackagedEnvironment() => PackageEnvironment.IsPackaged();
 
     /// <summary>
     /// 格式化写入启动项注册表的带引号命令行路径
