@@ -34,8 +34,9 @@ packages/
 *.publishsettings
 *.pubxml.user
 
-# MSIX 打包产物与临时签名证书
+# MSIX 与便携版打包产物及临时签名证书
 packaging/msix/out/
+packaging/portable/out/
 packaging/msix/AppPackages/
 packaging/msix/BundleArtifacts/
 *.msix
