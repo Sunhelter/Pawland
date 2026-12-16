@@ -11,7 +11,9 @@ public sealed class WindowMessageTests
     public void Constants_MatchWin32Values()
     {
         Assert.Equal(0x001A, WindowMessage.SettingChange);
+        Assert.Equal(0x0047, WindowMessage.WindowPosChanged);
         Assert.Equal(0x007E, WindowMessage.DisplayChange);
+        Assert.Equal(0x02B1, WindowMessage.SessionChange);
         Assert.Equal(0x02E0, WindowMessage.DpiChanged);
         Assert.Equal(0x002F, WindowMessage.WorkAreaSettingAction);
     }

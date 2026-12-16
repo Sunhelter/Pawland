@@ -38,6 +38,16 @@ public sealed class WindowHostTests
     }
 
     [Fact]
+    public void TryGetExtendedStyle_WithZeroOrBogusHandle_ReturnsFalse()
+    {
+        Assert.False(WindowHost.TryGetExtendedStyle(IntPtr.Zero, out int zeroStyle));
+        Assert.Equal(0, zeroStyle);
+
+        Assert.False(WindowHost.TryGetExtendedStyle(new IntPtr(0x1234), out int bogusStyle));
+        Assert.Equal(0, bogusStyle);
+    }
+
+    [Fact]
     public void TryMoveTo_WithZeroHandle_ReturnsFalse()
     {
         Assert.False(WindowHost.TryMoveTo(IntPtr.Zero, new PixelPoint(10, 20)));

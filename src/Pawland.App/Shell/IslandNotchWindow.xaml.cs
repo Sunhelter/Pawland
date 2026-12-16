@@ -56,6 +56,8 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
 
     public new event EventHandler? DpiChanged;
 
+    public event EventHandler? TopMostLost;
+
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
     public double Scale { get; private set; } = 1.0;
@@ -129,8 +131,9 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
             Show();
         }
 
-        // 再定位一次避免闪帧。
+        // 再定位一次避免闪帧，并恢复置顶 Z 序。
         MoveTo(position);
+        EnsureTopMost();
     }
 
     public void MoveTo(PixelPoint position)
@@ -138,6 +141,14 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
         if (Handle != IntPtr.Zero)
         {
             WindowHost.TryMoveTo(Handle, position);
+        }
+    }
+
+    public void EnsureTopMost()
+    {
+        if (Handle != IntPtr.Zero)
+        {
+            WindowHost.TrySetTopMost(Handle, topMost: true);
         }
     }
 
@@ -157,6 +168,7 @@ internal sealed partial class IslandNotchWindow : Window, IIslandCapsuleHost
     {
         // 分层窗口与原生 Acrylic 互斥。
         WindowMaterial.MakeNonActivatingToolWindow(this);
+        WindowMaterial.ObserveTopMostLoss(this, () => TopMostLost?.Invoke(this, EventArgs.Empty));
         UpdateScale();
         RebuildSurface();
     }

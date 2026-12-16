@@ -17,6 +17,10 @@ public sealed class ForegroundWindowEventArgs(IntPtr handle) : EventArgs
 /// </summary>
 public sealed class ForegroundWindowWatcher : IDisposable
 {
+    // 仅关注顶层窗口自身的几何变化，过滤光标与子控件的高频事件。
+    private const int ObjIdWindow = 0;
+    private const int ChildIdSelf = 0;
+
     private delegate void WinEventCallback(
         IntPtr hook,
         uint eventType,
@@ -28,39 +32,74 @@ public sealed class ForegroundWindowWatcher : IDisposable
 
     // 必须用字段持有委托，否则托管对象会被回收、原生回调变成野指针。
     private readonly WinEventCallback _callback;
-    private IntPtr _hook;
+    private readonly Func<IntPtr> _getForegroundWindow;
+    private IntPtr _foregroundHook;
+    private IntPtr _locationHook;
     private bool _disposed;
 
-    public ForegroundWindowWatcher() => _callback = OnWinEvent;
+    public ForegroundWindowWatcher()
+        : this(WindowingInterop.GetForegroundWindow)
+    {
+    }
+
+    internal ForegroundWindowWatcher(Func<IntPtr> getForegroundWindow)
+    {
+        _getForegroundWindow = getForegroundWindow;
+        _callback = OnWinEvent;
+    }
 
     // 回调处在系统事件的同步路径上，订阅方只应做轻量转发（例如投递到 UI 线程）。
     public event EventHandler<ForegroundWindowEventArgs>? ForegroundWindowChanged;
 
-    public bool IsActive => _hook != IntPtr.Zero;
+    // 仅在当前前景顶层窗口几何变化时触发，用于感知同窗口进出全屏。
+    public event EventHandler<ForegroundWindowEventArgs>? ForegroundLocationChanged;
+
+    public bool IsActive => _foregroundHook != IntPtr.Zero && _locationHook != IntPtr.Zero;
 
     // 必须在有消息泵的线程（WPF UI 线程）上调用。
     public unsafe bool Start()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_hook != IntPtr.Zero)
+        if (IsActive)
         {
             return true;
         }
 
         var callback = (delegate* unmanaged<IntPtr, uint, IntPtr, int, int, uint, uint, void>)
             Marshal.GetFunctionPointerForDelegate(_callback);
+        uint flags = WindowingInterop.WINEVENT_OUTOFCONTEXT | WindowingInterop.WINEVENT_SKIPOWNPROCESS;
 
-        _hook = WindowingInterop.SetWinEventHook(
+        _foregroundHook = WindowingInterop.SetWinEventHook(
             WindowingInterop.EVENT_SYSTEM_FOREGROUND,
             WindowingInterop.EVENT_SYSTEM_FOREGROUND,
             IntPtr.Zero,
             callback,
             0,
             0,
-            WindowingInterop.WINEVENT_OUTOFCONTEXT | WindowingInterop.WINEVENT_SKIPOWNPROCESS);
+            flags);
 
-        return _hook != IntPtr.Zero;
+        if (_foregroundHook == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        _locationHook = WindowingInterop.SetWinEventHook(
+            WindowingInterop.EVENT_OBJECT_LOCATIONCHANGE,
+            WindowingInterop.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero,
+            callback,
+            0,
+            0,
+            flags);
+
+        if (_locationHook == IntPtr.Zero)
+        {
+            Unhook();
+            return false;
+        }
+
+        return true;
     }
 
     public void Dispose()
@@ -81,13 +120,17 @@ public sealed class ForegroundWindowWatcher : IDisposable
 
     private void Unhook()
     {
-        if (_hook == IntPtr.Zero)
+        if (_locationHook != IntPtr.Zero)
         {
-            return;
+            WindowingInterop.UnhookWinEvent(_locationHook);
+            _locationHook = IntPtr.Zero;
         }
 
-        WindowingInterop.UnhookWinEvent(_hook);
-        _hook = IntPtr.Zero;
+        if (_foregroundHook != IntPtr.Zero)
+        {
+            WindowingInterop.UnhookWinEvent(_foregroundHook);
+            _foregroundHook = IntPtr.Zero;
+        }
     }
 
     // 对外暴露到程序集内部，便于单元测试直接验证异常隔离与句柄过滤。
@@ -107,7 +150,17 @@ public sealed class ForegroundWindowWatcher : IDisposable
 
         try
         {
-            ForegroundWindowChanged?.Invoke(this, new ForegroundWindowEventArgs(hwnd));
+            if (eventType == WindowingInterop.EVENT_SYSTEM_FOREGROUND)
+            {
+                ForegroundWindowChanged?.Invoke(this, new ForegroundWindowEventArgs(hwnd));
+            }
+            else if (eventType == WindowingInterop.EVENT_OBJECT_LOCATIONCHANGE
+                && idObject == ObjIdWindow
+                && idChild == ChildIdSelf
+                && hwnd == _getForegroundWindow())
+            {
+                ForegroundLocationChanged?.Invoke(this, new ForegroundWindowEventArgs(hwnd));
+            }
         }
         catch (Exception)
         {

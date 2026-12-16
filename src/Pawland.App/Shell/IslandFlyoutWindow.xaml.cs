@@ -163,6 +163,7 @@ internal sealed partial class IslandFlyoutWindow : Window
             }
         }
 
+        EnsureTopMost();
         PlayEnterAnimation(direction);
     }
 
@@ -241,6 +242,14 @@ internal sealed partial class IslandFlyoutWindow : Window
         if (Handle != IntPtr.Zero)
         {
             WindowHost.TryMoveTo(Handle, position);
+        }
+    }
+
+    public void EnsureTopMost()
+    {
+        if (Handle != IntPtr.Zero)
+        {
+            WindowHost.TrySetTopMost(Handle, topMost: true);
         }
     }
 

@@ -22,6 +22,9 @@ internal sealed class AppShellController : IDisposable
     // 仅在有展开卡片时运行。
     private static readonly TimeSpan HoverCheckInterval = TimeSpan.FromMilliseconds(60);
 
+    // 置顶位丢失回调的冷却窗口，防止异常外部窗口持续剥离置顶时陷入循环。
+    private static readonly TimeSpan TopMostLossCooldown = TimeSpan.FromMilliseconds(250);
+
     // WS_POPUP，只接收消息。
     private const int PopupWindowStyle = unchecked((int)0x80000000);
 
@@ -39,6 +42,7 @@ internal sealed class AppShellController : IDisposable
     private readonly IslandFlyoutWindow _flyout;
     private readonly IslandGhostWindow _ghost;
     private readonly HwndSource _messageSource;
+    private readonly uint _taskbarCreatedMessage;
     private readonly DispatcherTimer _hoverTimer;
     private readonly ForegroundWindowWatcher _foreground = new();
 
@@ -67,11 +71,16 @@ internal sealed class AppShellController : IDisposable
     private bool _pointerOverCapsule;
     private bool _pointerOverFlyout;
     private bool _cancelKeyRegistered;
+    private bool _sessionRegistered;
+    private bool _foregroundRefreshPending;
+    private bool _fullScreenRefreshPending;
+    private bool _topMostRestorePending;
     private bool _topologyReanchorPending;
     private bool _suppressDpiReanchor;
     private bool _suppressFlyoutDpiSync;
     private bool _settingsDirty;
     private bool _disposed;
+    private TimeSpan _lastTopMostLossRestore = TimeSpan.MinValue;
 
     public AppShellController(PawlandSettings settings, ISettingsStore? store, CapsuleCoordinator capsules)
     {
@@ -112,11 +121,13 @@ internal sealed class AppShellController : IDisposable
             WindowStyle = PopupWindowStyle,
         });
         _messageSource.AddHook(WndProc);
+        _taskbarCreatedMessage = WindowMessage.RegisterTaskbarCreated();
 
         _hoverTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = HoverCheckInterval };
         _hoverTimer.Tick += OnHoverTick;
 
         _foreground.ForegroundWindowChanged += OnForegroundWindowChanged;
+        _foreground.ForegroundLocationChanged += OnForegroundLocationChanged;
 
         _capsules.Updated += OnCapsulesUpdated;
         _capsules.RefreshStateChanged += OnCapsuleRefreshStateChanged;
@@ -146,6 +157,7 @@ internal sealed class AppShellController : IDisposable
             _suppressDpiReanchor = false;
         }
 
+        _sessionRegistered = SessionNotification.TryRegister(_messageSource.Handle);
         _foreground.Start();
         _capsules.Start();
     }
@@ -268,9 +280,16 @@ internal sealed class AppShellController : IDisposable
         _capsules.SetActive(false);
 
         _foreground.ForegroundWindowChanged -= OnForegroundWindowChanged;
+        _foreground.ForegroundLocationChanged -= OnForegroundLocationChanged;
         _foreground.Dispose();
 
         EndCancelHotkey();
+        if (_sessionRegistered)
+        {
+            SessionNotification.TryUnregister(_messageSource.Handle);
+            _sessionRegistered = false;
+        }
+
         _messageSource.RemoveHook(WndProc);
         _messageSource.Dispose();
 
@@ -290,6 +309,7 @@ internal sealed class AppShellController : IDisposable
         capsule.PointerEntered += OnCapsuleEntered;
         capsule.PointerLeft += OnCapsuleLeft;
         capsule.DpiChanged += OnCapsuleDpiChanged;
+        capsule.TopMostLost += OnCapsuleTopMostLost;
     }
 
     private void DetachCapsule(IIslandCapsuleHost capsule)
@@ -300,6 +320,7 @@ internal sealed class AppShellController : IDisposable
         capsule.PointerEntered -= OnCapsuleEntered;
         capsule.PointerLeft -= OnCapsuleLeft;
         capsule.DpiChanged -= OnCapsuleDpiChanged;
+        capsule.TopMostLost -= OnCapsuleTopMostLost;
     }
 
     private IIslandCapsuleHost ChooseHost(IslandAppearance appearance)
@@ -862,9 +883,56 @@ internal sealed class AppShellController : IDisposable
     // ---------- 前台切换与全屏避让 ----------
 
     private void OnForegroundWindowChanged(object? sender, ForegroundWindowEventArgs e)
+        => ScheduleForegroundRefresh();
+
+    private void OnForegroundLocationChanged(object? sender, ForegroundWindowEventArgs e)
+        => ScheduleFullScreenRefresh();
+
+    private void ScheduleForegroundRefresh()
     {
-        // 只投递，判定放到下一轮消息。
-        _dispatcher.BeginInvoke(RefreshForegroundState, DispatcherPriority.Background);
+        if (_disposed || _foregroundRefreshPending)
+        {
+            return;
+        }
+
+        // 只投递并合并同轮事件，判定放到下一轮消息。
+        _foregroundRefreshPending = true;
+        _dispatcher.BeginInvoke(ExecutePendingForegroundRefresh, DispatcherPriority.Background);
+    }
+
+    private void ScheduleFullScreenRefresh()
+    {
+        if (_disposed || _fullScreenRefreshPending)
+        {
+            return;
+        }
+
+        _fullScreenRefreshPending = true;
+        _dispatcher.BeginInvoke(ExecutePendingFullScreenRefresh, DispatcherPriority.Background);
+    }
+
+    private void ExecutePendingForegroundRefresh()
+    {
+        _foregroundRefreshPending = false;
+        RefreshForegroundState();
+    }
+
+    private void ExecutePendingFullScreenRefresh()
+    {
+        _fullScreenRefreshPending = false;
+        if (_disposed)
+        {
+            return;
+        }
+
+        bool coversIsland = IsForegroundFullScreenOnIslandMonitor();
+        if (coversIsland == _suppressedByFullScreen)
+        {
+            return;
+        }
+
+        _suppressedByFullScreen = coversIsland;
+        RefreshIslandVisibility();
     }
 
     private void RefreshForegroundState()
@@ -876,17 +944,80 @@ internal sealed class AppShellController : IDisposable
 
         CloseFlyout();
 
-        uint processId = (uint)Environment.ProcessId;
-        bool coversIsland = FullScreenDetector.TryProbeForeground(processId, out FullScreenProbe probe)
-            && CoversIslandMonitor(probe.Monitor);
-
+        bool coversIsland = IsForegroundFullScreenOnIslandMonitor();
         if (coversIsland == _suppressedByFullScreen)
         {
+            if (!_suppressedByFullScreen)
+            {
+                EnsureIslandTopMost();
+            }
+
             return;
         }
 
         _suppressedByFullScreen = coversIsland;
         RefreshIslandVisibility();
+    }
+
+    private bool IsForegroundFullScreenOnIslandMonitor()
+    {
+        uint processId = (uint)Environment.ProcessId;
+        return FullScreenDetector.TryProbeForeground(processId, out FullScreenProbe probe)
+            && CoversIslandMonitor(probe.Monitor);
+    }
+
+    private void OnCapsuleTopMostLost(object? sender, EventArgs e)
+    {
+        if (_disposed
+            || !ReferenceEquals(sender, _capsule)
+            || _suppressedByFullScreen
+            || _topMostRestorePending)
+        {
+            return;
+        }
+
+        TimeSpan now = _clock.Elapsed;
+        if (_lastTopMostLossRestore != TimeSpan.MinValue && now - _lastTopMostLossRestore < TopMostLossCooldown)
+        {
+            return;
+        }
+
+        _topMostRestorePending = true;
+        _dispatcher.BeginInvoke(ExecutePendingTopMostRestore, DispatcherPriority.Background);
+    }
+
+    private void ExecutePendingTopMostRestore()
+    {
+        _topMostRestorePending = false;
+        if (_disposed || _suppressedByFullScreen)
+        {
+            return;
+        }
+
+        // 先复检全屏状态：若系统因前景全屏降级置顶，应立即隐藏而非覆盖全屏画面。
+        if (IsForegroundFullScreenOnIslandMonitor())
+        {
+            _suppressedByFullScreen = true;
+            RefreshIslandVisibility();
+            return;
+        }
+
+        _lastTopMostLossRestore = _clock.Elapsed;
+        EnsureIslandTopMost();
+    }
+
+    private void EnsureIslandTopMost()
+    {
+        if (_disposed || _suppressedByFullScreen)
+        {
+            return;
+        }
+
+        _capsule.EnsureTopMost();
+        if (_flyout.IsVisible)
+        {
+            _flyout.EnsureTopMost();
+        }
     }
 
     private bool CoversIslandMonitor(PixelRect fullScreenMonitor)
@@ -920,6 +1051,16 @@ internal sealed class AppShellController : IDisposable
         {
             CancelDrag();
             handled = true;
+        }
+        else if (_taskbarCreatedMessage != 0 && unchecked((uint)msg) == _taskbarCreatedMessage)
+        {
+            // 资源管理器重启后任务栏会重建，需重新校验并恢复灵动岛置顶。
+            ScheduleForegroundRefresh();
+            handled = true;
+        }
+        else if (SessionNotification.IsSessionResumeMessage(msg, wParam))
+        {
+            ScheduleForegroundRefresh();
         }
         else if (WindowMessage.IsDisplayTopologyChange(msg, wParam))
         {
@@ -1012,6 +1153,7 @@ internal sealed class AppShellController : IDisposable
             try
             {
                 _capsule.MoveTo(_islandPosition);
+                EnsureIslandTopMost();
             }
             finally
             {

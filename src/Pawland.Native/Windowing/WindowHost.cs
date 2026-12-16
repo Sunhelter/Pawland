@@ -15,7 +15,11 @@ public static class WindowMessage
 
     public const int SettingChange = WindowingInterop.WM_SETTINGCHANGE;
 
+    public const int WindowPosChanged = WindowingInterop.WM_WINDOWPOSCHANGED;
+
     public const int DisplayChange = WindowingInterop.WM_DISPLAYCHANGE;
+
+    public const int SessionChange = WindowingInterop.WM_WTSSESSION_CHANGE;
 
     public const int DpiChanged = WindowingInterop.WM_DPICHANGED;
 
@@ -33,6 +37,11 @@ public static class WindowMessage
     /// </summary>
     public static bool IsDisplayTopologyChange(int message, IntPtr wParam)
         => message == DisplayChange || IsWorkAreaSettingChange(message, wParam);
+
+    /// <summary>
+    /// 注册资源管理器重启后的任务栏重建广播消息号
+    /// </summary>
+    public static uint RegisterTaskbarCreated() => NativeMethods.RegisterWindowMessage("TaskbarCreated");
 }
 
 /// <summary>
@@ -265,6 +274,23 @@ public static class WindowHost
 
         int? value = ReadStyle(handle, WindowingInterop.GWL_STYLE);
         style = value ?? 0;
+
+        return value.HasValue;
+    }
+
+    /// <summary>
+    /// 读取窗口当前扩展样式位
+    /// </summary>
+    public static bool TryGetExtendedStyle(IntPtr handle, out int exStyle)
+    {
+        if (handle == IntPtr.Zero)
+        {
+            exStyle = 0;
+            return false;
+        }
+
+        int? value = ReadStyle(handle, WindowingInterop.GWL_EXSTYLE);
+        exStyle = value ?? 0;
 
         return value.HasValue;
     }
