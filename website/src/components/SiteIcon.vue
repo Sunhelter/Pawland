@@ -70,9 +70,12 @@ withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 })
       <path d="M9.5 6l6 6-6 6" />
     </template>
     <template v-else-if="name === 'store'">
-      <path d="M4 9l1.5-5h13L20 9" />
-      <path d="M5 9v11h14V9" />
-      <path d="M9 20v-5h6v5" />
+      <path d="M8.75 7V6a3.25 3.25 0 0 1 6.5 0v1" />
+      <rect x="3.5" y="7" width="17" height="14" rx="2" />
+      <rect x="8.5" y="10.5" width="3.1" height="3.1" fill="currentColor" stroke="none" />
+      <rect x="12.4" y="10.5" width="3.1" height="3.1" fill="currentColor" stroke="none" />
+      <rect x="8.5" y="14.4" width="3.1" height="3.1" fill="currentColor" stroke="none" />
+      <rect x="12.4" y="14.4" width="3.1" height="3.1" fill="currentColor" stroke="none" />
     </template>
     <template v-else-if="name === 'archive'">
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />

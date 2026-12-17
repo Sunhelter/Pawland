@@ -6,9 +6,32 @@
 
 **屏幕边缘的 Windows 原生灵动岛，抬眼查看实时天气与多平台模型用量。**
 
-[官方网站](https://pawland.yysubs.com) · [Microsoft Store](https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK) · [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) · [反馈问题](https://github.com/Sunhelter/Pawland/issues) · [开发路线图](./ROADMAP.md)
-
-<br />
+<p>
+  <a href="https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/zh-cn%20light.svg" />
+    <img src="https://get.microsoft.com/images/zh-cn%20dark.svg" alt="从 Microsoft 获取 Pawland" height="44" />
+  </picture>
+  </a>&nbsp;
+  <a href="https://github.com/Sunhelter/Pawland/releases">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/badges/releases-light.svg" />
+    <img src="assets/badges/releases-dark.svg" alt="GitHub Releases 便携版下载" height="44" />
+  </picture>
+  </a>&nbsp;
+  <a href="https://pawland.yysubs.com">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/badges/website-light.svg" />
+    <img src="assets/badges/website-dark.svg" alt="访问 Pawland 官方网站" height="44" />
+  </picture>
+  </a>&nbsp;
+  <a href="https://github.com/Sunhelter/Pawland/issues">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/badges/issues-light.svg" />
+    <img src="assets/badges/issues-dark.svg" alt="前往 GitHub Issues 反馈问题" height="44" />
+  </picture>
+  </a>
+</p>
 
 <img src="assets/showcase/01-hero.jpg" alt="Pawland · 爪爪岛 — 屏幕边缘的原生灵动岛" width="100%" />
 
@@ -51,6 +74,15 @@ Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它�
 <img src="assets/showcase/05-privacy-local.jpg" alt="凭据留在本机，零遥测更安心" width="100%" />
 
 ## 获取与使用
+
+<p>
+  <a href="https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/zh-cn%20light.svg" />
+    <img src="https://get.microsoft.com/images/zh-cn%20dark.svg" alt="从 Microsoft 获取 Pawland" height="44" />
+  </picture>
+  </a>
+</p>
 
 - **系统要求**：Windows 10（1903 及以上）或 Windows 11（64 位）
 - **安装应用**：推荐通过 [Microsoft Store](https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK) 一键安装，或前往 [官方网站](https://pawland.yysubs.com) / [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) 下载免安装便携版

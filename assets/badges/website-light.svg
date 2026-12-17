@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="116" height="44" viewBox="0 0 116 44" fill="none">
+  <rect x="1" y="1" width="114" height="42" rx="4" fill="#FDFDFD"/>
+  <rect x="0.5" y="0.5" width="115" height="43" rx="4.5" stroke="#000000" stroke-opacity="0.08"/>
+  <g transform="translate(10, 10.6) scale(0.95)" stroke="#C2410C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="9"/>
+    <ellipse cx="12" cy="12" rx="4" ry="9"/>
+    <path d="M3.5 9h17M3.5 15h17"/>
+  </g>
+  <text x="40" y="16.5" fill="#5A5A5A" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif" font-size="9" font-weight="400">访问项目</text>
+  <text x="40" y="32" fill="#1B1B1B" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif" font-size="14" font-weight="600">官方网站</text>
+</svg>
