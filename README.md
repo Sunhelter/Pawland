@@ -6,7 +6,7 @@
 
 **屏幕边缘的 Windows 原生灵动岛，抬眼查看实时天气与多平台模型用量。**
 
-[官方网站](https://pawland.yysubs.com) · [下载发布](https://github.com/Sunhelter/Pawland/releases) · [反馈问题](https://github.com/Sunhelter/Pawland/issues) · [开发路线图](./ROADMAP.md)
+[官方网站](https://pawland.yysubs.com) · [Microsoft Store](https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK) · [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) · [反馈问题](https://github.com/Sunhelter/Pawland/issues) · [开发路线图](./ROADMAP.md)
 
 <br />
 
@@ -53,7 +53,7 @@ Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它�
 ## 获取与使用
 
 - **系统要求**：Windows 10（1903 及以上）或 Windows 11（64 位）
-- **安装应用**：前往 [官方网站](https://pawland.yysubs.com) 或 [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) 获取最新安装包或便携版
+- **安装应用**：推荐通过 [Microsoft Store](https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK) 一键安装，或前往 [官方网站](https://pawland.yysubs.com) / [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) 下载免安装便携版
 - **同步网页端模型用量**（可选）：在浏览器安装「篡改猴」扩展与 [Pawland 额度同步桥接](./script/README.md)，随后在 Pawland 设置的「模型用量」页点击「一键配对」即可自动同步
 
 > **关于桌面小猫**：桌面小猫功能正在重新设计，将在后续版本中回归，进展见 [开发路线图](./ROADMAP.md)。

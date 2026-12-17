@@ -70,7 +70,14 @@ const summaryItems = [
           </p>
           <ul class="doc-list">
             <li>
-              <strong>Microsoft Store 商店版：</strong>通过微软商店一键安装，支持自动更新与系统托管开机自启动，配置文件由应用沙盒统一管理。
+              <strong>Microsoft Store 商店版：</strong>前往
+              <a
+                :href="site.storeUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="doc-link"
+              >Microsoft Store</a>
+              一键安装，支持自动更新与系统托管开机自启动，配置文件由应用沙盒统一管理。
             </li>
             <li>
               <strong>GitHub Releases 免安装便携版：</strong>前往

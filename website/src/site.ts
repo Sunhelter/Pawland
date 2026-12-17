@@ -11,8 +11,7 @@ export const site = {
   repo: REPO,
   releasesUrl: `${REPO}/releases`,
   issues: `${REPO}/issues`,
-  /** Microsoft Store 过审后回填正式商店直链 */
-  storeUrl: '',
+  storeUrl: 'https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK',
   userscriptUrl: 'https://greasyfork.org/zh-CN/scripts/608986',
   inspiredBy: [
     { name: 'xiaotang-daozai', url: 'https://github.com/Renly1994/xiaotang-daozai' },

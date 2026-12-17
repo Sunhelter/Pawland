@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { VfkAnchorButton } from '@yysubs/vue-fluent-kit/anchor-button'
 import { VfkBadge } from '@yysubs/vue-fluent-kit/badge'
-import { VfkButton } from '@yysubs/vue-fluent-kit/button'
 import { VfkTag } from '@yysubs/vue-fluent-kit/tag'
 import { site } from '../site'
 import SiteIcon from './SiteIcon.vue'
@@ -11,7 +10,7 @@ import SiteIcon from './SiteIcon.vue'
   <section id="download" class="download" aria-labelledby="download-title">
     <div class="download-heading">
       <span class="eyebrow mono">GET PAWLAND</span>
-      <h2 id="download-title" class="download-title">下载安装 v1.0.0</h2>
+      <h2 id="download-title" class="download-title">下载安装 {{ site.version }}</h2>
     </div>
 
     <div class="download-grid">
@@ -28,7 +27,6 @@ import SiteIcon from './SiteIcon.vue'
         </header>
         <footer class="download-card-footer">
           <VfkAnchorButton
-            v-if="site.storeUrl"
             :href="site.storeUrl"
             target="_blank"
             rel="noopener noreferrer"
@@ -40,12 +38,6 @@ import SiteIcon from './SiteIcon.vue'
             </template>
             前往 Microsoft Store
           </VfkAnchorButton>
-          <VfkButton v-else appearance="primary" disabled class="paw-button store-button">
-            <template #start>
-              <SiteIcon name="store" :size="18" />
-            </template>
-            前往 Microsoft Store（即将上架）
-          </VfkButton>
         </footer>
       </article>
 
@@ -56,7 +48,7 @@ import SiteIcon from './SiteIcon.vue'
           </div>
           <h3 class="download-card-title">GitHub Releases 便携版（x64 ZIP）</h3>
           <p class="download-card-desc">
-            解压即用免安装，支持自定义配置目录随身携带（需本机已安装 .NET 10 Desktop Runtime）。
+            解压即用免安装，已内置 .NET 10 运行时，支持自定义配置目录随身携带。
           </p>
         </header>
         <footer class="download-card-footer">

@@ -47,7 +47,3 @@ website/
         ├── PrivacyPage.vue     # 隐私政策页（/privacy）
         └── SupportPage.vue     # 使用支持页（/support）
 ```
-
-## 待办
-
-- Microsoft Store 过审后在 `src/site.ts` 回填 `storeUrl` 正式商店直链，下载卡片按钮会自动启用。
