@@ -68,10 +68,11 @@ Pawland/
 - **代码、注释与文案详细标准**：见 [docs/coding-and-copy-standards.md](./docs/coding-and-copy-standards.md)（涵盖工程红线细则、禁用口语与底层术语表、统一术语表及 `「」` 引号与句末句号规则）。
 - **核心与平台解耦**：动画物理（如 `Spring`）、状态流转和设置模型尽量放在 `Pawland.Core`，确保不启动 GUI 也能直接跑单元测试。
 - **分支与提交**：
-  - `main` 保持随时可编译、可运行；新功能使用 `feat/<topic>`，修复使用 `fix/<topic>`，文档使用 `docs/<topic>`。
+  - `main` 保持随时可编译、可运行并与正式发布版本对应；日常迭代先推进至 `dev`（或由 `dev` 切出 `feat/<topic>`、`fix/<topic>`、`docs/<topic>`），待正式发版时再合入 `main`。
   - Git 提交信息及 Squash Merge 合并提交均遵循 Conventional Commits，使用简体中文单行标题且不写 body（如 `feat(island): 新增亚克力展开卡片`、`fix(native): 修复悬停时误抢焦点`）；PR 标题同口径，PR 正文简明说明改动要点与验证结果。
   - 合并 PR 时统一使用 **Squash Merge**，并在合并后删除远程与本地对应的功能/修复分支。
   - 每次提交前至少通过 `dotnet build` 与 `dotnet test`；CI 同样会跑这两步（`.github/workflows/build.yml`）。
+  - **UI 改动必须打包实机测试**：凡涉及界面布局、文案、主题样式、图标或交互流程的改动，在单元测试通过后，必须使用 `packaging/msix/build-msix.ps1` 打包并签名 MSIX 测试包，在真机侧载安装验证显示与交互效果无误后再提交；连续多轮本地测试时通过 `-Version Major.Minor.Build.Revision` 递增第 4 段修订号（如 `1.0.1.0` → `1.0.1.1`），`Directory.Build.props` 仍保持三段语义版本。
 
 ## 6. 常用命令（仓库初始化后）
 
@@ -87,6 +88,9 @@ dotnet test --project tests/Pawland.Native.Tests -c Release
 
 # 运行主程序
 dotnet run --project src/Pawland.App
+
+# 打包本地自签名 MSIX 测试包（连续测试时递增第 4 段修订号）
+.\packaging\msix\build-msix.ps1 -Configuration Release -Version 1.0.1.0 -Sign
 
 # 发布单文件（win-x64）
 dotnet publish src/Pawland.App -c Release -r win-x64 --self-contained false
