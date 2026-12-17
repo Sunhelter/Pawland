@@ -45,7 +45,7 @@ public sealed class GeminiWebQuotaProviderTests
         Assert.Equal(TimeSpan.FromHours(7) + TimeSpan.FromMinutes(36), snapshot.Windows[0].ResetCountdown);
         Assert.Equal(ResetTimePrecision.Second, snapshot.Windows[0].ResetPrecision);
 
-        Assert.Equal("本周", snapshot.Windows[1].Label);
+        Assert.Equal("每周", snapshot.Windows[1].Label);
         Assert.Equal(97.0, snapshot.Windows[1].RemainingPercent!.Value, 6);
         Assert.Equal(new DateTimeOffset(2026, 12, 8, 13, 36, 0, TimeSpan.FromHours(8)), snapshot.Windows[1].ResetsAt);
     }
@@ -62,7 +62,7 @@ public sealed class GeminiWebQuotaProviderTests
 
         Assert.True(result.Snapshot.Succeeded);
         QuotaWindow window = Assert.Single(result.Snapshot.Windows);
-        Assert.Equal("本周", window.Label);
+        Assert.Equal("每周", window.Label);
         Assert.Equal(50.0, window.RemainingPercent!.Value, 6);
         Assert.Null(window.ResetsAt);
         Assert.Null(window.ResetCountdown);

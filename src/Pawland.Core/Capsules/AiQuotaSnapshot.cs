@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Pawland.Core.AiQuota.Providers;
 
 namespace Pawland.Core.Capsules;
 
@@ -190,7 +191,7 @@ public sealed class AiQuotaSnapshot
             }
         }
 
-        return visible;
+        return AntigravityWebQuotaProvider.OrderWindowsByPeriod(visible);
     }
 
     /// <summary>

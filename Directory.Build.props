@@ -10,7 +10,7 @@
     <!-- 让 .editorconfig 中的 IDE 代码风格规则参与构建，而不只是在 IDE 里提示。 -->
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <Deterministic>true</Deterministic>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Authors>Pawland Contributors</Authors>
     <Company>Pawland</Company>
     <Product>Pawland</Product>

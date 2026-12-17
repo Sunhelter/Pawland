@@ -35,7 +35,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     public const string FiveHourPool = "GXU_FIVE_HOURLY";
     public const string WeeklyPool = "GXU_WEEKLY";
     public const string FiveHourLabel = "5 小时";
-    public const string WeeklyLabel = "本周";
+    public const string WeeklyLabel = "每周";
 
     public const string ExpiredHint = "请在浏览器中重新登录 gemini.google.com 后重新同步。";
 
@@ -166,7 +166,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
                     : string.Empty;
 
                 return new(
-                    snapshot.AsFailure($"Gemini 额度接口未返回 5 小时或本周额度{hint}，接口结构可能已变更。"),
+                    snapshot.AsFailure($"Gemini 额度接口未返回 5 小时或每周额度{hint}，接口结构可能已变更。"),
                     GeminiSessionState.Unknown);
             }
 
@@ -217,7 +217,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             }
         }
 
-        // 固定顺序：5 小时在前、本周在后，与界面上的短窗优先展示一致。
+        // 固定顺序：5 小时在前、每周在后，与界面上的短窗优先展示一致。
         if (fiveHour is not null)
         {
             windows.Add(fiveHour);

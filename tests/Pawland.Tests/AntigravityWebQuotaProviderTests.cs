@@ -25,24 +25,40 @@ public sealed class AntigravityWebQuotaProviderTests
         Assert.Equal(4, snapshot.Windows.Count);
 
         Assert.Equal("Gemini Models", snapshot.Windows[0].Group);
-        Assert.Equal("Weekly Limit Remaining", snapshot.Windows[0].Label);
-        Assert.Equal(91.405976, snapshot.Windows[0].RemainingPercent!.Value, 6);
-        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796722809), snapshot.Windows[0].ResetsAt);
+        Assert.Equal(AntigravityWebQuotaProvider.FiveHourLabel, snapshot.Windows[0].Label);
+        Assert.Equal(91.961884, snapshot.Windows[0].RemainingPercent!.Value, 6);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796219292), snapshot.Windows[0].ResetsAt);
         Assert.Equal(ResetTimePrecision.Second, snapshot.Windows[0].ResetPrecision);
 
-        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[1].Label);
-        Assert.Equal(91.961884, snapshot.Windows[1].RemainingPercent!.Value, 6);
-        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796219292), snapshot.Windows[1].ResetsAt);
+        Assert.Equal(AntigravityWebQuotaProvider.WeeklyLabel, snapshot.Windows[1].Label);
+        Assert.Equal(91.405976, snapshot.Windows[1].RemainingPercent!.Value, 6);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796722809), snapshot.Windows[1].ResetsAt);
 
+        // 只有比例、没有重置信息的那一条（5 小时排在同组每周之前）：剩余 100%，重置字段留空。
         Assert.Equal("Claude and GPT models", snapshot.Windows[2].Group);
-        Assert.Equal(34.84154, snapshot.Windows[2].RemainingPercent!.Value, 6);
+        Assert.Equal(AntigravityWebQuotaProvider.FiveHourLabel, snapshot.Windows[2].Label);
+        Assert.Equal(100.0, snapshot.Windows[2].RemainingPercent!.Value, 6);
+        Assert.Null(snapshot.Windows[2].ResetsAt);
+        Assert.Null(snapshot.Windows[2].ResetCountdown);
+        Assert.Equal(ResetTimePrecision.Unknown, snapshot.Windows[2].ResetPrecision);
 
-        // 只有比例、没有重置信息的那一条：剩余 100%，重置字段留空。
-        Assert.Equal("Five Hour Limit Remaining", snapshot.Windows[3].Label);
-        Assert.Equal(100.0, snapshot.Windows[3].RemainingPercent!.Value, 6);
-        Assert.Null(snapshot.Windows[3].ResetsAt);
-        Assert.Null(snapshot.Windows[3].ResetCountdown);
-        Assert.Equal(ResetTimePrecision.Unknown, snapshot.Windows[3].ResetPrecision);
+        Assert.Equal("Claude and GPT models", snapshot.Windows[3].Group);
+        Assert.Equal(AntigravityWebQuotaProvider.WeeklyLabel, snapshot.Windows[3].Label);
+        Assert.Equal(34.84154, snapshot.Windows[3].RemainingPercent!.Value, 6);
+    }
+
+    [Fact]
+    public void ParseQuotaSummary_NormalizesUnknownPeriodAndStripsRemainingSuffix()
+    {
+        AiQuotaSnapshot snapshot = AntigravityWebQuotaProvider.ParseQuotaSummary(
+            """[[[null,[[[["a","Weekly Limit Remaining",null,0.8],["b","Five Hour Limit Remaining","",0.7],["c","Daily Limit Remaining","daily",0.6]],"Gemini Models"]],"note"]]]""",
+            Now);
+
+        Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
+        Assert.Equal(3, snapshot.Windows.Count);
+        Assert.Equal(AntigravityWebQuotaProvider.FiveHourLabel, snapshot.Windows[0].Label);
+        Assert.Equal(AntigravityWebQuotaProvider.WeeklyLabel, snapshot.Windows[1].Label);
+        Assert.Equal("Daily Limit", snapshot.Windows[2].Label);
     }
 
     [Fact]

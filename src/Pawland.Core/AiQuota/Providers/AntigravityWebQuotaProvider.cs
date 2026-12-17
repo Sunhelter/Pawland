@@ -9,6 +9,12 @@ namespace Pawland.Core.AiQuota.Providers;
 /// </summary>
 public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
 {
+    public const string WeeklyLabel = "每周";
+    public const string FiveHourLabel = "5 小时";
+
+    private const string DefaultGroupName = "Gemini Models";
+    private const string RemainingSuffix = " Remaining";
+
     public AiQuotaProviderKind Kind => AiQuotaProviderKind.AntigravityWeb;
 
     public string DisplayName => "Antigravity";
@@ -74,6 +80,8 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
         List<QuotaWindow> windows,
         DateTimeOffset fetchedAt)
     {
+        var groupWindows = new List<QuotaWindow>();
+
         foreach (JsonElement entry in entries.EnumerateArray())
         {
             if (entry.ValueKind != JsonValueKind.Array || entry.GetArrayLength() < 4)
@@ -81,12 +89,12 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
                 continue;
             }
 
-            string label = entry[1].ValueKind == JsonValueKind.String
+            string rawLabel = entry[1].ValueKind == JsonValueKind.String
                 ? entry[1].GetString() ?? string.Empty
                 : string.Empty;
 
             // 第 4 项是剩余比例（0–1）：0.914 → 剩 91.4%。缺值时跳过，不补 0。
-            if (label.Length == 0
+            if (string.IsNullOrWhiteSpace(rawLabel)
                 || entry[3].ValueKind != JsonValueKind.Number
                 || !entry[3].TryGetDouble(out double ratio)
                 || !double.IsFinite(ratio))
@@ -94,10 +102,14 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
                 continue;
             }
 
+            string? period = entry[2].ValueKind == JsonValueKind.String
+                ? entry[2].GetString()
+                : null;
+
             QuotaWindow window = new()
             {
                 Group = groupName.Length > 0 ? groupName : null,
-                Label = label,
+                Label = NormalizeLabel(rawLabel, period),
                 RemainingPercent = Math.Clamp(ratio, 0.0, 1.0) * 100.0,
             };
 
@@ -115,8 +127,99 @@ public sealed class AntigravityWebQuotaProvider : IAiQuotaProvider
                     : null;
             }
 
-            windows.Add(window);
+            groupWindows.Add(window);
         }
+
+        // 与 Gemini 保持一致：短周期（5 小时）在前、每周在后。
+        windows.AddRange(OrderWindowsByPeriod(groupWindows));
+    }
+
+    internal static bool IsOmittedDisplayGroup(string? group)
+        => !string.IsNullOrWhiteSpace(group)
+            && string.Equals(group.Trim(), DefaultGroupName, StringComparison.OrdinalIgnoreCase);
+
+    internal static List<QuotaWindow> OrderWindowsByPeriod(IReadOnlyList<QuotaWindow> source)
+    {
+        var rolling = new List<QuotaWindow>(source.Count);
+        var weekly = new List<QuotaWindow>(source.Count);
+        var others = new List<QuotaWindow>(source.Count);
+
+        foreach (QuotaWindow window in source)
+        {
+            switch (QuotaWindowClassifier.Classify(window))
+            {
+                case QuotaWindowRole.Rolling:
+                    rolling.Add(window);
+                    break;
+                case QuotaWindowRole.Weekly:
+                    weekly.Add(window);
+                    break;
+                default:
+                    others.Add(window);
+                    break;
+            }
+        }
+
+        var ordered = new List<QuotaWindow>(source.Count);
+        ordered.AddRange(rolling);
+        ordered.AddRange(weekly);
+        ordered.AddRange(others);
+        return ordered;
+    }
+
+    internal static string NormalizeCachedLabel(string label)
+    {
+        string trimmed = label.Trim();
+        if (trimmed.Equals("Weekly Limit Remaining", StringComparison.OrdinalIgnoreCase))
+        {
+            return WeeklyLabel;
+        }
+
+        if (trimmed.Equals("Five Hour Limit Remaining", StringComparison.OrdinalIgnoreCase))
+        {
+            return FiveHourLabel;
+        }
+
+        return trimmed;
+    }
+
+    // 界面统一按已用比例渲染进度条与数值，将接口原生的「Remaining」英文标签转为中性中文周期名。
+    private static string NormalizeLabel(string rawLabel, string? period)
+    {
+        if (string.Equals(period, "weekly", StringComparison.OrdinalIgnoreCase))
+        {
+            return WeeklyLabel;
+        }
+
+        if (string.Equals(period, "5h", StringComparison.OrdinalIgnoreCase))
+        {
+            return FiveHourLabel;
+        }
+
+        string trimmed = rawLabel.Trim();
+        if (trimmed.Contains("weekly", StringComparison.OrdinalIgnoreCase))
+        {
+            return WeeklyLabel;
+        }
+
+        if (trimmed.Contains("five hour", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("5-hour", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Contains("5 hour", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("5h", StringComparison.OrdinalIgnoreCase))
+        {
+            return FiveHourLabel;
+        }
+
+        if (trimmed.EndsWith(RemainingSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            string stripped = trimmed[..^RemainingSuffix.Length].Trim();
+            if (stripped.Length > 0)
+            {
+                return stripped;
+            }
+        }
+
+        return trimmed;
     }
 
     private static bool TryReadEpoch(JsonElement container, out DateTimeOffset value)

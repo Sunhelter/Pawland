@@ -447,7 +447,7 @@ public static class AiQuotaSettingsText
                 continue;
             }
 
-            string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;
+            string label = FormatWindowLabel(window);
 
             if (window.RemainingPercent is double percent && double.IsFinite(percent))
             {
@@ -502,8 +502,9 @@ public static class AiQuotaSettingsText
     {
         ArgumentNullException.ThrowIfNull(window);
 
-        string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;
-        if (!string.IsNullOrWhiteSpace(window.Group))
+        string label = FormatWindowLabel(window);
+        if (!string.IsNullOrWhiteSpace(window.Group)
+            && !AntigravityWebQuotaProvider.IsOmittedDisplayGroup(window.Group))
         {
             label = string.Concat(window.Group, " · ", label);
         }
@@ -516,6 +517,19 @@ public static class AiQuotaSettingsText
         string reset = FormatResetPoint(window, now);
 
         return reset.Length == 0 ? label : string.Concat(label, " · ", reset);
+    }
+
+    private static string FormatWindowLabel(QuotaWindow window)
+    {
+        if (string.IsNullOrWhiteSpace(window.Label))
+        {
+            return "额度";
+        }
+
+        string normalized = AntigravityWebQuotaProvider.NormalizeCachedLabel(window.Label);
+        return string.Equals(normalized, "本周", StringComparison.Ordinal)
+            ? GeminiWebQuotaProvider.WeeklyLabel
+            : normalized;
     }
 
     private static string FormatPercentWithTotal(QuotaWindow window, double remainingPercent)

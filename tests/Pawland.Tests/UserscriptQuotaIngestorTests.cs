@@ -1,5 +1,6 @@
 using System.Net;
 using Pawland.Core.AiQuota.Bridge;
+using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 
 namespace Pawland.Tests;
@@ -121,7 +122,10 @@ public sealed class UserscriptQuotaIngestorTests
         Assert.Equal(AiQuotaProviderKind.AntigravityWeb, snapshot.Provider);
         Assert.Equal(4, snapshot.Windows.Count);
         Assert.Equal("Gemini Models", snapshot.Windows[0].Group);
-        Assert.Equal(91.405976, snapshot.Windows[0].RemainingPercent!.Value, 6);
+        Assert.Equal(AntigravityWebQuotaProvider.FiveHourLabel, snapshot.Windows[0].Label);
+        Assert.Equal(91.961884, snapshot.Windows[0].RemainingPercent!.Value, 6);
+        Assert.Equal(AntigravityWebQuotaProvider.WeeklyLabel, snapshot.Windows[1].Label);
+        Assert.Equal(91.405976, snapshot.Windows[1].RemainingPercent!.Value, 6);
     }
 
     [Fact]

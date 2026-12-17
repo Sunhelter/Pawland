@@ -822,6 +822,47 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
+    public void FormatWindowText_NormalizesCachedAntigravityRemainingLabels()
+    {
+        var weekly = new QuotaWindow
+        {
+            Group = "Gemini Models",
+            Label = "Weekly Limit Remaining",
+            RemainingPercent = 80.0,
+        };
+        var fiveHour = new QuotaWindow
+        {
+            Group = "Gemini Models",
+            Label = "Five Hour Limit Remaining",
+            RemainingPercent = 92.0,
+        };
+        var snapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AntigravityWeb,
+            Windows = [weekly, fiveHour],
+        };
+
+        Assert.Equal("每周", AiQuotaSettingsText.FormatWindowCaption(weekly, Now));
+        Assert.Equal("5 小时", AiQuotaSettingsText.FormatWindowCaption(fiveHour, Now));
+        Assert.Equal("5 小时 8% · 每周 20%", AiQuotaSettingsText.FormatWindowSummary(snapshot));
+
+        var customGroup = new QuotaWindow
+        {
+            Group = "server-tool-search",
+            Label = "本月",
+            RemainingPercent = 75.0,
+        };
+        Assert.Equal("server-tool-search · 本月", AiQuotaSettingsText.FormatWindowCaption(customGroup, Now));
+
+        var legacyGeminiWeekly = new QuotaWindow
+        {
+            Label = "本周",
+            RemainingPercent = 99.0,
+        };
+        Assert.Equal("每周", AiQuotaSettingsText.FormatWindowCaption(legacyGeminiWeekly, Now));
+    }
+
+    [Fact]
     public void SetProviderEnabled_TogglesEachKnownKind()
     {
         var settings = new AiQuotaSettings
