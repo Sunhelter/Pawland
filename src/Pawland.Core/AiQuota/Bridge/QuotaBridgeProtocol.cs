@@ -313,6 +313,10 @@ public sealed class QuotaBridgeAccountItem
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? AuthUser { get; set; }
 
+    [JsonPropertyName("avatarUrl")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AvatarUrl { get; init; }
+
     public bool Enabled { get; set; }
 
     public DateTimeOffset? LastSyncAt { get; set; }
@@ -334,6 +338,9 @@ public sealed class QuotaBridgeDiscoveredGoogleAccount
     public string Email { get; set; } = string.Empty;
 
     public string DisplayName { get; set; } = string.Empty;
+
+    [JsonPropertyName("avatarUrl")]
+    public string? AvatarUrl { get; init; }
 }
 
 /// <summary>

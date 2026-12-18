@@ -947,6 +947,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 Label = _capsules.GetAccountLabel(key),
                 AccountHint = account?.GoogleEmail,
                 AuthUser = account?.GoogleAuthUser,
+                AvatarUrl = ResolveAccountAvatarUrl(account),
                 Enabled = _capsules.IsEnabled(key),
                 LastSyncAt = ResolveSnapshotTime(snapshot),
 
@@ -1725,10 +1726,45 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 AuthUserIndex = item.AuthUserIndex,
                 Email = email,
                 DisplayName = displayName,
+                AvatarUrl = QuotaAccountConfig.NormalizeAvatarUrl(item.AvatarUrl),
             });
         }
 
         return [.. cleaned];
+    }
+
+    private string? ResolveAccountAvatarUrl(QuotaAccountConfig? account)
+    {
+        if (account is null)
+        {
+            return null;
+        }
+
+        string? configured = QuotaAccountConfig.NormalizeAvatarUrl(account.AvatarUrl);
+        if (configured is not null)
+        {
+            return configured;
+        }
+
+        if (string.IsNullOrWhiteSpace(account.GoogleEmail))
+        {
+            return null;
+        }
+
+        QuotaBridgeDiscoveredGoogleAccount[] discovered = Volatile.Read(ref _discoveredGoogleAccounts);
+        foreach (QuotaBridgeDiscoveredGoogleAccount candidate in discovered)
+        {
+            if (string.Equals(candidate.Email, account.GoogleEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                string? matched = QuotaAccountConfig.NormalizeAvatarUrl(candidate.AvatarUrl);
+                if (matched is not null)
+                {
+                    return matched;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static QuotaBridgeDiscoveredGoogleAccount CloneDiscoveredAccount(QuotaBridgeDiscoveredGoogleAccount source)
@@ -1737,6 +1773,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             AuthUserIndex = source.AuthUserIndex,
             Email = source.Email,
             DisplayName = source.DisplayName,
+            AvatarUrl = source.AvatarUrl,
         };
 
     private static string? SanitizeScriptVersion(string? value)

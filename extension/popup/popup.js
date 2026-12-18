@@ -8,6 +8,9 @@ const POLL_MAX_SECONDS = 600;
 const POLL_DEFAULT_SECONDS = 30;
 const LOG_LIMIT = 30;
 const LOG_VIEW_LIMIT = 20;
+const MAX_AVATAR_URL_LENGTH = 512;
+
+const GOOGLE_PROVIDERS = new Set(['GeminiWeb', 'AntigravityWeb', 'StitchWeb']);
 
 const PROVIDER_LABELS = {
   GeminiWeb: 'Gemini',
@@ -114,25 +117,78 @@ function providerLabel(name) {
   return PROVIDER_LABELS[name] || String(name || '未知来源');
 }
 
-function maskEmail(email) {
-  const value = String(email || '').trim();
-  const atIndex = value.indexOf('@');
-  if (atIndex <= 0 || atIndex >= value.length - 1) {
+function sanitizeAvatarUrl(raw) {
+  if (typeof raw !== 'string') {
     return '';
   }
 
-  const local = value.slice(0, atIndex);
-  const domain = value.slice(atIndex + 1);
-
-  if (local.length <= 2) {
-    return local.slice(0, 1) + '***@' + domain;
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!cleaned || cleaned.length > MAX_AVATAR_URL_LENGTH) {
+    return '';
   }
 
-  if (local.length <= 4) {
-    return local.slice(0, 2) + '***@' + domain;
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch (error) {
+    return '';
   }
 
-  return local.slice(0, 2) + '***' + local.slice(-1) + '@' + domain;
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    return '';
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const allowed = host === 'googleusercontent.com'
+    || host.endsWith('.googleusercontent.com')
+    || host === 'ggpht.com'
+    || host.endsWith('.ggpht.com');
+  if (!allowed || parsed.href.length > MAX_AVATAR_URL_LENGTH) {
+    return '';
+  }
+
+  return parsed.href;
+}
+
+function createAvatarImage(url, className) {
+  const safeUrl = sanitizeAvatarUrl(url);
+  if (!safeUrl) {
+    return null;
+  }
+
+  const img = document.createElement('img');
+  img.className = className;
+  img.src = safeUrl;
+  img.alt = '';
+  img.loading = 'lazy';
+  img.referrerPolicy = 'no-referrer';
+  img.addEventListener('error', () => {
+    img.remove();
+  });
+  return img;
+}
+
+function resolveAccountAvatarUrl(account) {
+  const direct = sanitizeAvatarUrl(account && account.avatarUrl);
+  if (direct) {
+    return direct;
+  }
+
+  if (!account || !GOOGLE_PROVIDERS.has(account.provider)) {
+    return '';
+  }
+
+  const hint = typeof account.accountHint === 'string'
+    ? account.accountHint.trim().toLowerCase()
+    : '';
+  if (!hint) {
+    return '';
+  }
+
+  const matched = state.discoveredGoogleAccounts.find(
+    (item) => item && typeof item.email === 'string' && item.email.trim().toLowerCase() === hint
+  );
+  return matched ? sanitizeAvatarUrl(matched.avatarUrl) : '';
 }
 
 function formatMoment(value) {
@@ -407,19 +463,29 @@ function renderGoogleAccounts() {
 
   state.discoveredGoogleAccounts.forEach((account) => {
     const row = create('div', 'pw-google-item');
-    row.appendChild(create('span', 'pw-badge pw-badge-ok', '槽位 ' + account.authUserIndex));
+    const avatar = createAvatarImage(account.avatarUrl, 'pw-google-avatar');
+    if (avatar) {
+      row.appendChild(avatar);
+    }
 
+    const email = String(account.email || '').trim();
+    const displayName = String(account.displayName || '').trim();
     const info = create('div', 'pw-google-info');
     info.appendChild(create(
       'span',
       'pw-google-email',
-      account.maskedEmail || account.displayName || '未提供邮箱'
+      email || displayName || '未提供邮箱'
     ));
-    if (account.displayName && account.maskedEmail) {
-      info.appendChild(create('span', 'pw-google-name', account.displayName));
+    if (displayName && email) {
+      info.appendChild(create('span', 'pw-google-name', displayName));
     }
 
     row.appendChild(info);
+
+    if (account.authUserIndex === 0) {
+      row.appendChild(create('span', 'pw-badge pw-badge-ok', '默认'));
+    }
+
     list.appendChild(row);
   });
 }
@@ -431,9 +497,16 @@ function buildAccountCard(account) {
   const top = create('div', 'pw-account-top');
   const info = create('div', 'pw-account-info');
 
+  const titleRow = create('div', 'pw-account-title-row');
+  const avatar = createAvatarImage(resolveAccountAvatarUrl(account), 'pw-account-avatar');
+  if (avatar) {
+    titleRow.appendChild(avatar);
+  }
+
   const name = providerLabel(account.provider)
     + (account.label ? ' · ' + String(account.label) : '');
-  info.appendChild(create('p', 'pw-account-name', name));
+  titleRow.appendChild(create('p', 'pw-account-name', name));
+  info.appendChild(titleRow);
 
   const tags = create('div', 'pw-tags');
   tags.appendChild(create(
@@ -442,13 +515,11 @@ function buildAccountCard(account) {
     enabled ? '已启用' : '已暂停'
   ));
 
-  if (Number.isInteger(account.authUser)) {
-    tags.appendChild(create('span', 'pw-badge', '槽位 ' + account.authUser));
-  }
-
-  const maskedHint = maskEmail(account.accountHint);
-  if (maskedHint) {
-    tags.appendChild(create('span', 'pw-badge', maskedHint));
+  const accountHint = String(account.accountHint || '').trim();
+  if (accountHint) {
+    const hintBadge = create('span', 'pw-badge pw-badge-email', accountHint);
+    hintBadge.title = accountHint;
+    tags.appendChild(hintBadge);
   }
 
   if (account.succeeded === false) {
@@ -727,6 +798,9 @@ async function refreshGoogleAccounts() {
     if (result && Array.isArray(result.discoveredGoogleAccounts)) {
       state.discoveredGoogleAccounts = result.discoveredGoogleAccounts;
       renderGoogleAccounts();
+      if (state.accounts.length > 0) {
+        renderAccounts();
+      }
     }
 
     if (result && result.ok) {

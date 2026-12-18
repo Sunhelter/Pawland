@@ -49,6 +49,11 @@ public sealed class LogRedactorTests
         Assert.Equal("http://127.0.0.1:19820/pair", LogRedactor.FormatHttpTarget(local));
         Assert.Equal("https://api.example.com/v1/usage", LogRedactor.FormatHttpTarget(normal));
         Assert.Equal(string.Empty, LogRedactor.FormatHttpTarget(null));
+
+        Uri googleAvatar = new("https://lh3.googleusercontent.com/a/ACg8ocSecretUserHash123=s96-c?sz=64");
+        Uri ggphtAvatar = new("https://yt3.ggpht.com/ytc/SecretChannelAvatar=s64-c-k-c0x00ffffff-no-rj");
+        Assert.Equal("https://lh3.googleusercontent.com/[avatar]", LogRedactor.FormatHttpTarget(googleAvatar));
+        Assert.Equal("https://yt3.ggpht.com/[avatar]", LogRedactor.FormatHttpTarget(ggphtAvatar));
     }
 
     [Fact]

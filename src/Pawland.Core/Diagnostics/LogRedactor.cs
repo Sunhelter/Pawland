@@ -12,6 +12,7 @@ public static partial class LogRedactor
 {
     private const string RedactedPlaceholder = "[redacted]";
     private const string RedactedIpPlaceholder = "[redacted-ip]";
+    private const string RedactedAvatarPath = "/[avatar]";
     private const string QWeatherHostSuffix = ".qweatherapi.com";
     private const string MaskedQWeatherHost = "***.qweatherapi.com";
     private const int MaxJsonDepth = 4;
@@ -94,7 +95,24 @@ public static partial class LogRedactor
             authority = uri.Authority;
         }
 
-        return string.Concat(uri.Scheme, "://", authority, uri.AbsolutePath);
+        string path = IsAvatarHost(host) ? RedactedAvatarPath : uri.AbsolutePath;
+        return string.Concat(uri.Scheme, "://", authority, path);
+    }
+
+    private static bool IsAvatarHost(string host)
+        => IsDomainOrSubdomain(host, "googleusercontent.com")
+            || IsDomainOrSubdomain(host, "ggpht.com");
+
+    private static bool IsDomainOrSubdomain(string host, string rootDomain)
+    {
+        if (string.Equals(host, rootDomain, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return host.Length > rootDomain.Length + 1
+            && host.EndsWith(rootDomain, StringComparison.OrdinalIgnoreCase)
+            && host[host.Length - rootDomain.Length - 1] == '.';
     }
 
     /// <summary>

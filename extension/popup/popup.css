@@ -256,6 +256,13 @@ body {
   color: var(--pw-warn);
 }
 
+.pw-badge-email {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pw-hint {
   margin: 4px 0 0;
   font-size: 11px;
@@ -294,6 +301,16 @@ body {
   border: 1px solid var(--pw-line);
   border-radius: 8px;
   background: var(--pw-surface);
+}
+
+.pw-google-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: 0 0 auto;
+  border: 1px solid var(--pw-line);
+  background: var(--pw-card);
 }
 
 .pw-google-info {
@@ -343,6 +360,23 @@ body {
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
+}
+
+.pw-account-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pw-account-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: 0 0 auto;
+  border: 1px solid var(--pw-line);
+  background: var(--pw-card);
 }
 
 .pw-account-name {

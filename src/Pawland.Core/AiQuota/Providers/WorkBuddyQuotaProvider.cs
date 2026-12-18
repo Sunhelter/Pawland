@@ -16,6 +16,7 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     public const string UsagePageUrl = "https://www.workbuddy.cn/profile/plans-usage#usage-detail";
     public const string CreditUnit = "积分";
     public const string ExpiringSoonLabel = "7 天内过期积分";
+    public const string RemainingCreditsLabel = "剩余积分";
 
     private static readonly TimeSpan ExpiringHorizon = TimeSpan.FromDays(7);
     private static readonly TimeSpan ServiceTimeOffset = TimeSpan.FromHours(8);
@@ -27,6 +28,18 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         "CapacityRemain",
     ];
 
+    private static readonly string[] PackageTotalFields =
+    [
+        "CycleCapacitySizePrecise",
+        "CycleCapacitySize",
+        "CapacitySizePrecise",
+        "CapacitySize",
+        "CycleTotalCapacity",
+        "TotalCapacity",
+        "OriginalCapacity",
+        "Capacity",
+    ];
+
     public AiQuotaProviderKind Kind => AiQuotaProviderKind.WorkBuddy;
 
     public string DisplayName => "WorkBuddy";
@@ -35,7 +48,7 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         => ParseResourceSummary(json, freePackagesJson: null, paidPackagesJson: null, fetchedAt);
 
     /// <summary>
-    /// 解析汇总接口并在提供明细响应时附加七天内过期积分窗口
+    /// 解析汇总接口与积分包明细为七天内过期积分与剩余积分窗口
     /// </summary>
     public static AiQuotaSnapshot ParseResourceSummary(
         string? summaryJson,
@@ -77,108 +90,161 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
 
             snapshot.PlanName = AiQuotaText.ReadString(root, "SubscriptionPackageName", "subscriptionPackageName");
 
-            var windows = new List<QuotaWindow>();
-
-            // 仅读取接口给出的分组明细；Packages 为同一额度的重复视图。
-            AppendCreditGroups(root, windows);
-
-            if (windows.Count == 0)
+            if (!TryReadSummaryCredits(root, out double totalRemaining, out double groupsTotalCapacity))
             {
                 return snapshot.AsFailure("WorkBuddy 额度接口未返回可用的积分分组。");
             }
 
-            AppendExpiringSoonWindow(freePackagesJson, paidPackagesJson, fetchedAt, windows);
+            PackageMetrics packages = CollectPackageMetrics(freePackagesJson, paidPackagesJson, fetchedAt);
+            var windows = new List<QuotaWindow>(2);
+
+            if (packages.HasPackageData)
+            {
+                double? expiringTotal = packages.ExpiringTotal > 0.0
+                    ? Math.Max(packages.ExpiringTotal, packages.ExpiringRemaining)
+                    : null;
+                double? expiringPercent = expiringTotal is double total && total > 0.0
+                    ? Math.Clamp(packages.ExpiringRemaining / total * 100.0, 0.0, 100.0)
+                    : null;
+
+                windows.Add(new QuotaWindow
+                {
+                    Label = ExpiringSoonLabel,
+                    RemainingAmount = packages.ExpiringRemaining,
+                    TotalAmount = expiringTotal,
+                    RemainingPercent = expiringPercent,
+                    Unit = CreditUnit,
+                    ResetsAt = packages.NearestExpiry,
+                    ResetPrecision = packages.NearestExpiry.HasValue ? ResetTimePrecision.Second : ResetTimePrecision.Unknown,
+                });
+            }
+
+            double rawTotalCapacity = packages.ActiveTotal > 0.0 ? packages.ActiveTotal : groupsTotalCapacity;
+            double? remainingTotalCapacity = rawTotalCapacity > 0.0
+                ? Math.Max(rawTotalCapacity, totalRemaining)
+                : null;
+            double? remainingPercent = remainingTotalCapacity is double capacity && capacity > 0.0
+                ? Math.Clamp(totalRemaining / capacity * 100.0, 0.0, 100.0)
+                : null;
+
+            windows.Add(new QuotaWindow
+            {
+                Label = RemainingCreditsLabel,
+                RemainingAmount = totalRemaining,
+                TotalAmount = remainingTotalCapacity,
+                RemainingPercent = remainingPercent,
+                Unit = CreditUnit,
+            });
 
             snapshot.Windows = windows;
             return snapshot;
         }
     }
 
-    private static void AppendCreditGroups(JsonElement root, List<QuotaWindow> windows)
+    private static bool TryReadSummaryCredits(
+        JsonElement root,
+        out double totalRemaining,
+        out double groupsTotalCapacity)
     {
-        if (!AiQuotaText.TryGetProperty(root, "CreditGroups", out JsonElement groups)
-            || groups.ValueKind != JsonValueKind.Array)
-        {
-            return;
-        }
+        totalRemaining = 0.0;
+        groupsTotalCapacity = 0.0;
 
-        foreach (JsonElement group in groups.EnumerateArray())
+        bool hasGroups = false;
+        double groupsRemaining = 0.0;
+
+        if (AiQuotaText.TryGetProperty(root, "CreditGroups", out JsonElement groups)
+            && groups.ValueKind == JsonValueKind.Array)
         {
-            if (group.ValueKind != JsonValueKind.Object
-                || AiQuotaText.ReadString(group, "Name") is not { Length: > 0 } name
-                || AiQuotaText.ReadNumber(group, "CycleRemainCapacity") is not double remaining
-                || !double.IsFinite(remaining))
+            foreach (JsonElement group in groups.EnumerateArray())
             {
-                continue;
+                if (group.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                if (AiQuotaText.ReadNumber(group, "CycleRemainCapacity") is double remain
+                    && double.IsFinite(remain)
+                    && remain >= 0.0)
+                {
+                    groupsRemaining += remain;
+                    hasGroups = true;
+                }
+
+                if (AiQuotaText.ReadNumber(group, "CycleTotalCapacity") is double total
+                    && double.IsFinite(total)
+                    && total > 0.0)
+                {
+                    groupsTotalCapacity += total;
+                }
             }
-
-            windows.Add(new QuotaWindow
-            {
-                Label = name,
-                RemainingAmount = remaining,
-                RemainingPercent = AiQuotaText.ReadNumber(group, "CycleTotalCapacity")
-                    is double total && total > 0
-                    ? Math.Clamp(remaining / total * 100.0, 0.0, 100.0)
-                    : null,
-                Unit = CreditUnit,
-            });
         }
+
+        if (AiQuotaText.ReadNumber(root, "TotalCredits", "totalCredits") is double totalCredits
+            && double.IsFinite(totalCredits)
+            && totalCredits >= 0.0)
+        {
+            totalRemaining = totalCredits;
+            return true;
+        }
+
+        if (hasGroups)
+        {
+            totalRemaining = groupsRemaining;
+            return true;
+        }
+
+        return false;
     }
 
-    private static void AppendExpiringSoonWindow(
+    private static PackageMetrics CollectPackageMetrics(
         string? freePackagesJson,
         string? paidPackagesJson,
-        DateTimeOffset fetchedAt,
-        List<QuotaWindow> windows)
+        DateTimeOffset fetchedAt)
     {
         if (string.IsNullOrWhiteSpace(freePackagesJson) && string.IsNullOrWhiteSpace(paidPackagesJson))
         {
-            return;
+            return default;
         }
 
         var seenPackageIds = new HashSet<string>(StringComparer.Ordinal);
         bool hasPackageData = false;
+        double expiringRemaining = 0.0;
         double expiringTotal = 0.0;
+        double activeTotal = 0.0;
         DateTimeOffset? nearestExpiry = null;
         DateTimeOffset horizon = fetchedAt.Add(ExpiringHorizon);
 
-        hasPackageData |= CollectExpiringPackages(
+        hasPackageData |= CollectPackagesFromJson(
             freePackagesJson,
             fetchedAt,
             horizon,
             seenPackageIds,
+            ref expiringRemaining,
             ref expiringTotal,
+            ref activeTotal,
             ref nearestExpiry);
 
-        hasPackageData |= CollectExpiringPackages(
+        hasPackageData |= CollectPackagesFromJson(
             paidPackagesJson,
             fetchedAt,
             horizon,
             seenPackageIds,
+            ref expiringRemaining,
             ref expiringTotal,
+            ref activeTotal,
             ref nearestExpiry);
 
-        if (!hasPackageData)
-        {
-            return;
-        }
-
-        windows.Add(new QuotaWindow
-        {
-            Label = ExpiringSoonLabel,
-            RemainingAmount = expiringTotal,
-            Unit = CreditUnit,
-            ResetsAt = nearestExpiry,
-            ResetPrecision = nearestExpiry.HasValue ? ResetTimePrecision.Second : ResetTimePrecision.Unknown,
-        });
+        return new PackageMetrics(hasPackageData, expiringRemaining, expiringTotal, activeTotal, nearestExpiry);
     }
 
-    private static bool CollectExpiringPackages(
+    private static bool CollectPackagesFromJson(
         string? json,
         DateTimeOffset fetchedAt,
         DateTimeOffset horizon,
         HashSet<string> seenPackageIds,
+        ref double expiringRemaining,
         ref double expiringTotal,
+        ref double activeTotal,
         ref DateTimeOffset? nearestExpiry)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -243,6 +309,22 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
                     continue;
                 }
 
+                if (ReadPackageExpiry(item) is not DateTimeOffset expiry || expiry <= fetchedAt)
+                {
+                    continue;
+                }
+
+                double? packageTotal = ReadPackageTotal(item);
+                if (packageTotal is double totalCapacity && totalCapacity > 0.0)
+                {
+                    activeTotal += totalCapacity;
+                }
+
+                if (expiry > horizon)
+                {
+                    continue;
+                }
+
                 if (ReadPackageRemaining(item) is not double amount
                     || !double.IsFinite(amount)
                     || amount <= 0.0)
@@ -250,14 +332,12 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
                     continue;
                 }
 
-                if (ReadPackageExpiry(item) is not DateTimeOffset expiry
-                    || expiry <= fetchedAt
-                    || expiry > horizon)
+                expiringRemaining += amount;
+                if (packageTotal is double expiringCapacity && expiringCapacity > 0.0)
                 {
-                    continue;
+                    expiringTotal += Math.Max(expiringCapacity, amount);
                 }
 
-                expiringTotal += amount;
                 if (nearestExpiry is null || expiry < nearestExpiry.Value)
                 {
                     nearestExpiry = expiry;
@@ -271,6 +351,21 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
     private static double? ReadPackageRemaining(JsonElement item)
     {
         foreach (string field in PackageRemainFields)
+        {
+            if (AiQuotaText.ReadNumber(item, field) is double value
+                && double.IsFinite(value)
+                && value > 0.0)
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
+
+    private static double? ReadPackageTotal(JsonElement item)
+    {
+        foreach (string field in PackageTotalFields)
         {
             if (AiQuotaText.ReadNumber(item, field) is double value
                 && double.IsFinite(value)
@@ -326,4 +421,11 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         int lastColon = text.LastIndexOf(':');
         return lastColon >= 0 && text.LastIndexOf('-') > lastColon;
     }
+
+    private readonly record struct PackageMetrics(
+        bool HasPackageData,
+        double ExpiringRemaining,
+        double ExpiringTotal,
+        double ActiveTotal,
+        DateTimeOffset? NearestExpiry);
 }

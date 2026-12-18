@@ -11,6 +11,20 @@
     <SolidColorBrush x:Key="QuotaToneCautionBrush" Color="#EAB308" />
     <SolidColorBrush x:Key="QuotaToneCautionTextBrush" Color="#B45309" />
     <SolidColorBrush x:Key="QuotaToneCriticalBrush" Color="#BA1A1A" />
+    <SolidColorBrush x:Key="QuotaToneInfoBrush" Color="#0067C0" />
+    <SolidColorBrush x:Key="QuotaToneInfoTextBrush" Color="#0060AB" />
+
+    <!-- 语义胶囊淡底色与淡描边色：浅色底上保持清晰分层，避免生硬高饱和色块。 -->
+    <SolidColorBrush x:Key="QuotaBadgeSuccessBackgroundBrush" Color="#E8F5E9" />
+    <SolidColorBrush x:Key="QuotaBadgeSuccessBorderBrush" Color="#33107C10" />
+    <SolidColorBrush x:Key="QuotaBadgeCautionBackgroundBrush" Color="#FFF4CE" />
+    <SolidColorBrush x:Key="QuotaBadgeCautionBorderBrush" Color="#40BC4B09" />
+    <SolidColorBrush x:Key="QuotaBadgeCriticalBackgroundBrush" Color="#FDE7E9" />
+    <SolidColorBrush x:Key="QuotaBadgeCriticalBorderBrush" Color="#38BA1A1A" />
+    <SolidColorBrush x:Key="QuotaBadgeInfoBackgroundBrush" Color="#EFF6FC" />
+    <SolidColorBrush x:Key="QuotaBadgeInfoBorderBrush" Color="#330067C0" />
+    <SolidColorBrush x:Key="QuotaBadgeNeutralBackgroundBrush" Color="#0E000000" />
+    <SolidColorBrush x:Key="QuotaBadgeNeutralBorderBrush" Color="#1A000000" />
 
     <!-- 悬浮岛：浅灰叠色底压在 Acrylic 之上，与设置页浅灰底色一致。 -->
     <SolidColorBrush x:Key="CapsuleSurfaceTintBrush" Color="#E8F3F3F3" />

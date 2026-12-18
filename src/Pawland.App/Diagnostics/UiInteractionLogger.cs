@@ -196,16 +196,9 @@ internal static class UiInteractionLogger
         DependencyObject? current = start;
         while (current is not null)
         {
-            if (cardContext is null)
+            if (cardContext is null && current is ProviderCard providerCard)
             {
-                if (current is ProviderCard providerCard)
-                {
-                    cardContext = providerCard.DiagnosticContext;
-                }
-                else if (current is GoogleAccountCard googleCard)
-                {
-                    cardContext = googleCard.DiagnosticContext;
-                }
+                cardContext = providerCard.DiagnosticContext;
             }
 
             if (userControlName is null && current is UserControl userControl)

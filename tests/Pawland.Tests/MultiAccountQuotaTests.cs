@@ -598,4 +598,100 @@ public sealed class MultiAccountQuotaTests : IDisposable
         Assert.Equal("2", AiQuotaSettingsText.FormatCompactBadge(null, 2));
         Assert.Equal("1", AiQuotaSettingsText.FormatCompactBadge("   ", 0));
     }
+
+    [Fact]
+    public void NormalizeAvatarUrl_EnforcesGoogleHttpsDomainWhitelistAndLengthLimit()
+    {
+        const string validLh3 = "https://lh3.googleusercontent.com/a/avatar-sample=s96-c";
+        const string validRoot = "https://googleusercontent.com/avatar.png";
+        const string validGgpht = "https://yt3.ggpht.com/avatar-sample=s88-c";
+        const string validGgphtRoot = "https://ggpht.com/avatar.png";
+
+        Assert.Equal(validLh3, QuotaAccountConfig.NormalizeAvatarUrl($"  {validLh3}  "));
+        Assert.Equal(validRoot, QuotaAccountConfig.NormalizeAvatarUrl(validRoot));
+        Assert.Equal(validGgpht, QuotaAccountConfig.NormalizeAvatarUrl(validGgpht));
+        Assert.Equal(validGgphtRoot, QuotaAccountConfig.NormalizeAvatarUrl(validGgphtRoot));
+
+        // 拦截非 HTTPS、非白名单域名、伪造后缀、带端口/凭据、控制字符、空格与超长地址。
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl(null));
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl("   "));
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl("http://lh3.googleusercontent.com/a/avatar"));
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl("https://example.com/avatar.png"));
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl("https://evil-googleusercontent.com/a/avatar"));
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl("https://lh3.googleusercontent.com.example.com/a/avatar"));
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl("https://lh3.googleusercontent.com:8443/a/avatar"));
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl("https://user@lh3.googleusercontent.com/a/avatar"));
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl("https://lh3.googleusercontent.com/a/av\ratar"));
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl("https://lh3.googleusercontent.com/a/av atar"));
+
+        string overLimit = "https://lh3.googleusercontent.com/a/" + new string('x', QuotaAccountConfig.MaxAvatarUrlLength);
+        Assert.Null(QuotaAccountConfig.NormalizeAvatarUrl(overLimit));
+    }
+
+    [Fact]
+    public void AccountAvatarUrl_RoundTripsNormalizesPreservesOnUpdateAndClearsNonGoogleFamily()
+    {
+        const string initialAvatar = "https://lh3.googleusercontent.com/a/initial-avatar=s96-c";
+        const string updatedAvatar = "https://lh4.googleusercontent.com/a/updated-avatar=s96-c";
+
+        var settings = new PawlandSettings();
+        AiQuotaSettings quota = settings.Island.AiQuota;
+
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.Google,
+            Label = "个人号",
+            GoogleEmail = "user1@example.com",
+            AvatarUrl = initialAvatar,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.OpenCodeGo,
+            Label = "API Key",
+            AvatarUrl = initialAvatar,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.OpenCodeGo, Enabled = true }],
+        });
+
+        Assert.Equal(initialAvatar, quota.FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId)?.AvatarUrl);
+        Assert.Null(quota.FindAccount(QuotaAccountFamily.OpenCodeGo, QuotaEntryKey.DefaultAccountId)?.AvatarUrl);
+
+        // 更新账号备注时不传 AvatarUrl 应保留原有有效头像。
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.Google,
+            Label = "主力账号",
+            GoogleEmail = "user1@example.com",
+            AvatarUrl = null,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        Assert.Equal(initialAvatar, quota.FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId)?.AvatarUrl);
+
+        // 传入新的合法头像地址应更新。
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.Google,
+            Label = "主力账号",
+            GoogleEmail = "user1@example.com",
+            AvatarUrl = updatedAvatar,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        Assert.Equal(updatedAvatar, quota.FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId)?.AvatarUrl);
+
+        // 落盘与重载保持一致，非法地址在 Normalize 时清洗为 null。
+        var store = new JsonSettingsStore(_settingsPath);
+        store.Save(settings);
+        AiQuotaSettings reloaded = store.Load().Island.AiQuota;
+        Assert.Equal(updatedAvatar, reloaded.FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId)?.AvatarUrl);
+
+        reloaded.FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId)!.AvatarUrl = "https://example.com/bad.png";
+        store.Save(new PawlandSettings { Island = new IslandSettings { AiQuota = reloaded } });
+        AiQuotaSettings sanitized = store.Load().Island.AiQuota;
+        Assert.Null(sanitized.FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId)?.AvatarUrl);
+    }
 }

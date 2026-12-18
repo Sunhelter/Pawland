@@ -39,7 +39,7 @@
  * 2. 后台标签页与开启轮询开关的本机 /settings 页面均可参与定时同步；跨标签页通过 lastPlanAt 与单任务租约去重。
  * 3. 仅对计划下发的来源发起额度接口请求，将原始响应正文与状态码推送至 POST /v1/bridge/ingest，
  *    业务解析完全由 Pawland 端完成。
- * 4. Google 体系来源通过 accounts.google.com/ListAccounts 动态解析 email 与 authuser 槽位映射，
+ * 4. Google 体系来源通过 accounts.google.com/ListAccounts 动态解析 email 与 authuser 登录顺序映射，
  *    支持同浏览器多账号精准路由，并定期向 Pawland 上报已登录账号列表供添加账号时点选。
  * 5. Cookie、SAPISID、localStorage.userToken 与按 accountId 隔离的 Stitch 令牌仅用于请求对应站点接口，
  *    不写入发往 127.0.0.1 的业务快照请求体，也不输出至控制台或本地日志。
@@ -77,6 +77,7 @@
   const LOG_LIMIT = 30;
   const LOG_VIEW_LIMIT = 20;
   const LOG_MESSAGE_LIMIT = 160;
+  const MAX_AVATAR_URL_LENGTH = 512;
   const UNPAIRED_HINT = '配对已失效，请返回 Pawland 设置页「模型用量」点击「一键配对」。';
 
   // 篡改猴扩展私有存储键名（不写入页面存储与日志）。
@@ -317,7 +318,7 @@
     return readMap(KEY.stitchTokens);
   }
 
-  /** 按 accountId 读取 Stitch 令牌；若账号槽位已变化则视为失效。 */
+  /** 按 accountId 读取 Stitch 令牌；若账号登录顺序已变化则视为失效。 */
   function readStitchToken(accountId, authUser) {
     const map = readStitchTokensMap();
     const entry = map[normalizeAccountId(accountId)];
@@ -418,9 +419,9 @@
   }
 
   /**
-   * 从 Gemini 用量页读取默认槽位邮箱，用作无多账号发现结果时的回退提示。
+   * 从 Gemini 用量页读取默认账号邮箱，用作无多账号发现结果时的回退提示。
    *
-   * 仅在默认槽位用量页读取：聊天页正文可能出现他人邮箱，非默认槽位不写入单值缓存。
+   * 仅在默认账号用量页读取：聊天页正文可能出现他人邮箱，非默认账号不写入单值缓存。
    */
   function readAccountEmail() {
     if (!isGeminiUsagePage()) {
@@ -600,7 +601,53 @@
     return text.length > limit ? text.substring(0, limit) + '…' : text;
   }
 
-  /** 对邮箱进行脱敏展示，避免在界面或日志中暴露完整邮箱原文。 */
+  function sanitizeText(value, maxLength) {
+    if (typeof value !== 'string') {
+      return '';
+    }
+
+    const cleaned = value.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+    if (!cleaned) {
+      return '';
+    }
+
+    return cleaned.length <= maxLength ? cleaned : cleaned.slice(0, maxLength);
+  }
+
+  function sanitizeAvatarUrl(raw) {
+    if (typeof raw !== 'string') {
+      return '';
+    }
+
+    const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+    if (!cleaned || cleaned.length > MAX_AVATAR_URL_LENGTH) {
+      return '';
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(cleaned);
+    } catch (error) {
+      return '';
+    }
+
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+      return '';
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const allowed = host === 'googleusercontent.com'
+      || host.endsWith('.googleusercontent.com')
+      || host === 'ggpht.com'
+      || host.endsWith('.ggpht.com');
+    if (!allowed || parsed.href.length > MAX_AVATAR_URL_LENGTH) {
+      return '';
+    }
+
+    return parsed.href;
+  }
+
+  /** 对邮箱进行脱敏处理，避免在本地日志中写入完整邮箱原文。 */
   function maskEmail(email) {
     const raw = String(email || '').trim();
     if (!raw) {
@@ -648,7 +695,7 @@
     }
 
     if (Number.isInteger(task.authUser) && task.authUser >= 0) {
-      return '槽位 ' + task.authUser;
+      return '账号 ' + (task.authUser + 1);
     }
 
     const accountId = normalizeAccountId(task.accountId);
@@ -766,7 +813,7 @@
 
   /**
    * 解析 accounts.google.com/ListAccounts 响应，提取当前浏览器已登录 Google 账号列表。
-   * 仅解析 authUserIndex、email 与 displayName，不写入控制台或本地日志。
+   * 仅解析 authUserIndex、email、displayName 与头像地址，不写入控制台或本地日志。
    */
   function parseGoogleListAccounts(responseText) {
     const cleaned = String(responseText || '').replace(/^\)\]\}'\s*/, '').trim();
@@ -793,21 +840,43 @@
         continue;
       }
 
-      // item[9] === 0 或 item[14] === 1 表示该槽位已退出登录或会话失效，但仍占用数组下标。
+      // item[9] === 0 或 item[14] === 1 表示该登录项已退出登录或会话失效，但仍占用数组下标。
       if (item[9] === 0 || item[14] === 1) {
         continue;
       }
 
-      const displayName = typeof item[2] === 'string' ? item[2].trim() : '';
-      const email = typeof item[3] === 'string' ? item[3].trim() : '';
+      const displayName = sanitizeText(item[2], 64);
+      let email = sanitizeText(item[3], 254);
+      if (!email) {
+        for (let fieldIndex = 0; fieldIndex < item.length; fieldIndex += 1) {
+          const candidate = item[fieldIndex];
+          if (typeof candidate === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate.trim())) {
+            email = sanitizeText(candidate, 254);
+            break;
+          }
+        }
+      }
+
       if (!email && !displayName) {
         continue;
+      }
+
+      let avatarUrl = sanitizeAvatarUrl(item[4]);
+      if (!avatarUrl) {
+        for (let fieldIndex = 0; fieldIndex < item.length; fieldIndex += 1) {
+          const candidate = sanitizeAvatarUrl(item[fieldIndex]);
+          if (candidate) {
+            avatarUrl = candidate;
+            break;
+          }
+        }
       }
 
       accounts.push({
         authUserIndex: index,
         email: email,
         displayName: displayName,
+        avatarUrl: avatarUrl,
       });
     }
 
@@ -865,12 +934,25 @@
       return null;
     }
 
+    const payloadAccounts = discovered.map((item) => {
+      const record = {
+        authUserIndex: item.authUserIndex,
+        email: item.email,
+        displayName: item.displayName,
+      };
+      const avatarUrl = sanitizeAvatarUrl(item.avatarUrl);
+      if (avatarUrl) {
+        record.avatarUrl = avatarUrl;
+      }
+      return record;
+    });
+
     try {
       const response = await request({
         method: 'POST',
         url: bridgeUrl(port, '/v1/bridge/browser-accounts'),
         headers: bridgeHeaders(token, { 'Content-Type': 'application/json' }),
-        data: JSON.stringify({ accounts: discovered }),
+        data: JSON.stringify({ accounts: payloadAccounts }),
         timeout: 8000,
       });
 
@@ -894,7 +976,7 @@
   }
 
   /**
-   * 解析目标 Google 任务对应的 authuser 槽位索引与匹配来源：
+   * 解析目标 Google 任务对应的 authuser 索引与匹配来源：
    * 优先按 task.accountHint（邮箱）大小写不敏感匹配实时发现列表，未命中时回退 task.authUser，最后回退 0。
    */
   function resolveGoogleAuthUserDetail(task, discovered) {
@@ -1171,7 +1253,7 @@
 
     const response = await request({
       url: url,
-      // 携带对应槽位的 Referer，避免跨站调用被判定为来源不明并被拒绝。
+      // 携带对应账号的 Referer，避免跨站调用被判定为来源不明并被拒绝。
       headers: { Accept: 'application/json', Referer: GEMINI_ORIGIN + '/u/' + authUser + '/usage' },
       timeout: 25000,
     });
@@ -1274,7 +1356,7 @@
   }
 
   /**
-   * 请求对应 Google 槽位的 Stitch 设置页，提取该账号专属 Wiz XSRF 令牌。
+   * 请求对应 Google 账号的 Stitch 设置页，提取该账号专属 Wiz XSRF 令牌。
    *
    * 无法获取令牌时仅保留用于判定登录失效的短标识，不回传整页 HTML：
    * 设置页正文体积较大且包含页面内嵌数据，不应进入发往 127.0.0.1 的请求体。
@@ -1318,7 +1400,7 @@
       : body.substring(0, STITCH_FAILURE_BODY_LIMIT);
   }
 
-  /** 用 Wiz 令牌请求对应槽位的 Stitch 额度接口；表单为 f.req + at。 */
+  /** 用 Wiz 令牌请求对应账号的 Stitch 额度接口；表单为 f.req + at。 */
   function postStitchBatch(auth, authUser) {
     return request({
       method: 'POST',
@@ -1363,7 +1445,7 @@
       ';match=' + resolved.match +
       ';discovered=' + discoveredCount;
 
-    // Stitch 按 accountId 隔离缓存短命 Wiz XSRF 令牌，槽位变化时自动失效重取。
+    // Stitch 按 accountId 隔离缓存短命 Wiz XSRF 令牌，账号登录顺序变化时自动失效重取。
     const cached = readStitchToken(accountId, authUser);
     const usedCachedToken = Boolean(cached);
     let auth = { token: cached, bl: '', status: 0, body: '' };
@@ -1691,7 +1773,7 @@
   function formatAccountTitle(account) {
     const base = providerLabel(account && account.provider);
     const label = account && typeof account.label === 'string'
-      ? maskEmailsInText(account.label).trim()
+      ? account.label.trim()
       : '';
     return label ? base + ' · ' + label : base;
   }
@@ -2169,16 +2251,16 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     const tags = create('div', 'pw-tags');
 
-    // Google 多账号来源展示脱敏邮箱或槽位提示，便于核对多账号绑定。
+    // 直接展示已绑定邮箱（Google 来源未记录邮箱时从实时发现结果补齐）。
     const hint = typeof account.accountHint === 'string' ? account.accountHint.trim() : '';
-    if (isGoogleProvider(account.provider)) {
-      const resolvedSlot = resolveGoogleAuthUser(account, consoleState.discoveredGoogleAccounts);
-      const slotText = hint
-        ? maskEmail(hint) + ' · 槽位 ' + resolvedSlot
-        : '槽位 ' + resolvedSlot;
-      tags.appendChild(create('span', 'pw-badge', slotText));
-    } else if (hint) {
-      tags.appendChild(create('span', 'pw-badge', maskEmail(hint)));
+    let emailText = hint;
+    if (!emailText && isGoogleProvider(account.provider)) {
+      const resolvedIndex = resolveGoogleAuthUser(account, consoleState.discoveredGoogleAccounts);
+      emailText = findDiscoveredEmailByIndex(consoleState.discoveredGoogleAccounts, resolvedIndex);
+    }
+
+    if (emailText) {
+      tags.appendChild(create('span', 'pw-badge', emailText));
     }
 
     appendAccountCacheBadge(tags, account);

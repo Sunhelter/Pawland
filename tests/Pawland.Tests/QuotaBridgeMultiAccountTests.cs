@@ -446,6 +446,93 @@ public sealed class QuotaBridgeMultiAccountTests
         Assert.Contains("请保持已匹配网页开启", scriptOffline, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task AvatarUrl_SanitizedOnDiscoveryResolvedOnAccountsAndNeverLogged()
+    {
+        const string configuredAvatar = "https://lh3.googleusercontent.com/a/configured-work-avatar=s96-c";
+        const string discoveredPrimaryAvatar = "https://lh3.googleusercontent.com/a/discovered-primary-avatar=s96-c";
+        const string discoveredWorkAvatar = "https://yt3.ggpht.com/discovered-work-fallback=s96-c";
+        const string rejectedAvatar = "https://evil.example.com/phish-avatar.png";
+
+        await using BridgeHost host = BridgeHost.StartDualGoogle();
+        string token = await host.PairAsync();
+
+        // acc_work 显式配置了头像；default 未配置头像，将从浏览器发现缓存按邮箱回退匹配。
+        QuotaAccountConfig workAccount = Assert.IsType<QuotaAccountConfig>(
+            host.Settings.FindAccount(QuotaAccountFamily.Google, "acc_work"));
+        workAccount.AvatarUrl = configuredAvatar;
+
+        var discoveredPayload = new QuotaBridgeBrowserAccountsRequest
+        {
+            Accounts =
+            [
+                new QuotaBridgeDiscoveredGoogleAccount
+                {
+                    AuthUserIndex = 0,
+                    Email = "user1@example.com",
+                    DisplayName = "个人号",
+                    AvatarUrl = discoveredPrimaryAvatar,
+                },
+                new QuotaBridgeDiscoveredGoogleAccount
+                {
+                    AuthUserIndex = 1,
+                    Email = "blocked@example.com",
+                    DisplayName = "非法头像账号",
+                    AvatarUrl = rejectedAvatar,
+                },
+                new QuotaBridgeDiscoveredGoogleAccount
+                {
+                    AuthUserIndex = 2,
+                    Email = "work@example.com",
+                    DisplayName = "工作号",
+                    AvatarUrl = discoveredWorkAvatar,
+                },
+            ],
+        };
+
+        using (HttpResponseMessage upload = await host.PostBrowserAccountsAsync(discoveredPayload, token))
+        {
+            Assert.Equal(HttpStatusCode.OK, upload.StatusCode);
+        }
+
+        // 发现态保留合法白名单头像，非法域名被清洗为 null。
+        IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered = host.Server.DiscoveredGoogleAccounts;
+        Assert.Equal(3, discovered.Count);
+        Assert.Equal(discoveredPrimaryAvatar, discovered[0].AvatarUrl);
+        Assert.Null(discovered[1].AvatarUrl);
+        Assert.Equal(discoveredWorkAvatar, discovered[2].AvatarUrl);
+
+        // GET /v1/bridge/accounts 优先返回账号配置头像，缺失时回退匹配发现态同邮箱头像。
+        using (HttpResponseMessage accountsResponse = await host.GetAccountsAsync(token))
+        {
+            Assert.Equal(HttpStatusCode.OK, accountsResponse.StatusCode);
+            using JsonDocument doc = JsonDocument.Parse(await accountsResponse.Content.ReadAsStringAsync(TestRuntime.Token));
+            JsonElement[] items = [.. doc.RootElement.GetProperty("accounts").EnumerateArray()];
+
+            JsonElement defaultGemini = Assert.Single(
+                items,
+                item => item.GetProperty("accountId").GetString() == QuotaBridgeProtocol.DefaultAccountId
+                    && item.GetProperty("provider").GetString() == "GeminiWeb");
+            Assert.Equal(discoveredPrimaryAvatar, defaultGemini.GetProperty("avatarUrl").GetString());
+
+            JsonElement workGemini = Assert.Single(
+                items,
+                item => item.GetProperty("accountId").GetString() == "acc_work"
+                    && item.GetProperty("provider").GetString() == "GeminiWeb");
+            Assert.Equal(configuredAvatar, workGemini.GetProperty("avatarUrl").GetString());
+        }
+
+        // 日志绝不记录头像 URL 或完整邮箱。
+        string logText = host.ReadAllLogs();
+        Assert.DoesNotContain(configuredAvatar, logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(discoveredPrimaryAvatar, logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(discoveredWorkAvatar, logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(rejectedAvatar, logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("googleusercontent.com", logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("user1@example.com", logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("work@example.com", logText, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// 多账号桥接环回测试宿主
     /// </summary>

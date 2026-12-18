@@ -589,7 +589,10 @@ public static class AiQuotaSettingsText
         return countdown.Length == 0 ? value : string.Concat(value, " · ", countdown);
     }
 
-    public static string FormatWindowCaption(QuotaWindow window, DateTimeOffset now)
+    /// <summary>
+    /// 格式化单个额度窗口的展示标题
+    /// </summary>
+    public static string FormatWindowTitle(QuotaWindow window)
     {
         ArgumentNullException.ThrowIfNull(window);
 
@@ -600,6 +603,15 @@ public static class AiQuotaSettingsText
             label = string.Concat(window.Group, " · ", label);
         }
 
+        return label;
+    }
+
+    public static string FormatWindowCaption(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        string label = FormatWindowTitle(window);
+
         if (FormatUsedTotal(window) is string pair)
         {
             label = string.Concat(label, " · ", pair);
@@ -609,6 +621,221 @@ public static class AiQuotaSettingsText
 
         return reset.Length == 0 ? label : string.Concat(label, " · ", reset);
     }
+
+    /// <summary>
+    /// 格式化窗口周期已过时长与重置时刻
+    /// </summary>
+    public static string FormatWindowElapsedDetail(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        string reset = FormatResetPoint(window, now);
+        if (reset.Length > 0
+            && string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+            && reset.EndsWith(" 重置", StringComparison.Ordinal))
+        {
+            reset = string.Concat(reset[..^" 重置".Length], " 过期");
+        }
+
+        if (!QuotaCyclePace.TryComputeCycleProgress(
+            window,
+            now,
+            out TimeSpan period,
+            out TimeSpan elapsed,
+            out double elapsedPercent))
+        {
+            return reset;
+        }
+
+        int percent = (int)Math.Round(Math.Clamp(elapsedPercent, 0.0, 100.0), MidpointRounding.AwayFromZero);
+        string progress;
+        if (period <= TimeSpan.FromHours(24))
+        {
+            double totalHours = Math.Round(period.TotalHours, 1, MidpointRounding.AwayFromZero);
+            double elapsedHours = Math.Clamp(
+                Math.Round(elapsed.TotalHours, 1, MidpointRounding.AwayFromZero),
+                0.0,
+                totalHours);
+            progress = string.Create(
+                CultureInfo.InvariantCulture,
+                $"已过 {elapsedHours:0.#} / {totalHours:0.#}h ({percent}%)");
+        }
+        else
+        {
+            double totalDays = Math.Round(period.TotalDays, 1, MidpointRounding.AwayFromZero);
+            double elapsedDays = Math.Clamp(
+                Math.Round(elapsed.TotalDays, 1, MidpointRounding.AwayFromZero),
+                0.0,
+                totalDays);
+            progress = string.Create(
+                CultureInfo.InvariantCulture,
+                $"已过 {elapsedDays:0.#} / {totalDays:0.#} 天 ({percent}%)");
+        }
+
+        return reset.Length == 0 ? progress : string.Concat(progress, " · ", reset);
+    }
+
+    /// <summary>
+    /// 格式化单个窗口的消耗节奏标签与档位
+    /// </summary>
+    public static QuotaPaceBadge? FormatWindowPaceBadge(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        if (QuotaCyclePace.Evaluate(window, now) is not QuotaCyclePaceInfo pace)
+        {
+            return null;
+        }
+
+        return pace.Level switch
+        {
+            QuotaPaceLevel.Exhausted => new QuotaPaceBadge("已用尽 · 等待刷新", QuotaPaceLevel.Exhausted),
+            QuotaPaceLevel.Fast => new QuotaPaceBadge("用量高于时间进度 · 建议省着用", QuotaPaceLevel.Fast),
+            QuotaPaceLevel.Relaxed => new QuotaPaceBadge("用量远低于时间 · 可放心多用", QuotaPaceLevel.Relaxed),
+            QuotaPaceLevel.Balanced => new QuotaPaceBadge("节奏均衡", QuotaPaceLevel.Balanced),
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// 提炼卡片标题栏总节奏标签
+    /// </summary>
+    public static QuotaPaceBadge? FormatCardPaceBadge(AiQuotaSnapshot? snapshot, DateTimeOffset now)
+    {
+        if (snapshot is null || !snapshot.Succeeded)
+        {
+            return null;
+        }
+
+        IReadOnlyList<QuotaWindow> windows = snapshot.VisibleWindows();
+        if (windows.Count == 0)
+        {
+            return null;
+        }
+
+        QuotaWindow? exhaustedWindow = null;
+        QuotaWindow? fastWindow = null;
+        double fastDelta = double.NegativeInfinity;
+        QuotaWindow? relaxedWindow = null;
+        double relaxedDelta = double.PositiveInfinity;
+        int relaxedRank = -1;
+        bool hasBalanced = false;
+        bool hasHighUsage = false;
+        bool hasDailyPercentage = false;
+
+        foreach (QuotaWindow window in windows)
+        {
+            if (window is null)
+            {
+                continue;
+            }
+
+            if (window.RemainingPercent is double rem && double.IsFinite(rem))
+            {
+                if (QuotaUsage.UsedPercent(rem) is double used && used >= QuotaUsage.CautionUsedPercent)
+                {
+                    hasHighUsage = true;
+                }
+
+                if (QuotaWindowClassifier.Classify(window) == QuotaWindowRole.Daily)
+                {
+                    hasDailyPercentage = true;
+                }
+            }
+
+            if (QuotaCyclePace.Evaluate(window, now) is not QuotaCyclePaceInfo pace)
+            {
+                continue;
+            }
+
+            switch (pace.Level)
+            {
+                case QuotaPaceLevel.Exhausted:
+                    exhaustedWindow ??= window;
+                    break;
+                case QuotaPaceLevel.Fast:
+                    double currentFastDelta = pace.DeltaPercent ?? 0.0;
+                    if (fastWindow is null || currentFastDelta > fastDelta)
+                    {
+                        fastWindow = window;
+                        fastDelta = currentFastDelta;
+                    }
+
+                    break;
+                case QuotaPaceLevel.Relaxed:
+                    double currentRelaxedDelta = pace.DeltaPercent ?? 0.0;
+                    int currentRank = PeriodPriorityRank(window);
+                    if (relaxedWindow is null
+                        || currentRank > relaxedRank
+                        || (currentRank == relaxedRank && currentRelaxedDelta < relaxedDelta))
+                    {
+                        relaxedWindow = window;
+                        relaxedDelta = currentRelaxedDelta;
+                        relaxedRank = currentRank;
+                    }
+
+                    break;
+                case QuotaPaceLevel.Balanced:
+                    hasBalanced = true;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        if (exhaustedWindow is not null)
+        {
+            return new QuotaPaceBadge(
+                string.Concat(FormatPeriodDisplayName(exhaustedWindow), "已用尽"),
+                QuotaPaceLevel.Exhausted);
+        }
+
+        if (fastWindow is not null)
+        {
+            return new QuotaPaceBadge(
+                string.Concat(FormatPeriodDisplayName(fastWindow), "偏快"),
+                QuotaPaceLevel.Fast);
+        }
+
+        if (relaxedWindow is not null && !hasHighUsage)
+        {
+            return new QuotaPaceBadge(
+                string.Concat(FormatPeriodDisplayName(relaxedWindow), "充裕 · 可多用"),
+                QuotaPaceLevel.Relaxed);
+        }
+
+        if (hasBalanced)
+        {
+            return new QuotaPaceBadge("节奏均衡", QuotaPaceLevel.Balanced);
+        }
+
+        if (snapshot.Provider == AiQuotaProviderKind.StitchWeb || hasDailyPercentage)
+        {
+            return new QuotaPaceBadge("积分制 · 每日重置", QuotaPaceLevel.Unknown);
+        }
+
+        return null;
+    }
+
+    private static string FormatPeriodDisplayName(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
+    {
+        QuotaWindowRole.Weekly => "周额度",
+        QuotaWindowRole.Monthly => "月额度",
+        QuotaWindowRole.Rolling => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{QuotaCyclePace.RollingHoursOf(window.Label)} 小时额度"),
+        QuotaWindowRole.Daily => window.Label.Contains("积分", StringComparison.Ordinal) ? "今日积分" : "今日额度",
+        _ => "额度",
+    };
+
+    private static int PeriodPriorityRank(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
+    {
+        QuotaWindowRole.Monthly => 4,
+        QuotaWindowRole.Weekly => 3,
+        QuotaWindowRole.Daily => 2,
+        QuotaWindowRole.Rolling => 1,
+        _ => 0,
+    };
 
     private static string FormatWindowLabel(QuotaWindow window)
     {
@@ -935,6 +1162,11 @@ public static class AiQuotaSettingsText
     private static string FormatGoogleScopeNames(IEnumerable<AiQuotaProviderKind> attached)
         => string.Join(" / ", NormalizeGoogleKinds(attached).Select(ProviderName));
 }
+
+/// <summary>
+/// 额度节奏徽章文案与档位
+/// </summary>
+public readonly record struct QuotaPaceBadge(string Text, QuotaPaceLevel Level);
 
 /// <summary>
 /// 浏览器同步脚本当前运行态

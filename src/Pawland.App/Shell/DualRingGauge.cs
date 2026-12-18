@@ -46,6 +46,18 @@ internal sealed class DualRingGauge : FrameworkElement
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty OuterBrushOverrideProperty = DependencyProperty.Register(
+        nameof(OuterBrushOverride),
+        typeof(Brush),
+        typeof(DualRingGauge),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty InnerBrushOverrideProperty = DependencyProperty.Register(
+        nameof(InnerBrushOverride),
+        typeof(Brush),
+        typeof(DualRingGauge),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
     // OnRender 只读动画中的数值。
     private static readonly DependencyProperty OuterDisplayProperty = RegisterDouble(nameof(OuterDisplay));
 
@@ -102,6 +114,18 @@ internal sealed class DualRingGauge : FrameworkElement
         set => SetValue(InnerPacePercentProperty, value);
     }
 
+    public Brush? OuterBrushOverride
+    {
+        get => (Brush?)GetValue(OuterBrushOverrideProperty);
+        set => SetValue(OuterBrushOverrideProperty, value);
+    }
+
+    public Brush? InnerBrushOverride
+    {
+        get => (Brush?)GetValue(InnerBrushOverrideProperty);
+        set => SetValue(InnerBrushOverrideProperty, value);
+    }
+
     private double OuterDisplay
     {
         get => (double)GetValue(OuterDisplayProperty);
@@ -132,7 +156,7 @@ internal sealed class DualRingGauge : FrameworkElement
 
         if (HasOuter)
         {
-            Brush outerBrush = ResolveFill(QuotaUsage.FromUsed(OuterPercent));
+            Brush outerBrush = OuterBrushOverride ?? ResolveFill(QuotaUsage.FromUsed(OuterPercent));
             drawingContext.DrawEllipse(null, RoundPen(ResolveTrack(outerBrush), thickness), center, outerRadius, outerRadius);
             DrawArc(drawingContext, center, outerRadius, OuterDisplay, outerBrush, thickness);
             DrawPaceTick(drawingContext, center, outerRadius, OuterPacePercent, thickness);
@@ -145,7 +169,7 @@ internal sealed class DualRingGauge : FrameworkElement
         }
 
         double innerThickness = thickness * 0.85;
-        Brush innerBrush = ResolveFill(QuotaUsage.FromUsed(InnerPercent));
+        Brush innerBrush = InnerBrushOverride ?? ResolveFill(QuotaUsage.FromUsed(InnerPercent));
         drawingContext.DrawEllipse(null, RoundPen(ResolveTrack(innerBrush), innerThickness), center, innerRadius, innerRadius);
         DrawArc(drawingContext, center, innerRadius, InnerDisplay, innerBrush, innerThickness);
         DrawPaceTick(drawingContext, center, innerRadius, InnerPacePercent, innerThickness);

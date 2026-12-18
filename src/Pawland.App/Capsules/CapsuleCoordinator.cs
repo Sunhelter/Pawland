@@ -82,7 +82,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
         _bridge.Paired += OnBridgeStateChanged;
         _bridge.PlanChecked += OnBridgeStateChanged;
-        _bridge.BrowserAccountsUpdated += OnBridgeStateChanged;
+        _bridge.BrowserAccountsUpdated += OnBridgeBrowserAccountsUpdated;
         _bridge.Start();
 
         _carouselTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -420,7 +420,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             bridge.SnapshotIngested -= OnBridgeSnapshotIngested;
             bridge.Paired -= OnBridgeStateChanged;
             bridge.PlanChecked -= OnBridgeStateChanged;
-            bridge.BrowserAccountsUpdated -= OnBridgeStateChanged;
+            bridge.BrowserAccountsUpdated -= OnBridgeBrowserAccountsUpdated;
 
             if (waitForBridge)
             {
@@ -809,12 +809,69 @@ internal sealed class CapsuleCoordinator : IDisposable
         PublishUpdated();
     }
 
-    // 配对、计划检查与浏览器账号发现更新后刷新界面。
+    // 配对与计划检查更新后刷新界面。
     private void OnBridgeStateChanged(object? sender, EventArgs e)
     {
         if (!_disposed)
         {
             PublishUpdated();
+        }
+    }
+
+    // 浏览器账号列表更新后同步已绑定 Google 账号头像，统一在界面线程更新配置。
+    private void OnBridgeBrowserAccountsUpdated(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered = _bridge?.DiscoveredGoogleAccounts ?? [];
+        Publish(() =>
+        {
+            SyncDiscoveredGoogleAvatars(discovered);
+            OnUpdated();
+        });
+    }
+
+    private void SyncDiscoveredGoogleAvatars(IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered)
+    {
+        if (_disposed || discovered.Count == 0)
+        {
+            return;
+        }
+
+        var avatarByEmail = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (QuotaBridgeDiscoveredGoogleAccount item in discovered)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.Email))
+            {
+                continue;
+            }
+
+            if (QuotaAccountConfig.NormalizeAvatarUrl(item.AvatarUrl) is string normalizedAvatar)
+            {
+                avatarByEmail[item.Email.Trim()] = normalizedAvatar;
+            }
+        }
+
+        if (avatarByEmail.Count == 0)
+        {
+            return;
+        }
+
+        foreach (QuotaAccountConfig account in _settings.Island.AiQuota.GetAccounts(QuotaAccountFamily.Google))
+        {
+            if (string.IsNullOrWhiteSpace(account.GoogleEmail))
+            {
+                continue;
+            }
+
+            if (avatarByEmail.TryGetValue(account.GoogleEmail.Trim(), out string? avatarUrl)
+                && !string.Equals(account.AvatarUrl, avatarUrl, StringComparison.Ordinal))
+            {
+                account.AvatarUrl = avatarUrl;
+            }
         }
     }
 
@@ -830,7 +887,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             previous.SnapshotIngested -= OnBridgeSnapshotIngested;
             previous.Paired -= OnBridgeStateChanged;
             previous.PlanChecked -= OnBridgeStateChanged;
-            previous.BrowserAccountsUpdated -= OnBridgeStateChanged;
+            previous.BrowserAccountsUpdated -= OnBridgeBrowserAccountsUpdated;
 
             // 同步释放旧实例，否则端口未释放。
             DisposeBridgeServer(previous);
@@ -847,7 +904,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         replacement.SnapshotIngested += OnBridgeSnapshotIngested;
         replacement.Paired += OnBridgeStateChanged;
         replacement.PlanChecked += OnBridgeStateChanged;
-        replacement.BrowserAccountsUpdated += OnBridgeStateChanged;
+        replacement.BrowserAccountsUpdated += OnBridgeBrowserAccountsUpdated;
 
         // 绑定失败由服务自身记日志。
         replacement.Start();

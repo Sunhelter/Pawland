@@ -88,6 +88,7 @@ internal sealed class CapsuleComposition : IDisposable
         // 与胶囊服务共用同一份加密存储。
         BridgeAuth = new QuotaBridgeAuth(Secrets);
         BridgeIngestor = new UserscriptQuotaIngestor();
+        Avatars = new AvatarCacheService(_httpClient, Path.Combine(PawlandPaths.CacheDirectory, "avatars"));
     }
 
     public ISecretStore Secrets { get; }
@@ -95,6 +96,8 @@ internal sealed class CapsuleComposition : IDisposable
     public QuotaBridgeAuth BridgeAuth { get; }
 
     public UserscriptQuotaIngestor BridgeIngestor { get; }
+
+    public AvatarCacheService Avatars { get; }
 
     public Log Diagnostics { get; }
 

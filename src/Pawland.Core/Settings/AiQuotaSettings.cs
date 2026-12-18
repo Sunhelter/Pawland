@@ -33,6 +33,8 @@ public sealed class QuotaAccountConfig
 {
     public const int MaxGoogleEmailLength = 128;
 
+    public const int MaxAvatarUrlLength = 512;
+
     public const int MinGoogleAuthUser = 0;
 
     public const int MaxGoogleAuthUser = 99;
@@ -47,7 +49,70 @@ public sealed class QuotaAccountConfig
 
     public int? GoogleAuthUser { get; set; }
 
+    public string? AvatarUrl { get; set; }
+
     public List<QuotaProviderBinding> Providers { get; set; } = [];
+
+    /// <summary>
+    /// 按 Google 头像域名白名单校验并规范化头像地址
+    /// </summary>
+    public static string? NormalizeAvatarUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Length == 0 || trimmed.Length > MaxAvatarUrlLength)
+        {
+            return null;
+        }
+
+        foreach (char character in trimmed)
+        {
+            if (char.IsControl(character) || char.IsWhiteSpace(character))
+            {
+                return null;
+            }
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !uri.IsDefaultPort
+            || uri.HostNameType != UriHostNameType.Dns
+            || !IsAllowedAvatarHost(uri.Host))
+        {
+            return null;
+        }
+
+        string normalized = uri.AbsoluteUri;
+        return normalized.Length <= MaxAvatarUrlLength ? normalized : null;
+    }
+
+    private static bool IsAllowedAvatarHost(string host)
+    {
+        if (string.IsNullOrEmpty(host))
+        {
+            return false;
+        }
+
+        return IsDomainOrSubdomain(host, "googleusercontent.com")
+            || IsDomainOrSubdomain(host, "ggpht.com");
+    }
+
+    private static bool IsDomainOrSubdomain(string host, string rootDomain)
+    {
+        if (string.Equals(host, rootDomain, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return host.Length > rootDomain.Length + 1
+            && host.EndsWith(rootDomain, StringComparison.OrdinalIgnoreCase)
+            && host[host.Length - rootDomain.Length - 1] == '.';
+    }
 }
 
 /// <summary>
@@ -313,6 +378,14 @@ public sealed class AiQuotaSettings
 
         if (index >= 0)
         {
+            // 更新 Google 账号时未传入头像字段则保留既有有效头像。
+            if (normalized.Family == QuotaAccountFamily.Google
+                && account.AvatarUrl is null
+                && _accounts[index] is { AvatarUrl: string existingAvatar })
+            {
+                normalized.AvatarUrl = QuotaAccountConfig.NormalizeAvatarUrl(existingAvatar);
+            }
+
             _accounts[index] = normalized;
         }
         else
@@ -1201,6 +1274,7 @@ public sealed class AiQuotaSettings
             Label = NormalizeLabel(account.Label),
             GoogleEmail = isGoogle ? NormalizeGoogleEmail(account.GoogleEmail) : null,
             GoogleAuthUser = isGoogle ? NormalizeGoogleAuthUser(account.GoogleAuthUser) : null,
+            AvatarUrl = isGoogle ? QuotaAccountConfig.NormalizeAvatarUrl(account.AvatarUrl) : null,
             Providers = bindings,
         };
     }

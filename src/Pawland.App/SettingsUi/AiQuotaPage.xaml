@@ -73,7 +73,7 @@
 
         <!-- 配置区：总开关关闭时整块隐藏 -->
         <StackPanel x:Name="UsageConfigGroup">
-            <!-- 模块一：灵动岛展示（收起态与排序） -->
+            <!-- 模块一：灵动岛展示（收起态与轮播） -->
             <StackPanel Style="{StaticResource SettingsSectionStyle}">
                 <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="灵动岛展示" />
 
@@ -206,28 +206,6 @@
                             </Grid>
                         </Border>
                     </StackPanel>
-                </Border>
-
-                <!-- 自定义展示顺序：拖拽或上下移按钮调整，实时同步到岛态与展开卡片 -->
-                <Border x:Name="DisplayOrderCard"
-                        Margin="0,12,0,0"
-                        Style="{StaticResource SettingsCardStyle}">
-                    <Border Padding="16,14">
-                        <StackPanel>
-                            <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="展示顺序" />
-                            <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                       Text="拖动或点击上下移按钮调整顺序，同步应用于灵动岛收起态、轮播与展开卡片" />
-
-                            <TextBlock x:Name="DisplayOrderEmptyText"
-                                       Margin="0,10,0,0"
-                                       Style="{StaticResource SettingsHintStyle}"
-                                       Text="接入 2 个及以上服务后可调整展示顺序" />
-
-                            <StackPanel x:Name="DisplayOrderPanel"
-                                        Margin="0,12,0,0"
-                                        Visibility="Collapsed" />
-                        </StackPanel>
-                    </Border>
                 </Border>
             </StackPanel>
 
@@ -379,17 +357,38 @@
                 </Border>
             </StackPanel>
 
-            <!-- 模块四：已接入账号：标题行 + 添加账号入口 -->
+            <!-- 模块四：已接入账号：标题行 + 图例说明 + 添加账号入口 -->
             <Grid Margin="2,20,2,8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock VerticalAlignment="Center"
-                           Style="{StaticResource SettingsGroupTitleStyle}"
-                           Margin="0"
-                           Text="已接入账号" />
+                <WrapPanel Margin="0,0,12,0"
+                           VerticalAlignment="Center"
+                           Orientation="Horizontal">
+                    <TextBlock Margin="0,0,10,0"
+                               VerticalAlignment="Center"
+                               Style="{StaticResource SettingsGroupTitleStyle}"
+                               Text="已接入账号" />
+
+                    <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Text="拖动左侧图标排序 · " />
+                        <Border Width="2"
+                                Height="11"
+                                Margin="1,0,4,0"
+                                VerticalAlignment="Center"
+                                Background="{DynamicResource QuotaPaceTickBrush}"
+                                CornerRadius="1" />
+                        <TextBlock VerticalAlignment="Center"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   Text="刻度线代表周期时间进度" />
+                    </StackPanel>
+                </WrapPanel>
 
                 <Button x:Name="AddAccountButton"
                         Grid.Column="1"
@@ -401,7 +400,7 @@
                         Style="{StaticResource AccentButtonStyle}" />
             </Grid>
 
-            <!-- 已接入的账号卡片，支持多个 Google 与 OpenCode Go 账号 -->
+            <!-- 已接入服务平铺卡片，支持拖拽排序 -->
             <StackPanel x:Name="ProviderPanel" />
 
             <!-- 空状态：尚未接入任何来源 -->

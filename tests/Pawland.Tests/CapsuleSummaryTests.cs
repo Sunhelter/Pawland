@@ -120,15 +120,23 @@ public sealed class CapsuleSummaryTests
             FetchedAt = Now,
             Windows =
             [
-                new QuotaWindow { Label = "套餐基础积分", RemainingAmount = 500.0, Unit = "积分" },
-                new QuotaWindow { Label = "平台奖励积分", RemainingAmount = 510.33, Unit = "积分" },
                 new QuotaWindow
                 {
                     Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
                     RemainingAmount = 75.5,
+                    TotalAmount = 200.0,
+                    RemainingPercent = 37.75,
                     Unit = "积分",
                     ResetsAt = Now.AddDays(2),
                     ResetPrecision = ResetTimePrecision.Second,
+                },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 1010.33,
+                    TotalAmount = 2000.0,
+                    RemainingPercent = 50.5165,
+                    Unit = "积分",
                 },
             ],
         };
@@ -218,6 +226,37 @@ public sealed class CapsuleSummaryTests
         Assert.Equal("5h", single.Label);
         Assert.Equal("100%", single.Value);
         Assert.Equal(QuotaUsageTone.Critical, single.Tone);
+    }
+
+    [Fact]
+    public void FormatQuotaTiers_AndRingUsedPercents_SingleDailyWindow_UsesOuterRingWithDailyLabel()
+    {
+        var snapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.StitchWeb,
+            DisplayName = "Stitch",
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = StitchWebQuotaProvider.DailyCreditsLabel,
+                    RemainingPercent = 75.0,
+                    UsedAmount = 100.0,
+                    TotalAmount = 400.0,
+                    Unit = StitchWebQuotaProvider.CreditsUnit,
+                },
+            ],
+        };
+
+        IReadOnlyList<CapsuleQuotaTier> tiers = CapsuleSummary.FormatQuotaTiers(snapshot);
+        (double? outer, double? inner) = CapsuleSummary.RingUsedPercents(snapshot);
+
+        CapsuleQuotaTier single = Assert.Single(tiers);
+        Assert.Equal("日", single.Label);
+        Assert.Equal("25%", single.Value);
+        Assert.Equal(25.0, outer!.Value, 6);
+        Assert.Null(inner);
     }
 
     [Fact]

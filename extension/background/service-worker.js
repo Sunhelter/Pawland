@@ -31,6 +31,7 @@ const LOG_LIMIT = 30;
 const LOG_MESSAGE_LIMIT = 160;
 const MAX_DISCOVERED_ACCOUNTS = 20;
 const MAX_AUTH_USER_INDEX = 99;
+const MAX_AVATAR_URL_LENGTH = 512;
 const UNPAIRED_HINT = '配对已失效，请返回 Pawland 设置页「模型用量」点击「一键配对」。';
 
 const STORAGE_KEY = {
@@ -213,6 +214,39 @@ function sanitizeText(value, maxLength) {
   return cleaned.length <= maxLength ? cleaned : cleaned.slice(0, maxLength);
 }
 
+function sanitizeAvatarUrl(raw) {
+  if (typeof raw !== 'string') {
+    return '';
+  }
+
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim();
+  if (!cleaned || cleaned.length > MAX_AVATAR_URL_LENGTH) {
+    return '';
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(cleaned);
+  } catch (error) {
+    return '';
+  }
+
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    return '';
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const allowed = host === 'googleusercontent.com'
+    || host.endsWith('.googleusercontent.com')
+    || host === 'ggpht.com'
+    || host.endsWith('.ggpht.com');
+  if (!allowed || parsed.href.length > MAX_AVATAR_URL_LENGTH) {
+    return '';
+  }
+
+  return parsed.href;
+}
+
 function maskEmail(email) {
   const value = String(email || '').trim();
   const atIndex = value.indexOf('@');
@@ -234,11 +268,19 @@ function maskEmail(email) {
   return local.slice(0, 2) + '***' + local.slice(-1) + '@' + domain;
 }
 
+function maskEmailsInText(text) {
+  return String(text === undefined || text === null ? '' : text).replace(
+    /[A-Za-z0-9._%+\-*]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g,
+    (match) => (match.indexOf('*') >= 0 ? match : maskEmail(match))
+  );
+}
+
 function formatDiscoveredForUi(accounts) {
   return (Array.isArray(accounts) ? accounts : []).map((item) => ({
     authUserIndex: item.authUserIndex,
-    maskedEmail: maskEmail(item.email),
-    displayName: item.displayName || '',
+    email: sanitizeText(item.email, 254),
+    displayName: sanitizeText(item.displayName, 64),
+    avatarUrl: sanitizeAvatarUrl(item.avatarUrl),
   }));
 }
 
@@ -267,10 +309,10 @@ async function appendLog(entry) {
   list.push({
     at: Date.now(),
     provider: clampText(entry.provider, 32),
-    label: clampText(entry.label, 48),
+    label: clampText(maskEmailsInText(entry.label), 48),
     trigger: entry.trigger === 'manual' ? 'manual' : 'schedule',
     ok: Boolean(entry.ok),
-    message: clampText(entry.message, LOG_MESSAGE_LIMIT),
+    message: clampText(maskEmailsInText(entry.message), LOG_MESSAGE_LIMIT),
   });
 
   await writeStorage({ [STORAGE_KEY.logs]: list.slice(-LOG_LIMIT) });
@@ -432,7 +474,7 @@ function parseGoogleListAccounts(rawText) {
       continue;
     }
 
-    // entry[9] === 0 或 entry[14] === 1 表示该槽位已退出登录或会话失效，但仍占用数组下标。
+    // entry[9] === 0 或 entry[14] === 1 表示该登录项已退出登录或会话失效，但仍占用数组下标。
     if (entry[9] === 0 || entry[14] === 1) {
       continue;
     }
@@ -462,10 +504,22 @@ function parseGoogleListAccounts(rawText) {
       seenEmails.add(emailKey);
     }
 
+    let avatarUrl = sanitizeAvatarUrl(entry[4]);
+    if (!avatarUrl) {
+      for (let fieldIndex = 0; fieldIndex < entry.length; fieldIndex += 1) {
+        const candidate = sanitizeAvatarUrl(entry[fieldIndex]);
+        if (candidate) {
+          avatarUrl = candidate;
+          break;
+        }
+      }
+    }
+
     accounts.push({
       authUserIndex: index,
       email,
       displayName,
+      avatarUrl,
     });
   }
 
@@ -547,11 +601,18 @@ async function reportGoogleAccounts(accounts, config, options) {
           'Content-Type': 'application/json',
         }),
         body: JSON.stringify({
-          accounts: accounts.map((item) => ({
-            authUserIndex: item.authUserIndex,
-            email: item.email,
-            displayName: item.displayName,
-          })),
+          accounts: accounts.map((item) => {
+            const record = {
+              authUserIndex: item.authUserIndex,
+              email: item.email,
+              displayName: item.displayName,
+            };
+            const avatarUrl = sanitizeAvatarUrl(item.avatarUrl);
+            if (avatarUrl) {
+              record.avatarUrl = avatarUrl;
+            }
+            return record;
+          }),
         }),
       },
       8000

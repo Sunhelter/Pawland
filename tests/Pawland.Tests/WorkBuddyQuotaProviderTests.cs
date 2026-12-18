@@ -4,8 +4,7 @@ using Pawland.Core.Capsules;
 namespace Pawland.Tests;
 
 /// <summary>
-/// WorkBuddy 额度源的测试（ADR-0008）：只覆盖积分汇总响应的纯函数解析。
-/// 响应样本沿用真实接口返回字段名与层级，数值与积分包编码已替换为占位值。
+/// WorkBuddy 额度源纯函数解析测试
 /// </summary>
 public sealed class WorkBuddyQuotaProviderTests
 {
@@ -40,7 +39,7 @@ public sealed class WorkBuddyQuotaProviderTests
         """;
 
     [Fact]
-    public void ParseResourceSummary_ReadsCreditGroupsAsWindows()
+    public void ParseResourceSummary_ReturnsSingleRemainingCreditsWindowWithoutLegacyGroupBreakdown()
     {
         AiQuotaSnapshot snapshot = WorkBuddyQuotaProvider.ParseResourceSummary(SummaryJson, Now);
 
@@ -49,29 +48,18 @@ public sealed class WorkBuddyQuotaProviderTests
         Assert.Equal(AiQuotaProviderKind.WorkBuddy, snapshot.Provider);
         Assert.Equal("体验版", snapshot.PlanName);
 
-        // 接口给几个分组就展示几个，包括当前为 0 的两类，不做取舍。
-        Assert.Equal(4, snapshot.Windows.Count);
+        QuotaWindow remaining = Assert.Single(snapshot.Windows);
+        Assert.Equal(WorkBuddyQuotaProvider.RemainingCreditsLabel, remaining.Label);
+        Assert.Equal(1239.19, remaining.RemainingAmount!.Value, 6);
+        Assert.Equal(6650.0, remaining.TotalAmount!.Value, 6);
+        Assert.Equal(1239.19 / 6650.0 * 100.0, remaining.RemainingPercent!.Value, 4);
+        Assert.Equal(WorkBuddyQuotaProvider.CreditUnit, remaining.Unit);
 
-        Assert.Equal("套餐基础积分", snapshot.Windows[0].Label);
-        Assert.Equal(500.0, snapshot.Windows[0].RemainingAmount!.Value, 6);
-        Assert.Equal(100.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
-        Assert.Equal("积分", snapshot.Windows[0].Unit);
-
-        Assert.Equal("套餐赠送积分", snapshot.Windows[1].Label);
-        Assert.Equal(0.0, snapshot.Windows[1].RemainingAmount!.Value, 6);
-        Assert.Null(snapshot.Windows[1].RemainingPercent);
-
-        Assert.Equal("购买积分", snapshot.Windows[2].Label);
-        Assert.Equal(0.0, snapshot.Windows[2].RemainingAmount!.Value, 6);
-        Assert.Null(snapshot.Windows[2].RemainingPercent);
-
-        Assert.Equal("平台奖励积分", snapshot.Windows[3].Label);
-        Assert.Equal(739.19, snapshot.Windows[3].RemainingAmount!.Value, 6);
-        Assert.Equal(12.0194, snapshot.Windows[3].RemainingPercent!.Value, 3);
+        Assert.DoesNotContain(snapshot.Windows, window => window.Label is "套餐基础积分" or "套餐赠送积分" or "购买积分" or "平台奖励积分");
     }
 
     [Fact]
-    public void ParseResourceSummary_ReadsThousandSeparatedStrings()
+    public void ParseResourceSummary_ReadsThousandSeparatedStringsAndFallsBackToCreditGroups()
     {
         AiQuotaSnapshot snapshot = WorkBuddyQuotaProvider.ParseResourceSummary(
             """
@@ -82,18 +70,31 @@ public sealed class WorkBuddyQuotaProviderTests
 
         Assert.True(snapshot.Succeeded);
         QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal(WorkBuddyQuotaProvider.RemainingCreditsLabel, window.Label);
         Assert.Equal(1500.50, window.RemainingAmount!.Value, 6);
+        Assert.Equal(2000.0, window.TotalAmount!.Value, 6);
         Assert.Equal(75.025, window.RemainingPercent!.Value, 3);
     }
 
     [Fact]
-    public void ParseResourceSummary_DoesNotDoubleCountPackagesAndCreditGroups()
+    public void ParseResourceSummary_EnsuresTotalCapacityIsAtLeastRemainingCredits()
     {
-        AiQuotaSnapshot snapshot = WorkBuddyQuotaProvider.ParseResourceSummary(SummaryJson, Now);
+        AiQuotaSnapshot snapshot = WorkBuddyQuotaProvider.ParseResourceSummary(
+            """
+            {
+              "TotalCredits": "1200",
+              "CreditGroups": [
+                { "Name": "套餐基础积分", "CycleTotalCapacity": "800", "CycleRemainCapacity": "800" }
+              ]
+            }
+            """,
+            Now);
 
-        // Packages 里还有一个 4500/689.19 的同源积分包，取两处会把同一笔额度算两遍。
-        Assert.DoesNotContain(snapshot.Windows, window => window.RemainingAmount is double amount && amount > 1000 && amount < 5000);
-        Assert.Equal(4, snapshot.Windows.Count);
+        Assert.True(snapshot.Succeeded);
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal(1200.0, window.RemainingAmount!.Value, 6);
+        Assert.Equal(1200.0, window.TotalAmount!.Value, 6);
+        Assert.Equal(100.0, window.RemainingPercent!.Value, 6);
     }
 
     [Theory]
@@ -111,7 +112,7 @@ public sealed class WorkBuddyQuotaProviderTests
     }
 
     [Fact]
-    public void ParseResourceSummary_WithPackages_AggregatesExpiringCreditsWithinSevenDays()
+    public void ParseResourceSummary_WithPackages_BuildsExpiringSoonAndRemainingCreditsWindows()
     {
         long threeDaysEpoch = Now.AddDays(3).ToUnixTimeMilliseconds();
         long eightDaysEpoch = Now.AddDays(8).ToUnixTimeMilliseconds();
@@ -127,18 +128,21 @@ public sealed class WorkBuddyQuotaProviderTests
                     "AccountId": "acc-soon",
                     "Status": 0,
                     "CycleCapacityRemainPrecise": "21.33",
+                    "CycleCapacitySizePrecise": "100",
                     "DeductionEndTime": {{threeDaysEpoch}}
                   },
                   {
                     "AccountId": "acc-later",
                     "Status": 0,
                     "CycleCapacityRemainPrecise": "500",
+                    "CapacitySize": "2000",
                     "DeductionEndTime": {{eightDaysEpoch}}
                   },
                   {
                     "AccountId": "acc-inactive",
                     "Status": 2,
                     "CycleCapacityRemainPrecise": "100",
+                    "CycleCapacitySizePrecise": "500",
                     "DeductionEndTime": {{twoDaysEpoch}}
                   }
                 ]
@@ -156,6 +160,7 @@ public sealed class WorkBuddyQuotaProviderTests
                     "AccountId": "acc-soon",
                     "Status": 0,
                     "CycleCapacityRemainPrecise": "21.33",
+                    "CycleCapacitySizePrecise": "100",
                     "DeductionEndTime": {{threeDaysEpoch}}
                   },
                   {
@@ -163,6 +168,7 @@ public sealed class WorkBuddyQuotaProviderTests
                     "Status": 0,
                     "CycleCapacityRemainPrecise": "0",
                     "CapacityRemainPrecise": "50.5",
+                    "OriginalCapacity": "200",
                     "CycleEndTime": "2026-12-07 20:00:00"
                   }
                 ]
@@ -177,18 +183,26 @@ public sealed class WorkBuddyQuotaProviderTests
             Now);
 
         Assert.True(snapshot.Succeeded);
-        Assert.Equal(5, snapshot.Windows.Count);
+        Assert.Equal(2, snapshot.Windows.Count);
 
-        QuotaWindow expiring = Assert.Single(
-            snapshot.Windows,
-            window => window.Label == WorkBuddyQuotaProvider.ExpiringSoonLabel);
+        QuotaWindow expiring = snapshot.Windows[0];
+        Assert.Equal(WorkBuddyQuotaProvider.ExpiringSoonLabel, expiring.Label);
         Assert.Equal(71.83, expiring.RemainingAmount!.Value, 6);
+        Assert.Equal(300.0, expiring.TotalAmount!.Value, 6);
+        Assert.Equal(71.83 / 300.0 * 100.0, expiring.RemainingPercent!.Value, 4);
         Assert.Equal(WorkBuddyQuotaProvider.CreditUnit, expiring.Unit);
         Assert.Equal(Now.AddDays(3), expiring.ResetsAt);
+
+        // 有效包原始上限累加：100 + 2000 + 200 = 2300（acc-soon 去重，acc-inactive 过滤）。
+        QuotaWindow remaining = snapshot.Windows[1];
+        Assert.Equal(WorkBuddyQuotaProvider.RemainingCreditsLabel, remaining.Label);
+        Assert.Equal(1239.19, remaining.RemainingAmount!.Value, 6);
+        Assert.Equal(2300.0, remaining.TotalAmount!.Value, 6);
+        Assert.Equal(1239.19 / 2300.0 * 100.0, remaining.RemainingPercent!.Value, 4);
     }
 
     [Fact]
-    public void ParseResourceSummary_WithEmptyPackages_AddsZeroExpiringSoonWindow()
+    public void ParseResourceSummary_WithEmptyPackages_AddsZeroExpiringSoonAndFallsBackToGroupsCapacity()
     {
         const string emptyAccounts = """{ "code": 0, "data": { "Accounts": [] } }""";
 
@@ -199,10 +213,18 @@ public sealed class WorkBuddyQuotaProviderTests
             Now);
 
         Assert.True(snapshot.Succeeded);
-        QuotaWindow expiring = Assert.Single(
-            snapshot.Windows,
-            window => window.Label == WorkBuddyQuotaProvider.ExpiringSoonLabel);
+        Assert.Equal(2, snapshot.Windows.Count);
+
+        QuotaWindow expiring = snapshot.Windows[0];
+        Assert.Equal(WorkBuddyQuotaProvider.ExpiringSoonLabel, expiring.Label);
         Assert.Equal(0.0, expiring.RemainingAmount!.Value, 6);
+        Assert.Null(expiring.TotalAmount);
+        Assert.Null(expiring.RemainingPercent);
         Assert.Null(expiring.ResetsAt);
+
+        QuotaWindow remaining = snapshot.Windows[1];
+        Assert.Equal(WorkBuddyQuotaProvider.RemainingCreditsLabel, remaining.Label);
+        Assert.Equal(1239.19, remaining.RemainingAmount!.Value, 6);
+        Assert.Equal(6650.0, remaining.TotalAmount!.Value, 6);
     }
 }

@@ -758,9 +758,22 @@ public sealed class SettingsPanelTextTests
             Succeeded = true,
             Windows =
             [
-                new QuotaWindow { Label = "套餐基础积分", RemainingAmount = 500.0, Unit = "积分" },
-                new QuotaWindow { Label = "平台奖励积分", RemainingAmount = 510.33, Unit = "积分" },
-                new QuotaWindow { Label = WorkBuddyQuotaProvider.ExpiringSoonLabel, RemainingAmount = 75.5, Unit = "积分" },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 75.5,
+                    TotalAmount = 200.0,
+                    RemainingPercent = 37.75,
+                    Unit = "积分",
+                },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 1010.33,
+                    TotalAmount = 2000.0,
+                    RemainingPercent = 50.5165,
+                    Unit = "积分",
+                },
             ],
         };
 

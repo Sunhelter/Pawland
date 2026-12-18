@@ -16,12 +16,14 @@ using Pawland.Native.Windowing;
 namespace Pawland.App.SettingsUi;
 
 /// <summary>
-/// 添加与管理模型用量账号弹窗
+/// 添加模型用量账号弹窗
 /// </summary>
 internal sealed partial class AddAccountDialog : Window
 {
     private const string GoogleSignInUrl = "https://accounts.google.com";
     private const string ManualBindingTag = "manual";
+    private const int MinLoginOrder = 1;
+    private const int MaxLoginOrder = 20;
 
     private static readonly IReadOnlyList<AccountService> ServiceOrder =
     [
@@ -32,7 +34,6 @@ internal sealed partial class AddAccountDialog : Window
     ];
 
     private readonly SettingsSession _session;
-    private readonly string? _editGoogleAccountId;
 
     private string _discoveredSignature = string.Empty;
     private bool _loading = true;
@@ -40,39 +41,23 @@ internal sealed partial class AddAccountDialog : Window
     private bool _closed;
 
     public AddAccountDialog(SettingsSession session)
-        : this(session, editGoogleAccountId: null)
-    {
-    }
-
-    public AddAccountDialog(SettingsSession session, string? editGoogleAccountId)
     {
         ArgumentNullException.ThrowIfNull(session);
 
         InitializeComponent();
 
         _session = session;
-        _editGoogleAccountId = string.IsNullOrWhiteSpace(editGoogleAccountId)
-            ? null
-            : QuotaEntryKey.NormalizeAccountId(editGoogleAccountId);
+        GoogleLoginOrderBox.Minimum = MinLoginOrder;
+        GoogleLoginOrderBox.Maximum = MaxLoginOrder;
 
         LoadScopeIcons();
         FillServiceBox();
-
-        if (IsEditingGoogle)
-        {
-            Title = "管理服务";
-            HeaderText.Text = "管理服务";
-            ServiceBox.IsEnabled = false;
-        }
-
         SelectService(AccountService.Google);
 
         UpdateServiceState();
         _loading = false;
 
-        GoogleAuthUserBox.SelectionChanged += OnGoogleAuthUserChanged;
         _session.Updated += OnSessionUpdated;
-
         UpdatePairState();
     }
 
@@ -81,12 +66,9 @@ internal sealed partial class AddAccountDialog : Window
     /// </summary>
     public IReadOnlyList<QuotaEntryKey> AddedEntries { get; private set; } = [];
 
-    private bool IsEditingGoogle => _editGoogleAccountId is not null;
-
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
-        GoogleAuthUserBox.SelectionChanged -= OnGoogleAuthUserChanged;
         _session.Updated -= OnSessionUpdated;
         ApiKeyBox.Clear();
 
@@ -118,7 +100,7 @@ internal sealed partial class AddAccountDialog : Window
         DeepSeekWeb,
     }
 
-    private sealed record DiscoveredBindingTag(int AuthUserIndex, string Email);
+    private sealed record DiscoveredBindingTag(int AuthUserIndex, string Email, string? AvatarUrl);
 
     private AccountService? SelectedService
         => SettingsWindow.TryParseTag(ServiceBox.SelectedItem, out AccountService service)
@@ -153,12 +135,9 @@ internal sealed partial class AddAccountDialog : Window
 
         if (isGoogle)
         {
-            QuotaAccountConfig? editing = IsEditingGoogle
-                ? quota.FindAccount(QuotaAccountFamily.Google, _editGoogleAccountId)
-                : null;
-            AliasBox.Text = editing?.Label ?? string.Empty;
-            LoadGoogleBindingState(editing);
-            LoadScopeState(editing);
+            AliasBox.Text = string.Empty;
+            LoadGoogleBindingState();
+            LoadScopeState();
         }
         else if (usesKey)
         {
@@ -207,7 +186,7 @@ internal sealed partial class AddAccountDialog : Window
         {
             ComboBoxItem { Tag: DiscoveredBindingTag discovered } => string.Create(
                 CultureInfo.InvariantCulture,
-                $"index={GoogleBindingBox.SelectedIndex} slot={discovered.AuthUserIndex}"),
+                $"index={GoogleBindingBox.SelectedIndex} order={discovered.AuthUserIndex + 1}"),
             ComboBoxItem { Tag: string tag } when string.Equals(tag, ManualBindingTag, StringComparison.Ordinal) => string.Create(
                 CultureInfo.InvariantCulture,
                 $"index={GoogleBindingBox.SelectedIndex} mode=custom"),
@@ -218,20 +197,19 @@ internal sealed partial class AddAccountDialog : Window
         SyncManualBindingVisibility();
     }
 
-    private void OnGoogleAuthUserChanged(object sender, SelectionChangedEventArgs e)
+    private void OnGoogleLoginOrderCommitted(object? sender, EventArgs e)
     {
         if (_loading)
         {
             return;
         }
 
-        string slot = SettingsWindow.TryReadTag(GoogleAuthUserBox.SelectedItem, out string rawSlot)
-            ? rawSlot
-            : string.Empty;
+        int order = ReadLoginOrder();
+        GoogleLoginOrderBox.Text = order.ToString(CultureInfo.InvariantCulture);
         UiInteractionLogger.LogInput(
             "AddAccountDialog",
-            "GoogleAuthUserBox",
-            string.Create(CultureInfo.InvariantCulture, $"index={GoogleAuthUserBox.SelectedIndex} slot={slot}"));
+            "GoogleLoginOrderBox",
+            string.Create(CultureInfo.InvariantCulture, $"order={order}"));
     }
 
     private void OnScopeChanged(object sender, RoutedEventArgs e)
@@ -264,17 +242,16 @@ internal sealed partial class AddAccountDialog : Window
 
         UpdatePairState();
 
-        if (SelectedService == AccountService.Google && !GoogleEmailBox.IsKeyboardFocusWithin)
+        if (SelectedService == AccountService.Google
+            && !GoogleEmailBox.IsKeyboardFocusWithin
+            && !GoogleLoginOrderBox.IsKeyboardFocusWithin)
         {
             IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered = _session.Coordinator?.DiscoveredGoogleAccounts ?? [];
             string signature = BuildDiscoveredSignature(discovered);
 
             if (!string.Equals(signature, _discoveredSignature, StringComparison.Ordinal))
             {
-                QuotaAccountConfig? editing = IsEditingGoogle
-                    ? _session.Settings.Island.AiQuota.FindAccount(QuotaAccountFamily.Google, _editGoogleAccountId)
-                    : null;
-                LoadGoogleBindingState(editing);
+                LoadGoogleBindingState();
             }
         }
     }
@@ -365,31 +342,29 @@ internal sealed partial class AddAccountDialog : Window
         }
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-        string targetId = IsEditingGoogle
-            ? _editGoogleAccountId!
+        (string? googleEmail, int? googleAuthUser, string? googleAvatarUrl) = ResolveGoogleBinding();
+
+        // 若所选邮箱已接入，合并新增子服务到同一账号下，避免重复账号记录。
+        QuotaAccountConfig? existing = FindExistingGoogleAccountByEmail(quota, googleEmail);
+        string targetId = existing is not null
+            ? QuotaEntryKey.NormalizeAccountId(existing.Id)
             : quota.GetAccounts(QuotaAccountFamily.Google).Count == 0
                 ? QuotaEntryKey.DefaultAccountId
                 : quota.CreateAccountId();
 
-        QuotaAccountConfig? previous = IsEditingGoogle
-            ? quota.FindAccount(QuotaAccountFamily.Google, targetId)
-            : null;
-
         var bindings = new List<QuotaProviderBinding>(AiQuotaSettingsText.GoogleProviders.Count);
         var added = new List<QuotaEntryKey>(AiQuotaSettingsText.GoogleProviders.Count);
-        var forgotten = new List<QuotaEntryKey>();
 
         foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
         {
             QuotaEntryKey key = QuotaEntryKey.Create(targetId, kind);
             bool wanted = IsScopeChecked(kind);
-            QuotaProviderBinding? existingBinding = previous?.Providers.Find(item => item is not null && item.Provider == kind);
+            QuotaProviderBinding? existingBinding = existing?.Providers.Find(item => item is not null && item.Provider == kind);
 
             if (wanted)
             {
                 bindings.Add(new QuotaProviderBinding { Provider = kind, Enabled = true });
 
-                // 仅本次新接入或重新启用的子产品需要触发首刷。
                 if (existingBinding is null || !existingBinding.Enabled)
                 {
                     added.Add(key);
@@ -400,19 +375,22 @@ internal sealed partial class AddAccountDialog : Window
 
             if (existingBinding is not null)
             {
-                forgotten.Add(key);
+                bindings.Add(new QuotaProviderBinding { Provider = kind, Enabled = existingBinding.Enabled });
             }
         }
 
-        (string? googleEmail, int? googleAuthUser) = ResolveGoogleBinding();
+        string label = !string.IsNullOrWhiteSpace(AliasBox.Text)
+            ? AliasBox.Text
+            : existing?.Label ?? string.Empty;
 
         var account = new QuotaAccountConfig
         {
             Id = targetId,
             Family = QuotaAccountFamily.Google,
-            Label = AliasBox.Text,
-            GoogleEmail = googleEmail,
-            GoogleAuthUser = googleAuthUser,
+            Label = label,
+            GoogleEmail = googleEmail ?? existing?.GoogleEmail,
+            GoogleAuthUser = googleAuthUser ?? existing?.GoogleAuthUser,
+            AvatarUrl = googleAvatarUrl ?? existing?.AvatarUrl,
             Providers = bindings,
         };
         quota.AddOrUpdateAccount(account);
@@ -422,11 +400,6 @@ internal sealed partial class AddAccountDialog : Window
         {
             ShowStatus(error);
             return;
-        }
-
-        foreach (QuotaEntryKey key in forgotten)
-        {
-            _session.Coordinator?.ForgetEntry(key);
         }
 
         AddedEntries = added;
@@ -532,7 +505,7 @@ internal sealed partial class AddAccountDialog : Window
         }
     }
 
-    private void LoadGoogleBindingState(QuotaAccountConfig? editing)
+    private void LoadGoogleBindingState()
     {
         bool wasLoading = _loading;
         _loading = true;
@@ -545,12 +518,6 @@ internal sealed partial class AddAccountDialog : Window
         var boundEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (QuotaAccountConfig existing in existingGoogleAccounts)
         {
-            if (IsEditingGoogle
-                && string.Equals(QuotaEntryKey.NormalizeAccountId(existing.Id), _editGoogleAccountId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
             if (!string.IsNullOrWhiteSpace(existing.GoogleEmail))
             {
                 boundEmails.Add(existing.GoogleEmail.Trim());
@@ -558,13 +525,13 @@ internal sealed partial class AddAccountDialog : Window
         }
 
         GoogleBindingBox.Items.Clear();
+        int nextOrder = FindNextUnusedLoginOrder(existingGoogleAccounts);
 
         if (discovered.Count > 0)
         {
             GoogleBindingBox.Visibility = Visibility.Visible;
             GoogleBindingHintText.Text = "已检测到浏览器登录账号，可直接点选绑定";
 
-            ComboBoxItem? matchedItem = null;
             ComboBoxItem? firstUnboundItem = null;
 
             foreach (QuotaBridgeDiscoveredGoogleAccount candidate in discovered)
@@ -575,7 +542,10 @@ internal sealed partial class AddAccountDialog : Window
                 var item = new ComboBoxItem
                 {
                     Content = content,
-                    Tag = new DiscoveredBindingTag(candidate.AuthUserIndex, candidate.Email),
+                    Tag = new DiscoveredBindingTag(
+                        candidate.AuthUserIndex,
+                        candidate.Email,
+                        QuotaAccountConfig.NormalizeAvatarUrl(candidate.AvatarUrl)),
                 };
                 GoogleBindingBox.Items.Add(item);
 
@@ -583,68 +553,25 @@ internal sealed partial class AddAccountDialog : Window
                 {
                     firstUnboundItem = item;
                 }
-
-                if (editing is not null && matchedItem is null)
-                {
-                    if (!string.IsNullOrWhiteSpace(editing.GoogleEmail)
-                        && string.Equals(editing.GoogleEmail.Trim(), candidate.Email.Trim(), StringComparison.OrdinalIgnoreCase))
-                    {
-                        matchedItem = item;
-                    }
-                    else if (string.IsNullOrWhiteSpace(editing.GoogleEmail)
-                        && editing.GoogleAuthUser is int authUser
-                        && authUser == candidate.AuthUserIndex)
-                    {
-                        matchedItem = item;
-                    }
-                }
             }
 
             var manualItem = new ComboBoxItem
             {
-                Content = "手动指定邮箱或槽位",
+                Content = "手动指定登录顺序与邮箱",
                 Tag = ManualBindingTag,
             };
             GoogleBindingBox.Items.Add(manualItem);
 
-            if (editing is not null)
-            {
-                if (matchedItem is not null)
-                {
-                    GoogleBindingBox.SelectedItem = matchedItem;
-                    SelectGoogleAuthUser(editing.GoogleAuthUser ?? 0);
-                    GoogleEmailBox.Text = editing.GoogleEmail ?? string.Empty;
-                }
-                else
-                {
-                    GoogleBindingBox.SelectedItem = manualItem;
-                    SelectGoogleAuthUser(editing.GoogleAuthUser ?? 0);
-                    GoogleEmailBox.Text = editing.GoogleEmail ?? string.Empty;
-                }
-            }
-            else
-            {
-                GoogleBindingBox.SelectedItem = firstUnboundItem ?? GoogleBindingBox.Items[0];
-                SelectGoogleAuthUser(FindNextUnusedAuthUser(existingGoogleAccounts));
-                GoogleEmailBox.Text = string.Empty;
-            }
+            GoogleBindingBox.SelectedItem = firstUnboundItem ?? GoogleBindingBox.Items[0];
         }
         else
         {
             GoogleBindingBox.Visibility = Visibility.Collapsed;
-            GoogleBindingHintText.Text = "未检测到浏览器账号列表，可手动指定槽位与邮箱";
-
-            if (editing is not null)
-            {
-                SelectGoogleAuthUser(editing.GoogleAuthUser ?? 0);
-                GoogleEmailBox.Text = editing.GoogleEmail ?? string.Empty;
-            }
-            else
-            {
-                SelectGoogleAuthUser(FindNextUnusedAuthUser(existingGoogleAccounts));
-                GoogleEmailBox.Text = string.Empty;
-            }
+            GoogleBindingHintText.Text = "未检测到浏览器账号列表，可手动指定登录顺序与邮箱";
         }
+
+        GoogleLoginOrderBox.Text = nextOrder.ToString(CultureInfo.InvariantCulture);
+        GoogleEmailBox.Text = string.Empty;
 
         SyncManualBindingVisibility();
         _loading = wasLoading;
@@ -659,7 +586,7 @@ internal sealed partial class AddAccountDialog : Window
         ManualGoogleBindingPanel.Visibility = showManual ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private (string? Email, int? AuthUser) ResolveGoogleBinding()
+    private (string? Email, int? AuthUser, string? AvatarUrl) ResolveGoogleBinding()
     {
         if (GoogleBindingBox.Visibility == Visibility.Visible
             && GoogleBindingBox.SelectedItem is ComboBoxItem { Tag: DiscoveredBindingTag discovered })
@@ -667,72 +594,108 @@ internal sealed partial class AddAccountDialog : Window
             string? discoveredEmail = string.IsNullOrWhiteSpace(discovered.Email)
                 ? null
                 : discovered.Email.Trim();
-            return (discoveredEmail, discovered.AuthUserIndex);
+            return (discoveredEmail, discovered.AuthUserIndex, discovered.AvatarUrl);
         }
 
         string? email = string.IsNullOrWhiteSpace(GoogleEmailBox.Text) ? null : GoogleEmailBox.Text.Trim();
-        int authUser = 0;
+        int authUser = ReadLoginOrder() - 1;
+        string? matchedAvatar = FindDiscoveredAvatarByEmail(email);
 
-        if (SettingsWindow.TryReadTag(GoogleAuthUserBox.SelectedItem, out string rawSlot)
-            && int.TryParse(rawSlot, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed)
-            && parsed is >= QuotaAccountConfig.MinGoogleAuthUser and <= QuotaAccountConfig.MaxGoogleAuthUser)
-        {
-            authUser = parsed;
-        }
-
-        return (email, authUser);
+        return (email, authUser, matchedAvatar);
     }
 
-    private void SelectGoogleAuthUser(int authUser)
+    private int ReadLoginOrder()
     {
-        int clamped = Math.Clamp(authUser, QuotaAccountConfig.MinGoogleAuthUser, QuotaAccountConfig.MaxGoogleAuthUser);
-        string targetTag = clamped.ToString(CultureInfo.InvariantCulture);
-
-        foreach (object item in GoogleAuthUserBox.Items)
+        if (int.TryParse(GoogleLoginOrderBox.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int parsed))
         {
-            if (item is ComboBoxItem combo
-                && combo.Tag is string tag
-                && string.Equals(tag, targetTag, StringComparison.Ordinal))
+            return Math.Clamp(parsed, MinLoginOrder, MaxLoginOrder);
+        }
+
+        return MinLoginOrder;
+    }
+
+    private string? FindDiscoveredAvatarByEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return null;
+        }
+
+        IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered = _session.Coordinator?.DiscoveredGoogleAccounts ?? [];
+        foreach (QuotaBridgeDiscoveredGoogleAccount candidate in discovered)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate.Email)
+                && string.Equals(candidate.Email.Trim(), email.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                GoogleAuthUserBox.SelectedItem = combo;
-                return;
+                return QuotaAccountConfig.NormalizeAvatarUrl(candidate.AvatarUrl);
             }
         }
 
-        var extra = new ComboBoxItem
-        {
-            Content = string.Create(CultureInfo.InvariantCulture, $"第 {clamped + 1} 个账号（槽位 {clamped}）"),
-            Tag = targetTag,
-        };
-        GoogleAuthUserBox.Items.Add(extra);
-        GoogleAuthUserBox.SelectedItem = extra;
+        return null;
     }
 
-    private static int FindNextUnusedAuthUser(IReadOnlyList<QuotaAccountConfig> existingGoogleAccounts)
+    private static QuotaAccountConfig? FindExistingGoogleAccountByEmail(AiQuotaSettings quota, string? email)
     {
-        var used = new HashSet<int>();
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return null;
+        }
+
+        string target = email.Trim();
+        foreach (QuotaAccountConfig account in quota.GetAccounts(QuotaAccountFamily.Google))
+        {
+            if (!string.IsNullOrWhiteSpace(account.GoogleEmail)
+                && string.Equals(account.GoogleEmail.Trim(), target, StringComparison.OrdinalIgnoreCase))
+            {
+                return account;
+            }
+        }
+
+        return null;
+    }
+
+    private static int FindNextUnusedLoginOrder(IReadOnlyList<QuotaAccountConfig> existingGoogleAccounts)
+    {
+        var usedOrders = new HashSet<int>();
         foreach (QuotaAccountConfig account in existingGoogleAccounts)
         {
-            used.Add(account.GoogleAuthUser ?? 0);
+            usedOrders.Add((account.GoogleAuthUser ?? 0) + 1);
         }
 
-        for (int index = 0; index < 4; index++)
+        for (int order = MinLoginOrder; order <= MaxLoginOrder; order++)
         {
-            if (!used.Contains(index))
+            if (!usedOrders.Contains(order))
             {
-                return index;
+                return order;
             }
         }
 
-        return 0;
+        return MinLoginOrder;
     }
 
     private static string FormatDiscoveredOption(QuotaBridgeDiscoveredGoogleAccount candidate, bool alreadyBound)
     {
-        string email = string.IsNullOrWhiteSpace(candidate.Email)
-            ? string.Create(CultureInfo.InvariantCulture, $"账号 {candidate.AuthUserIndex + 1}")
-            : candidate.Email.Trim();
-        string baseText = string.Create(CultureInfo.InvariantCulture, $"槽位 {candidate.AuthUserIndex} · {email}");
+        string email = candidate.Email?.Trim() ?? string.Empty;
+        string displayName = candidate.DisplayName?.Trim() ?? string.Empty;
+
+        string baseText;
+        if (email.Length > 0 && displayName.Length > 0 && !string.Equals(email, displayName, StringComparison.OrdinalIgnoreCase))
+        {
+            baseText = string.Concat(email, "（", displayName, "）");
+        }
+        else if (email.Length > 0)
+        {
+            baseText = email;
+        }
+        else if (displayName.Length > 0)
+        {
+            baseText = displayName;
+        }
+        else
+        {
+            baseText = string.Create(CultureInfo.InvariantCulture, $"登录顺序 {candidate.AuthUserIndex + 1}");
+        }
+
         return alreadyBound ? string.Concat(baseText, "（已接入）") : baseText;
     }
 
@@ -743,29 +706,30 @@ internal sealed partial class AddAccountDialog : Window
             return string.Empty;
         }
 
-        var builder = new StringBuilder(accounts.Count * 24);
+        var builder = new StringBuilder(accounts.Count * 32);
         foreach (QuotaBridgeDiscoveredGoogleAccount account in accounts)
         {
             builder.Append(account.AuthUserIndex)
                 .Append(':')
                 .Append(account.Email)
+                .Append(':')
+                .Append(account.DisplayName)
+                .Append(':')
+                .Append(account.AvatarUrl ?? string.Empty)
                 .Append('|');
         }
 
         return builder.ToString();
     }
 
-    private void LoadScopeState(QuotaAccountConfig? editing)
+    private void LoadScopeState()
     {
         bool wasLoading = _loading;
         _loading = true;
 
         foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
         {
-            // 新建 Google 账号时默认勾选 Gemini，编辑模式还原该账号已接入子服务。
-            ScopeCheckBoxOf(kind).IsChecked = editing is not null
-                ? editing.Providers.Exists(item => item is not null && item.Provider == kind)
-                : kind == AiQuotaProviderKind.GeminiWeb;
+            ScopeCheckBoxOf(kind).IsChecked = kind == AiQuotaProviderKind.GeminiWeb;
         }
 
         _loading = wasLoading;
