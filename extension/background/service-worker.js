@@ -4,9 +4,9 @@ const CLIENT_KIND = 'extension';
 const EXTENSION_VERSION = (() => {
   try {
     const manifest = chrome.runtime.getManifest();
-    return String((manifest && manifest.version) || '0.1.0');
+    return String((manifest && manifest.version) || '');
   } catch (error) {
-    return '0.1.0';
+    return '';
   }
 })();
 
@@ -62,11 +62,14 @@ const ANTIGRAVITY_API =
   'https://aicode.clients6.google.com/$rpc/google.gca.aicode.v1alpha.JetskiRemoteAgentProxyService/GetUserQuotaSummary';
 const ANTIGRAVITY_API_KEY = 'AIzaSyCUicsvglkMf8CM2MPlGjopIcIxu3VJEDU';
 const ANTIGRAVITY_USER_AGENT = 'grpc-web-javascript/0.1';
+const ANTIGRAVITY_DNR_RULE_ID = 1;
+const GOOGLE_LIST_ACCOUNTS_DNR_RULE_ID = 2;
 const GOOGLE_COOKIE_URLS = [
+  'https://aicode.clients6.google.com',
   'https://antigravity.google.com',
   'https://accounts.google.com',
-  'https://google.com',
 ];
+const GOOGLE_COOKIE_SOURCE_CODES = ['aic', 'ag', 'acc'];
 
 const STITCH_ORIGIN = 'https://stitch.google.com';
 const STITCH_RPC_ID = 'N5xENe';
@@ -113,6 +116,8 @@ const GOOGLE_PROVIDERS = new Set(['GeminiWeb', 'AntigravityWeb', 'StitchWeb']);
 
 const activeLeases = new Set();
 let delayedCheckTimer = null;
+let antigravityHeaderRuleReady = false;
+let antigravityHeaderRuleTask = null;
 
 /* ------------------------------------------------------------------ 存储 */
 
@@ -427,6 +432,11 @@ function parseGoogleListAccounts(rawText) {
       continue;
     }
 
+    // entry[9] === 0 或 entry[14] === 1 表示该槽位已退出登录或会话失效，但仍占用数组下标。
+    if (entry[9] === 0 || entry[14] === 1) {
+      continue;
+    }
+
     const displayName = sanitizeText(entry[2], 64);
     let email = sanitizeText(entry[3], 254);
     if (!email) {
@@ -469,6 +479,8 @@ async function readCachedGoogleAccounts() {
 }
 
 async function discoverGoogleAccounts() {
+  await ensureGoogleHeaderRules();
+
   let response;
   try {
     response = await fetchWithTimeout(
@@ -479,7 +491,7 @@ async function discoverGoogleAccounts() {
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },
-        body: '',
+        body: ' ',
       },
       12000
     );
@@ -584,6 +596,10 @@ async function discoverAndReportGoogleAccounts(config, options) {
   };
 }
 
+function normalizeDiagTrigger(trigger) {
+  return trigger === 'manual' ? 'manual' : 'auto';
+}
+
 function resolveGoogleAuthUser(task, discovered) {
   const list = Array.isArray(discovered) ? discovered : [];
   const rawHint = task && typeof task.accountHint === 'string' ? task.accountHint.trim() : '';
@@ -597,6 +613,7 @@ function resolveGoogleAuthUser(task, discovered) {
       return {
         authUserIndex: matched.authUserIndex,
         accountHint: matched.email || rawHint,
+        match: 'email',
       };
     }
   }
@@ -606,6 +623,7 @@ function resolveGoogleAuthUser(task, discovered) {
     return {
       authUserIndex: task.authUser,
       accountHint: rawHint || (byIndex && byIndex.email) || '',
+      match: 'fallback',
     };
   }
 
@@ -613,6 +631,7 @@ function resolveGoogleAuthUser(task, discovered) {
   return {
     authUserIndex: 0,
     accountHint: rawHint || (primary && primary.email) || '',
+    match: 'default',
   };
 }
 
@@ -626,6 +645,9 @@ async function pushSnapshot(config, payload) {
     },
     payload
   );
+  if (!body.diag) {
+    delete body.diag;
+  }
 
   const response = await fetchWithTimeout(
     bridgeUrl(config.port, '/v1/bridge/ingest'),
@@ -663,6 +685,13 @@ async function pushSnapshot(config, payload) {
 
 async function syncGemini(config, task, discovered) {
   const resolved = resolveGoogleAuthUser(task, discovered);
+  const discoveredCount = Array.isArray(discovered) ? discovered.length : 0;
+  const diag =
+    'client=' + CLIENT_KIND +
+    ';trigger=' + normalizeDiagTrigger(task && task.trigger) +
+    ';authUser=' + resolved.authUserIndex +
+    ';match=' + resolved.match +
+    ';discovered=' + discoveredCount;
   const url =
     GEMINI_ORIGIN + GEMINI_PATH +
     '?query_signature=' + encodeURIComponent(GEMINI_SIGNATURE) +
@@ -687,6 +716,7 @@ async function syncGemini(config, task, discovered) {
     statusCode: response.status,
     body: response.responseText,
     accountHint: resolved.accountHint || null,
+    diag,
   });
 }
 
@@ -698,23 +728,111 @@ async function readCookieFromGoogle(name) {
         name,
       });
       if (cookie && typeof cookie.value === 'string' && cookie.value) {
-        return cookie.value;
+        return {
+          value: cookie.value,
+          source: GOOGLE_COOKIE_SOURCE_CODES[index] || 'other',
+        };
       }
     } catch (error) {
       // 未授权的回退域跳过，继续检查下一个已授权地址。
     }
   }
 
-  return '';
+  return { value: '', source: 'none' };
+}
+
+async function ensureGoogleHeaderRules(force) {
+  if (force) {
+    antigravityHeaderRuleReady = false;
+  }
+
+  if (antigravityHeaderRuleReady) {
+    return true;
+  }
+
+  if (antigravityHeaderRuleTask) {
+    return antigravityHeaderRuleTask;
+  }
+
+  if (
+    !chrome.declarativeNetRequest
+    || typeof chrome.declarativeNetRequest.updateSessionRules !== 'function'
+  ) {
+    return false;
+  }
+
+  antigravityHeaderRuleTask = (async () => {
+    try {
+      // 清理旧版本写入的动态规则，统一改为仅限后台非标签页请求的会话规则。
+      if (typeof chrome.declarativeNetRequest.updateDynamicRules === 'function') {
+        try {
+          await chrome.declarativeNetRequest.updateDynamicRules({
+            removeRuleIds: [ANTIGRAVITY_DNR_RULE_ID, GOOGLE_LIST_ACCOUNTS_DNR_RULE_ID],
+          });
+        } catch (cleanupError) {
+          // 清理旧动态规则失败时不阻断会话规则注册。
+        }
+      }
+
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [ANTIGRAVITY_DNR_RULE_ID, GOOGLE_LIST_ACCOUNTS_DNR_RULE_ID],
+        addRules: [
+          {
+            id: ANTIGRAVITY_DNR_RULE_ID,
+            priority: 1,
+            action: {
+              type: 'modifyHeaders',
+              requestHeaders: [
+                { header: 'Origin', operation: 'set', value: ANTIGRAVITY_ORIGIN },
+              ],
+            },
+            condition: {
+              urlFilter: '||aicode.clients6.google.com/$rpc/',
+              tabIds: [-1],
+              resourceTypes: ['xmlhttprequest', 'other'],
+            },
+          },
+          {
+            id: GOOGLE_LIST_ACCOUNTS_DNR_RULE_ID,
+            priority: 1,
+            action: {
+              type: 'modifyHeaders',
+              requestHeaders: [
+                { header: 'Origin', operation: 'set', value: GEMINI_ORIGIN },
+                { header: 'Referer', operation: 'set', value: GEMINI_ORIGIN + '/' },
+              ],
+            },
+            condition: {
+              urlFilter: '||accounts.google.com/ListAccounts',
+              tabIds: [-1],
+              resourceTypes: ['xmlhttprequest', 'other'],
+            },
+          },
+        ],
+      });
+      antigravityHeaderRuleReady = true;
+      return true;
+    } catch (error) {
+      antigravityHeaderRuleReady = false;
+      return false;
+    } finally {
+      antigravityHeaderRuleTask = null;
+    }
+  })();
+
+  return antigravityHeaderRuleTask;
 }
 
 async function syncAntigravity(config, task, discovered) {
   const resolved = resolveGoogleAuthUser(task, discovered);
-  const [sapisid, sapisid3p, sapisid1p] = await Promise.all([
+  const [sapisidEntry, sapisid3pEntry, sapisid1pEntry] = await Promise.all([
     readCookieFromGoogle('SAPISID'),
     readCookieFromGoogle('__Secure-3PAPISID'),
     readCookieFromGoogle('__Secure-1PAPISID'),
   ]);
+  const sapisid = sapisidEntry.value;
+  const sapisid3p = sapisid3pEntry.value;
+  const sapisid1p = sapisid1pEntry.value;
 
   const primary = sapisid || sapisid3p || sapisid1p;
   if (!primary) {
@@ -725,29 +843,26 @@ async function syncAntigravity(config, task, discovered) {
   }
 
   const timestamp = Math.floor(Date.now() / 1000);
-  const baseCookie = sapisid || primary;
-  const cookie1p = sapisid1p || primary;
-  const cookie3p = sapisid3p || primary;
-
-  let digest;
-  let digest1p;
-  let digest3p;
+  const authParts = [];
   try {
-    digest = await sha1Hex(timestamp + ' ' + baseCookie + ' ' + ANTIGRAVITY_ORIGIN);
-    digest1p = cookie1p === baseCookie
-      ? digest
-      : await sha1Hex(timestamp + ' ' + cookie1p + ' ' + ANTIGRAVITY_ORIGIN);
-    digest3p = cookie3p === baseCookie
-      ? digest
-      : await sha1Hex(timestamp + ' ' + cookie3p + ' ' + ANTIGRAVITY_ORIGIN);
+    if (sapisid) {
+      const digest = await sha1Hex(timestamp + ' ' + sapisid + ' ' + ANTIGRAVITY_ORIGIN);
+      authParts.push('SAPISIDHASH ' + timestamp + '_' + digest);
+    }
+    if (sapisid1p) {
+      const digest1p = await sha1Hex(timestamp + ' ' + sapisid1p + ' ' + ANTIGRAVITY_ORIGIN);
+      authParts.push('SAPISID1PHASH ' + timestamp + '_' + digest1p);
+    }
+    if (sapisid3p) {
+      const digest3p = await sha1Hex(timestamp + ' ' + sapisid3p + ' ' + ANTIGRAVITY_ORIGIN);
+      authParts.push('SAPISID3PHASH ' + timestamp + '_' + digest3p);
+    }
   } catch (error) {
     return { ok: false, message: '当前环境无法计算请求签名：' + describeError(error) + '。' };
   }
 
-  const authorization =
-    'SAPISIDHASH ' + timestamp + '_' + digest +
-    ' SAPISID1PHASH ' + timestamp + '_' + digest1p +
-    ' SAPISID3PHASH ' + timestamp + '_' + digest3p;
+  const authorization = authParts.join(' ');
+  const dnrReady = await ensureGoogleHeaderRules();
 
   const response = await fetchWithTimeout(
     ANTIGRAVITY_API,
@@ -760,18 +875,33 @@ async function syncAntigravity(config, task, discovered) {
         'x-goog-api-key': ANTIGRAVITY_API_KEY,
         'x-user-agent': ANTIGRAVITY_USER_AGENT,
         'x-goog-authuser': String(resolved.authUserIndex),
-        'x-origin': ANTIGRAVITY_ORIGIN,
         Authorization: authorization,
       },
     },
     25000
   );
 
+  const discoveredCount = Array.isArray(discovered) ? discovered.length : 0;
+  const cookieBits = (sapisid ? '1' : '0') + (sapisid1p ? '1' : '0') + (sapisid3p ? '1' : '0');
+  const cookieSource = sapisid
+    ? sapisidEntry.source
+    : (sapisid3p ? sapisid3pEntry.source : (sapisid1p ? sapisid1pEntry.source : 'none'));
+  const diag =
+    'client=' + CLIENT_KIND +
+    ';trigger=' + normalizeDiagTrigger(task && task.trigger) +
+    ';authUser=' + resolved.authUserIndex +
+    ';match=' + resolved.match +
+    ';discovered=' + discoveredCount +
+    ';cookies=' + cookieBits +
+    ';src=' + cookieSource +
+    ';dnr=' + (dnrReady ? '1' : '0');
+
   return pushSnapshot(config, {
     accountId: task.accountId,
     provider: 'AntigravityWeb',
     statusCode: response.status,
     body: response.responseText,
+    diag,
   });
 }
 
@@ -889,6 +1019,13 @@ function needsStitchRetry(response) {
 
 async function syncStitch(config, task, discovered) {
   const resolved = resolveGoogleAuthUser(task, discovered);
+  const discoveredCount = Array.isArray(discovered) ? discovered.length : 0;
+  const diagPrefix =
+    'client=' + CLIENT_KIND +
+    ';trigger=' + normalizeDiagTrigger(task && task.trigger) +
+    ';authUser=' + resolved.authUserIndex +
+    ';match=' + resolved.match +
+    ';discovered=' + discoveredCount;
   const tokensMap = await readStitchTokensMap();
   const cached = typeof tokensMap[task.accountId] === 'string' ? tokensMap[task.accountId] : '';
   const usedCachedToken = Boolean(cached);
@@ -904,13 +1041,16 @@ async function syncStitch(config, task, discovered) {
       provider: 'StitchWeb',
       statusCode: auth.status,
       body: auth.body,
+      diag: diagPrefix + ';token=none',
     });
   }
 
   let response = await postStitchBatch(resolved.authUserIndex, auth);
+  let retried = false;
 
   // 仅在使用缓存令牌失败时清空该账号缓存并刷新重试一次。
   if (usedCachedToken && needsStitchRetry(response)) {
+    retried = true;
     await deleteStitchToken(task.accountId);
     const refreshed = await fetchStitchAuth(task.accountId, resolved.authUserIndex);
     response = refreshed.token
@@ -918,11 +1058,13 @@ async function syncStitch(config, task, discovered) {
       : { status: refreshed.status, responseText: refreshed.body };
   }
 
+  const tokenSource = retried ? 'retry' : (usedCachedToken ? 'cache' : 'live');
   return pushSnapshot(config, {
     accountId: task.accountId,
     provider: 'StitchWeb',
     statusCode: response.status,
     body: response.responseText,
+    diag: diagPrefix + ';token=' + tokenSource,
   });
 }
 
@@ -973,6 +1115,12 @@ async function syncWorkBuddy(config, task) {
     ? paidResponse.responseText
     : null;
 
+  const hostSource = isWorkBuddyHost(savedHost) ? 'cache' : 'default';
+  const diag =
+    'client=' + CLIENT_KIND +
+    ';trigger=' + normalizeDiagTrigger(task && task.trigger) +
+    ';host=' + hostSource;
+
   return pushSnapshot(config, {
     accountId: task.accountId,
     provider: 'WorkBuddy',
@@ -980,6 +1128,7 @@ async function syncWorkBuddy(config, task) {
     body: response.responseText,
     freePackagesBody,
     paidPackagesBody,
+    diag,
   });
 }
 
@@ -1037,6 +1186,10 @@ async function syncDeepSeek(config, task) {
   }
 
   const statusCode = firstFailureStatus([summary.status, amount.status, cost.status]);
+  const diag =
+    'client=' + CLIENT_KIND +
+    ';trigger=' + normalizeDiagTrigger(task && task.trigger) +
+    ';token=' + (bearer ? '1' : '0');
 
   return pushSnapshot(config, {
     accountId: task.accountId,
@@ -1045,6 +1198,7 @@ async function syncDeepSeek(config, task) {
     summaryBody: summary.responseText,
     amountBody: amount.responseText,
     costBody: cost.responseText,
+    diag,
   });
 }
 
@@ -1059,6 +1213,7 @@ async function syncTask(rawTask, config, trigger, discoveredAccounts) {
     accountHint: rawTask && typeof rawTask.accountHint === 'string' ? rawTask.accountHint : '',
     authUser: rawTask && Number.isInteger(rawTask.authUser) ? rawTask.authUser : null,
     label: rawTask && typeof rawTask.label === 'string' ? rawTask.label : '',
+    trigger: normalizeDiagTrigger(trigger),
   };
 
   let result;
@@ -1732,6 +1887,65 @@ async function handleClearStaleCache() {
   };
 }
 
+function resolveReauthUrl(provider, authUser, savedWorkBuddyHost) {
+  if (provider === 'GeminiWeb') {
+    return Number.isInteger(authUser) && authUser > 0
+      ? 'https://gemini.google.com/u/' + authUser + '/app'
+      : 'https://gemini.google.com/';
+  }
+
+  if (provider === 'AntigravityWeb') {
+    return 'https://antigravity.google.com/';
+  }
+
+  if (provider === 'StitchWeb') {
+    return Number.isInteger(authUser) && authUser >= 0
+      ? 'https://stitch.google.com/u/' + authUser + '/settings'
+      : 'https://stitch.google.com/';
+  }
+
+  if (provider === 'WorkBuddy') {
+    const host = typeof savedWorkBuddyHost === 'string' ? savedWorkBuddyHost.trim() : '';
+    return isWorkBuddyHost(host)
+      ? 'https://' + host + '/'
+      : 'https://' + WORKBUDDY_DEFAULT_HOST + '/';
+  }
+
+  if (provider === 'DeepSeekWeb') {
+    return 'https://platform.deepseek.com/';
+  }
+
+  return '';
+}
+
+async function handleReauthAccount(message) {
+  const provider = String((message && message.provider) || '');
+  const accountId = String((message && message.accountId) || 'default');
+  const authUser = message && Number.isInteger(message.authUser) ? message.authUser : null;
+
+  const stored = provider === 'WorkBuddy'
+    ? await readStorage([STORAGE_KEY.workbuddyHost])
+    : {};
+  const savedWorkBuddyHost = typeof stored[STORAGE_KEY.workbuddyHost] === 'string'
+    ? stored[STORAGE_KEY.workbuddyHost].trim()
+    : '';
+
+  const url = resolveReauthUrl(provider, authUser, savedWorkBuddyHost);
+  if (!url) {
+    return { ok: false, message: '暂不支持打开该来源的登录页。' };
+  }
+
+  // 先清除本地过期缓存，避免重新登录后继续使用旧令牌。
+  if (provider === 'StitchWeb') {
+    await deleteStitchToken(accountId);
+  } else if (provider === 'DeepSeekWeb') {
+    await removeStorage([STORAGE_KEY.deepseekToken]);
+  }
+
+  await chrome.tabs.create({ url, active: true });
+  return { ok: true, url };
+}
+
 async function handleMessage(message) {
   const type = message && typeof message.type === 'string' ? message.type : '';
 
@@ -1756,6 +1970,8 @@ async function handleMessage(message) {
       return handleClearLogs();
     case 'clearStaleCache':
       return handleClearStaleCache();
+    case 'pawland.reauthAccount':
+      return handleReauthAccount(message);
     default:
       return { ok: false, message: '不支持的操作类型。' };
   }
@@ -1764,13 +1980,13 @@ async function handleMessage(message) {
 /* -------------------------------------------------------------- 事件监听 */
 
 chrome.runtime.onInstalled.addListener(() => {
-  void ensurePollAlarm().then(() => {
+  void Promise.all([ensurePollAlarm(), ensureGoogleHeaderRules(true)]).then(() => {
     scheduleDelayedCheck(START_DELAY_MS);
   });
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  void ensurePollAlarm().then(() => {
+  void Promise.all([ensurePollAlarm(), ensureGoogleHeaderRules(true)]).then(() => {
     scheduleDelayedCheck(START_DELAY_MS);
   });
 });

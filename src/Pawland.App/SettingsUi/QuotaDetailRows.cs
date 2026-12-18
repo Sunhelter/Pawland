@@ -7,6 +7,7 @@ using System.Windows.Threading;
 using Pawland.App.Capsules;
 using Pawland.App.Shell;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 
 namespace Pawland.App.SettingsUi;
 
@@ -144,25 +145,7 @@ internal static class QuotaDetailRows
     /// <summary>
     /// 脱敏邮箱用于多账号展示区分
     /// </summary>
-    internal static string MaskEmail(string? email)
-    {
-        if (string.IsNullOrWhiteSpace(email))
-        {
-            return string.Empty;
-        }
-
-        string trimmed = email.Trim();
-        int at = trimmed.IndexOf('@', StringComparison.Ordinal);
-        if (at <= 0 || at == trimmed.Length - 1)
-        {
-            return string.Empty;
-        }
-
-        string local = trimmed[..at];
-        string domain = trimmed[(at + 1)..];
-        string head = local.Length <= 2 ? local[..1] : local[..2];
-        return $"{head}***@{domain}";
-    }
+    internal static string MaskEmail(string? email) => LogRedactor.MaskEmail(email);
 
     private static Grid BuildProgressRow(QuotaWindow window)
     {

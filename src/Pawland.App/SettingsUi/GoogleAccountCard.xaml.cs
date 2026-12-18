@@ -1,11 +1,14 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Pawland.App.Capsules;
+using Pawland.App.Diagnostics;
+using Pawland.App.Shell;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
 
@@ -22,6 +25,7 @@ internal sealed partial class GoogleAccountCard : UserControl
     private readonly BridgeCountdownTimer _countdown;
 
     private string? _lastNotice;
+    private AiQuotaProviderKind? _failedProvider;
     private bool _loading = true;
     private bool _expanded;
     private bool _bridgeDown;
@@ -56,6 +60,8 @@ internal sealed partial class GoogleAccountCard : UserControl
 
     internal string AccountId => _accountId;
 
+    internal string DiagnosticContext => $"provider=Google account={_accountId}";
+
     private bool IsPending => _pendingRevisions.Keys.Any(IsProviderPending);
 
     /// <summary>
@@ -76,7 +82,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         bool enabled = attached.Any(kind => quota.IsEntryEnabled(EntryKey(kind)));
         DateTimeOffset now = DateTimeOffset.Now;
-        bool anyExpired = HasAnyExpiredSnapshot(attached, snapshots, quota, now);
+        bool anyCaution = HasAnyCautionSnapshot(attached, snapshots, quota, now);
 
         EnableCheck.IsChecked = enabled;
         NameText.Text = AiQuotaSettingsText.FormatGoogleTitle(ResolveTitleLabel(quota, account));
@@ -84,8 +90,9 @@ internal sealed partial class GoogleAccountCard : UserControl
         UpdatedText.Text = AiQuotaSettingsText.FormatGoogleFooter(attached, snapshots, now);
         UpdatedText.SetResourceReference(
             TextBlock.ForegroundProperty,
-            enabled && anyExpired ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
+            enabled && anyCaution ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
 
+        UpdateErrorBanner(attached, snapshots, quota, account);
         BuildProviderBlocks(attached, snapshots, now);
 
         double staleOpacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity;
@@ -116,6 +123,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         _countdown.Detach();
         ProviderPanel.Children.Clear();
         _pendingRevisions.Clear();
+        _failedProvider = null;
     }
 
     /// <summary>
@@ -213,12 +221,15 @@ internal sealed partial class GoogleAccountCard : UserControl
             block.Children.Add(BuildProviderHeader(kind, enabled));
 
             snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot);
-            bool expired = snapshot is not null && (!snapshot.Succeeded || snapshot.IsExpiredAt(now));
+            bool hasSyncError = AiQuotaSettingsText.HasSyncError(snapshot);
+            bool expired = snapshot is not null && (hasSyncError || snapshot.IsExpiredAt(now));
 
             if (expired && snapshot is not null)
             {
-                string statusText = !snapshot.Succeeded || !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
-                    ? AiQuotaSettingsText.FormatBridgeIssueStatus(snapshot, now)
+                string statusText = hasSyncError
+                    ? AiQuotaSettingsText.FormatBridgeIssueStatus(snapshot, now) is string issue && issue.Length > 0
+                        ? issue
+                        : AiQuotaSettingsText.FormatCardError(snapshot)
                     : snapshot.FetchedAt != default
                         ? $"缓存于 {AiQuotaSettingsText.FormatTimestamp(snapshot.FetchedAt, now)} · 数据已过期"
                         : "数据已过期";
@@ -288,6 +299,7 @@ internal sealed partial class GoogleAccountCard : UserControl
             IsChecked = enabled,
             ToolTip = enabled ? "关闭后暂停同步该子服务，保留上次数据" : "打开后恢复同步该子服务",
         };
+        AutomationProperties.SetName(toggle, $"Toggle_{kind}");
         toggle.SetResourceReference(FrameworkElement.StyleProperty, "SettingsSwitchStyle");
         toggle.Checked += (_, _) => OnProviderEnabledChanged(kind, true);
         toggle.Unchecked += (_, _) => OnProviderEnabledChanged(kind, false);
@@ -356,7 +368,43 @@ internal sealed partial class GoogleAccountCard : UserControl
         RemoveButton.IsEnabled = attached.Count > 0;
     }
 
-    private bool HasAnyExpiredSnapshot(
+    private void UpdateErrorBanner(
+        IReadOnlyList<AiQuotaProviderKind> attached,
+        Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots,
+        AiQuotaSettings quota,
+        QuotaAccountConfig? account)
+    {
+        _failedProvider = null;
+
+        foreach (AiQuotaProviderKind kind in attached)
+        {
+            if (!quota.IsEntryEnabled(EntryKey(kind))
+                || !snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot)
+                || !AiQuotaSettingsText.HasSyncError(snapshot))
+            {
+                continue;
+            }
+
+            string error = AiQuotaSettingsText.FormatCardError(snapshot);
+            string providerName = AiQuotaSettingsText.ProviderName(kind);
+            ErrorText.Text = error.Contains(providerName, StringComparison.OrdinalIgnoreCase)
+                ? error
+                : string.Concat(providerName, "：", error);
+
+            _failedProvider = kind;
+            ReauthButton.Visibility = AiQuotaSettingsText.GetReauthUrl(kind, account?.GoogleAuthUser) is not null
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            ErrorBanner.Visibility = Visibility.Visible;
+            return;
+        }
+
+        ErrorText.Text = string.Empty;
+        ReauthButton.Visibility = Visibility.Collapsed;
+        ErrorBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private bool HasAnyCautionSnapshot(
         IReadOnlyList<AiQuotaProviderKind> attached,
         Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots,
         AiQuotaSettings quota,
@@ -366,7 +414,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         {
             if (quota.IsEntryEnabled(EntryKey(kind))
                 && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot)
-                && (!snapshot.Succeeded || snapshot.IsExpiredAt(now)))
+                && (AiQuotaSettingsText.HasSyncError(snapshot) || snapshot.IsExpiredAt(now)))
             {
                 return true;
             }
@@ -389,22 +437,50 @@ internal sealed partial class GoogleAccountCard : UserControl
         }
 
         int snapshotCount = 0;
+        int errorCount = 0;
         int expiredCount = 0;
         foreach (AiQuotaProviderKind kind in attached)
         {
             if (quota.IsEntryEnabled(EntryKey(kind)) && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot))
             {
                 snapshotCount++;
-                if (!snapshot.Succeeded || snapshot.IsExpiredAt(now))
+                if (AiQuotaSettingsText.HasSyncError(snapshot))
+                {
+                    errorCount++;
+                }
+                else if (snapshot.IsExpiredAt(now))
                 {
                     expiredCount++;
                 }
             }
         }
 
-        if (snapshotCount == 0 || expiredCount == 0)
+        if (snapshotCount == 0 || (errorCount == 0 && expiredCount == 0))
         {
             return summary;
+        }
+
+        if (errorCount == snapshotCount)
+        {
+            DateTimeOffset? latest = AiQuotaSettingsText.FindLatestGoogleSync(attached, snapshots);
+            string tag = latest is DateTimeOffset at
+                ? $"缓存于 {AiQuotaSettingsText.FormatTimestamp(at, now)} · 同步失败"
+                : "同步失败";
+            return string.Concat(summary, " · ", tag);
+        }
+
+        if (errorCount > 0)
+        {
+            if (errorCount + expiredCount == snapshotCount)
+            {
+                DateTimeOffset? latest = AiQuotaSettingsText.FindLatestGoogleSync(attached, snapshots);
+                string tag = latest is DateTimeOffset at
+                    ? $"缓存于 {AiQuotaSettingsText.FormatTimestamp(at, now)} · 部分同步失败"
+                    : "部分同步失败";
+                return string.Concat(summary, " · ", tag);
+            }
+
+            return string.Concat(summary, " · 部分同步失败");
         }
 
         if (expiredCount == snapshotCount)
@@ -431,12 +507,16 @@ internal sealed partial class GoogleAccountCard : UserControl
             if (!quota.IsEntryEnabled(EntryKey(kind))
                 || IsProviderPending(kind)
                 || !snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot)
-                || (snapshot.Succeeded && (!snapshot.IsExpiredAt(now) || string.IsNullOrWhiteSpace(snapshot.ErrorMessage))))
+                || !AiQuotaSettingsText.HasSyncError(snapshot))
             {
                 continue;
             }
 
-            string text = AiQuotaSettingsText.FormatBridgeSnapshotStatus(snapshot, now);
+            string text = AiQuotaSettingsText.FormatBridgeIssueStatus(snapshot, now);
+            if (text.Length == 0)
+            {
+                text = AiQuotaSettingsText.FormatCardError(snapshot);
+            }
 
             if (text.Length > 0)
             {
@@ -476,6 +556,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         _expanded = !_expanded;
         QuotaDetailRows.ApplyExpanded(DetailPanel, ExpandGlyph, ExpandButton, _expanded);
+        UiInteractionLogger.LogClick("GoogleAccountCard", "card-toggle", $"{DiagnosticContext} expanded={_expanded}");
     }
 
     private void OnEnableChanged(object sender, RoutedEventArgs e)
@@ -550,6 +631,31 @@ internal sealed partial class GoogleAccountCard : UserControl
         // 子开关变化可能联动总开关状态，需重绘整张卡片。
         Refresh();
         EnabledChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnReauthClick(object sender, RoutedEventArgs e)
+    {
+        if (_failedProvider is not AiQuotaProviderKind failedKind)
+        {
+            return;
+        }
+
+        QuotaAccountConfig? account = _session.Settings.Island.AiQuota.FindAccount(QuotaAccountFamily.Google, _accountId);
+        string? url = AiQuotaSettingsText.GetReauthUrl(failedKind, account?.GoogleAuthUser);
+        if (url is null)
+        {
+            return;
+        }
+
+        UiInteractionLogger.LogClick(
+            "GoogleAccountCard",
+            "reauth",
+            $"{DiagnosticContext} subProvider={failedKind} url={url}");
+
+        string hint = SettingsSession.TryOpenUrl(url)
+            ? "已在浏览器中打开登录页，完成登录后请点击「立即刷新」"
+            : $"无法自动打开浏览器，请手动访问 {url}";
+        SettingsWindow.TryShowHint(this, hint);
     }
 
     private void OnManageClick(object sender, RoutedEventArgs e)

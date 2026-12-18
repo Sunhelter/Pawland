@@ -338,6 +338,13 @@ body {
   flex: 1 1 auto;
 }
 
+.pw-account-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
 .pw-account-name {
   margin: 0;
   font-size: 13px;

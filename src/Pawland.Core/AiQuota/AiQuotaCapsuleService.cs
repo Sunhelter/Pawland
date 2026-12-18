@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Globalization;
 using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
+using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 
 namespace Pawland.Core.AiQuota;
@@ -13,6 +16,8 @@ public sealed class AiQuotaCapsuleService
 
     public static readonly TimeSpan DefaultSourceTimeout = TimeSpan.FromSeconds(30);
 
+    private const string LogScope = "quota/capsule";
+
     private readonly Lock _gate = new();
     private readonly Lock _cacheGate = new();
     private readonly AiQuotaSettings _settings;
@@ -20,6 +25,7 @@ public sealed class AiQuotaCapsuleService
     private readonly JsonFileCache<AiQuotaCacheState> _cache;
     private readonly Func<DateTimeOffset> _clock;
     private readonly TimeSpan _sourceTimeout;
+    private readonly Log? _log;
 
     private readonly Dictionary<QuotaEntryKey, AiQuotaSnapshot> _snapshots = [];
     private readonly Dictionary<QuotaEntryKey, AiQuotaSnapshot> _lastSuccess = [];
@@ -37,7 +43,8 @@ public sealed class AiQuotaCapsuleService
         IEnumerable<IAiQuotaProvider> providers,
         JsonFileCache<AiQuotaCacheState> cache,
         Func<DateTimeOffset>? clock = null,
-        TimeSpan? sourceTimeout = null)
+        TimeSpan? sourceTimeout = null,
+        Log? log = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(providers);
@@ -54,6 +61,7 @@ public sealed class AiQuotaCapsuleService
         _cache = cache;
         _clock = clock ?? (() => DateTimeOffset.Now);
         _sourceTimeout = timeout;
+        _log = log;
     }
 
     public event EventHandler<AiQuotaSnapshotIngestedEventArgs>? SnapshotIngested;
@@ -155,6 +163,12 @@ public sealed class AiQuotaCapsuleService
     public bool UsesHttpPull(AiQuotaProviderKind kind)
         => FindProvider(kind)?.Transport == AiQuotaProviderTransport.HttpPull;
 
+    /// <summary>
+    /// 判断是否存在直连拉取条目
+    /// </summary>
+    public bool HasRefreshableEntries()
+        => SelectRefreshableEntries().Count > 0;
+
     public long GetSyncRevision(QuotaEntryKey key)
     {
         QuotaEntryKey normalized = QuotaEntryKey.Create(key.AccountId, key.Provider);
@@ -190,6 +204,15 @@ public sealed class AiQuotaCapsuleService
             || !IsEnabled(key)
             || FindProvider(key.Provider) is not IAiQuotaProvider provider)
         {
+            if (_log?.IsEnabled(LogLevel.Debug) == true)
+            {
+                _log.Write(
+                    _clock(),
+                    LogLevel.Debug,
+                    LogScope,
+                    $"忽略外部快照：{key.Provider}:{key.AccountId}（来源未启用或未注册）。");
+            }
+
             return AiQuotaIngestResult.Ignored(snapshot, "该来源未在 Pawland 的「模型用量」中启用，本次同步未生效。");
         }
 
@@ -200,6 +223,20 @@ public sealed class AiQuotaCapsuleService
         lock (_gate)
         {
             effective = MergeSnapshotCore(key, provider, snapshot, now, cacheCandidates);
+        }
+
+        if (_log?.IsEnabled(LogLevel.Debug) == true)
+        {
+            string outcome = snapshot.Succeeded
+                ? "updated"
+                : effective.IsStale
+                    ? "kept-stale"
+                    : "failed";
+            _log.Write(
+                now,
+                LogLevel.Debug,
+                LogScope,
+                $"合并外部快照：{key.Provider}:{key.AccountId} outcome={outcome} stale={effective.IsStale} windows={effective.Windows.Count.ToString(CultureInfo.InvariantCulture)}。");
         }
 
         TrySaveCache(cacheCandidates, now);
@@ -302,6 +339,11 @@ public sealed class AiQuotaCapsuleService
 
     public bool IsStaggeredDue(DateTimeOffset now)
     {
+        if (!HasRefreshableEntries())
+        {
+            return false;
+        }
+
         lock (_gate)
         {
             return _lastStaggeredAttemptAt is not DateTimeOffset last || now - last >= StaggeredInterval;
@@ -411,23 +453,34 @@ public sealed class AiQuotaCapsuleService
     {
         if (cancellationToken.IsCancellationRequested)
         {
+            if (_log?.IsEnabled(LogLevel.Debug) == true)
+            {
+                _log.Write(
+                    _clock(),
+                    LogLevel.Debug,
+                    LogScope,
+                    $"刷新请求已取消：scope={FormatScope(scope)} force={force}。");
+            }
+
             return Task.FromCanceled<IReadOnlyList<AiQuotaSnapshot>>(cancellationToken);
         }
 
-        PendingRefresh pending;
+        PendingRefresh? pending = null;
+        IReadOnlyList<AiQuotaSnapshot>? cachedSnapshots = null;
         bool isStarter = false;
+        int waiterCount = 0;
 
         lock (_gate)
         {
             if (respectDue && !force && HasAllEnabledSnapshotsCore() && !IsRefreshDueCore(_clock()))
             {
-                return Task.FromResult<IReadOnlyList<AiQuotaSnapshot>>(BuildCurrentSnapshotList(SelectEnabledEntries()));
+                cachedSnapshots = BuildCurrentSnapshotList(SelectEnabledEntries());
             }
-
-            if (_pending.TryGetValue(scope, out PendingRefresh? existing))
+            else if (_pending.TryGetValue(scope, out PendingRefresh? existing))
             {
                 pending = existing;
                 pending.WaiterCount++;
+                waiterCount = pending.WaiterCount;
             }
             else
             {
@@ -437,13 +490,44 @@ public sealed class AiQuotaCapsuleService
             }
         }
 
-        if (isStarter)
+        if (cachedSnapshots is not null)
         {
-            // 结果统一经 pending 交给所有等待方，这里不必等待它完成。
-            _ = CompleteRefreshAsync(pending);
+            if (_log?.IsEnabled(LogLevel.Debug) == true)
+            {
+                _log.Write(
+                    _clock(),
+                    LogLevel.Debug,
+                    LogScope,
+                    $"刷新跳过（未到期）：scope={FormatScope(scope)}。");
+            }
+
+            return Task.FromResult(cachedSnapshots);
         }
 
-        return AwaitPendingAsync(pending, cancellationToken);
+        if (isStarter)
+        {
+            if (_log?.IsEnabled(LogLevel.Debug) == true)
+            {
+                _log.Write(
+                    _clock(),
+                    LogLevel.Debug,
+                    LogScope,
+                    $"触发刷新任务：scope={FormatScope(scope)} force={force}。");
+            }
+
+            // 结果统一经 pending 交给所有等待方，这里不必等待它完成。
+            _ = CompleteRefreshAsync(pending!);
+        }
+        else if (_log?.IsEnabled(LogLevel.Debug) == true)
+        {
+            _log.Write(
+                _clock(),
+                LogLevel.Debug,
+                LogScope,
+                $"复用在途刷新任务：scope={FormatScope(scope)} waiters={waiterCount.ToString(CultureInfo.InvariantCulture)}。");
+        }
+
+        return AwaitPendingAsync(pending!, cancellationToken);
     }
 
     private async Task<IReadOnlyList<AiQuotaSnapshot>> AwaitPendingAsync(
@@ -516,6 +600,15 @@ public sealed class AiQuotaCapsuleService
 
         if (canceled)
         {
+            if (_log?.IsEnabled(LogLevel.Debug) == true)
+            {
+                _log.Write(
+                    _clock(),
+                    LogLevel.Debug,
+                    LogScope,
+                    $"刷新任务已取消：scope={FormatScope(pending.Scope)}。");
+            }
+
             pending.Completion.TrySetCanceled(pending.Cancellation.Token);
         }
         else if (failure is not null)
@@ -555,6 +648,15 @@ public sealed class AiQuotaCapsuleService
                 }
             }
 
+            if (_log?.IsEnabled(LogLevel.Debug) == true)
+            {
+                _log.Write(
+                    now,
+                    LogLevel.Debug,
+                    LogScope,
+                    $"刷新跳过（无 HTTP 拉取目标）：scope={FormatScope(scope)}。");
+            }
+
             return [];
         }
 
@@ -564,6 +666,15 @@ public sealed class AiQuotaCapsuleService
             {
                 _lastStaggeredAttemptAt = now;
             }
+        }
+
+        if (_log?.IsEnabled(LogLevel.Debug) == true)
+        {
+            _log.Write(
+                now,
+                LogLevel.Debug,
+                LogScope,
+                $"开始本轮拉取：scope={FormatScope(scope)} targets=[{FormatTargets(targets)}]。");
         }
 
         var tasks = new Task<AiQuotaSnapshot>[targets.Count];
@@ -584,25 +695,72 @@ public sealed class AiQuotaCapsuleService
         AiQuotaFetchContext context,
         CancellationToken cancellationToken)
     {
+        bool debugEnabled = _log?.IsEnabled(LogLevel.Debug) == true;
+        long startedAt = debugEnabled ? Stopwatch.GetTimestamp() : 0;
+
+        if (debugEnabled)
+        {
+            _log!.Write(
+                context.Now,
+                LogLevel.Debug,
+                LogScope,
+                $"单源拉取开始：{key.Provider}:{key.AccountId}。");
+        }
+
         using CancellationTokenSource timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutSource.CancelAfter(_sourceTimeout);
 
         try
         {
             AiQuotaSnapshot snapshot = await provider.FetchAsync(context, timeoutSource.Token).ConfigureAwait(false);
-            return snapshot ?? AiQuotaSnapshot.CreateFailure(
+            AiQuotaSnapshot result = snapshot ?? AiQuotaSnapshot.CreateFailure(
                 provider.Kind,
                 provider.DisplayName,
                 context.Now,
                 $"{provider.DisplayName} 未返回额度数据，请稍后重试。",
                 key.AccountId);
+
+            if (debugEnabled)
+            {
+                long elapsedMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+                string reasonPart = !result.Succeeded && !string.IsNullOrWhiteSpace(result.ErrorMessage)
+                    ? string.Concat(" reason=", LogRedactor.RedactSensitiveText(result.ErrorMessage, 120))
+                    : string.Empty;
+                _log!.Write(
+                    _clock(),
+                    LogLevel.Debug,
+                    LogScope,
+                    $"单源拉取完成：{key.Provider}:{key.AccountId} succeeded={result.Succeeded} windows={result.Windows.Count.ToString(CultureInfo.InvariantCulture)} 耗时 {elapsedMs} ms{reasonPart}。");
+            }
+
+            return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            if (debugEnabled)
+            {
+                long elapsedMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+                _log!.Write(
+                    _clock(),
+                    LogLevel.Debug,
+                    LogScope,
+                    $"单源拉取已取消：{key.Provider}:{key.AccountId} 耗时 {elapsedMs} ms。");
+            }
+
             throw;
         }
         catch (OperationCanceledException)
         {
+            if (debugEnabled)
+            {
+                long elapsedMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+                _log!.Write(
+                    _clock(),
+                    LogLevel.Debug,
+                    LogScope,
+                    $"单源拉取超时：{key.Provider}:{key.AccountId} timeout={_sourceTimeout.TotalSeconds.ToString("F0", CultureInfo.InvariantCulture)}s 耗时 {elapsedMs} ms。");
+            }
+
             return AiQuotaSnapshot.CreateFailure(
                 provider.Kind,
                 provider.DisplayName,
@@ -612,6 +770,16 @@ public sealed class AiQuotaCapsuleService
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            if (debugEnabled)
+            {
+                long elapsedMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+                _log!.Write(
+                    _clock(),
+                    LogLevel.Debug,
+                    LogScope,
+                    $"单源拉取失败：{key.Provider}:{key.AccountId} exception={ex.GetType().Name} 耗时 {elapsedMs} ms。");
+            }
+
             return AiQuotaSnapshot.CreateFailure(
                 provider.Kind,
                 provider.DisplayName,
@@ -892,6 +1060,17 @@ public sealed class AiQuotaCapsuleService
         HttpRequestException => $"{provider.DisplayName} 网络请求失败，请检查网络后重试。",
         _ => $"{provider.DisplayName} 采集失败，请稍后重试。",
     };
+
+    private static string FormatScope(RefreshScope scope) => scope.Kind switch
+    {
+        RefreshScopeKind.All => "All",
+        RefreshScopeKind.Next => "Next",
+        RefreshScopeKind.Single => string.Concat("Single(", scope.Entry.Provider, ":", scope.Entry.AccountId, ")"),
+        _ => scope.Kind.ToString(),
+    };
+
+    private static string FormatTargets(List<RefreshEntry> targets)
+        => string.Join(", ", targets.Select(static target => string.Concat(target.Key.Provider, ":", target.Key.AccountId)));
 
     private static List<IAiQuotaProvider> Deduplicate(IEnumerable<IAiQuotaProvider> providers)
     {

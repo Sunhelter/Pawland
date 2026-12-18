@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Pawland.App.Capsules;
+using Pawland.App.Diagnostics;
 using Pawland.App.Shell;
 using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
@@ -69,6 +70,7 @@ internal sealed partial class AddAccountDialog : Window
         UpdateServiceState();
         _loading = false;
 
+        GoogleAuthUserBox.SelectionChanged += OnGoogleAuthUserChanged;
         _session.Updated += OnSessionUpdated;
 
         UpdatePairState();
@@ -84,6 +86,7 @@ internal sealed partial class AddAccountDialog : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        GoogleAuthUserBox.SelectionChanged -= OnGoogleAuthUserChanged;
         _session.Updated -= OnSessionUpdated;
         ApiKeyBox.Clear();
 
@@ -184,6 +187,11 @@ internal sealed partial class AddAccountDialog : Window
             return;
         }
 
+        if (SelectedService is AccountService service)
+        {
+            UiInteractionLogger.LogInput("AddAccountDialog", "ServiceBox", $"service={service}");
+        }
+
         ClearStatus();
         UpdateServiceState();
     }
@@ -195,7 +203,35 @@ internal sealed partial class AddAccountDialog : Window
             return;
         }
 
+        string detail = GoogleBindingBox.SelectedItem switch
+        {
+            ComboBoxItem { Tag: DiscoveredBindingTag discovered } => string.Create(
+                CultureInfo.InvariantCulture,
+                $"index={GoogleBindingBox.SelectedIndex} slot={discovered.AuthUserIndex}"),
+            ComboBoxItem { Tag: string tag } when string.Equals(tag, ManualBindingTag, StringComparison.Ordinal) => string.Create(
+                CultureInfo.InvariantCulture,
+                $"index={GoogleBindingBox.SelectedIndex} mode=custom"),
+            _ => string.Create(CultureInfo.InvariantCulture, $"index={GoogleBindingBox.SelectedIndex}"),
+        };
+        UiInteractionLogger.LogInput("AddAccountDialog", "GoogleBindingBox", detail);
+
         SyncManualBindingVisibility();
+    }
+
+    private void OnGoogleAuthUserChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading)
+        {
+            return;
+        }
+
+        string slot = SettingsWindow.TryReadTag(GoogleAuthUserBox.SelectedItem, out string rawSlot)
+            ? rawSlot
+            : string.Empty;
+        UiInteractionLogger.LogInput(
+            "AddAccountDialog",
+            "GoogleAuthUserBox",
+            string.Create(CultureInfo.InvariantCulture, $"index={GoogleAuthUserBox.SelectedIndex} slot={slot}"));
     }
 
     private void OnScopeChanged(object sender, RoutedEventArgs e)

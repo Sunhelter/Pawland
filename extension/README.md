@@ -4,7 +4,7 @@
 
 Cookie 与会话令牌仅保留在浏览器中，扩展仅向本机 Pawland 发送各站点额度接口的原始响应。
 
-当前版本：`0.1.0`。
+当前版本：`1.0.1.8`（与 Pawland 桌面端版本同步，以 `extension/manifest.json` 为单一真源）。
 
 ## 支持来源
 
@@ -59,7 +59,7 @@ OpenCode Go 使用个人 API Key 由 Pawland 直连，不依赖本扩展。
 
 ## 权限与隐私声明
 
-- **最小权限原则**：仅申请 `alarms`（后台定时调度）、`storage`（扩展私有配置与脱敏日志）与 `cookies`（后台读取 Google 登录态以生成请求签名）。
+- **最小权限原则**：仅申请 `alarms`（后台定时调度）、`storage`（扩展私有配置与脱敏日志）、`cookies`（后台读取 Google 登录态以生成请求签名）与 `declarativeNetRequestWithHostAccess`（仅通过 `tabIds: [-1]` 会话规则修正本扩展后台向 `aicode.clients6.google.com` 与 `accounts.google.com/ListAccounts` 发起请求时的 `Origin` / `Referer` 请求头）。
 - **严格限定域名**：仅允许访问 5 个受支持站点、`accounts.google.com` 与本机回环地址 `127.0.0.1`，不会访问或修改其他任何网页。
 - **极轻页面脚本**：仅在本机配对页 `http://127.0.0.1:*/pair*` 自动完成配对，并在 `https://platform.deepseek.com/*` 静默读取登录令牌至扩展私有存储；不读取聊天正文，不注入广告或篡改站点界面。
 - **凭据不离浏览器**：Cookie、登录令牌与按账号隔离的设置页令牌仅保存在浏览器扩展私有存储中，绝不写入发往 `127.0.0.1` 的业务快照正文，也不写入同步日志或控制台输出。

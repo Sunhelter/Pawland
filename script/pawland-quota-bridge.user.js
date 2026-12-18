@@ -889,11 +889,15 @@
     return discovered;
   }
 
+  function normalizeDiagTrigger(trigger) {
+    return trigger === 'manual' ? 'manual' : 'auto';
+  }
+
   /**
-   * 解析目标 Google 任务对应的 authuser 槽位索引：
+   * 解析目标 Google 任务对应的 authuser 槽位索引与匹配来源：
    * 优先按 task.accountHint（邮箱）大小写不敏感匹配实时发现列表，未命中时回退 task.authUser，最后回退 0。
    */
-  function resolveGoogleAuthUser(task, discovered) {
+  function resolveGoogleAuthUserDetail(task, discovered) {
     const hint = task && typeof task.accountHint === 'string'
       ? task.accountHint.trim().toLowerCase()
       : '';
@@ -908,16 +912,20 @@
         if (item.email.trim().toLowerCase() === hint
           && Number.isInteger(item.authUserIndex)
           && item.authUserIndex >= 0) {
-          return item.authUserIndex;
+          return { authUserIndex: item.authUserIndex, match: 'email' };
         }
       }
     }
 
     if (task && Number.isInteger(task.authUser) && task.authUser >= 0) {
-      return task.authUser;
+      return { authUserIndex: task.authUser, match: 'fallback' };
     }
 
-    return 0;
+    return { authUserIndex: 0, match: 'default' };
+  }
+
+  function resolveGoogleAuthUser(task, discovered) {
+    return resolveGoogleAuthUserDetail(task, discovered).authUserIndex;
   }
 
   function findDiscoveredEmailByIndex(discovered, authUser) {
@@ -1074,16 +1082,17 @@
         googleAccounts = (await discoverGoogleAccounts()) || [];
       }
 
+      const diagTrigger = normalizeDiagTrigger(trigger);
       if (provider === 'GeminiWeb') {
-        result = await syncGemini(token, port, task, googleAccounts || []);
+        result = await syncGemini(token, port, task, googleAccounts || [], diagTrigger);
       } else if (provider === 'AntigravityWeb') {
-        result = await syncAntigravity(token, port, task, googleAccounts || []);
+        result = await syncAntigravity(token, port, task, googleAccounts || [], diagTrigger);
       } else if (provider === 'StitchWeb') {
-        result = await syncStitch(token, port, task, googleAccounts || []);
+        result = await syncStitch(token, port, task, googleAccounts || [], diagTrigger);
       } else if (provider === 'WorkBuddy') {
-        result = await syncWorkBuddy(token, port, accountId);
+        result = await syncWorkBuddy(token, port, accountId, diagTrigger);
       } else if (provider === 'DeepSeekWeb') {
-        result = await syncDeepSeek(token, port, accountId);
+        result = await syncDeepSeek(token, port, accountId, diagTrigger);
       } else {
         result = { ok: false, message: '未知来源，已跳过（请升级脚本）。' };
       }
@@ -1107,6 +1116,9 @@
       { scriptVersion: SCRIPT_VERSION, fetchedAt: new Date().toISOString() },
       payload
     );
+    if (!body.diag) {
+      delete body.diag;
+    }
 
     const response = await request({
       method: 'POST',
@@ -1135,9 +1147,17 @@
 
   /* ---------------------------------------------------------------- 各来源 */
 
-  async function syncGemini(token, port, task, discovered) {
+  async function syncGemini(token, port, task, discovered, trigger) {
     const accountId = normalizeAccountId(task && task.accountId);
-    const authUser = resolveGoogleAuthUser(task, discovered);
+    const resolved = resolveGoogleAuthUserDetail(task, discovered);
+    const authUser = resolved.authUserIndex;
+    const discoveredCount = Array.isArray(discovered) ? discovered.length : 0;
+    const diag =
+      'client=' + CLIENT_KIND +
+      ';trigger=' + normalizeDiagTrigger(trigger) +
+      ';authUser=' + authUser +
+      ';match=' + resolved.match +
+      ';discovered=' + discoveredCount;
     const taskHint = task && typeof task.accountHint === 'string' ? task.accountHint.trim() : '';
     const discoveredHint = findDiscoveredEmailByIndex(discovered, authUser);
     const fallbackHint = authUser === 0 ? String(readValue(KEY.accountHint, '') || '') : '';
@@ -1162,15 +1182,18 @@
       statusCode: response.status,
       body: response.responseText,
       accountHint: accountHint || null,
+      diag: diag,
     });
   }
 
-  async function syncAntigravity(token, port, task, discovered) {
+  async function syncAntigravity(token, port, task, discovered, trigger) {
     const accountId = normalizeAccountId(task && task.accountId);
-    const authUser = resolveGoogleAuthUser(task, discovered);
+    const resolved = resolveGoogleAuthUserDetail(task, discovered);
+    const authUser = resolved.authUserIndex;
     const live = isGoogleHost(location.hostname) ? readSapisid() : '';
     const cached = String(readValue(KEY.sapisid, '') || '');
     const sapisid = live || cached;
+    const sapisidSource = live ? 'live' : (cached ? 'cache' : 'none');
 
     // 页面上的 SAPISID 与缓存不一致说明期间重新登录过：立刻回写，避免非 Google 常驻页继续使用失效值。
     if (live && live !== cached) {
@@ -1213,11 +1236,21 @@
       timeout: 25000,
     });
 
+    const discoveredCount = Array.isArray(discovered) ? discovered.length : 0;
+    const diag =
+      'client=' + CLIENT_KIND +
+      ';trigger=' + normalizeDiagTrigger(trigger) +
+      ';authUser=' + authUser +
+      ';match=' + resolved.match +
+      ';discovered=' + discoveredCount +
+      ';sapisid=' + sapisidSource;
+
     return pushSnapshot(port, token, {
       accountId: accountId,
       provider: 'AntigravityWeb',
       statusCode: response.status,
       body: response.responseText,
+      diag: diag,
     });
   }
 
@@ -1318,9 +1351,17 @@
       && String(response.responseText || '').indexOf(STITCH_RPC_ID) < 0;
   }
 
-  async function syncStitch(token, port, task, discovered) {
+  async function syncStitch(token, port, task, discovered, trigger) {
     const accountId = normalizeAccountId(task && task.accountId);
-    const authUser = resolveGoogleAuthUser(task, discovered);
+    const resolved = resolveGoogleAuthUserDetail(task, discovered);
+    const authUser = resolved.authUserIndex;
+    const discoveredCount = Array.isArray(discovered) ? discovered.length : 0;
+    const diagPrefix =
+      'client=' + CLIENT_KIND +
+      ';trigger=' + normalizeDiagTrigger(trigger) +
+      ';authUser=' + authUser +
+      ';match=' + resolved.match +
+      ';discovered=' + discoveredCount;
 
     // Stitch 按 accountId 隔离缓存短命 Wiz XSRF 令牌，槽位变化时自动失效重取。
     const cached = readStitchToken(accountId, authUser);
@@ -1338,13 +1379,16 @@
         provider: 'StitchWeb',
         statusCode: auth.status,
         body: auth.body,
+        diag: diagPrefix + ';token=none',
       });
     }
 
     // 本次新提取的令牌无需重复刷新：仅在使用缓存令牌失败时重试一次。
     let response = await postStitchBatch(auth, authUser);
+    let retried = false;
 
     if (usedCachedToken && needsStitchRetry(response)) {
+      retried = true;
       deleteStitchToken(accountId);
       const refreshed = await fetchStitchAuth(accountId, authUser);
 
@@ -1353,11 +1397,13 @@
         : { status: refreshed.status, responseText: refreshed.body };
     }
 
+    const tokenSource = retried ? 'retry' : (usedCachedToken ? 'cache' : 'live');
     return pushSnapshot(port, token, {
       accountId: accountId,
       provider: 'StitchWeb',
       statusCode: response.status,
       body: response.responseText,
+      diag: diagPrefix + ';token=' + tokenSource,
     });
   }
 
@@ -1376,10 +1422,13 @@
     });
   }
 
-  async function syncWorkBuddy(token, port, accountId) {
-    const host = isWorkBuddyHost(location.hostname)
+  async function syncWorkBuddy(token, port, accountId, trigger) {
+    const isLiveHost = isWorkBuddyHost(location.hostname);
+    const cachedHost = String(readValue(KEY.workbuddyHost, '') || '');
+    const host = isLiveHost
       ? location.hostname
-      : String(readValue(KEY.workbuddyHost, '') || WORKBUDDY_DEFAULT_HOST);
+      : (cachedHost || WORKBUDDY_DEFAULT_HOST);
+    const hostSource = isLiveHost ? 'live' : (cachedHost ? 'cache' : 'default');
 
     const origin = 'https://' + host;
 
@@ -1405,6 +1454,10 @@
     const paidPackagesBody = paidResponse && paidResponse.status >= 200 && paidResponse.status < 300
       ? paidResponse.responseText
       : null;
+    const diag =
+      'client=' + CLIENT_KIND +
+      ';trigger=' + normalizeDiagTrigger(trigger) +
+      ';host=' + hostSource;
 
     return pushSnapshot(port, token, {
       accountId: accountId,
@@ -1413,13 +1466,15 @@
       body: response.responseText,
       freePackagesBody: freePackagesBody,
       paidPackagesBody: paidPackagesBody,
+      diag: diag,
     });
   }
 
-  async function syncDeepSeek(token, port, accountId) {
+  async function syncDeepSeek(token, port, accountId, trigger) {
     const live = location.hostname === DEEPSEEK_HOST ? readDeepSeekToken() : '';
     const cached = String(readValue(KEY.deepseekToken, '') || '');
     const bearer = live || cached;
+    const tokenSource = live ? 'live' : (cached ? 'cache' : 'none');
 
     // 与 Antigravity 一致：页面令牌变更时回写缓存，避免非本站常驻页在重新登录后继续使用旧令牌收到 401。
     if (live && live !== cached) {
@@ -1448,6 +1503,10 @@
     }
 
     const statusCode = firstFailureStatus([summary.status, amount.status, cost.status]);
+    const diag =
+      'client=' + CLIENT_KIND +
+      ';trigger=' + normalizeDiagTrigger(trigger) +
+      ';token=' + tokenSource;
 
     return pushSnapshot(port, token, {
       accountId: accountId,
@@ -1456,6 +1515,7 @@
       summaryBody: summary.responseText,
       amountBody: amount.responseText,
       costBody: cost.responseText,
+      diag: diag,
     });
   }
 

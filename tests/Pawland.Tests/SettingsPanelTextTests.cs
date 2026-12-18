@@ -941,4 +941,136 @@ public sealed class SettingsPanelTextTests
 
         Assert.False(settings.SetProviderEnabled((AiQuotaProviderKind)99, true));
     }
+
+    [Fact]
+    public void GetReauthUrl_ReturnsExpectedLoginUrlForEachProvider()
+    {
+        Assert.Equal("https://gemini.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GeminiWeb));
+        Assert.Equal("https://gemini.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GeminiWeb, 0));
+        Assert.Equal("https://gemini.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GeminiWeb, -1));
+        Assert.Equal("https://gemini.google.com/u/2/app", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GeminiWeb, 2));
+
+        Assert.Equal("https://antigravity.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.AntigravityWeb));
+        Assert.Equal("https://antigravity.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.AntigravityWeb, 1));
+
+        Assert.Equal("https://stitch.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb));
+        Assert.Equal("https://stitch.google.com/u/0/settings", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb, 0));
+        Assert.Equal("https://stitch.google.com/u/3/settings", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb, 3));
+        Assert.Equal("https://stitch.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb, -1));
+
+        Assert.Equal("https://www.workbuddy.cn/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.WorkBuddy));
+        Assert.Equal("https://platform.deepseek.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.DeepSeekWeb));
+
+        Assert.Null(AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.OpenCodeGo));
+        Assert.Null(AiQuotaSettingsText.GetReauthUrl((AiQuotaProviderKind)99));
+    }
+
+    [Fact]
+    public void HasSyncError_DetectsFailedOrErrorMessageSnapshots()
+    {
+        Assert.False(AiQuotaSettingsText.HasSyncError(null));
+        Assert.False(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot { Succeeded = true }));
+        Assert.False(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot { Succeeded = true, ErrorMessage = "   " }));
+        Assert.False(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot { Succeeded = true, IsStale = true }));
+
+        Assert.True(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot { Succeeded = false }));
+        Assert.True(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot
+        {
+            Succeeded = true,
+            IsStale = true,
+            ErrorMessage = "WorkBuddy 网页登录已失效，请在浏览器中重新登录 workbuddy.cn 后重新同步。",
+        }));
+        Assert.True(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot
+        {
+            Succeeded = true,
+            ErrorMessage = "网络请求超时，请稍后重试。",
+        }));
+    }
+
+    [Fact]
+    public void FormatCardError_ReturnsTrimmedMessageOrFallback()
+    {
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatCardError(null));
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot { Succeeded = true }));
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot { Succeeded = true, IsStale = true }));
+
+        Assert.Equal(
+            "WorkBuddy 网页登录已失效，请在浏览器中重新登录 workbuddy.cn 后重新同步。",
+            AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot
+            {
+                Succeeded = true,
+                IsStale = true,
+                ErrorMessage = "  WorkBuddy 网页登录已失效，请在浏览器中重新登录 workbuddy.cn 后重新同步。  ",
+            }));
+
+        Assert.Equal(
+            "最近一次同步失败，请在浏览器中重新登录后重试。",
+            AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot { Succeeded = false }));
+        Assert.Equal(
+            "最近一次同步失败，请在浏览器中重新登录后重试。",
+            AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot { Succeeded = false, ErrorMessage = "   " }));
+    }
+
+    [Fact]
+    public void FormatSyncFooterAndGoogleFooter_DistinguishSyncErrorFromExpiry()
+    {
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        var cachedWithError = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            FetchedAt = LocalSyncAt,
+            Succeeded = true,
+            IsStale = true,
+            ErrorMessage = "WorkBuddy 网页登录已失效，请在浏览器中重新登录 workbuddy.cn 后重新同步。",
+        };
+        Assert.Equal(
+            $"经篡改猴脚本同步 · 缓存于 {clock} · 同步失败",
+            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, cachedWithError, LocalSyncAt));
+
+        var firstSyncFailed = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = false,
+            ErrorMessage = "WorkBuddy 网页登录已失效。",
+        };
+        Assert.Equal(
+            "经篡改猴脚本同步 · 同步失败",
+            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, firstSyncFailed, LocalSyncAt));
+
+        var googleMixed = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>
+        {
+            [AiQuotaProviderKind.GeminiWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.GeminiWeb,
+                FetchedAt = LocalSyncAt,
+                Succeeded = true,
+            },
+            [AiQuotaProviderKind.AntigravityWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.AntigravityWeb,
+                FetchedAt = LocalSyncAt,
+                Succeeded = true,
+                IsStale = true,
+                ErrorMessage = "Antigravity 网页登录已失效。",
+            },
+        };
+        Assert.Equal(
+            "经篡改猴脚本同步 · 刚刚更新 · 部分同步失败",
+            AiQuotaSettingsText.FormatGoogleFooter(
+                [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.AntigravityWeb],
+                googleMixed,
+                LocalSyncAt));
+
+        var googleAllFailed = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>
+        {
+            [AiQuotaProviderKind.AntigravityWeb] = googleMixed[AiQuotaProviderKind.AntigravityWeb],
+        };
+        Assert.Equal(
+            $"经篡改猴脚本同步 · 缓存于 {clock} · 同步失败",
+            AiQuotaSettingsText.FormatGoogleFooter(
+                [AiQuotaProviderKind.AntigravityWeb],
+                googleAllFailed,
+                LocalSyncAt));
+    }
 }

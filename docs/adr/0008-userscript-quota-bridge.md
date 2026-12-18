@@ -17,7 +17,8 @@
 
 - **目录独立性**：`extension/` 与 `script/` 均不加入 `Pawland.sln`，不受 `Directory.Build.props` 影响；两者均采用纯原生 ES2022 + HTML + CSS（2 空格缩进、`const` / `let`、语句分号、通过 `node --check` 校验），严禁使用 `innerHTML` / `eval` / `new Function`，全部 DOM 构建使用 `document.createElement` 与 `textContent`。
 - **MV3 浏览器扩展最小权限（`extension/`）**：
-  - `permissions` 仅限 `alarms`、`storage`、`cookies`；`host_permissions` 仅限 5 个受支持 AI 站点、`https://accounts.google.com/*` 与 `http://127.0.0.1/*`。
+  - `permissions` 仅限 `alarms`、`storage`、`cookies` 与 `declarativeNetRequestWithHostAccess`（仅通过 `tabIds: [-1]` 会话规则修正本扩展后台向 `aicode.clients6.google.com` 与 `accounts.google.com/ListAccounts` 发起请求时的 `Origin` / `Referer` 请求头）；`host_permissions` 仅限 5 个受支持 AI 站点、`https://accounts.google.com/*` 与 `http://127.0.0.1/*`。
+  - 扩展版本号以 `extension/manifest.json` 为单一真源，与 Pawland 桌面端版本同步更新，运行期统一通过 `chrome.runtime.getManifest().version` 读取。
   - 仅注册两份极轻内容脚本：`content/pair.js`（匹配 `http://127.0.0.1:*/pair*`，自动完成一键配对）与 `content/deepseek-token.js`（匹配 `https://platform.deepseek.com/*`，同步 `localStorage.userToken` 至扩展私有 `chrome.storage.local`）。
   - 所有站点请求与定时调度均在 `background/service-worker.js` 中执行；Popup 面板展示配对状态、轮询间隔（30–600 秒，默认 30 秒）、端口、检测到的浏览器 Google 账号列表、按账号分组的 0 秒「立即同步」以及最近 30 条脱敏同步日志。
 - **篡改猴脚本规范（`script/`）**：
@@ -50,7 +51,7 @@
   - 浏览器客户端通过 `POST https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&mo=1&origin=https://gemini.google.com` 获取当前浏览器登录账号数组，建立实时 `email ↔ authuser 索引 (0, 1, 2…)` 映射；优先按任务 `accountHint`（邮箱）匹配最新索引，未命中时回退至 `authUser`（缺省 `0`），防止切换默认主账号时串号。
 - **各网页源只读接口口径**：
   - **Gemini**：`GET /_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery`（附带 `authuser=<index>` 及 `Referer: https://gemini.google.com/u/<index>/usage`，剥离 `)]}'`，解析 `GXU_FIVE_HOURLY` / `GXU_WEEKLY` 池，`code == 16` 或登录页 HTML 判会话失效）。
-  - **Antigravity**：`POST aicode.clients6.google.com/.../GetUserQuotaSummary`（由最新 `SAPISID` 计算 `SAPISIDHASH`，动态写入 `'x-goog-authuser': '<index>'`，解析分组窗口剩余比例与重置秒数）。
+  - **Antigravity**：`POST aicode.clients6.google.com/.../GetUserQuotaSummary`（按实际存在的 Google Cookie 计算对应请求签名段，扩展经后台会话规则修正 `Origin` 请求头且不发送 `x-origin`，动态写入 `'x-goog-authuser': '<index>'`，解析分组窗口剩余比例与重置秒数）。
   - **Stitch**：按 `accountId` 隔离缓存 `SNlM0e`；拉取 `https://stitch.google.com/u/<index>/settings` 提取该账号令牌，提交 `POST https://stitch.google.com/u/<index>/_/Nemo/data/batchexecute?rpcids=N5xENe&source-path=%2Fu%2F<index>%2Fsettings&rt=c`（解析 `wrb.fr` 内层数组索引 8/9 为今日已用与每日上限）。
   - **WorkBuddy**：`POST /billing/meter/get-user-resource-summary`（仅取 `CreditGroups` 避免与 `Packages` 重复计数）。
   - **DeepSeek**：并行请求 `/api/v0/users/get_user_summary`、当日 `/api/v0/usage/by_api_key/amount` 与 `/cost`（`localStorage.userToken` 作为 Bearer，`code == 40002` 判登录失效）。

@@ -34,6 +34,44 @@ public static class AiQuotaSettingsText
         _ => kind.ToString(),
     };
 
+    /// <summary>
+    /// 获取网页来源重新登录地址
+    /// </summary>
+    public static string? GetReauthUrl(AiQuotaProviderKind kind, int? authUser = null) => kind switch
+    {
+        AiQuotaProviderKind.GeminiWeb => authUser is int g and > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"https://gemini.google.com/u/{g}/app")
+            : "https://gemini.google.com/",
+        AiQuotaProviderKind.AntigravityWeb => "https://antigravity.google.com/",
+        AiQuotaProviderKind.StitchWeb => authUser is int s and >= 0
+            ? string.Create(CultureInfo.InvariantCulture, $"https://stitch.google.com/u/{s}/settings")
+            : "https://stitch.google.com/",
+        AiQuotaProviderKind.WorkBuddy => "https://www.workbuddy.cn/",
+        AiQuotaProviderKind.DeepSeekWeb => "https://platform.deepseek.com/",
+        _ => null,
+    };
+
+    /// <summary>
+    /// 判断快照是否存在同步错误
+    /// </summary>
+    public static bool HasSyncError(AiQuotaSnapshot? snapshot)
+        => snapshot is not null && (!snapshot.Succeeded || !string.IsNullOrWhiteSpace(snapshot.ErrorMessage));
+
+    /// <summary>
+    /// 格式化卡片常驻错误提示
+    /// </summary>
+    public static string FormatCardError(AiQuotaSnapshot? snapshot)
+    {
+        if (!HasSyncError(snapshot))
+        {
+            return string.Empty;
+        }
+
+        return string.IsNullOrWhiteSpace(snapshot!.ErrorMessage)
+            ? "最近一次同步失败，请在浏览器中重新登录后重试。"
+            : snapshot.ErrorMessage.Trim();
+    }
+
     public static IReadOnlyList<AiQuotaProviderKind> ProviderDisplayOrder { get; } =
     [
         AiQuotaProviderKind.GeminiWeb,
@@ -160,12 +198,8 @@ public static class AiQuotaSettingsText
         ArgumentNullException.ThrowIfNull(attached);
 
         DateTimeOffset current = now ?? DateTimeOffset.Now;
-        if (FindLatestGoogleSync(attached, snapshots) is not DateTimeOffset latest)
-        {
-            return BridgeWaiting;
-        }
-
         int total = 0;
+        int errorCount = 0;
         int expiredCount = 0;
 
         foreach (AiQuotaProviderKind kind in NormalizeGoogleKinds(attached))
@@ -173,20 +207,43 @@ public static class AiQuotaSettingsText
             if (snapshots is not null && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot) && snapshot is not null)
             {
                 total++;
-                if (!snapshot.Succeeded || snapshot.IsExpiredAt(current))
+                if (HasSyncError(snapshot))
+                {
+                    errorCount++;
+                }
+                else if (snapshot.IsExpiredAt(current))
                 {
                     expiredCount++;
                 }
             }
         }
 
-        string time = FormatTimestamp(latest, current);
-        if (total > 0 && expiredCount == total)
+        if (FindLatestGoogleSync(attached, snapshots) is not DateTimeOffset latest)
         {
-            return string.Concat("经", SyncMethodUserscript, "同步 · 缓存于 ", time, " · 数据已过期");
+            return errorCount > 0
+                ? string.Concat("经", SyncMethodUserscript, "同步 · 同步失败")
+                : BridgeWaiting;
+        }
+
+        string time = FormatTimestamp(latest, current);
+        if (total > 0 && errorCount == total)
+        {
+            return string.Concat("经", SyncMethodUserscript, "同步 · 缓存于 ", time, " · 同步失败");
+        }
+
+        if (total > 0 && errorCount + expiredCount == total)
+        {
+            return errorCount > 0
+                ? string.Concat("经", SyncMethodUserscript, "同步 · 缓存于 ", time, " · 部分同步失败")
+                : string.Concat("经", SyncMethodUserscript, "同步 · 缓存于 ", time, " · 数据已过期");
         }
 
         string freshTime = FormatFreshUpdateText(latest, current);
+        if (errorCount > 0)
+        {
+            return string.Concat("经", SyncMethodUserscript, "同步 · ", freshTime, " · 部分同步失败");
+        }
+
         if (expiredCount > 0)
         {
             return string.Concat("经", SyncMethodUserscript, "同步 · ", freshTime, " · 部分数据已过期");
@@ -761,14 +818,19 @@ public static class AiQuotaSettingsText
 
     public static string FormatSnapshotTime(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
     {
-        if (snapshot is null || snapshot.FetchedAt == default)
+        if (snapshot is null)
         {
             return string.Empty;
         }
 
+        if (snapshot.FetchedAt == default)
+        {
+            return HasSyncError(snapshot) ? "同步失败" : string.Empty;
+        }
+
         DateTimeOffset current = now ?? DateTimeOffset.Now;
 
-        if (!snapshot.Succeeded)
+        if (HasSyncError(snapshot))
         {
             return string.Concat("缓存于 ", FormatTimestamp(snapshot.FetchedAt, current), " · 同步失败");
         }

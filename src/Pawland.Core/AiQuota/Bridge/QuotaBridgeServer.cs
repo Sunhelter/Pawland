@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -226,7 +227,17 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         QuotaEntryKey normalized = QuotaEntryKey.Create(entry.AccountId, entry.Provider);
-        _manualQueue[normalized] = _clock();
+        DateTimeOffset now = _clock();
+        _manualQueue[normalized] = now;
+
+        if (_log?.IsEnabled(LogLevel.Debug) == true)
+        {
+            _log.Write(
+                now,
+                LogLevel.Debug,
+                LogScope,
+                $"手动刷新入队：{normalized.Provider}:{normalized.AccountId}（当前队列 {_manualQueue.Count} 项）。");
+        }
     }
 
     /// <summary>
@@ -241,13 +252,24 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
         DateTimeOffset now = _clock();
+        int queuedCount = 0;
 
         foreach (QuotaEntryKey entry in _capsules.GetOrderedWebEntries(enabledOnly: true))
         {
             if (string.Equals(entry.AccountId, normalized, StringComparison.Ordinal))
             {
                 _manualQueue[entry] = now;
+                queuedCount++;
             }
+        }
+
+        if (_log?.IsEnabled(LogLevel.Debug) == true)
+        {
+            _log.Write(
+                now,
+                LogLevel.Debug,
+                LogScope,
+                $"手动刷新入队（账号 {normalized}）：加入 {queuedCount} 项（当前队列 {_manualQueue.Count} 项）。");
         }
     }
 
@@ -260,16 +282,39 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         DateTimeOffset now = _clock();
+        int queuedCount = 0;
+
         foreach (QuotaEntryKey entry in _capsules.GetOrderedWebEntries(enabledOnly: true))
         {
             _manualQueue[entry] = now;
+            queuedCount++;
+        }
+
+        if (_log?.IsEnabled(LogLevel.Debug) == true)
+        {
+            _log.Write(
+                now,
+                LogLevel.Debug,
+                LogScope,
+                $"手动刷新入队（全部已启用网页源）：加入 {queuedCount} 项（当前队列 {_manualQueue.Count} 项）。");
         }
     }
 
     public void ClearRefreshQueue()
     {
+        int queuedCount = _manualQueue.Count;
+        int dispatchedCount = _manualDispatchedAt.Count;
         _manualQueue.Clear();
         _manualDispatchedAt.Clear();
+
+        if (_log?.IsEnabled(LogLevel.Debug) == true)
+        {
+            _log.Write(
+                _clock(),
+                LogLevel.Debug,
+                LogScope,
+                $"清空手动刷新队列：清除待派发 {queuedCount} 项、等待回传 {dispatchedCount} 项。");
+        }
     }
 
     public bool IsRefreshQueued(QuotaEntryKey entry)
@@ -492,6 +537,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     {
         using (client)
         {
+            bool debugEnabled = _log?.IsEnabled(LogLevel.Debug) == true;
+            long startedAt = debugEnabled ? Stopwatch.GetTimestamp() : 0;
+            RequestTrace? trace = debugEnabled ? new RequestTrace() : null;
+            bool accessLogged = false;
             bool slotHeld = false;
 
             try
@@ -516,7 +565,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 {
                     try
                     {
-                        BridgeRequest request = await ReadRequestAsync(stream, deadline.Token).ConfigureAwait(false);
+                        BridgeRequest request = await ReadRequestAsync(stream, trace, deadline.Token).ConfigureAwait(false);
                         response = Route(request);
                     }
                     catch (BridgeRequestException ex)
@@ -525,15 +574,29 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                     }
                 }
 
+                if (debugEnabled && trace is not null)
+                {
+                    WriteHttpAccessLog(trace, response.StatusCode.ToString(CultureInfo.InvariantCulture), startedAt);
+                    accessLogged = true;
+                }
+
                 await WriteResponseAsync(stream, response, deadline.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 // 读写超时或服务关闭：直接断开，防止慢连接占用资源。
+                if (debugEnabled && trace is not null && !accessLogged)
+                {
+                    WriteHttpAccessLog(trace, token.IsCancellationRequested ? "canceled" : "timeout", startedAt);
+                }
             }
             catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
             {
                 // 客户端提前断开，属正常情况。
+                if (debugEnabled && trace is not null && !accessLogged)
+                {
+                    WriteHttpAccessLog(trace, $"disconnected({ex.GetType().Name})", startedAt);
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -549,7 +612,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
     }
 
-    private static async Task<BridgeRequest> ReadRequestAsync(NetworkStream stream, CancellationToken token)
+    private static async Task<BridgeRequest> ReadRequestAsync(
+        NetworkStream stream,
+        RequestTrace? trace,
+        CancellationToken token)
     {
         byte[] buffer = new byte[4096];
         using MemoryStream received = new(4096);
@@ -594,10 +660,32 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         (string method, string target) = ParseRequestLine(lines[0]);
+        int separator = target.IndexOf('?', StringComparison.Ordinal);
+        string path = separator < 0 ? target : target[..separator];
+        string query = separator < 0 ? string.Empty : target[(separator + 1)..];
+
+        if (trace is not null)
+        {
+            trace.Method = SanitizeText(method, 16) ?? "-";
+            int hashIndex = path.IndexOf('#', StringComparison.Ordinal);
+            string pathOnly = hashIndex < 0 ? path : path[..hashIndex];
+            trace.Path = SanitizeText(pathOnly, 128) ?? "-";
+        }
+
         Dictionary<string, string> headers = ParseHeaders(lines);
+
+        if (trace is not null)
+        {
+            trace.ClientLabel = FormatClientLabel(headers);
+        }
 
         int bodyStart = headerEnd + 4;
         int contentLength = ReadContentLength(headers);
+
+        if (trace is not null)
+        {
+            trace.BodyBytes = contentLength;
+        }
 
         while (received.Length < bodyStart + contentLength)
         {
@@ -616,10 +704,6 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             // 读取正文期间 MemoryStream 可能扩容，需在此后重新获取底层缓冲区引用。
             Buffer.BlockCopy(received.GetBuffer(), bodyStart, body, 0, contentLength);
         }
-
-        int separator = target.IndexOf('?', StringComparison.Ordinal);
-        string path = separator < 0 ? target : target[..separator];
-        string query = separator < 0 ? string.Empty : target[(separator + 1)..];
 
         if (!path.StartsWith('/'))
         {
@@ -940,7 +1024,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         int refreshIntervalSeconds = Math.Max(1, (int)updateInterval.TotalSeconds);
 
         long lastRegularTicks = Interlocked.Read(ref _lastRegularDispatchedTicks);
-        bool regularAllowed = lastRegularTicks == 0 || now.UtcTicks - lastRegularTicks >= updateInterval.Ticks;
+        long remainingCooldownTicks = lastRegularTicks == 0
+            ? 0
+            : Math.Max(0, (lastRegularTicks + updateInterval.Ticks) - now.UtcTicks);
+        bool regularAllowed = remainingCooldownTicks == 0;
 
         IReadOnlyList<QuotaEntryKey> enabledEntries = _capsules.GetOrderedWebEntries(enabledOnly: true);
 
@@ -1004,6 +1091,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         // 手动任务按入队顺序追加。常规任务已覆盖同一条目时跳过下发，但仍消费标记。
         int manualCount = 0;
+        List<string>? manualDetails = null;
         foreach (QuotaEntryKey entry in PendingManualEntries(enabledEntries))
         {
             _manualQueue.TryRemove(entry, out _);
@@ -1025,6 +1113,12 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             _lastDispatchedAt[entry] = now;
             _manualDispatchedAt[entry] = now;
             manualCount++;
+
+            if (_log?.IsEnabled(LogLevel.Debug) == true)
+            {
+                manualDetails ??= [];
+                manualDetails.Add(string.Concat(QuotaBridgeProtocol.ProviderName(entry.Provider), ":", entry.AccountId));
+            }
         }
 
         // 计划检查时刻与事件放在队列消费之后，确保订阅方读到下发后的最新排队状态。
@@ -1039,23 +1133,36 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             Tasks = tasks,
         };
 
-        string detail = regular is not null
-            ? manualCount == 0
-                ? $"{regular.Provider}（{regular.AccountId}，常规）"
-                : $"{regular.Provider}（{regular.AccountId}，常规）+ 手动 {manualCount} 条"
-            : manualCount == 0
-                ? regularLostRace
-                    ? "常规任务已被并发请求派发"
-                    : regularAllowed
-                        ? "无可下发来源"
-                        : "常规门控未到期"
-                : $"仅手动 {manualCount} 条";
+        if (_log?.IsEnabled(LogLevel.Debug) == true)
+        {
+            string detail = regular is not null
+                ? manualCount == 0
+                    ? $"{regular.Provider}（{regular.AccountId}，自动轮询）"
+                    : $"{regular.Provider}（{regular.AccountId}，自动轮询）+ 手动 {manualCount} 条"
+                : manualCount == 0
+                    ? regularLostRace
+                        ? "自动轮询任务已被并发请求派发"
+                        : regularAllowed
+                            ? "无可下发来源"
+                            : $"自动轮询间隔未到（约 {Math.Max(1, (int)Math.Ceiling(TimeSpan.FromTicks(remainingCooldownTicks).TotalSeconds))} 秒后可派发）"
+                    : $"仅手动 {manualCount} 条";
 
-        _log?.Write(
-            now,
-            LogLevel.Debug,
-            LogScope,
-            $"计划下发：{detail}（已启用 {enabledCount} 个，到期 {dueCount} 个）。");
+            string manualSuffix = manualDetails is { Count: > 0 }
+                ? string.Concat(" [", string.Join(", ", manualDetails), "]")
+                : string.Empty;
+
+            string? clientKind = QuotaBridgeProtocol.NormalizeClientKind(
+                request.Header(QuotaBridgeProtocol.ClientKindHeaderName)) ?? _state.ClientKind;
+            string? scriptVersion = SanitizeScriptVersion(
+                request.Header(QuotaBridgeProtocol.ScriptVersionHeaderName)) ?? _state.LastScriptVersion;
+            string clientLabel = FormatClientLabel(clientKind, scriptVersion) ?? "未知";
+
+            _log.Write(
+                now,
+                LogLevel.Debug,
+                LogScope,
+                $"计划下发：{detail}{manualSuffix}（已启用 {enabledCount} 个，到期 {dueCount} 个，客户端 {clientLabel}）。");
+        }
 
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePlanResponse);
     }
@@ -1084,6 +1191,20 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 LogScope,
                 $"摄入未接受：{result.Provider}（账号 {result.AccountId}），客户端 {scriptVersion ?? "未知"}，原因：{result.Message ?? "未说明"}。");
 
+            if (_log?.IsEnabled(LogLevel.Debug) == true)
+            {
+                WriteIngestDiagnosticLog(
+                    now,
+                    result.Provider,
+                    result.AccountId,
+                    trigger: "auto",
+                    ingest,
+                    request.Body.Length,
+                    clientKind,
+                    scriptVersion,
+                    succeeded: false);
+            }
+
             return Json(
                 400,
                 new QuotaBridgeIngestResponse
@@ -1107,6 +1228,20 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 LogScope,
                 $"摄入未生效：{result.Provider}（账号 {result.AccountId}），客户端 {scriptVersion ?? "未知"}，原因：{applied.Message ?? result.Message ?? "未说明"}。");
 
+            if (_log?.IsEnabled(LogLevel.Debug) == true)
+            {
+                WriteIngestDiagnosticLog(
+                    now,
+                    result.Provider,
+                    result.AccountId,
+                    trigger: "auto",
+                    ingest,
+                    request.Body.Length,
+                    clientKind,
+                    scriptVersion,
+                    succeeded: false);
+            }
+
             return Json(
                 200,
                 new QuotaBridgeIngestResponse
@@ -1119,6 +1254,8 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 },
                 BridgeJsonContext.Default.QuotaBridgeIngestResponse);
         }
+
+        bool isManual = IsManualRefreshPending(applied.Snapshot.EntryKey, now);
 
         // 仅记录真正生效的摄入（含生效的失败快照）：未生效（来源已关闭）若记账，重新启用后会被误判为未到期；
         // 失败快照同样记账并清除强制刷新标记，避免 401 来源高频重试。
@@ -1147,6 +1284,20 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 " 个，客户端 ",
                 scriptVersion ?? "未知",
                 result.Succeeded ? "。" : string.Concat("，原因：", result.Message ?? "未说明", "。")));
+
+        if (_log?.IsEnabled(LogLevel.Debug) == true)
+        {
+            WriteIngestDiagnosticLog(
+                now,
+                result.Provider,
+                applied.Snapshot.AccountId,
+                isManual ? "manual" : "auto",
+                ingest,
+                request.Body.Length,
+                clientKind ?? _state.ClientKind,
+                scriptVersion ?? _state.LastScriptVersion,
+                result.Succeeded);
+        }
 
         // 对外派发合并后的生效快照：失败时保留历史窗口与 IsStale，与胶囊服务事件保持一致。
         RaiseSnapshotIngested(applied.Snapshot, _state);
@@ -1375,6 +1526,140 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         {
             _log?.Write(_clock(), LogLevel.Warning, LogScope, $"快照摄入事件处理失败：{ex.GetType().Name}。");
         }
+    }
+
+    private void WriteHttpAccessLog(RequestTrace trace, string outcome, long startedAt)
+    {
+        if (_log?.IsEnabled(LogLevel.Debug) != true)
+        {
+            return;
+        }
+
+        long elapsedMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
+        string clientPart = trace.ClientLabel is not null ? string.Concat("，client=", trace.ClientLabel) : string.Empty;
+
+        _log.Write(
+            _clock(),
+            LogLevel.Debug,
+            LogScope,
+            $"HTTP {trace.Method} {trace.Path} -> {outcome}，body={trace.BodyBytes}B，耗时 {elapsedMs} ms{clientPart}。");
+    }
+
+    private void WriteIngestDiagnosticLog(
+        DateTimeOffset now,
+        string provider,
+        string accountId,
+        string trigger,
+        QuotaBridgeIngestRequest ingest,
+        int bodyBytes,
+        string? clientKind,
+        string? scriptVersion,
+        bool succeeded)
+    {
+        string statusText = ingest.StatusCode?.ToString(CultureInfo.InvariantCulture) ?? "none";
+        string clientLabel = FormatClientLabel(clientKind, scriptVersion) ?? "unknown";
+        string diag = LogRedactor.RedactSensitiveText(ingest.DiagnosticMeta, 128);
+        bool non2xx = ingest.StatusCode is int statusCode && statusCode is < 200 or >= 300;
+        string upstream = !succeeded || non2xx
+            ? LogRedactor.SummarizeErrorBody(SelectFirstRawBody(ingest))
+            : string.Empty;
+
+        var builder = new StringBuilder(256);
+        builder.Append("摄入诊断：provider=")
+            .Append(provider)
+            .Append(" account=")
+            .Append(accountId)
+            .Append(" trigger=")
+            .Append(trigger)
+            .Append(" status=")
+            .Append(statusText)
+            .Append(" body=")
+            .Append(bodyBytes.ToString(CultureInfo.InvariantCulture))
+            .Append("B client=")
+            .Append(clientLabel);
+
+        if (diag.Length > 0)
+        {
+            builder.Append(" diag=").Append(diag);
+        }
+
+        if (upstream.Length > 0)
+        {
+            builder.Append(" upstream=").Append(upstream);
+        }
+
+        builder.Append('。');
+        _log?.Write(now, LogLevel.Debug, LogScope, builder.ToString());
+    }
+
+    private static string? SelectFirstRawBody(QuotaBridgeIngestRequest ingest)
+    {
+        if (!string.IsNullOrWhiteSpace(ingest.Body))
+        {
+            return ingest.Body;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ingest.SummaryBody))
+        {
+            return ingest.SummaryBody;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ingest.AmountBody))
+        {
+            return ingest.AmountBody;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ingest.CostBody))
+        {
+            return ingest.CostBody;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ingest.FreePackagesBody))
+        {
+            return ingest.FreePackagesBody;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ingest.PaidPackagesBody))
+        {
+            return ingest.PaidPackagesBody;
+        }
+
+        return null;
+    }
+
+    private static string? FormatClientLabel(Dictionary<string, string> headers)
+    {
+        headers.TryGetValue(QuotaBridgeProtocol.ClientKindHeaderName, out string? rawKind);
+        headers.TryGetValue(QuotaBridgeProtocol.ScriptVersionHeaderName, out string? rawVersion);
+        return FormatClientLabel(
+            QuotaBridgeProtocol.NormalizeClientKind(rawKind),
+            SanitizeScriptVersion(rawVersion));
+    }
+
+    private static string? FormatClientLabel(string? clientKind, string? scriptVersion)
+        => (clientKind, scriptVersion) switch
+        {
+            (string kind, string version) => string.Concat(kind, "/", version),
+            (string kind, null) => kind,
+            (null, string version) => version,
+            _ => null,
+        };
+
+    private bool IsManualRefreshPending(QuotaEntryKey entry, DateTimeOffset now)
+    {
+        if (!Enum.IsDefined(entry.Provider) || !IsWebProvider(entry.Provider))
+        {
+            return false;
+        }
+
+        QuotaEntryKey normalized = QuotaEntryKey.Create(entry.AccountId, entry.Provider);
+        if (_manualQueue.ContainsKey(normalized))
+        {
+            return true;
+        }
+
+        return _manualDispatchedAt.TryGetValue(normalized, out DateTimeOffset dispatchedAt)
+            && now - dispatchedAt <= ManualDispatchLease;
     }
 
     private void RecordSync(QuotaEntryKey entry, DateTimeOffset now)
@@ -1626,6 +1911,17 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         byte[] Body)
     {
         public string? Header(string name) => Headers.TryGetValue(name, out string? value) ? value : null;
+    }
+
+    private sealed class RequestTrace
+    {
+        public string Method { get; set; } = "-";
+
+        public string Path { get; set; } = "-";
+
+        public int BodyBytes { get; set; }
+
+        public string? ClientLabel { get; set; }
     }
 
     private sealed class BridgeRequestException : Exception

@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
+using Pawland.App.Diagnostics;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Location;
@@ -236,9 +237,13 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         // 校验通过时写入标准化后的裸域名，去除协议前缀与大小写差异。
-        string normalized = QWeatherProvider.TryDescribeHost(HostBox.Text, out string host, out _)
-            ? host
-            : HostBox.Text.Trim();
+        bool isValid = QWeatherProvider.TryDescribeHost(HostBox.Text, out string host, out _);
+        string normalized = isValid ? host : HostBox.Text.Trim();
+
+        if (!string.Equals(_session.Settings.Island.Weather.QWeatherHost, normalized, StringComparison.Ordinal))
+        {
+            UiInteractionLogger.LogInput("WeatherPage", "HostBox", isValid ? "valid=true" : "valid=false");
+        }
 
         _session.Settings.Island.Weather.QWeatherHost = normalized;
         Apply();
@@ -252,6 +257,10 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         }
 
         _session.Settings.Island.Weather.RefreshIntervalMinutes = minutes;
+        UiInteractionLogger.LogInput(
+            "WeatherPage",
+            "IntervalBox",
+            string.Create(CultureInfo.InvariantCulture, $"minutes={minutes} index={IntervalBox.SelectedIndex}"));
         ScheduleApply();
     }
 
@@ -542,6 +551,8 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
             return;
         }
 
+        int selectedIndex = CityBox.SelectedIndex;
+
         WeatherSettings weather = _session.Settings.Island.Weather;
         weather.LocationMode = WeatherLocationMode.Manual;
 
@@ -553,6 +564,11 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
         {
             weather.ApplyPlace(place, PlaceOrigin.Manual, DateTimeOffset.Now);
         }
+
+        UiInteractionLogger.LogInput(
+            "WeatherPage",
+            "CityBox",
+            string.Create(CultureInfo.InvariantCulture, $"mode=manual index={selectedIndex}"));
 
         _autoLocation?.Reset();
         _manualSelected = true;

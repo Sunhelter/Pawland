@@ -199,7 +199,7 @@ public sealed class AiQuotaStaggeredPollingTests : IDisposable
     }
 
     [Fact]
-    public async Task RefreshNext_WithNoEnabledSource_ReturnsEmptyAndStaysDue()
+    public async Task RefreshNext_WithNoEnabledSource_ReturnsEmptyAndIsNotDue()
     {
         _settings.GeminiWebEnabled = false;
         _settings.WorkBuddyEnabled = false;
@@ -208,10 +208,46 @@ public sealed class AiQuotaStaggeredPollingTests : IDisposable
         _settings.DeepSeekWebEnabled = false;
         AiQuotaCapsuleService service = CreateService();
 
+        Assert.False(service.HasRefreshableEntries());
+        Assert.False(service.IsStaggeredDue(_clock.Now));
         Assert.Empty(await service.RefreshNextAsync(TestRuntime.Token));
         Assert.Empty(service.CurrentSnapshots);
-        Assert.True(service.IsStaggeredDue(_clock.Now));
+        Assert.False(service.IsStaggeredDue(_clock.Now));
         Assert.Equal(0, service.ConsecutiveFailures);
+    }
+
+    [Fact]
+    public void HasRefreshableEntries_WhenOnlyBridgePushSourcesEnabled_ReturnsFalseAndStaggeredNotDue()
+    {
+        _gemini.Transport = AiQuotaProviderTransport.BridgePush;
+        _antigravity.Transport = AiQuotaProviderTransport.BridgePush;
+        _workBuddy.Transport = AiQuotaProviderTransport.BridgePush;
+        _deepSeek.Transport = AiQuotaProviderTransport.BridgePush;
+        _settings.OpenCodeGoEnabled = false;
+        AiQuotaCapsuleService service = CreateService();
+
+        Assert.False(service.HasRefreshableEntries());
+        Assert.False(service.IsStaggeredDue(_clock.Now));
+    }
+
+    [Fact]
+    public void HasRefreshableEntries_WhenDirectHttpSourceEnabled_ReturnsTrueAndStaggeredDue()
+    {
+        _gemini.Transport = AiQuotaProviderTransport.BridgePush;
+        _antigravity.Transport = AiQuotaProviderTransport.BridgePush;
+        _workBuddy.Transport = AiQuotaProviderTransport.BridgePush;
+        _deepSeek.Transport = AiQuotaProviderTransport.BridgePush;
+        _openCode.Transport = AiQuotaProviderTransport.HttpPull;
+        _settings.OpenCodeGoEnabled = true;
+        AiQuotaCapsuleService service = CreateService();
+
+        Assert.True(service.HasRefreshableEntries());
+        Assert.True(service.IsStaggeredDue(_clock.Now));
+
+        _settings.OpenCodeGoEnabled = false;
+
+        Assert.False(service.HasRefreshableEntries());
+        Assert.False(service.IsStaggeredDue(_clock.Now));
     }
 
     [Fact]

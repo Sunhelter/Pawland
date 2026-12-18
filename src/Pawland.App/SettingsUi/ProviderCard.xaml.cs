@@ -4,6 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Pawland.App.Capsules;
+using Pawland.App.Diagnostics;
+using Pawland.App.Shell;
 using Pawland.Core.Capsules;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
@@ -63,6 +65,8 @@ internal sealed partial class ProviderCard : UserControl
 
     internal AiQuotaProviderKind Kind => _entryKey.Provider;
 
+    internal string DiagnosticContext => $"provider={_entryKey.Provider} account={_entryKey.AccountId}";
+
     private bool IsPending
     {
         get
@@ -98,18 +102,21 @@ internal sealed partial class ProviderCard : UserControl
         // 不按开关过滤快照，关闭后仍保留上次数据供过期样式展示。
         AiQuotaSnapshot? snapshot = _session.Coordinator?.FindSnapshot(_entryKey);
         DateTimeOffset now = DateTimeOffset.Now;
+        bool hasSyncError = AiQuotaSettingsText.HasSyncError(snapshot);
         bool expired = snapshot is not null && (!snapshot.Succeeded || snapshot.IsExpiredAt(now));
 
         UpdatedText.Text = AiQuotaSettingsText.FormatSyncFooter(_entryKey.Provider, snapshot, now);
         UpdatedText.SetResourceReference(
             TextBlock.ForegroundProperty,
-            enabled && expired ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
+            enabled && (expired || hasSyncError) ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
         SubtitleText.Text = BuildSubtitle(snapshot, enabled, now);
+
+        UpdateErrorBanner(snapshot, enabled, hasSyncError);
 
         PublishNotice(enabled ? BuildNotice(snapshot, now) : string.Empty);
 
         double baseOpacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity;
-        QuotaPanel.Opacity = !enabled ? QuotaDetailRows.PausedOpacity : expired ? 0.72 : 1.0;
+        QuotaPanel.Opacity = !enabled ? QuotaDetailRows.PausedOpacity : expired || hasSyncError ? 0.72 : 1.0;
         SubtitleText.Opacity = baseOpacity;
         UpdatedText.Opacity = baseOpacity;
         IconPath.Opacity = baseOpacity;
@@ -210,10 +217,32 @@ internal sealed partial class ProviderCard : UserControl
         => QuotaDetailRows.PublishNotice(this, notice, force, ref _lastNotice);
 
     private string BuildNotice(AiQuotaSnapshot? snapshot, DateTimeOffset now)
-        => snapshot is not null
-            && (!snapshot.Succeeded || (snapshot.IsExpiredAt(now) && !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)))
-            ? AiQuotaSettingsText.FormatSyncStatus(_entryKey.Provider, snapshot, now)
-            : string.Empty;
+    {
+        if (!AiQuotaSettingsText.HasSyncError(snapshot))
+        {
+            return string.Empty;
+        }
+
+        string status = AiQuotaSettingsText.FormatSyncStatus(_entryKey.Provider, snapshot, now);
+        return status.Length > 0 ? status : AiQuotaSettingsText.FormatCardError(snapshot);
+    }
+
+    private void UpdateErrorBanner(AiQuotaSnapshot? snapshot, bool enabled, bool hasSyncError)
+    {
+        if (!enabled || !hasSyncError)
+        {
+            ErrorText.Text = string.Empty;
+            ReauthButton.Visibility = Visibility.Collapsed;
+            ErrorBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ErrorText.Text = AiQuotaSettingsText.FormatCardError(snapshot);
+        ReauthButton.Visibility = AiQuotaSettingsText.GetReauthUrl(_entryKey.Provider) is not null
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        ErrorBanner.Visibility = Visibility.Visible;
+    }
 
     private string BuildTitle(string title)
     {
@@ -224,6 +253,15 @@ internal sealed partial class ProviderCard : UserControl
     private string BuildSubtitle(AiQuotaSnapshot? snapshot, bool enabled, DateTimeOffset now)
     {
         string summary = AiQuotaSettingsText.FormatWindowSummary(snapshot);
+
+        if (enabled && AiQuotaSettingsText.HasSyncError(snapshot))
+        {
+            string time = snapshot!.FetchedAt != default
+                ? AiQuotaSettingsText.FormatTimestamp(snapshot.FetchedAt, now)
+                : string.Empty;
+            string failureTag = time.Length > 0 ? $"缓存于 {time} · 同步失败" : "同步失败";
+            return summary.Length > 0 ? string.Concat(summary, " · ", failureTag) : failureTag;
+        }
 
         if (enabled && snapshot is not null && snapshot.IsExpiredAt(now))
         {
@@ -254,6 +292,7 @@ internal sealed partial class ProviderCard : UserControl
 
         _expanded = !_expanded;
         QuotaDetailRows.ApplyExpanded(DetailPanel, ExpandGlyph, ExpandButton, _expanded);
+        UiInteractionLogger.LogClick("ProviderCard", "card-toggle", $"{DiagnosticContext} expanded={_expanded}");
     }
 
     private void UpdateActionState()
@@ -298,6 +337,22 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     private void OnRefreshClick(object sender, RoutedEventArgs e) => _ = RefreshAsync();
+
+    private void OnReauthClick(object sender, RoutedEventArgs e)
+    {
+        string? url = AiQuotaSettingsText.GetReauthUrl(_entryKey.Provider);
+        if (url is null)
+        {
+            return;
+        }
+
+        UiInteractionLogger.LogClick("ProviderCard", "reauth", $"{DiagnosticContext} url={url}");
+
+        string hint = SettingsSession.TryOpenUrl(url)
+            ? "已在浏览器中打开登录页，完成登录后请点击「立即刷新」"
+            : $"无法自动打开浏览器，请手动访问 {url}";
+        SettingsWindow.TryShowHint(this, hint);
+    }
 
     private void OnCredentialClick(object sender, RoutedEventArgs e)
     {

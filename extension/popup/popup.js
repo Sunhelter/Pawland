@@ -22,13 +22,25 @@ const TRIGGER_LABELS = {
   manual: '手动直连',
 };
 
+const MANIFEST_VERSION = (() => {
+  try {
+    return typeof chrome !== 'undefined'
+      && chrome.runtime
+      && typeof chrome.runtime.getManifest === 'function'
+      ? String(chrome.runtime.getManifest().version || '')
+      : '';
+  } catch (error) {
+    return '';
+  }
+})();
+
 let accountsRequestSeq = 0;
 
 const state = {
   paired: false,
   port: DEFAULT_PORT,
   pollSeconds: POLL_DEFAULT_SECONDS,
-  version: '0.1.0',
+  version: MANIFEST_VERSION,
   bridgeOk: false,
   bridgeTone: '',
   bridgeText: '尚未连接',
@@ -162,7 +174,7 @@ function buildHeader() {
   brand.appendChild(logo);
   brand.appendChild(create('h1', 'pw-title', 'Pawland 额度同步'));
 
-  const versionBadge = create('span', 'pw-badge', 'v' + state.version);
+  const versionBadge = create('span', 'pw-badge', state.version ? 'v' + state.version : '');
   state.els.versionBadge = versionBadge;
 
   header.appendChild(brand);
@@ -352,7 +364,7 @@ function renderStatus() {
   const els = state.els;
 
   if (els.versionBadge) {
-    els.versionBadge.textContent = 'v' + state.version;
+    els.versionBadge.textContent = state.version ? 'v' + state.version : '';
   }
 
   if (els.pairStatus) {
@@ -446,16 +458,30 @@ function buildAccountCard(account) {
   info.appendChild(tags);
   top.appendChild(info);
 
+  const actions = create('div', 'pw-account-actions');
+
+  if (account.succeeded === false) {
+    const reauthButton = createButton('重新登录', 'pw-btn');
+    reauthButton.dataset.action = 'reauth';
+    reauthButton.disabled = state.busy;
+    reauthButton.addEventListener('click', () => {
+      void reauthAccount(account, reauthButton);
+    });
+    actions.appendChild(reauthButton);
+  }
+
   const action = createButton(
     enabled ? '立即同步' : '已暂停',
     'pw-btn' + (enabled ? ' pw-btn-primary' : '')
   );
+  action.dataset.action = 'sync';
   action.dataset.enabled = enabled ? '1' : '0';
   action.disabled = !enabled || state.busy;
   action.addEventListener('click', () => {
     void syncSingleAccount(account, action);
   });
-  top.appendChild(action);
+  actions.appendChild(action);
+  top.appendChild(actions);
   card.appendChild(top);
 
   const summary = String(account.summary || '').trim();
@@ -570,7 +596,11 @@ function updateButtons() {
   if (state.els.accountList) {
     const buttons = state.els.accountList.querySelectorAll('button');
     buttons.forEach((btn) => {
-      btn.disabled = btn.dataset.enabled !== '1' || state.busy;
+      if (btn.dataset.action === 'reauth') {
+        btn.disabled = state.busy;
+      } else {
+        btn.disabled = btn.dataset.enabled !== '1' || state.busy;
+      }
     });
   }
 }
@@ -629,7 +659,7 @@ async function loadInitialState() {
       state.paired = Boolean(initial.paired);
       state.port = initial.port || DEFAULT_PORT;
       state.pollSeconds = initial.pollSeconds || POLL_DEFAULT_SECONDS;
-      state.version = initial.version || '0.1.0';
+      state.version = initial.version || MANIFEST_VERSION;
       state.discoveredGoogleAccounts = Array.isArray(initial.discoveredGoogleAccounts)
         ? initial.discoveredGoogleAccounts
         : [];
@@ -867,6 +897,46 @@ async function syncSingleAccount(account, buttonNode) {
   } finally {
     state.busy = false;
     await refreshAccounts(false);
+    updateButtons();
+  }
+}
+
+async function reauthAccount(account, buttonNode) {
+  if (state.busy || !account || !account.provider) {
+    return;
+  }
+
+  state.busy = true;
+  updateButtons();
+  if (buttonNode) {
+    buttonNode.disabled = true;
+    buttonNode.textContent = '打开中…';
+  }
+
+  try {
+    const result = await sendMessage({
+      type: 'pawland.reauthAccount',
+      accountId: account.accountId,
+      provider: account.provider,
+      authUser: account.authUser,
+    });
+
+    if (result && result.ok) {
+      setHint(state.els.accountNote, '已打开登录页，完成登录后请点击「立即同步」', 'ok');
+    } else {
+      setHint(
+        state.els.accountNote,
+        (result && result.message) || '未能打开登录页，请稍后重试。',
+        'bad'
+      );
+    }
+  } catch (error) {
+    setHint(state.els.accountNote, '打开登录页失败，请稍后重试。', 'bad');
+  } finally {
+    state.busy = false;
+    if (buttonNode) {
+      buttonNode.textContent = '重新登录';
+    }
     updateButtons();
   }
 }

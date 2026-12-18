@@ -248,6 +248,9 @@ public sealed class QuotaBridgeIngestRequest
     public string? ScriptVersion { get; set; }
 
     public DateTimeOffset? FetchedAt { get; set; }
+
+    [JsonPropertyName("diag")]
+    public string? DiagnosticMeta { get; init; }
 }
 
 /// <summary>

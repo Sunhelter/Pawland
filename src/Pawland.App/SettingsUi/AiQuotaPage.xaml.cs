@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Pawland.App.Capsules;
+using Pawland.App.Diagnostics;
 using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
@@ -232,6 +233,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
 
         _session.Settings.Island.AiQuota.CarouselMode = mode;
+        UiInteractionLogger.LogInput("AiQuotaPage", "CarouselModeBox", $"mode={mode}");
         UpdateCarouselDependentState();
         ShowBridgeAction(_session.SaveAndApply());
     }
@@ -253,6 +255,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private void OnCarouselIntervalTick(object? sender, EventArgs e)
     {
         _carouselIntervalTimer.Stop();
+        UiInteractionLogger.LogInput(
+            "AiQuotaPage",
+            "CarouselIntervalSlider",
+            string.Create(CultureInfo.InvariantCulture, $"seconds={_session.Settings.Island.AiQuota.CarouselIntervalSeconds}"));
         ShowBridgeAction(_session.SaveAndApply());
     }
 
@@ -266,6 +272,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
 
         _session.Settings.Island.AiQuota.SetFixedCarouselEntry(key);
+        UiInteractionLogger.LogInput(
+            "AiQuotaPage",
+            "FixedProviderBox",
+            $"provider={key.Provider} account={key.AccountId}");
         ShowBridgeAction(_session.SaveAndApply());
     }
 
@@ -646,6 +656,13 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         ordered.Insert(targetIndex, sourceKey);
         quota.SetDisplayOrder(ordered);
 
+        UiInteractionLogger.LogInput(
+            "AiQuotaPage",
+            "DisplayOrder",
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"provider={sourceKey.Provider} account={sourceKey.AccountId} from={sourceIndex} to={targetIndex}"));
+
         ShowBridgeAction(_session.SaveAndApply());
         FillFixedProviderBox();
         RebuildDisplayOrderList();
@@ -747,6 +764,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     private void OnUpdateIntervalTick(object? sender, EventArgs e)
     {
         _updateIntervalTimer.Stop();
+        UiInteractionLogger.LogInput(
+            "AiQuotaPage",
+            "UpdateIntervalSlider",
+            string.Create(CultureInfo.InvariantCulture, $"minutes={_session.Settings.Island.AiQuota.StaggeredPollIntervalMinutes}"));
         ShowBridgeAction(_session.SaveAndApply());
     }
 
@@ -825,6 +846,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
 
         quota.BridgePort = port;
+        UiInteractionLogger.LogInput(
+            "AiQuotaPage",
+            "BridgePortBox",
+            string.Create(CultureInfo.InvariantCulture, $"port={port}"));
         string? error = _session.SaveAndApply();
 
         if (!string.IsNullOrEmpty(error))

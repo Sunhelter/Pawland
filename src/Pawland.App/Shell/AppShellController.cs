@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Pawland.App.Capsules;
+using Pawland.App.Diagnostics;
 using Pawland.App.SettingsUi;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
@@ -60,6 +61,8 @@ internal sealed class AppShellController : IDisposable
 
     // 拖拽会话：按下时的归一化锚点、位置、起手形态与上次工作区快照。
     private bool _isDragging;
+    private bool _dragMoved;
+    private PixelPoint _dragStartPointer;
     private DragAnchor _dragAnchor = DragAnchor.Center;
     private PixelPoint _islandPosition;
     private PixelPoint _islandDragOrigin;
@@ -625,10 +628,14 @@ internal sealed class AppShellController : IDisposable
         StopSpringAnimation();
 
         _isDragging = true;
+        _dragMoved = false;
+        _dragStartPointer = e.Pointer;
         _islandDragOrigin = _islandPosition;
         _dragOriginAppearance = _appearance;
         _dragOriginPositionMode = _positionMode;
         _dragOriginDockEdge = _dockEdge;
+
+        UiInteractionLogger.LogClick("AppShellController", "capsule-press", $"appearance={_appearance} mode={_positionMode}");
 
         PixelSize currentSize = _capsule.PhysicalSize;
         (_, _lastWorkArea) = MonitorAt(CenterOf(_islandPosition, currentSize));
@@ -644,6 +651,13 @@ internal sealed class AppShellController : IDisposable
         if (!_isDragging)
         {
             return;
+        }
+
+        if (!_dragMoved
+            && (Math.Abs(e.Pointer.X - _dragStartPointer.X) >= 4.0
+                || Math.Abs(e.Pointer.Y - _dragStartPointer.Y) >= 4.0))
+        {
+            _dragMoved = true;
         }
 
         (MonitorInfo monitor, PixelRect workArea) = MonitorAt(e.Pointer);
@@ -686,7 +700,9 @@ internal sealed class AppShellController : IDisposable
 
     private void FinishIslandDrag(PixelPoint pointer)
     {
+        bool dragged = _dragMoved;
         _isDragging = false;
+        _dragMoved = false;
         EndCancelHotkey();
         _capsule.CancelPointerDrag();
         _ghost.HidePreview();
@@ -754,6 +770,11 @@ internal sealed class AppShellController : IDisposable
         Save();
         EvaluateClickThrough();
         PlacementChanged?.Invoke(this, EventArgs.Empty);
+
+        UiInteractionLogger.LogClick(
+            "AppShellController",
+            dragged ? "capsule-drag-end" : "capsule-click",
+            $"appearance={_appearance} mode={_positionMode} edge={_dockEdge}");
     }
 
     private void SwitchHost(IslandAppearance target)
@@ -878,12 +899,13 @@ internal sealed class AppShellController : IDisposable
         double maxHeightDip = ComputeMaxFlyoutHeightDip(capsuleBounds, workArea, gap, monitor);
 
         // 先按目标工作区限高与内容定高，落点再按新高度计算。
+        FlyoutPage? hoveredPage = ResolveHoveredFlyoutPage();
         _suppressFlyoutDpiSync = true;
         try
         {
             _flyout.SetMaxHeightLimit(maxHeightDip);
             _flyoutModel = BuildFlyoutModel();
-            _flyout.SetModel(_flyoutModel, ResolveHoveredFlyoutPage());
+            _flyout.SetModel(_flyoutModel, hoveredPage);
 
             FlyoutPlacement placement = ResolveFlyoutPlacement(monitor, workArea, capsuleBounds, gap);
             _flyout.ShowAt(placement.Position, placement.Direction, monitor.Dpi);
@@ -894,6 +916,10 @@ internal sealed class AppShellController : IDisposable
         }
 
         _hoverTimer.Start();
+        UiInteractionLogger.LogClick(
+            "AppShellController",
+            "flyout-open",
+            $"page={hoveredPage?.ToString() ?? "current"} appearance={_appearance}");
     }
 
     private (MonitorInfo Monitor, PixelRect WorkArea, PixelRect CapsuleBounds, double GapPixels) GetFlyoutContext()
@@ -1454,9 +1480,15 @@ internal sealed class AppShellController : IDisposable
 
         StopSpringAnimation();
         _isDragging = false;
+        _dragMoved = false;
         EndCancelHotkey();
         _ghost.HidePreview();
         _capsule.CancelPointerDrag();
+
+        UiInteractionLogger.LogClick(
+            "AppShellController",
+            "capsule-drag-cancel",
+            $"appearance={_dragOriginAppearance} mode={_dragOriginPositionMode} edge={_dragOriginDockEdge}");
 
         _suppressDpiReanchor = true;
         try
