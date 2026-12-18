@@ -59,8 +59,7 @@ internal sealed partial class CapsuleContentView : UserControl
         IslandAppearance appearance,
         AiQuotaCapsuleDisplayMode displayMode,
         AiQuotaDisplayStyle displayStyle,
-        int ringCount,
-        int balanceCount)
+        IReadOnlyList<bool> isBalanceItems)
     {
         // 附着态两侧各留 8 px 反向圆角安全内边距，避免内容侵入翼部。
         double inset = appearance == IslandAppearance.NotchAttached
@@ -74,7 +73,7 @@ internal sealed partial class CapsuleContentView : UserControl
         AiDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
         _displayStyle = displayStyle;
-        AiSlot.Width = CapsuleLayout.AiSlotWidthFor(displayMode, ringCount, balanceCount, displayStyle);
+        AiSlot.Width = CapsuleLayout.AiSlotWidthFor(displayMode, isBalanceItems, displayStyle);
         AiSlot.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
         if (_displayMode != displayMode)
@@ -330,7 +329,7 @@ internal sealed partial class CapsuleContentView : UserControl
 
         foreach (SpreadItem item in _spreadItems)
         {
-            AiQuotaSnapshot? snapshot = FindSnapshot(entries, item.Kind);
+            AiQuotaSnapshot? snapshot = FindSnapshot(entries, item.Key);
             ApplySpreadItem(item, snapshot, now);
             anyStale |= snapshot is not null && (!snapshot.Succeeded || snapshot.IsExpiredAt(now));
         }
@@ -352,50 +351,28 @@ internal sealed partial class CapsuleContentView : UserControl
             return;
         }
 
-        var ringGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var balanceGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-
-        int ringCount = 0;
-        int balanceCount = 0;
-
-        foreach (QuotaSlotEntry entry in entries)
+        for (int index = 0; index < entries.Count; index++)
         {
-            if (CapsuleSummary.IsBalanceProvider(entry.Kind))
+            QuotaSlotEntry entry = entries[index];
+            bool isBalance = CapsuleSummary.IsBalanceProvider(entry.Key.Provider);
+            SpreadItem item = isBalance
+                ? CreateBalanceItem(entry.Key, entry.Badge)
+                : CreateRingItem(entry.Key, entry.Badge);
+
+            double rightMargin = 0.0;
+            if (index + 1 < entries.Count)
             {
-                balanceCount++;
+                bool nextIsBalance = CapsuleSummary.IsBalanceProvider(entries[index + 1].Key.Provider);
+
+                // 相邻双环 6 px、相邻余额 8 px、双环与余额相邻 10 px，与 CapsuleLayout 精确对齐。
+                rightMargin = nextIsBalance == isBalance
+                    ? (isBalance ? CapsuleLayout.AiSpreadBalanceGap : CapsuleLayout.AiSpreadRingGap)
+                    : CapsuleLayout.AiSpreadGroupGap;
             }
-            else
-            {
-                ringCount++;
-            }
-        }
 
-        int ringIndex = 0;
-        int balanceIndex = 0;
-
-        foreach (QuotaSlotEntry entry in entries)
-        {
-            bool isBalance = CapsuleSummary.IsBalanceProvider(entry.Kind);
-            SpreadItem item = isBalance ? CreateBalanceItem(entry.Kind) : CreateRingItem(entry.Kind);
-
-            // 组内间距与组间间距按 CapsuleLayout 的常量对齐，宽度才能与窗口档位吻合。
-            item.Root.Margin = new Thickness(0, 0, isBalance
-                ? (++balanceIndex < balanceCount ? CapsuleLayout.AiSpreadBalanceGap : 0.0)
-                : (++ringIndex < ringCount ? CapsuleLayout.AiSpreadRingGap
-                    : balanceCount > 0 ? CapsuleLayout.AiSpreadGroupGap : 0.0), 0);
-
+            item.Root.Margin = new Thickness(0, 0, rightMargin, 0);
             _spreadItems.Add(item);
-            (isBalance ? balanceGroup : ringGroup).Children.Add(item.Root);
-        }
-
-        if (ringGroup.Children.Count > 0)
-        {
-            SpreadSlot.Children.Add(ringGroup);
-        }
-
-        if (balanceGroup.Children.Count > 0)
-        {
-            SpreadSlot.Children.Add(balanceGroup);
+            SpreadSlot.Children.Add(item.Root);
         }
     }
 
@@ -412,7 +389,7 @@ internal sealed partial class CapsuleContentView : UserControl
         return text;
     }
 
-    private static SpreadItem CreateRingItem(AiQuotaProviderKind kind)
+    private static SpreadItem CreateRingItem(QuotaEntryKey key, string badge)
     {
         var root = new Grid
         {
@@ -426,7 +403,7 @@ internal sealed partial class CapsuleContentView : UserControl
         var gauge = new DualRingGauge { RingThickness = 2.2 };
         var icon = new Path
         {
-            Data = Geometry.Parse(ProviderIcons.Of(kind)),
+            Data = Geometry.Parse(ProviderIcons.Of(key.Provider)),
             Width = 10,
             Height = 10,
             Stretch = Stretch.Uniform,
@@ -437,10 +414,15 @@ internal sealed partial class CapsuleContentView : UserControl
         root.Children.Add(gauge);
         root.Children.Add(icon);
 
-        return new SpreadItem { Kind = kind, Root = root, Gauge = gauge, Icon = icon };
+        if (badge.Length > 0)
+        {
+            root.Children.Add(CreateCompactBadge(badge));
+        }
+
+        return new SpreadItem { Key = key, Root = root, Gauge = gauge, Icon = icon };
     }
 
-    private SpreadItem CreateBalanceItem(AiQuotaProviderKind kind)
+    private SpreadItem CreateBalanceItem(QuotaEntryKey key, string badge)
     {
         var root = new Grid
         {
@@ -458,7 +440,7 @@ internal sealed partial class CapsuleContentView : UserControl
 
         var icon = new Path
         {
-            Data = Geometry.Parse(ProviderIcons.Of(kind)),
+            Data = Geometry.Parse(ProviderIcons.Of(key.Provider)),
             Width = 12,
             Height = 12,
             Stretch = Stretch.Uniform,
@@ -476,7 +458,26 @@ internal sealed partial class CapsuleContentView : UserControl
         icon.SetResourceReference(Shape.FillProperty, AccentBrushKey);
         value.SetResourceReference(TextBlock.ForegroundProperty, AccentBrushKey);
 
-        content.Children.Add(icon);
+        if (badge.Length > 0)
+        {
+            icon.HorizontalAlignment = HorizontalAlignment.Left;
+            icon.VerticalAlignment = VerticalAlignment.Top;
+
+            var iconHost = new Grid
+            {
+                Width = 18,
+                Height = 18,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            iconHost.Children.Add(icon);
+            iconHost.Children.Add(CreateCompactBadge(badge));
+            content.Children.Add(iconHost);
+        }
+        else
+        {
+            content.Children.Add(icon);
+        }
+
         content.Children.Add(value);
         root.Children.Add(new Viewbox
         {
@@ -487,7 +488,39 @@ internal sealed partial class CapsuleContentView : UserControl
             Child = content,
         });
 
-        return new SpreadItem { Kind = kind, Root = root, Icon = icon, Value = value };
+        return new SpreadItem { Key = key, Root = root, Icon = icon, Value = value };
+    }
+
+    private static Border CreateCompactBadge(string badge)
+    {
+        var text = new TextBlock
+        {
+            Text = badge,
+            FontSize = 9,
+            FontWeight = FontWeights.SemiBold,
+            LineHeight = 9,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+        };
+        text.SetResourceReference(TextBlock.ForegroundProperty, PrimaryTextBrushKey);
+
+        var border = new Border
+        {
+            MinWidth = 11,
+            Height = 11,
+            Padding = new Thickness(2, 0, 2, 0),
+            BorderThickness = new Thickness(0.6),
+            CornerRadius = new CornerRadius(3),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            IsHitTestVisible = false,
+            Child = text,
+        };
+        border.SetResourceReference(Border.BackgroundProperty, "CapsuleSurfaceTintBrush");
+        border.SetResourceReference(Border.BorderBrushProperty, "CapsuleInnerStrokeBrush");
+        return border;
     }
 
     private static void ApplySpreadItem(SpreadItem item, AiQuotaSnapshot? snapshot, DateTimeOffset now)
@@ -502,13 +535,13 @@ internal sealed partial class CapsuleContentView : UserControl
                 : CapsuleSummary.FormatAiSlot(snapshot);
 
             item.Root.ToolTip = snapshot is null
-                ? CapsuleSummary.DisplayNameOf(item.Kind)
+                ? CapsuleSummary.DisplayNameOf(item.Key.Provider)
                 : CapsuleSummary.FormatAiTooltip(snapshot, now);
 
             return;
         }
 
-        ApplyRingVisual(item.Gauge, item.Icon, item.Root, item.Kind, snapshot, now);
+        ApplyRingVisual(item.Gauge, item.Icon, item.Root, item.Key.Provider, snapshot, now);
     }
 
     private static void ApplyRingVisual(
@@ -551,11 +584,11 @@ internal sealed partial class CapsuleContentView : UserControl
         }
     }
 
-    private static AiQuotaSnapshot? FindSnapshot(IReadOnlyList<QuotaSlotEntry> entries, AiQuotaProviderKind kind)
+    private static AiQuotaSnapshot? FindSnapshot(IReadOnlyList<QuotaSlotEntry> entries, QuotaEntryKey key)
     {
         foreach (QuotaSlotEntry entry in entries)
         {
-            if (entry.Kind == kind)
+            if (entry.Key == key)
             {
                 return entry.Snapshot;
             }
@@ -564,14 +597,17 @@ internal sealed partial class CapsuleContentView : UserControl
         return null;
     }
 
-    // 槽位集合变化才重建子元素，数值刷新只改内容。
+    // 条目顺序或微标变化才重建子元素，数值刷新只改内容。
     private static string BuildSpreadSignature(IReadOnlyList<QuotaSlotEntry> entries)
     {
-        var builder = new StringBuilder(entries.Count * 2);
+        var builder = new StringBuilder(entries.Count * 16);
 
         foreach (QuotaSlotEntry entry in entries)
         {
-            builder.Append((int)entry.Kind).Append(',');
+            builder.Append(entry.Key.ToStorageKey())
+                .Append('|')
+                .Append(entry.Badge)
+                .Append(',');
         }
 
         return builder.ToString();
@@ -651,7 +687,7 @@ internal sealed partial class CapsuleContentView : UserControl
     // 全部铺开的单个用量元素，重建时保留引用供数值刷新。
     private sealed class SpreadItem
     {
-        public required AiQuotaProviderKind Kind { get; init; }
+        public required QuotaEntryKey Key { get; init; }
 
         public required FrameworkElement Root { get; init; }
 
@@ -666,4 +702,4 @@ internal sealed partial class CapsuleContentView : UserControl
 /// <summary>
 /// 收起态用量槽位条目
 /// </summary>
-internal readonly record struct QuotaSlotEntry(AiQuotaProviderKind Kind, AiQuotaSnapshot? Snapshot);
+internal readonly record struct QuotaSlotEntry(QuotaEntryKey Key, AiQuotaSnapshot? Snapshot, string Badge);

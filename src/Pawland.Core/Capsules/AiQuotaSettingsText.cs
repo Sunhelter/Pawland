@@ -60,6 +60,31 @@ public static class AiQuotaSettingsText
             ? GoogleAccountTitle
             : string.Concat(GoogleAccountTitle, " · ", label.Trim());
 
+    /// <summary>
+    /// 格式化单个账号条目的展示标题
+    /// </summary>
+    public static string FormatEntryTitle(AiQuotaProviderKind kind, string? label)
+    {
+        string name = ProviderName(kind);
+        string trimmed = label?.Trim() ?? string.Empty;
+        return trimmed.Length == 0 ? name : string.Concat(name, " · ", trimmed);
+    }
+
+    /// <summary>
+    /// 格式化收起态同平台多账号微标文本
+    /// </summary>
+    public static string FormatCompactBadge(string? label, int duplicateIndex)
+    {
+        string trimmed = label?.Trim() ?? string.Empty;
+        if (trimmed.Length > 0)
+        {
+            return StringInfo.GetNextTextElement(trimmed);
+        }
+
+        int index = duplicateIndex > 0 ? duplicateIndex : 1;
+        return index.ToString(CultureInfo.InvariantCulture);
+    }
+
     public static string FormatGoogleScope(IEnumerable<AiQuotaProviderKind> attached)
     {
         ArgumentNullException.ThrowIfNull(attached);
@@ -282,11 +307,16 @@ public static class AiQuotaSettingsText
             ? string.Concat(" · v", runtime.LastScriptVersion.Trim())
             : string.Empty;
 
+        bool isExtension = string.Equals(
+            runtime.ClientKind,
+            QuotaBridgeProtocol.ClientKindExtension,
+            StringComparison.OrdinalIgnoreCase);
+
         var status = new StringBuilder();
         switch (activity)
         {
             case BridgeScriptActivity.Online:
-                status.Append("脚本在线").Append(versionSuffix);
+                status.Append(isExtension ? "扩展在线" : "脚本在线").Append(versionSuffix);
                 if (runtime.LastPlanCheckAt is DateTimeOffset liveCheck)
                 {
                     status.Append(" · 心跳 ").Append(FormatHeartbeatTime(liveCheck, current));
@@ -300,17 +330,21 @@ public static class AiQuotaSettingsText
                 break;
 
             case BridgeScriptActivity.Stale:
-                status.Append("脚本已离线").Append(versionSuffix);
+                status.Append(isExtension ? "扩展已离线" : "脚本已离线").Append(versionSuffix);
                 if (runtime.LastPlanCheckAt is DateTimeOffset staleCheck)
                 {
                     status.Append(" · 上次心跳 ").Append(FormatHeartbeatTime(staleCheck, current));
                 }
 
-                status.Append(" · 请保持已匹配网页开启");
+                status.Append(isExtension ? " · 请确认浏览器正在运行" : " · 请保持已匹配网页开启");
                 break;
 
             default:
-                status.Append("已配对").Append(versionSuffix).Append(" · 未检测到脚本轮询（请保持已匹配网页开启）");
+                status.Append("已配对")
+                    .Append(versionSuffix)
+                    .Append(isExtension
+                        ? " · 未检测到扩展轮询（请确认浏览器正在运行）"
+                        : " · 未检测到脚本轮询（请保持已匹配网页开启）");
                 break;
         }
 

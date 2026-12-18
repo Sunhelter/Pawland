@@ -43,7 +43,8 @@ public sealed class QuotaBridgeServerTests
         using JsonDocument document = JsonDocument.Parse(
             await response.Content.ReadAsStringAsync(TestRuntime.Token));
         Assert.Equal("pawland", document.RootElement.GetProperty("app").GetString());
-        Assert.Equal(1, document.RootElement.GetProperty("protocol").GetInt32());
+        Assert.Equal(2, QuotaBridgeProtocol.Version);
+        Assert.Equal(QuotaBridgeProtocol.Version, document.RootElement.GetProperty("protocol").GetInt32());
         Assert.False(document.RootElement.GetProperty("paired").GetBoolean());
 
         // 健康检查不能暴露任何令牌或账号字段。

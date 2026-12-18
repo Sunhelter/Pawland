@@ -65,7 +65,7 @@ internal static class QuotaBridgePages
         string state = !hasCode
             ? """<p class="state">未收到配对码。请返回 Pawland 设置页「模型用量」，点击「一键配对」重新打开本页。</p>"""
             : active
-                ? """<p class="state ok">配对码有效，篡改猴脚本会自动读取并完成配对，无需手动输入。</p>"""
+                ? """<p class="state ok">配对码有效，浏览器同步扩展（推荐）或篡改猴脚本会自动读取并完成配对，无需手动输入。</p>"""
                 : """<p class="state bad">配对码已失效（超过 2 分钟或已被使用）。请返回 Pawland 设置页重新生成。</p>""";
 
         string codeBlock = hasCode
@@ -75,19 +75,19 @@ internal static class QuotaBridgePages
         string main = $$"""
             <main>
               <h1>Pawland 额度同步</h1>
-              <p class="lead">通过篡改猴脚本在浏览器内读取已登录站点的模型用量并推送至 Pawland 灵动岛。Cookie 与会话令牌仅保留在浏览器中，本页仅用于完成配对。</p>
+              <p class="lead">通过浏览器同步扩展（推荐）或篡改猴脚本在浏览器内读取已登录站点的模型用量并推送至 Pawland 灵动岛。Cookie 与会话令牌仅保留在浏览器中，本页仅用于完成配对。</p>
               <p class="label">配对码</p>
               {{codeBlock}}
               {{state}}
               <h2>使用步骤</h2>
               <ol>
-                <li>在浏览器中安装 Tampermonkey、Violentmonkey 或 ScriptCat 扩展。</li>
-                <li>安装「Pawland 额度同步桥接」脚本。</li>
-                <li>保持本页打开，脚本将自动读取配对码并完成配对。</li>
-                <li>打开任意已登录的受支持 AI 站点页面，脚本将自动触发首次同步。</li>
-                <li>如需在未打开 AI 站点时保持后台定时同步，可点击浏览器右上角篡改猴图标，进入「管理面板」→「Pawland 额度同步桥接」→「设置」页签，在「包括/排除 → 用户匹配」中添加常用网址（如 <span class="code-inline">https://www.bilibili.com/*</span>）；在已支持的页面上也可展开脚本右侧箭头并点击「编辑」直接进入。</li>
+                <li>推荐方式：在浏览器中安装「Pawland 额度同步」扩展（支持 0 标签页后台常驻同步），保持本页打开即可自动读取配对码完成配对。</li>
+                <li>备选方式：在浏览器中安装 Tampermonkey、Violentmonkey 或 ScriptCat 扩展，再安装「Pawland 额度同步桥接」篡改猴脚本。</li>
+                <li>保持本页打开，浏览器同步扩展或篡改猴脚本将自动读取配对码并完成配对。</li>
+                <li>配对完成后打开扩展弹窗，或访问任意已登录的受支持 AI 站点页面，即可自动触发首次同步。</li>
+                <li>使用篡改猴脚本时，如需在未打开 AI 站点时保持后台定时同步，可点击浏览器右上角篡改猴图标，进入「管理面板」→「Pawland 额度同步桥接」→「设置」页签，在「包括/排除 → 用户匹配」中添加常用网址（如 <span class="code-inline">https://www.bilibili.com/*</span>）；在已支持的页面上也可展开脚本右侧箭头并点击「编辑」直接进入。</li>
               </ol>
-              <p class="note">本服务仅监听本机回环地址 127.0.0.1，其他设备与外部网页无法访问；配对令牌经 Windows 本地加密保存，不写入配置文件，也不记录于日志。脚本仅读取额度接口的原始响应，不读取聊天内容，不修改页面内容。</p>
+              <p class="note">本服务仅监听本机回环地址 127.0.0.1，其他设备与外部网页无法访问；配对令牌经 Windows 本地加密保存，不写入配置文件，也不记录于日志。扩展与脚本仅读取额度接口的原始响应，不读取聊天内容，不修改页面内容。</p>
             </main>
             """;
 
@@ -111,14 +111,14 @@ internal static class QuotaBridgePages
         string main = $$"""
             <main id="pawland-settings-root" data-port="{{portText}}">
               <h1>Pawland 额度同步</h1>
-              <p class="lead">本页由本机 Pawland 服务提供。安装并配对篡改猴脚本后，将由脚本接管并渲染为可视化设置页。</p>
-              <p class="state">正在等待篡改猴脚本接管…若页面持续停留在此状态，请检查脚本是否已安装、已配对，或是否已匹配当前端口。</p>
+              <p class="lead">本页由本机 Pawland 服务提供。若使用浏览器同步扩展（推荐），可直接点击浏览器工具栏扩展图标打开控制面板；若使用篡改猴脚本，安装并配对后将由脚本接管本页并渲染为可视化设置页。</p>
+              <p class="state">正在等待篡改猴脚本接管…若已安装浏览器同步扩展，请直接点击工具栏扩展图标管理同步；若使用篡改猴脚本且页面持续停留在此状态，请检查脚本是否已安装、已配对，或是否已匹配当前端口。</p>
               <h2>安装与配对</h2>
               <ol>
-                <li>在浏览器中安装 Tampermonkey、Violentmonkey 或 ScriptCat 扩展。</li>
-                <li>安装 <a href="{{InstallUrl}}" rel="noreferrer noopener" target="_blank">Pawland 额度同步桥接</a>。</li>
+                <li>推荐方式：安装「Pawland 额度同步」浏览器同步扩展，无需保持本页开启即可在工具栏弹窗中管理配对、轮询与多账号同步。</li>
+                <li>备选方式：在浏览器中安装 Tampermonkey、Violentmonkey 或 ScriptCat 扩展，再安装 <a href="{{InstallUrl}}" rel="noreferrer noopener" target="_blank">Pawland 额度同步桥接</a>。</li>
                 <li>返回 Pawland 设置页「模型用量」，点击「一键配对」完成配对。</li>
-                <li>重新打开本页，即可调整轮询间隔、查看账号状态并手动触发同步。</li>
+                <li>使用篡改猴脚本时重新打开本页，即可调整轮询间隔、查看账号状态并手动触发同步。</li>
               </ol>
               <h2>添加用户匹配规则</h2>
               <p>{{matchHint}}</p>

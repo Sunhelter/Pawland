@@ -194,6 +194,8 @@ internal sealed class IslandAppearanceJsonConverter : JsonConverter<IslandAppear
 [JsonSerializable(typeof(PawlandSettings))]
 [JsonSerializable(typeof(WeatherSettings))]
 [JsonSerializable(typeof(AiQuotaSettings))]
+[JsonSerializable(typeof(QuotaAccountConfig))]
+[JsonSerializable(typeof(QuotaProviderBinding))]
 [JsonSerializable(typeof(DiagnosticsSettings))]
 [JsonSerializable(typeof(StoragePointerConfig))]
 internal sealed partial class SettingsJsonContext : JsonSerializerContext

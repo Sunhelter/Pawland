@@ -9,7 +9,7 @@ namespace Pawland.Core.AiQuota;
 public sealed class AiQuotaCarouselState
 {
     private readonly AiQuotaSettings _settings;
-    private AiQuotaProviderKind? _current;
+    private QuotaEntryKey? _current;
     private DateTimeOffset? _switchedAt;
 
     public AiQuotaCarouselState(AiQuotaSettings settings)
@@ -18,22 +18,28 @@ public sealed class AiQuotaCarouselState
         _settings = settings;
     }
 
-    public AiQuotaProviderKind? CurrentProvider => _current;
+    public QuotaEntryKey? CurrentEntry => _current;
+
+    public AiQuotaProviderKind? CurrentProvider => _current?.Provider;
 
     public DateTimeOffset? SwitchedAt => _switchedAt;
 
-    public AiQuotaProviderKind? OnProviderRefreshed(
+    /// <summary>
+    /// 在指定条目完成刷新后更新轮播目标
+    /// </summary>
+    public QuotaEntryKey? OnEntryRefreshed(
         IReadOnlyList<AiQuotaSnapshot> snapshots,
-        AiQuotaProviderKind provider,
+        QuotaEntryKey entry,
         DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
-        List<AiQuotaProviderKind> eligible = Eligible(snapshots);
+        QuotaEntryKey normalized = QuotaEntryKey.Create(entry.AccountId, entry.Provider);
+        List<QuotaEntryKey> eligible = Eligible(snapshots);
 
-        if (_settings.CarouselMode == AiQuotaCarouselMode.OnLatestRefresh && eligible.Contains(provider))
+        if (_settings.CarouselMode == AiQuotaCarouselMode.OnLatestRefresh && eligible.Contains(normalized))
         {
-            _current = provider;
+            _current = normalized;
             _switchedAt = now;
             return _current;
         }
@@ -41,16 +47,31 @@ public sealed class AiQuotaCarouselState
         return Reconcile(eligible, now, advance: false);
     }
 
-    public AiQuotaProviderKind? Tick(IReadOnlyList<AiQuotaSnapshot> snapshots, DateTimeOffset now)
+    public AiQuotaProviderKind? OnProviderRefreshed(
+        IReadOnlyList<AiQuotaSnapshot> snapshots,
+        AiQuotaProviderKind provider,
+        DateTimeOffset now)
+        => OnEntryRefreshed(
+            snapshots,
+            QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, provider),
+            now)?.Provider;
+
+    /// <summary>
+    /// 按当前策略推进并返回生效条目
+    /// </summary>
+    public QuotaEntryKey? TickEntry(IReadOnlyList<AiQuotaSnapshot> snapshots, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
-        List<AiQuotaProviderKind> eligible = Eligible(snapshots);
+        List<QuotaEntryKey> eligible = Eligible(snapshots);
         bool advance = _settings.CarouselMode == AiQuotaCarouselMode.Timed
             && (_switchedAt is not DateTimeOffset switched || now - switched >= Interval);
 
         return Reconcile(eligible, now, advance);
     }
+
+    public AiQuotaProviderKind? Tick(IReadOnlyList<AiQuotaSnapshot> snapshots, DateTimeOffset now)
+        => TickEntry(snapshots, now)?.Provider;
 
     public void Reset()
     {
@@ -63,25 +84,29 @@ public sealed class AiQuotaCarouselState
         AiQuotaSettings.MinCarouselIntervalSeconds,
         AiQuotaSettings.MaxCarouselIntervalSeconds));
 
-    private List<AiQuotaProviderKind> Eligible(IReadOnlyList<AiQuotaSnapshot> snapshots)
+    private List<QuotaEntryKey> Eligible(IReadOnlyList<AiQuotaSnapshot> snapshots)
     {
-        var eligible = new List<AiQuotaProviderKind>(snapshots.Count);
+        var eligible = new List<QuotaEntryKey>(snapshots.Count);
 
         foreach (AiQuotaSnapshot snapshot in snapshots)
         {
-            if (snapshot is not null
-                && _settings.IsProviderEnabled(snapshot.Provider)
-                && !eligible.Contains(snapshot.Provider))
+            if (snapshot is null)
             {
-                eligible.Add(snapshot.Provider);
+                continue;
+            }
+
+            QuotaEntryKey key = snapshot.EntryKey;
+            if (_settings.IsEntryEnabled(key) && !eligible.Contains(key))
+            {
+                eligible.Add(key);
             }
         }
 
         return eligible;
     }
 
-    private AiQuotaProviderKind? Reconcile(
-        List<AiQuotaProviderKind> eligible,
+    private QuotaEntryKey? Reconcile(
+        List<QuotaEntryKey> eligible,
         DateTimeOffset now,
         bool advance)
     {
@@ -92,21 +117,21 @@ public sealed class AiQuotaCarouselState
             return null;
         }
 
-        // 固定来源一旦恢复可用就必须切回，不能因为当前展示源仍在候选里就一直停留。
-        // 这样设置页实时改 FixedCarouselProvider 或把模式切到 Fixed 也能立即生效。
-        AiQuotaProviderKind fixedProvider = _settings.FixedCarouselProvider;
-        if (_settings.CarouselMode == AiQuotaCarouselMode.Fixed && eligible.Contains(fixedProvider))
+        // 固定条目一旦恢复可用就立即切回，实时修改固定目标或切换至固定模式也会立即生效。
+        if (_settings.CarouselMode == AiQuotaCarouselMode.Fixed
+            && _settings.ResolveFixedCarouselEntry() is QuotaEntryKey fixedEntry
+            && eligible.Contains(fixedEntry))
         {
-            if (_current != fixedProvider)
+            if (_current != fixedEntry)
             {
-                _current = fixedProvider;
+                _current = fixedEntry;
                 _switchedAt = now;
             }
 
             return _current;
         }
 
-        if (_current is not AiQuotaProviderKind current || !eligible.Contains(current))
+        if (_current is not QuotaEntryKey current || !eligible.Contains(current))
         {
             _current = eligible[0];
             _switchedAt = now;

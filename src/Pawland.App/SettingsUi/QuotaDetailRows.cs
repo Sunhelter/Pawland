@@ -19,7 +19,9 @@ internal static class QuotaDetailRows
 
     internal const string ScriptInstallUrl = "https://greasyfork.org/zh-CN/scripts/608986";
 
-    internal const string BridgeDownNotice = "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步脚本」中的错误说明";
+    internal const string ExtensionGuideUrl = "https://github.com/Sunhelter/Pawland/tree/main/extension";
+
+    internal const string BridgeDownNotice = "本地桥接服务未运行，暂时无法加入更新队列；请查看上方「浏览器同步」中的错误说明";
 
     private static readonly Geometry ExpandGlyphGeometry = Geometry.Parse("M1,1 L5,5 L9,1");
 
@@ -137,6 +139,29 @@ internal static class QuotaDetailRows
             coordinator?.BridgeServer?.LastPlanCheckAt,
             coordinator?.BridgeServer?.ScriptPollIntervalSeconds,
             DateTimeOffset.Now);
+    }
+
+    /// <summary>
+    /// 脱敏邮箱用于多账号展示区分
+    /// </summary>
+    internal static string MaskEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = email.Trim();
+        int at = trimmed.IndexOf('@', StringComparison.Ordinal);
+        if (at <= 0 || at == trimmed.Length - 1)
+        {
+            return string.Empty;
+        }
+
+        string local = trimmed[..at];
+        string domain = trimmed[(at + 1)..];
+        string head = local.Length <= 2 ? local[..1] : local[..2];
+        return $"{head}***@{domain}";
     }
 
     private static Grid BuildProgressRow(QuotaWindow window)

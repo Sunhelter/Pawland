@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using Pawland.App.Capsules;
-using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
 using Pawland.Core.Security;
 using Pawland.Core.Settings;
@@ -17,7 +16,7 @@ namespace Pawland.App.SettingsUi;
 internal sealed partial class ProviderCard : UserControl
 {
     private readonly SettingsSession _session;
-    private readonly AiQuotaProviderKind _kind;
+    private readonly QuotaEntryKey _entryKey;
     private readonly BridgeCountdownTimer _countdown;
 
     // 点击「立即刷新」时的同步基线版本；返回结果后版本变化即恢复按钮。
@@ -27,14 +26,14 @@ internal sealed partial class ProviderCard : UserControl
     private bool _refreshing;
     private bool _expanded;
 
-    public ProviderCard(AiQuotaProviderKind kind, string title, SettingsSession session)
+    public ProviderCard(QuotaEntryKey entryKey, string title, SettingsSession session)
     {
         ArgumentNullException.ThrowIfNull(title);
         ArgumentNullException.ThrowIfNull(session);
 
         InitializeComponent();
 
-        _kind = kind;
+        _entryKey = QuotaEntryKey.Create(entryKey.AccountId, entryKey.Provider);
         _session = session;
         _countdown = new BridgeCountdownTimer(
             RefreshButton,
@@ -44,9 +43,9 @@ internal sealed partial class ProviderCard : UserControl
             UpdateActionState);
 
         NameText.Text = BuildTitle(title);
-        IconPath.Data = Geometry.Parse(ProviderIcons.Of(kind));
-        CredentialButton.Content = kind == AiQuotaProviderKind.OpenCodeGo ? "清除 API Key" : "移除账号";
-        CredentialButton.ToolTip = kind == AiQuotaProviderKind.OpenCodeGo
+        IconPath.Data = Geometry.Parse(ProviderIcons.Of(_entryKey.Provider));
+        CredentialButton.Content = _entryKey.Provider == AiQuotaProviderKind.OpenCodeGo ? "清除 API Key" : "移除账号";
+        CredentialButton.ToolTip = _entryKey.Provider == AiQuotaProviderKind.OpenCodeGo
             ? "清除已保存的 API Key，并从「已接入账号」中移除该账号"
             : "停止同步该账号、清除本地额度数据，并从「已接入账号」中移除";
 
@@ -60,7 +59,9 @@ internal sealed partial class ProviderCard : UserControl
 
     internal event EventHandler? AccountRemoved;
 
-    internal AiQuotaProviderKind Kind => _kind;
+    internal QuotaEntryKey EntryKey => _entryKey;
+
+    internal AiQuotaProviderKind Kind => _entryKey.Provider;
 
     private bool IsPending
     {
@@ -71,12 +72,12 @@ internal sealed partial class ProviderCard : UserControl
                 return false;
             }
 
-            if (coordinator.GetSyncRevision(_kind) != baseline)
+            if (coordinator.GetSyncRevision(_entryKey) != baseline)
             {
                 return false;
             }
 
-            return _kind == AiQuotaProviderKind.OpenCodeGo || coordinator.IsBridgeRefreshQueued(_kind);
+            return _entryKey.Provider == AiQuotaProviderKind.OpenCodeGo || coordinator.IsBridgeRefreshQueued(_entryKey);
         }
     }
 
@@ -89,16 +90,17 @@ internal sealed partial class ProviderCard : UserControl
         _loading = true;
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-        bool enabled = quota.IsProviderEnabled(_kind);
+        bool enabled = quota.IsEntryEnabled(_entryKey);
 
         EnableCheck.IsChecked = enabled;
+        NameText.Text = BuildTitle(AiQuotaSettingsText.ProviderName(_entryKey.Provider));
 
         // 不按开关过滤快照，关闭后仍保留上次数据供过期样式展示。
-        AiQuotaSnapshot? snapshot = _session.Coordinator?.FindSnapshot(_kind);
+        AiQuotaSnapshot? snapshot = _session.Coordinator?.FindSnapshot(_entryKey);
         DateTimeOffset now = DateTimeOffset.Now;
         bool expired = snapshot is not null && (!snapshot.Succeeded || snapshot.IsExpiredAt(now));
 
-        UpdatedText.Text = AiQuotaSettingsText.FormatSyncFooter(_kind, snapshot, now);
+        UpdatedText.Text = AiQuotaSettingsText.FormatSyncFooter(_entryKey.Provider, snapshot, now);
         UpdatedText.SetResourceReference(
             TextBlock.ForegroundProperty,
             enabled && expired ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
@@ -114,7 +116,7 @@ internal sealed partial class ProviderCard : UserControl
 
         QuotaDetailRows.Fill(QuotaPanel, snapshot);
         UpdateActionState();
-        _countdown.Sync(IsPending && _kind != AiQuotaProviderKind.OpenCodeGo);
+        _countdown.Sync(IsPending && _entryKey.Provider != AiQuotaProviderKind.OpenCodeGo);
 
         _loading = wasLoading;
     }
@@ -124,7 +126,7 @@ internal sealed partial class ProviderCard : UserControl
     /// </summary>
     public async Task RefreshAsync()
     {
-        if (_kind != AiQuotaProviderKind.OpenCodeGo)
+        if (_entryKey.Provider != AiQuotaProviderKind.OpenCodeGo)
         {
             QueueBridgeRefresh();
             return;
@@ -160,8 +162,8 @@ internal sealed partial class ProviderCard : UserControl
             return;
         }
 
-        _pendingRevision = coordinator.GetSyncRevision(_kind);
-        coordinator.RequestBridgeRefresh(_kind);
+        _pendingRevision = coordinator.GetSyncRevision(_entryKey);
+        coordinator.RequestBridgeRefresh(_entryKey);
         Refresh();
     }
 
@@ -173,13 +175,13 @@ internal sealed partial class ProviderCard : UserControl
         }
 
         _refreshing = true;
-        _pendingRevision = coordinator.GetSyncRevision(_kind);
+        _pendingRevision = coordinator.GetSyncRevision(_entryKey);
         UpdateActionState();
         PublishNotice("正在使用已保存的 API Key 查询额度…", force: true);
 
         try
         {
-            await coordinator.RefreshProviderAsync(_kind, _session.Token);
+            await coordinator.RefreshEntryAsync(_entryKey, _session.Token);
         }
         catch (OperationCanceledException)
         {
@@ -210,12 +212,12 @@ internal sealed partial class ProviderCard : UserControl
     private string BuildNotice(AiQuotaSnapshot? snapshot, DateTimeOffset now)
         => snapshot is not null
             && (!snapshot.Succeeded || (snapshot.IsExpiredAt(now) && !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)))
-            ? AiQuotaSettingsText.FormatSyncStatus(_kind, snapshot, now)
+            ? AiQuotaSettingsText.FormatSyncStatus(_entryKey.Provider, snapshot, now)
             : string.Empty;
 
     private string BuildTitle(string title)
     {
-        string label = _session.Settings.Island.AiQuota.GetAccountLabel(_kind);
+        string label = _session.Settings.Island.AiQuota.GetEffectiveEntryLabel(_entryKey);
         return label.Length == 0 ? title : string.Concat(title, " · ", label);
     }
 
@@ -234,7 +236,7 @@ internal sealed partial class ProviderCard : UserControl
 
         return summary.Length > 0
             ? summary
-            : CapsuleSummary.IsBalanceProvider(_kind) ? "余额 / 积分" : "额度百分比";
+            : CapsuleSummary.IsBalanceProvider(_entryKey.Provider) ? "余额 / 积分" : "额度百分比";
     }
 
     private void OnExpandClick(object sender, RoutedEventArgs e)
@@ -256,11 +258,11 @@ internal sealed partial class ProviderCard : UserControl
 
     private void UpdateActionState()
     {
-        bool enabled = _session.Settings.Island.AiQuota.IsProviderEnabled(_kind);
+        bool enabled = _session.Settings.Island.AiQuota.IsEntryEnabled(_entryKey);
         bool pending = IsPending;
 
         RefreshButton.IsEnabled = enabled && !_refreshing && !pending && _session.Coordinator is not null;
-        RefreshButton.Content = pending && _kind != AiQuotaProviderKind.OpenCodeGo
+        RefreshButton.Content = pending && _entryKey.Provider != AiQuotaProviderKind.OpenCodeGo
             ? BuildQueueButtonText()
             : _refreshing ? "刷新中…" : "立即刷新";
         CredentialButton.IsEnabled = !_refreshing && _session.Composition is not null;
@@ -269,7 +271,7 @@ internal sealed partial class ProviderCard : UserControl
     private string BuildQueueButtonText()
         => QuotaDetailRows.FormatQueueButtonText(
             _session.Coordinator,
-            _session.Coordinator?.IsBridgeRefreshAwaitingPlan(_kind) == true);
+            _session.Coordinator?.IsBridgeRefreshAwaitingPlan(_entryKey) == true);
 
     private void OnEnableChanged(object sender, RoutedEventArgs e)
     {
@@ -280,7 +282,7 @@ internal sealed partial class ProviderCard : UserControl
 
         bool enabled = EnableCheck.IsChecked == true;
 
-        if (!_session.Settings.Island.AiQuota.SetProviderEnabled(_kind, enabled))
+        if (!_session.Settings.Island.AiQuota.SetEntryEnabled(_entryKey, enabled))
         {
             return;
         }
@@ -304,11 +306,11 @@ internal sealed partial class ProviderCard : UserControl
             return;
         }
 
-        if (_kind == AiQuotaProviderKind.OpenCodeGo)
+        if (_entryKey.Provider == AiQuotaProviderKind.OpenCodeGo)
         {
             try
             {
-                composition.Secrets.Delete(SecretSlots.OpenCodeGoApiKey);
+                composition.Secrets.Delete(SecretSlots.OpenCodeGoApiKeyFor(_entryKey.AccountId));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
@@ -318,12 +320,10 @@ internal sealed partial class ProviderCard : UserControl
         }
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-        quota.SetProviderEnabled(_kind, false);
-        quota.DetachProvider(_kind);
-        quota.SetAccountLabel(_kind, null);
+        quota.RemoveAccount(AiQuotaSettings.FamilyOf(_entryKey.Provider), _entryKey.AccountId);
         _session.SaveAndApply();
 
-        _session.Coordinator?.ForgetProvider(_kind);
+        _session.Coordinator?.ForgetEntry(_entryKey);
         AccountRemoved?.Invoke(this, EventArgs.Empty);
     }
 }

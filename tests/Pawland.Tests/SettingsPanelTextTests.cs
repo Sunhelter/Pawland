@@ -195,6 +195,59 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
+    public void FormatBridgeStatus_DistinguishesExtensionAndUserscriptClientKind()
+    {
+        var extensionState = new QuotaBridgeRuntimeState(
+            LastSyncAt: LocalSyncAt,
+            LastScriptVersion: "1.0.0",
+            LastSyncedProvider: AiQuotaProviderKind.GeminiWeb,
+            LastPlanCheckAt: LocalSyncAt.AddSeconds(40),
+            ScriptPollIntervalSeconds: 30,
+            ClientKind: QuotaBridgeProtocol.ClientKindExtension);
+
+        string extensionOnline = AiQuotaSettingsText.FormatBridgeStatus(
+            paired: true,
+            port: 19820,
+            failureReason: null,
+            state: extensionState,
+            now: LocalSyncAt.AddSeconds(65));
+        Assert.Equal(
+            "扩展在线 · v1.0.0 · 心跳 25 秒前 · 每 30 秒轮询 · 最近同步 1 分钟前（Gemini）",
+            extensionOnline);
+
+        string extensionStale = AiQuotaSettingsText.FormatBridgeStatus(
+            paired: true,
+            port: 19820,
+            failureReason: null,
+            state: extensionState,
+            now: LocalSyncAt.AddMinutes(5));
+        Assert.Equal(
+            "扩展已离线 · v1.0.0 · 上次心跳 4 分钟前 · 请确认浏览器正在运行 · 最近同步 5 分钟前（Gemini）",
+            extensionStale);
+
+        var extensionIdle = new QuotaBridgeRuntimeState(
+            LastSyncAt: null,
+            LastScriptVersion: "1.0.0",
+            LastSyncedProvider: null,
+            LastPlanCheckAt: null,
+            ScriptPollIntervalSeconds: 30,
+            ClientKind: QuotaBridgeProtocol.ClientKindExtension);
+        Assert.Equal(
+            "已配对 · v1.0.0 · 未检测到扩展轮询（请确认浏览器正在运行）",
+            AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, extensionIdle, LocalSyncAt));
+
+        var userscriptState = extensionState with { ClientKind = QuotaBridgeProtocol.ClientKindUserscript };
+        Assert.StartsWith(
+            "脚本在线 · v1.0.0",
+            AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, userscriptState, LocalSyncAt.AddSeconds(65)),
+            StringComparison.Ordinal);
+        Assert.StartsWith(
+            "脚本已离线 · v1.0.0",
+            AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, userscriptState, LocalSyncAt.AddMinutes(5)),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void FormatBridgeSnapshotStatus_UsesScriptSyncWording()
     {
         Assert.Equal(AiQuotaSettingsText.BridgeWaiting, AiQuotaSettingsText.FormatBridgeSnapshotStatus(null));

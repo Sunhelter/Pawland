@@ -194,7 +194,8 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         bool quotaEnabled,
         bool aiSourcesConfigured,
         DateTimeOffset now,
-        AiQuotaDisplayStyle displayStyle = AiQuotaDisplayStyle.DualRing)
+        AiQuotaDisplayStyle displayStyle = AiQuotaDisplayStyle.DualRing,
+        Func<QuotaEntryKey, string>? resolveAlias = null)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
@@ -205,7 +206,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
 
         UpdateWeather(weather, now);
 
-        BentoItems = quotaEnabled ? BuildBento(snapshots, now, displayStyle) : [];
+        BentoItems = quotaEnabled ? BuildBento(snapshots, now, displayStyle, resolveAlias) : [];
 
         // 没配来源引导去设置，配了未回来说明正在采集。
         SourcesEmptyVisible = quotaEnabled && !aiSourcesConfigured;
@@ -284,32 +285,26 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         return hasLow ? $"最低 {CapsuleSummary.FormatTemperature(weather.TodayLowCelsius)}" : string.Empty;
     }
 
-    // 按设置页展示顺序取已启用来源，跨度与卡片内容同源生成。
+    // 直接保留服务层已按自定义顺序排列且按条目隔离的快照列表，跨度与卡片内容同源生成。
     private static List<BentoCardModel> BuildBento(
         IReadOnlyList<AiQuotaSnapshot> snapshots,
         DateTimeOffset now,
-        AiQuotaDisplayStyle displayStyle)
+        AiQuotaDisplayStyle displayStyle,
+        Func<QuotaEntryKey, string>? resolveAlias)
     {
-        var byProvider = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>(AiQuotaSettingsText.ProviderDisplayOrder.Count);
+        var ordered = new List<AiQuotaSnapshot>(snapshots.Count);
+        var balanceFlags = new List<bool>(snapshots.Count);
+        var seen = new HashSet<QuotaEntryKey>();
 
         foreach (AiQuotaSnapshot snapshot in snapshots)
         {
-            if (snapshot is not null)
+            if (snapshot is null || !seen.Add(snapshot.EntryKey))
             {
-                byProvider[snapshot.Provider] = snapshot;
+                continue;
             }
-        }
 
-        var ordered = new List<AiQuotaSnapshot>(byProvider.Count);
-        var balanceFlags = new List<bool>(byProvider.Count);
-
-        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
-        {
-            if (byProvider.TryGetValue(kind, out AiQuotaSnapshot? snapshot))
-            {
-                ordered.Add(snapshot);
-                balanceFlags.Add(CapsuleSummary.IsBalanceProvider(kind));
-            }
+            ordered.Add(snapshot);
+            balanceFlags.Add(CapsuleSummary.IsBalanceProvider(snapshot.Provider));
         }
 
         if (ordered.Count == 0)
@@ -324,8 +319,8 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         {
             AiQuotaSnapshot snapshot = ordered[index];
             cards.Add(balanceFlags[index]
-                ? BuildBalanceCard(snapshot, spans[index], now)
-                : BuildQuotaCard(snapshot, spans[index], now, displayStyle));
+                ? BuildBalanceCard(snapshot, spans[index], now, resolveAlias)
+                : BuildQuotaCard(snapshot, spans[index], now, displayStyle, resolveAlias));
         }
 
         return cards;
@@ -336,7 +331,8 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         AiQuotaSnapshot snapshot,
         int span,
         DateTimeOffset now,
-        AiQuotaDisplayStyle displayStyle)
+        AiQuotaDisplayStyle displayStyle,
+        Func<QuotaEntryKey, string>? resolveAlias)
     {
         // 展示最紧的一组，避免满额组掩盖告急组。
         IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.VisibleWindows());
@@ -367,7 +363,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             IsNumericQuota = numeric,
             Icon = Geometry.Parse(ProviderIcons.Of(snapshot.Provider)),
             Title = TitleOf(snapshot),
-            Alias = AliasOf(snapshot),
+            Alias = AliasOf(snapshot, resolveAlias),
             HeaderTone = headerTone,
             HasOuter = hasOuter,
             OuterPercent = outerUsed,
@@ -396,7 +392,11 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             : string.Empty;
 
     // 主指标通过统一摘要提取，避免分项首位为 0 时掩盖总可用积分。
-    private static BentoCardModel BuildBalanceCard(AiQuotaSnapshot snapshot, int span, DateTimeOffset now)
+    private static BentoCardModel BuildBalanceCard(
+        AiQuotaSnapshot snapshot,
+        int span,
+        DateTimeOffset now,
+        Func<QuotaEntryKey, string>? resolveAlias)
     {
         BalanceSummary? summary = CapsuleSummary.ResolveBalanceSummary(snapshot);
         bool expired = snapshot.IsExpiredAt(now);
@@ -410,7 +410,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             IsBalance = true,
             Icon = Geometry.Parse(ProviderIcons.Of(snapshot.Provider)),
             Title = TitleOf(snapshot),
-            Alias = AliasOf(snapshot),
+            Alias = AliasOf(snapshot, resolveAlias),
             ValueText = summary is BalanceSummary value
                 ? CapsuleSummary.FormatAmount(value.Amount, value.Unit)
                 : CapsuleSummary.AiPlaceholder,
@@ -558,9 +558,20 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             ? CapsuleSummary.DisplayNameOf(snapshot.Provider)
             : snapshot.DisplayName;
 
-    // 账号备注为空时不占卡片空间。
-    private static string AliasOf(AiQuotaSnapshot snapshot)
-        => string.IsNullOrWhiteSpace(snapshot.AccountLabel) ? string.Empty : snapshot.AccountLabel.Trim();
+    // 账号备注为空时不占卡片空间；多账号未填备注时回退至配置层生成的区分标识。
+    private static string AliasOf(AiQuotaSnapshot snapshot, Func<QuotaEntryKey, string>? resolveAlias)
+    {
+        if (resolveAlias is not null)
+        {
+            string resolved = resolveAlias(snapshot.EntryKey);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved.Trim();
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(snapshot.AccountLabel) ? string.Empty : snapshot.AccountLabel.Trim();
+    }
 
     private static string FormatTime(DateTimeOffset at, DateTimeOffset now)
         => at == default ? "--:--" : AiQuotaSettingsText.FormatTimestamp(at, now);

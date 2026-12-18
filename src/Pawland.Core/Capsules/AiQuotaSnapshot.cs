@@ -116,15 +116,140 @@ public sealed class QuotaWindow
 }
 
 /// <summary>
+/// 额度条目唯一键
+/// </summary>
+public readonly record struct QuotaEntryKey(string AccountId, AiQuotaProviderKind Provider)
+{
+    public const string DefaultAccountId = "default";
+
+    public const int MaxAccountIdLength = 32;
+
+    /// <summary>
+    /// 规范化账号标识并在为空时回退默认值
+    /// </summary>
+    public static string NormalizeAccountId(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return DefaultAccountId;
+        }
+
+        Span<char> buffer = stackalloc char[MaxAccountIdLength];
+        int written = 0;
+
+        foreach (char ch in raw.Trim())
+        {
+            if (!IsAllowedAccountIdChar(ch))
+            {
+                continue;
+            }
+
+            buffer[written++] = ch;
+            if (written == MaxAccountIdLength)
+            {
+                break;
+            }
+        }
+
+        return written == 0 ? DefaultAccountId : new string(buffer[..written]);
+    }
+
+    public static QuotaEntryKey Create(string? accountId, AiQuotaProviderKind provider)
+        => new(NormalizeAccountId(accountId), provider);
+
+    public string ToStorageKey()
+        => string.Concat(NormalizeAccountId(AccountId), ":", Provider.ToString());
+
+    /// <summary>
+    /// 解析持久化条目键文本
+    /// </summary>
+    public static bool TryParseStorageKey(string? raw, out QuotaEntryKey key)
+    {
+        key = default;
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string trimmed = raw.Trim();
+        int separator = trimmed.IndexOf(':', StringComparison.Ordinal);
+        if (separator <= 0
+            || separator >= trimmed.Length - 1
+            || trimmed.IndexOf(':', separator + 1) >= 0)
+        {
+            return false;
+        }
+
+        string accountPart = trimmed[..separator];
+        if (accountPart.Length > MaxAccountIdLength || !IsValidAccountId(accountPart))
+        {
+            return false;
+        }
+
+        string providerPart = trimmed[(separator + 1)..];
+        if (!TryParseProviderName(providerPart, out AiQuotaProviderKind provider))
+        {
+            return false;
+        }
+
+        key = new QuotaEntryKey(accountPart, provider);
+        return true;
+    }
+
+    private static bool IsAllowedAccountIdChar(char ch)
+        => ch is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-' or '_';
+
+    private static bool IsValidAccountId(string value)
+    {
+        foreach (char ch in value)
+        {
+            if (!IsAllowedAccountIdChar(ch))
+            {
+                return false;
+            }
+        }
+
+        return value.Length > 0;
+    }
+
+    private static bool TryParseProviderName(string value, out AiQuotaProviderKind provider)
+    {
+        provider = default;
+
+        foreach (AiQuotaProviderKind candidate in Enum.GetValues<AiQuotaProviderKind>())
+        {
+            if (string.Equals(value, candidate.ToString(), StringComparison.OrdinalIgnoreCase))
+            {
+                provider = candidate;
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
+
+/// <summary>
 /// 单个来源的额度快照
 /// </summary>
 public sealed class AiQuotaSnapshot
 {
     public static readonly TimeSpan DefaultStaleAge = TimeSpan.FromHours(2);
 
+    private string _accountId = QuotaEntryKey.DefaultAccountId;
     private IReadOnlyList<QuotaWindow> _windows = [];
 
+    public string AccountId
+    {
+        get => _accountId;
+        set => _accountId = QuotaEntryKey.NormalizeAccountId(value);
+    }
+
     public AiQuotaProviderKind Provider { get; set; }
+
+    [JsonIgnore]
+    public QuotaEntryKey EntryKey => QuotaEntryKey.Create(AccountId, Provider);
 
     public string DisplayName { get; set; } = string.Empty;
 
@@ -234,8 +359,10 @@ public sealed class AiQuotaSnapshot
         AiQuotaProviderKind provider,
         string displayName,
         DateTimeOffset fetchedAt,
-        string message) => new()
+        string message,
+        string accountId = QuotaEntryKey.DefaultAccountId) => new()
         {
+            AccountId = accountId,
             Provider = provider,
             DisplayName = displayName,
             FetchedAt = fetchedAt,
@@ -260,16 +387,40 @@ public sealed class AiQuotaCacheState
         set => _snapshots = value ?? [];
     }
 
-    public AiQuotaSnapshot? Find(AiQuotaProviderKind provider)
+    public AiQuotaSnapshot? Find(QuotaEntryKey key)
     {
+        QuotaEntryKey target = QuotaEntryKey.Create(key.AccountId, key.Provider);
+
         foreach (AiQuotaSnapshot snapshot in _snapshots)
         {
-            if (snapshot is not null && snapshot.Provider == provider)
+            if (snapshot is not null && snapshot.EntryKey == target)
             {
                 return snapshot;
             }
         }
 
         return null;
+    }
+
+    public AiQuotaSnapshot? Find(AiQuotaProviderKind provider)
+    {
+        AiQuotaSnapshot? fallback = null;
+
+        foreach (AiQuotaSnapshot snapshot in _snapshots)
+        {
+            if (snapshot is null || snapshot.Provider != provider)
+            {
+                continue;
+            }
+
+            if (string.Equals(snapshot.AccountId, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
+            {
+                return snapshot;
+            }
+
+            fallback ??= snapshot;
+        }
+
+        return fallback;
     }
 }

@@ -73,7 +73,7 @@
 
         <!-- 配置区：总开关关闭时整块隐藏 -->
         <StackPanel x:Name="UsageConfigGroup">
-            <!-- 模块一：灵动岛展示（收起态） -->
+            <!-- 模块一：灵动岛展示（收起态与排序） -->
             <StackPanel Style="{StaticResource SettingsSectionStyle}">
                 <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="灵动岛展示" />
 
@@ -196,16 +196,38 @@
                                                Text="来源不可用时自动切换其他可用来源" />
                                 </StackPanel>
 
-                                <!-- 选项由代码按 AiQuotaSettingsText.ProviderDisplayOrder 填充，展示名与账号卡片、添加账号弹窗共用一份 -->
+                                <!-- 选项由代码按已接入条目动态填充，支持多账号区分选择 -->
                                 <ComboBox x:Name="FixedProviderBox"
                                           Grid.Column="1"
                                           Height="34"
-                                          MinWidth="160"
+                                          MinWidth="180"
                                           VerticalAlignment="Center"
                                           SelectionChanged="OnFixedProviderChanged" />
                             </Grid>
                         </Border>
                     </StackPanel>
+                </Border>
+
+                <!-- 自定义展示顺序：拖拽或上下移按钮调整，实时同步到岛态与展开卡片 -->
+                <Border x:Name="DisplayOrderCard"
+                        Margin="0,12,0,0"
+                        Style="{StaticResource SettingsCardStyle}">
+                    <Border Padding="16,14">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="展示顺序" />
+                            <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
+                                       Text="拖动或点击上下移按钮调整顺序，同步应用于灵动岛收起态、轮播与展开卡片" />
+
+                            <TextBlock x:Name="DisplayOrderEmptyText"
+                                       Margin="0,10,0,0"
+                                       Style="{StaticResource SettingsHintStyle}"
+                                       Text="接入 2 个及以上服务后可调整展示顺序" />
+
+                            <StackPanel x:Name="DisplayOrderPanel"
+                                        Margin="0,12,0,0"
+                                        Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
                 </Border>
             </StackPanel>
 
@@ -250,13 +272,13 @@
                 </Border>
             </StackPanel>
 
-            <!-- 模块三：浏览器同步脚本 -->
+            <!-- 模块三：浏览器同步 -->
             <StackPanel Style="{StaticResource SettingsSectionStyle}">
-                <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="浏览器同步脚本" />
+                <TextBlock Style="{StaticResource SettingsGroupTitleStyle}" Text="浏览器同步" />
 
                 <Border Style="{StaticResource SettingsCardStyle}">
                     <StackPanel>
-                        <!-- 第 1 行：脚本状态与操作 -->
+                        <!-- 第 1 行：扩展/脚本状态与操作 -->
                         <Border Style="{StaticResource SettingsRowStyle}">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -265,7 +287,7 @@
                                 </Grid.ColumnDefinitions>
 
                                 <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                                    <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="篡改猴同步脚本" />
+                                    <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="浏览器同步扩展 / 篡改猴脚本" />
 
                                     <Grid Margin="0,4,0,0">
                                         <Grid.ColumnDefinitions>
@@ -293,8 +315,16 @@
                                 <StackPanel Grid.Column="1"
                                             VerticalAlignment="Center"
                                             Orientation="Horizontal">
+                                    <Button x:Name="GetExtensionButton"
+                                            Height="34"
+                                            Padding="12,3"
+                                            VerticalAlignment="Center"
+                                            Click="OnGetExtensionClick"
+                                            Content="获取扩展"
+                                            ToolTip="查看浏览器同步扩展安装说明（推荐，支持 0 标签页后台常驻同步）" />
                                     <Button x:Name="InstallScriptButton"
                                             Height="34"
+                                            Margin="8,0,0,0"
                                             Padding="12,3"
                                             VerticalAlignment="Center"
                                             Click="OnInstallScriptClick"
@@ -324,7 +354,7 @@
                                 <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
                                     <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="本地桥接端口" />
                                     <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                               Text="仅监听 127.0.0.1，改动后需同步脚本端口" />
+                                               Text="仅监听 127.0.0.1，改动后需同步客户端端口" />
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="1"
@@ -371,7 +401,7 @@
                         Style="{StaticResource AccentButtonStyle}" />
             </Grid>
 
-            <!-- 已接入的来源卡片，按来源固定顺序排列 -->
+            <!-- 已接入的账号卡片，支持多个 Google 与 OpenCode Go 账号 -->
             <StackPanel x:Name="ProviderPanel" />
 
             <!-- 空状态：尚未接入任何来源 -->

@@ -7,7 +7,7 @@
 ## 1. 凭据加密与离线缓存
 
 - **加密存储**：`Pawland.Core` 定义 `ISecretStore`（逻辑槽位读写删）；`Pawland.Native` 的 `DpapiSecretStore` 通过 `[LibraryImport]` 调用 Windows DPAPI（当前用户作用域、`CRYPTPROTECT_UI_FORBIDDEN`、应用级熵 `Pawland.SecretStore.v1`），密文按 `<sha256(槽位名)>.bin` 原子写入 `%APPDATA%\Pawland\credentials\`（上限 1 MB）。
-- **槽位清单（`SecretSlots`）**：仅保留 `QWeatherKey`、`OpenCodeGoApiKey`、`UserscriptBridgeToken`。`settings.json` 严禁包含任何敏感凭据。
+- **槽位清单（`SecretSlots`）**：固定槽位为 `QWeatherKey`、`OpenCodeGoApiKey`（默认账号）与 `UserscriptBridgeToken`；多账号 `OpenCodeGo` 使用 `SecretSlots.OpenCodeGoApiKeyFor(accountId)` 按 `opencode-go-api-key.<accountId>` 隔离存储。`settings.json` 严禁包含任何敏感凭据。
 - **离线缓存**：快照与定位/映射缓存经源生成 `System.Text.Json` 原子写入 `%APPDATA%\Pawland\cache\`。拉取失败或断网时保留上次成功快照并标注 `IsStale = true` 与中文原因，不将未知或失败展示为 `0%` 或清空页面。
 
 ## 2. 双路径定位与独立自动定位服务（`Pawland.Core/Location/`）
@@ -45,7 +45,10 @@
 - **来源与展示分类**：
   - **额度百分比类（4 源）**：`GeminiWeb`、`OpenCodeGo`、`AntigravityWeb`、`StitchWeb`；灵动岛使用双层圆环（外环 5 小时/滚动、内环每周；Stitch 单窗口落外环），设置页使用横向进度条。
   - **余额/积分类（2 源）**：`WorkBuddy`（积分分组 `CreditGroups`）、`DeepSeekWeb`（账户余额与当日用量）；灵动岛以紧凑余额卡片展示。
-- **采集分工**：`OpenCodeGo` 使用个人 API Key（`SecretSlots.OpenCodeGoApiKey`）+ HTTP 直连 `GET https://opencode.ai/inference/go/v1/usage`；其余 5 个网页源全部由篡改猴用户脚本原位采集并经本机回环桥接推送（详见 ADR-0008）。默认全部来源关闭，首次安装零外部请求。
+- **多账号与自定义排序**：
+  - Core 层统一以 `QuotaEntryKey(AccountId, Provider)` 为快照、缓存、轮播与调度主键；`AiQuotaSettings.Accounts` 持久化多账号配置（`Google` 与 `OpenCodeGo` 在界面开放多账号添加，既有单账号配置在 `Normalize()` 时平滑迁移为 `AccountId = "default"`）。
+  - `AiQuotaSettings.DisplayOrder` 按 `QuotaEntryKey` 粒度保存用户自定义展示顺序，由 `ResolveOrderedEntries()` 统一驱动灵动岛收起态（全部铺开与定时轮播）、固定来源选择以及展开卡片 Bento 网格顺序。
+- **采集分工**：`OpenCodeGo` 使用个人 API Key（按账号加密槽位）+ HTTP 直连 `GET https://opencode.ai/inference/go/v1/usage`；其余 5 个网页源由浏览器同步扩展或篡改猴脚本原位采集并经本机回环桥接推送（详见 ADR-0008）。默认全部来源关闭，首次安装零外部请求。
 - **快照与调度**：
-  - `AiQuotaSnapshot` / `QuotaWindow` 内部以剩余比例存储，展示时统一换算为已用百分比并按三档语义色（`< 80%` 绿、`80%–99%` 黄、`≥ 100%` 红）着色，附带 `ResetCountdown` / `ResetPrecision` 与可选 `UsedAmount` / `TotalAmount`。
+  - `AiQuotaSnapshot`（含 `AccountId`）/ `QuotaWindow` 内部以剩余比例存储，展示时统一换算为已用百分比并按三档语义色（`< 80%` 绿、`80%–99%` 黄、`≥ 100%` 红）着色，附带 `ResetCountdown` / `ResetPrecision` 与可选 `UsedAmount` / `TotalAmount`。
   - 后台调度由 `CapsuleCoordinator` 经 `PeriodicTimer` 异步驱动，按「更新间隔」（默认 2 分钟）错峰轮询，单源故障隔离；收起态单源轮播支持「按最新更新切换（默认）/ 自定义间隔 / 固定单源」；岛体隐藏、全屏避让或退出时取消令牌并停止定时与轮播，保持空闲零功耗。

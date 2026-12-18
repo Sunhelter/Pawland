@@ -126,20 +126,24 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         ArgumentNullException.ThrowIfNull(context);
 
         DateTimeOffset now = context.Now;
+        string accountId = context.AccountId;
+        string accountLabel = context.Settings.GetAccountLabel(
+            QuotaEntryKey.Create(accountId, AiQuotaProviderKind.OpenCodeGo));
+        string secretSlot = SecretSlots.OpenCodeGoApiKeyFor(accountId);
 
         string? apiKey;
         try
         {
-            apiKey = _secretStore.ReadString(SecretSlots.OpenCodeGoApiKey);
+            apiKey = _secretStore.ReadString(secretSlot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            return Failure(now, "读取 OpenCode Go API Key 失败，请重新保存 API Key 后重试。");
+            return Failure(now, "读取 OpenCode Go API Key 失败，请重新保存 API Key 后重试。", accountId, accountLabel);
         }
 
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            return Failure(now, "未配置 OpenCode Go API Key，请在设置中填写后重试。");
+            return Failure(now, "未配置 OpenCode Go API Key，请在设置中填写后重试。", accountId, accountLabel);
         }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, UsageApiUrl);
@@ -157,11 +161,11 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         }
         catch (OperationCanceledException)
         {
-            return Failure(now, "请求 OpenCode Go 额度接口超时，请稍后重试。");
+            return Failure(now, "请求 OpenCode Go 额度接口超时，请稍后重试。", accountId, accountLabel);
         }
         catch (HttpRequestException)
         {
-            return Failure(now, "访问 OpenCode Go 额度接口失败，请检查网络后重试。");
+            return Failure(now, "访问 OpenCode Go 额度接口失败，请检查网络后重试。", accountId, accountLabel);
         }
 
         using (response)
@@ -169,27 +173,36 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
             switch (response.StatusCode)
             {
                 case HttpStatusCode.Unauthorized:
-                    return Failure(now, "OpenCode Go API Key 无效或已过期，请重新填写。");
+                    return Failure(now, "OpenCode Go API Key 无效或已过期，请重新填写。", accountId, accountLabel);
 
                 case HttpStatusCode.Forbidden:
-                    return Failure(now, await DescribeForbiddenAsync(response, cancellationToken).ConfigureAwait(false));
+                    return Failure(
+                        now,
+                        await DescribeForbiddenAsync(response, cancellationToken).ConfigureAwait(false),
+                        accountId,
+                        accountLabel);
 
                 case HttpStatusCode.TooManyRequests:
-                    return Failure(now, "OpenCode Go 额度接口请求过于频繁，请稍后重试。");
+                    return Failure(now, "OpenCode Go 额度接口请求过于频繁，请稍后重试。", accountId, accountLabel);
 
                 default:
                     if (!response.IsSuccessStatusCode)
                     {
                         return Failure(
                             now,
-                            $"OpenCode Go 额度接口返回 HTTP {(int)response.StatusCode}，请稍后重试。");
+                            $"OpenCode Go 额度接口返回 HTTP {(int)response.StatusCode}，请稍后重试。",
+                            accountId,
+                            accountLabel);
                     }
 
                     break;
             }
 
             string body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            return ParseUsage(body, now);
+            AiQuotaSnapshot parsed = ParseUsage(body, now);
+            parsed.AccountId = accountId;
+            parsed.AccountLabel = accountLabel;
+            return parsed;
         }
     }
 
@@ -278,6 +291,19 @@ public sealed class OpenCodeGoQuotaProvider : IAiQuotaProvider
         _ => meter,
     };
 
-    private static AiQuotaSnapshot Failure(DateTimeOffset now, string message)
-        => AiQuotaSnapshot.CreateFailure(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go", now, message);
+    private static AiQuotaSnapshot Failure(
+        DateTimeOffset now,
+        string message,
+        string accountId,
+        string accountLabel)
+    {
+        AiQuotaSnapshot snapshot = AiQuotaSnapshot.CreateFailure(
+            AiQuotaProviderKind.OpenCodeGo,
+            "OpenCode Go",
+            now,
+            message,
+            accountId);
+        snapshot.AccountLabel = accountLabel;
+        return snapshot;
+    }
 }

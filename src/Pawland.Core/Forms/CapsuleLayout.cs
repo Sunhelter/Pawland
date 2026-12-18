@@ -132,6 +132,47 @@ public static class CapsuleLayout
     }
 
     /// <summary>
+    /// 按展示模式与自定义条目顺序计算模型用量槽位宽度
+    /// </summary>
+    public static double AiSlotWidthFor(
+        AiQuotaCapsuleDisplayMode displayMode,
+        IReadOnlyList<bool> isBalanceItems,
+        AiQuotaDisplayStyle displayStyle = AiQuotaDisplayStyle.Numeric)
+    {
+        ArgumentNullException.ThrowIfNull(isBalanceItems);
+
+        if (displayMode != AiQuotaCapsuleDisplayMode.AllSpread)
+        {
+            return displayStyle == AiQuotaDisplayStyle.DualRing
+                ? AiCarouselDualRingSlotWidth
+                : AiCarouselSlotWidth;
+        }
+
+        if (isBalanceItems.Count == 0)
+        {
+            return AiSpreadPlaceholderWidth + AiStaleDotWidth;
+        }
+
+        double width = 0.0;
+
+        for (int index = 0; index < isBalanceItems.Count; index++)
+        {
+            bool isBalance = isBalanceItems[index];
+            width += isBalance ? AiSpreadBalanceWidth : AiSpreadRingWidth;
+
+            if (index > 0)
+            {
+                bool previousIsBalance = isBalanceItems[index - 1];
+                width += previousIsBalance == isBalance
+                    ? (isBalance ? AiSpreadBalanceGap : AiSpreadRingGap)
+                    : AiSpreadGroupGap;
+            }
+        }
+
+        return width + AiStaleDotWidth;
+    }
+
+    /// <summary>
     /// 按外观与展示模式计算胶囊宽度
     /// </summary>
     public static double WidthFor(
@@ -142,6 +183,33 @@ public static class CapsuleLayout
         int ringCount,
         int balanceCount,
         AiQuotaDisplayStyle displayStyle = AiQuotaDisplayStyle.Numeric)
+        => ComposeWidth(
+            appearance,
+            weatherEnabled,
+            quotaEnabled,
+            AiSlotWidthFor(displayMode, ringCount, balanceCount, displayStyle));
+
+    /// <summary>
+    /// 按外观、展示模式与自定义条目顺序计算胶囊宽度
+    /// </summary>
+    public static double WidthFor(
+        IslandAppearance appearance,
+        bool weatherEnabled,
+        bool quotaEnabled,
+        AiQuotaCapsuleDisplayMode displayMode,
+        IReadOnlyList<bool> isBalanceItems,
+        AiQuotaDisplayStyle displayStyle = AiQuotaDisplayStyle.Numeric)
+        => ComposeWidth(
+            appearance,
+            weatherEnabled,
+            quotaEnabled,
+            AiSlotWidthFor(displayMode, isBalanceItems, displayStyle));
+
+    private static double ComposeWidth(
+        IslandAppearance appearance,
+        bool weatherEnabled,
+        bool quotaEnabled,
+        double aiSlotWidth)
     {
         double width = (ContentPadding * 2.0) + LogoSize;
 
@@ -154,7 +222,7 @@ public static class CapsuleLayout
         {
             // 天气与用量同时出现时才画分隔线。
             width += weatherEnabled ? DividerLead + DividerWidth + DividerTrail : SlotGap;
-            width += AiSlotWidthFor(displayMode, ringCount, balanceCount, displayStyle);
+            width += aiSlotWidth;
         }
 
         // 各分量均为偶数，叠加两侧各 8 px 反向圆角余量后仍是偶数。

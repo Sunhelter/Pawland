@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      0.3.3
-// @description  在浏览器内按需采集已登录站点的 AI 额度并推送至 Pawland 灵动岛，并提供本机脚本设置页。Cookie 与会话令牌仅保留在浏览器中。
+// @version      0.4.0
+// @description  在浏览器内按需采集已登录站点的 AI 额度并推送至 Pawland 灵动岛，支持后台标签页轮询、Google 多账号识别与本机脚本设置页。Cookie 与会话令牌仅保留在浏览器中。
 // @author       Sunhelter
 // @license      MIT
 // @run-at       document-idle
@@ -16,6 +16,7 @@
 // @match        http://127.0.0.1:19820/pair*
 // @match        http://127.0.0.1:19820/settings*
 // @connect      127.0.0.1
+// @connect      accounts.google.com
 // @connect      gemini.google.com
 // @connect      aicode.clients6.google.com
 // @connect      stitch.google.com
@@ -31,16 +32,17 @@
 // ==/UserScript==
 
 /*
- * 工作方式（ADR-0008）
+ * 工作方式
  *
  * 1. 按本地配置的轮询间隔（默认 60 秒）向本机 Pawland 请求刷新计划：
  *    GET http://127.0.0.1:<port>/v1/bridge/plan。刷新计划由 Pawland 统一调度。
- * 2. 仅对计划下发的来源发起额度接口请求，将原始响应正文与状态码推送至 POST /v1/bridge/ingest，
+ * 2. 后台标签页与开启轮询开关的本机 /settings 页面均可参与定时同步；跨标签页通过 lastPlanAt 与单任务租约去重。
+ * 3. 仅对计划下发的来源发起额度接口请求，将原始响应正文与状态码推送至 POST /v1/bridge/ingest，
  *    业务解析完全由 Pawland 端完成。
- * 3. Cookie、SAPISID、localStorage.userToken 与 Stitch 令牌仅用于请求对应站点接口，
- *    不写入发往 127.0.0.1 的请求体，也不输出至控制台。
- * 4. 逻辑不绑定特定域名，用户可在篡改猴「用户匹配」中添加常用网页以保持后台定时同步。
- * 5. Stitch 共享 Google 登录态，缺失令牌时自动请求设置页提取 SNlM0e；遇到 400 / 401 / 403 或响应不含目标数据时刷新令牌并最多重试一次。
+ * 4. Google 体系来源通过 accounts.google.com/ListAccounts 动态解析 email 与 authuser 槽位映射，
+ *    支持同浏览器多账号精准路由，并定期向 Pawland 上报已登录账号列表供添加账号时点选。
+ * 5. Cookie、SAPISID、localStorage.userToken 与按 accountId 隔离的 Stitch 令牌仅用于请求对应站点接口，
+ *    不写入发往 127.0.0.1 的业务快照请求体，也不输出至控制台或本地日志。
  * 6. 菜单仅保留「打开脚本设置」，所有配置、账号主动同步与日志集中在 http://127.0.0.1:<port>/settings。
  */
 (() => {
@@ -51,9 +53,9 @@
     try {
       const info = typeof GM_info !== 'undefined' ? GM_info : null;
       const version = info && info.script ? info.script.version : '';
-      return String(version || '0.3.3');
+      return String(version || '0.4.0');
     } catch (error) {
-      return '0.3.3';
+      return '0.4.0';
     }
   })();
   const DEFAULT_PORT = 19820;
@@ -62,11 +64,15 @@
   const TOKEN_HEADER = 'X-Pawland-Token';
   const POLL_HEADER = 'X-Pawland-Poll-Seconds';
   const VERSION_HEADER = 'X-Pawland-Script-Version';
+  const CLIENT_KIND_HEADER = 'X-Pawland-Client-Kind';
+  const CLIENT_KIND = 'userscript';
+  const DEFAULT_ACCOUNT_ID = 'default';
   const POLL_FALLBACK_SECONDS = 60;
   const POLL_MIN_SECONDS = 15;
   const POLL_MAX_SECONDS = 600;
   const START_DELAY_MS = 1500;
   const LEASE_MS = 45000;
+  const BROWSER_ACCOUNTS_REPORT_INTERVAL_MS = 5 * 60 * 1000;
 
   const LOG_LIMIT = 30;
   const LOG_VIEW_LIMIT = 20;
@@ -78,36 +84,43 @@
     token: 'pawland.token',
     port: 'pawland.port',
     pollSeconds: 'pawland.pollSeconds',
+    settingsPoll: 'pawland.settingsPoll',
     sapisid: 'pawland.sapisid',
     accountHint: 'pawland.accountHint',
     deepseekToken: 'pawland.deepseekToken',
     workbuddyHost: 'pawland.workbuddyHost',
-    stitchAt: 'pawland.stitchAt',
+    stitchTokens: 'pawland.stitchTokens',
     lastPlanAt: 'pawland.lastPlanAt',
+    lastAccountsReportAt: 'pawland.lastAccountsReportAt',
     leases: 'pawland.leases',
     logs: 'pawland.logs',
   };
 
+  // 单值 Stitch 令牌存储键，仅用于清理历史残留。
+  const LEGACY_STITCH_AT_KEY = 'pawland.stitchAt';
+
   /**
-   * 脚本在浏览器侧缓存的站点凭据，provider 是这份缓存服务的来源。
+   * 脚本在浏览器侧缓存的单值站点凭据，provider 是这份缓存服务的来源。
    *
    * 账号从 Pawland 移除后对应缓存即失效，「清空无效凭据与缓存」据此判定需要清理的项目；
-   * name 用于账号卡片上的缓存状态徽章。
+   * Stitch 令牌按 accountId 隔离存储在 KEY.stitchTokens 中，由清理逻辑单独按账号集合核对。
    */
   const CREDENTIAL_CACHE = [
     { key: KEY.sapisid, name: 'Google 凭据', provider: 'AntigravityWeb' },
     { key: KEY.accountHint, name: '登录账号', provider: 'GeminiWeb' },
     { key: KEY.deepseekToken, name: '登录令牌', provider: 'DeepSeekWeb' },
-    { key: KEY.stitchAt, name: '设置页令牌', provider: 'StitchWeb' },
     { key: KEY.workbuddyHost, name: '站点域名', provider: 'WorkBuddy' },
   ];
 
-  /** 取某来源对应的本地缓存项；没有对应缓存时返回 undefined。 */
+  /** 取某来源对应的单值本地缓存项；没有对应缓存时返回 undefined。 */
   function credentialCacheOf(provider) {
     return CREDENTIAL_CACHE.find((entry) => entry.provider === provider);
   }
 
   // 与 Pawland.Core 中各 Provider 的常量逐项对齐，调整接口时需同步更新。
+  const GOOGLE_LIST_ACCOUNTS_URL =
+    'https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&mo=1&origin=https://gemini.google.com';
+
   const GEMINI_ORIGIN = 'https://gemini.google.com';
   const GEMINI_PATH = '/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery';
   const GEMINI_SIGNATURE = '2/oee4e7iJB+YlSRDtGuxpv36rfWVddgii370z2JvCuVM=';
@@ -160,15 +173,14 @@
   // 与 StitchWebQuotaProvider 的常量逐项对齐：同一份地址、同一个 RPC 标识。
   const STITCH_HOST = 'stitch.google.com';
   const STITCH_ORIGIN = 'https://stitch.google.com';
-  const STITCH_SETTINGS_PATH = '/settings';
-  const STITCH_BATCH_URL =
-    STITCH_ORIGIN + '/_/Nemo/data/batchexecute?rpcids=N5xENe&source-path=%2Fsettings&rt=c';
   const STITCH_RPC_ID = 'N5xENe';
   const STITCH_FREQ = '[[["N5xENe","[]",null,"generic"]]]';
 
   // 无法获取令牌时上报给 Pawland 的登录页标记：仅用于判定「登录已失效」，不附带页面内容。
   const STITCH_LOGIN_MARKER = '<!DOCTYPE html>';
   const STITCH_FAILURE_BODY_LIMIT = 2048;
+
+  const GOOGLE_PROVIDERS = new Set(['GeminiWeb', 'AntigravityWeb', 'StitchWeb']);
 
   const PROVIDER_LABELS = {
     GeminiWeb: 'Gemini',
@@ -184,6 +196,7 @@
   };
 
   let pollTimer = null;
+  let pollInFlight = false;
 
   /* ---------------------------------------------------------------- 存储 */
 
@@ -244,6 +257,20 @@
     return Math.min(POLL_MAX_SECONDS, Math.max(POLL_MIN_SECONDS, Math.round(value)));
   }
 
+  /** 读取「允许本设置页参与后台定时轮询」开关状态，默认开启。 */
+  function isSettingsPollEnabled() {
+    return readValue(KEY.settingsPoll, true) !== false;
+  }
+
+  function normalizeAccountId(accountId) {
+    const value = String(accountId === undefined || accountId === null ? '' : accountId).trim();
+    return value || DEFAULT_ACCOUNT_ID;
+  }
+
+  function isGoogleProvider(provider) {
+    return GOOGLE_PROVIDERS.has(String(provider || ''));
+  }
+
   /* ---------------------------------------------------------------- 请求 */
 
   /**
@@ -274,13 +301,77 @@
     return 'http://127.0.0.1:' + port + path;
   }
 
-  /** 构造发往本机 Pawland 的公共请求头（含配对令牌与轮询间隔）。 */
+  /** 构造发往本机 Pawland 的公共请求头（含配对令牌、轮询间隔、版本与客户端类型）。 */
   function bridgeHeaders(token, extra, pollSecondsOverride) {
     const headers = Object.assign({ Accept: 'application/json' }, extra || {});
     headers[TOKEN_HEADER] = token;
     headers[POLL_HEADER] = String(pollSecondsOverride || currentPollSeconds());
     headers[VERSION_HEADER] = SCRIPT_VERSION;
+    headers[CLIENT_KIND_HEADER] = CLIENT_KIND;
     return headers;
+  }
+
+  /* ---------------------------------------------------- Stitch 多账号令牌 */
+
+  function readStitchTokensMap() {
+    return readMap(KEY.stitchTokens);
+  }
+
+  /** 按 accountId 读取 Stitch 令牌；若账号槽位已变化则视为失效。 */
+  function readStitchToken(accountId, authUser) {
+    const map = readStitchTokensMap();
+    const entry = map[normalizeAccountId(accountId)];
+    if (typeof entry === 'string') {
+      return entry;
+    }
+
+    if (entry && typeof entry === 'object' && typeof entry.token === 'string' && entry.token) {
+      if (Number.isInteger(authUser) && Number.isInteger(entry.authUser) && entry.authUser !== authUser) {
+        return '';
+      }
+
+      return entry.token;
+    }
+
+    return '';
+  }
+
+  function hasStitchToken(accountId) {
+    const map = readStitchTokensMap();
+    const entry = map[normalizeAccountId(accountId)];
+    if (typeof entry === 'string') {
+      return entry.length > 0;
+    }
+
+    return Boolean(entry && typeof entry === 'object' && typeof entry.token === 'string' && entry.token);
+  }
+
+  function writeStitchToken(accountId, token, authUser) {
+    const map = readStitchTokensMap();
+    map[normalizeAccountId(accountId)] = {
+      token: String(token || ''),
+      authUser: Number.isInteger(authUser) && authUser >= 0 ? authUser : 0,
+    };
+    writeMap(KEY.stitchTokens, map);
+
+    if (readValue(LEGACY_STITCH_AT_KEY, '')) {
+      deleteValue(LEGACY_STITCH_AT_KEY);
+    }
+  }
+
+  function deleteStitchToken(accountId) {
+    const key = normalizeAccountId(accountId);
+    const map = readStitchTokensMap();
+    if (!Object.prototype.hasOwnProperty.call(map, key)) {
+      return;
+    }
+
+    delete map[key];
+    if (Object.keys(map).length === 0) {
+      deleteValue(KEY.stitchTokens);
+    } else {
+      writeMap(KEY.stitchTokens, map);
+    }
   }
 
   /* ------------------------------------------------------- 页面上下文缓存 */
@@ -327,13 +418,17 @@
   }
 
   /**
-   * 从 Gemini 用量页读取登录邮箱，仅用作 Gemini 接口的 authuser 与账号提示。
+   * 从 Gemini 用量页读取默认槽位邮箱，用作无多账号发现结果时的回退提示。
    *
-   * 只在这一页读：`/app/*` 聊天页的正文里可能出现其他人的邮箱，扫全文既会读到聊天内容，
-   * 也会把 `authuser` 指向错误账号。非用量页返回空串，调用方保留原缓存不变。
+   * 仅在默认槽位用量页读取：聊天页正文可能出现他人邮箱，非默认槽位不写入单值缓存。
    */
   function readAccountEmail() {
     if (!isGeminiUsagePage()) {
+      return '';
+    }
+
+    const slotMatch = String(location.pathname || '').match(/^\/u\/(\d+)\/usage\/?$/);
+    if (slotMatch && Number(slotMatch[1]) !== 0) {
       return '';
     }
 
@@ -390,9 +485,9 @@
   }
 
   /**
-   * 从设置页 HTML 里取 Wiz XSRF 令牌（SNlM0e）与可选的构建标识（cfb2h）。
+   * 从设置页 HTML 提取 Wiz XSRF 令牌（SNlM0e）与可选的构建标识（cfb2h）。
    *
-   * 只做正则取值，不渲染、不缓存整页正文；拿到的令牌仅用于发起本页面的额度请求。
+   * 只做正则提取，不渲染、不缓存整页正文；提取的令牌仅用于发起对应账号的额度请求。
    */
   function extractStitchAuth(html) {
     const source = String(html || '');
@@ -406,10 +501,10 @@
   }
 
   /**
-   * 在 Stitch 页面中优先读取 `window.WIZ_global_data.SNlM0e`；无法读取时回退至扫描内联脚本。
+   * 在 Stitch 页面中优先读取 window.WIZ_global_data.SNlM0e；无法读取时回退至扫描内联脚本。
    *
-   * 仅读取 `<script>` 文本，不读取页面可见正文，也不修改页面。
-   * 篡改猴沙箱中的 `window` 通常为隔离副本而无法访问页面全局变量，因此主要回退路径为下方的脚本扫描。
+   * 仅读取 <script> 文本，不读取页面可见正文，也不修改页面。
+   * 篡改猴沙箱中的 window 通常为隔离副本而无法访问页面全局变量，因此主要回退路径为脚本扫描。
    */
   function readPageStitchToken() {
     try {
@@ -418,7 +513,7 @@
         return data.SNlM0e;
       }
     } catch (error) {
-      // 页面没暴露 WIZ_global_data：继续走脚本扫描。
+      // 页面未暴露 WIZ_global_data 时继续扫描内联脚本。
     }
 
     try {
@@ -435,7 +530,7 @@
         }
       }
     } catch (error) {
-      // 页面结构异常时按「没读到」处理，缺令牌的那次同步会自己拉一次设置页。
+      // 页面结构异常时按未读取处理，缺失令牌的同步会自动请求设置页。
     }
 
     return '';
@@ -471,7 +566,22 @@
     if (host === STITCH_HOST) {
       const stitchToken = readPageStitchToken();
       if (stitchToken) {
-        writeValue(KEY.stitchAt, stitchToken);
+        const slotMatch = String(location.pathname || '').match(/^\/u\/(\d+)(?:\/|$)/);
+        const pageAuthUser = slotMatch ? Number(slotMatch[1]) : 0;
+        const map = readStitchTokensMap();
+        let updated = false;
+
+        Object.keys(map).forEach((id) => {
+          const item = map[id];
+          if (item && typeof item === 'object' && item.authUser === pageAuthUser && item.token !== stitchToken) {
+            item.token = stitchToken;
+            updated = true;
+          }
+        });
+
+        if (updated) {
+          writeMap(KEY.stitchTokens, map);
+        }
       }
     }
 
@@ -480,7 +590,7 @@
     }
   }
 
-  /* ------------------------------------------------------------ 同步日志 */
+  /* ------------------------------------------------------------ 脱敏与日志 */
 
   function clampText(value, limit) {
     const text = String(value === undefined || value === null ? '' : value)
@@ -488,6 +598,65 @@
       .trim();
 
     return text.length > limit ? text.substring(0, limit) + '…' : text;
+  }
+
+  /** 对邮箱进行脱敏展示，避免在界面或日志中暴露完整邮箱原文。 */
+  function maskEmail(email) {
+    const raw = String(email || '').trim();
+    if (!raw) {
+      return '';
+    }
+
+    const at = raw.indexOf('@');
+    if (at <= 0 || at === raw.length - 1) {
+      return raw.length <= 2 ? raw.charAt(0) + '***' : raw.slice(0, 2) + '***';
+    }
+
+    const local = raw.substring(0, at);
+    const domain = raw.substring(at + 1);
+    if (local.length === 1) {
+      return local + '***@' + domain;
+    }
+    if (local.length === 2) {
+      return local.charAt(0) + '*@' + domain;
+    }
+
+    return local.slice(0, 2) + '***' + local.slice(-1) + '@' + domain;
+  }
+
+  function maskEmailsInText(text) {
+    return String(text === undefined || text === null ? '' : text).replace(
+      /[A-Za-z0-9._%+\-*]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/g,
+      (match) => (match.indexOf('*') >= 0 ? match : maskEmail(match))
+    );
+  }
+
+  /** 构造写入本地日志的脱敏短账号标识，绝不包含邮箱原文或凭据。 */
+  function buildSafeAccountTag(task) {
+    if (!task || typeof task !== 'object') {
+      return '';
+    }
+
+    const label = typeof task.label === 'string' ? maskEmailsInText(task.label).trim() : '';
+    if (label) {
+      return clampText(label, 24);
+    }
+
+    const hint = typeof task.accountHint === 'string' ? task.accountHint.trim() : '';
+    if (hint) {
+      return clampText(maskEmail(hint), 32);
+    }
+
+    if (Number.isInteger(task.authUser) && task.authUser >= 0) {
+      return '槽位 ' + task.authUser;
+    }
+
+    const accountId = normalizeAccountId(task.accountId);
+    if (accountId !== DEFAULT_ACCOUNT_ID) {
+      return '#' + accountId.slice(0, 6);
+    }
+
+    return '';
   }
 
   function readLogs() {
@@ -503,18 +672,23 @@
     }
   }
 
-  /** 追加一条脱敏同步日志（不含凭据与原始响应正文）。 */
+  /** 追加一条脱敏同步日志（不含邮箱原文、凭据与原始响应正文）。 */
   function appendLog(entry) {
     const list = readLogs();
     list.push({
       at: Date.now(),
       provider: clampText(entry.provider, 32),
+      accountTag: clampText(maskEmailsInText(entry.accountTag || ''), 32),
       trigger: entry.trigger === 'manual' ? 'manual' : 'schedule',
       ok: Boolean(entry.ok),
-      message: clampText(entry.message, LOG_MESSAGE_LIMIT),
+      message: clampText(maskEmailsInText(entry.message), LOG_MESSAGE_LIMIT),
     });
 
     writeValue(KEY.logs, JSON.stringify(list.slice(-LOG_LIMIT)));
+
+    if (isSettingsPage() && consoleState.els.logList) {
+      renderLogs();
+    }
   }
 
   function clearLogs() {
@@ -523,10 +697,15 @@
 
   /* ------------------------------------------------------------ 计划轮询 */
 
-  function scheduleNext() {
+  function stopPolling() {
     if (pollTimer !== null) {
       window.clearTimeout(pollTimer);
+      pollTimer = null;
     }
+  }
+
+  function scheduleNext() {
+    stopPolling();
 
     pollTimer = window.setTimeout(() => {
       pollTimer = null;
@@ -570,7 +749,7 @@
   }
 
   function leaseKey(task) {
-    return String(task.accountId || 'default') + '|' + String(task.provider || '');
+    return normalizeAccountId(task && task.accountId) + '|' + String((task && task.provider) || '');
   }
 
   function releaseLease(task) {
@@ -583,22 +762,209 @@
     }
   }
 
-  async function runPoll() {
+  /* --------------------------------------------------- Google 多账号发现 */
+
+  /**
+   * 解析 accounts.google.com/ListAccounts 响应，提取当前浏览器已登录 Google 账号列表。
+   * 仅解析 authUserIndex、email 与 displayName，不写入控制台或本地日志。
+   */
+  function parseGoogleListAccounts(responseText) {
+    const cleaned = String(responseText || '').replace(/^\)\]\}'\s*/, '').trim();
+    if (!cleaned) {
+      return null;
+    }
+
+    let root;
     try {
-      if (!document.hidden) {
-        await checkPlan();
-      }
+      root = JSON.parse(cleaned);
     } catch (error) {
-      // 未运行、超时或接口异常一律安静忽略，不在页面上留下任何痕迹。
-    } finally {
-      scheduleNext();
+      return null;
+    }
+
+    const list = Array.isArray(root) && Array.isArray(root[1]) ? root[1] : null;
+    if (!list) {
+      return null;
+    }
+
+    const accounts = [];
+    for (let index = 0; index < list.length; index += 1) {
+      const item = list[index];
+      if (!Array.isArray(item)) {
+        continue;
+      }
+
+      // item[9] === 0 或 item[14] === 1 表示该槽位已退出登录或会话失效，但仍占用数组下标。
+      if (item[9] === 0 || item[14] === 1) {
+        continue;
+      }
+
+      const displayName = typeof item[2] === 'string' ? item[2].trim() : '';
+      const email = typeof item[3] === 'string' ? item[3].trim() : '';
+      if (!email && !displayName) {
+        continue;
+      }
+
+      accounts.push({
+        authUserIndex: index,
+        email: email,
+        displayName: displayName,
+      });
+    }
+
+    return accounts;
+  }
+
+  /**
+   * 通过只读 ListAccounts 接口发现当前浏览器已登录的 Google 账号列表。
+   * 请求失败或响应无法解析时返回 null，避免覆盖 Pawland 侧已缓存的账号列表。
+   */
+  async function discoverGoogleAccounts() {
+    try {
+      const response = await request({
+        method: 'POST',
+        url: GOOGLE_LIST_ACCOUNTS_URL,
+        data: ' ',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          Origin: GEMINI_ORIGIN,
+          Referer: GEMINI_ORIGIN + '/',
+          Accept: '*/*',
+        },
+        timeout: 12000,
+      });
+
+      if (response.status !== 200) {
+        return null;
+      }
+
+      return parseGoogleListAccounts(response.responseText);
+    } catch (error) {
+      return null;
     }
   }
 
-  /** 拉取刷新计划并按计划执行同步。 */
+  function isBrowserAccountsReportDue() {
+    const last = Number(readValue(KEY.lastAccountsReportAt, 0)) || 0;
+    return Date.now() - last >= BROWSER_ACCOUNTS_REPORT_INTERVAL_MS;
+  }
+
+  /**
+   * 定期或按需将浏览器已登录 Google 账号上报至 Pawland（仅驻留内存态，供添加账号点选）。
+   */
+  async function maybeReportBrowserAccounts(token, port, force, preDiscovered) {
+    if (!token) {
+      return preDiscovered || null;
+    }
+
+    if (!force && !isBrowserAccountsReportDue()) {
+      return preDiscovered || null;
+    }
+
+    const discovered = Array.isArray(preDiscovered) ? preDiscovered : await discoverGoogleAccounts();
+    if (!Array.isArray(discovered)) {
+      return null;
+    }
+
+    try {
+      const response = await request({
+        method: 'POST',
+        url: bridgeUrl(port, '/v1/bridge/browser-accounts'),
+        headers: bridgeHeaders(token, { 'Content-Type': 'application/json' }),
+        data: JSON.stringify({ accounts: discovered }),
+        timeout: 8000,
+      });
+
+      if (response.status === 401) {
+        markUnpaired();
+        return discovered;
+      }
+
+      if (response.status === 200) {
+        writeValue(KEY.lastAccountsReportAt, Date.now());
+      }
+    } catch (error) {
+      // 上报失败不影响主同步流程。
+    }
+
+    return discovered;
+  }
+
+  /**
+   * 解析目标 Google 任务对应的 authuser 槽位索引：
+   * 优先按 task.accountHint（邮箱）大小写不敏感匹配实时发现列表，未命中时回退 task.authUser，最后回退 0。
+   */
+  function resolveGoogleAuthUser(task, discovered) {
+    const hint = task && typeof task.accountHint === 'string'
+      ? task.accountHint.trim().toLowerCase()
+      : '';
+
+    if (hint && Array.isArray(discovered)) {
+      for (let index = 0; index < discovered.length; index += 1) {
+        const item = discovered[index];
+        if (!item || typeof item.email !== 'string') {
+          continue;
+        }
+
+        if (item.email.trim().toLowerCase() === hint
+          && Number.isInteger(item.authUserIndex)
+          && item.authUserIndex >= 0) {
+          return item.authUserIndex;
+        }
+      }
+    }
+
+    if (task && Number.isInteger(task.authUser) && task.authUser >= 0) {
+      return task.authUser;
+    }
+
+    return 0;
+  }
+
+  function findDiscoveredEmailByIndex(discovered, authUser) {
+    if (!Array.isArray(discovered)) {
+      return '';
+    }
+
+    for (let index = 0; index < discovered.length; index += 1) {
+      const item = discovered[index];
+      if (item && item.authUserIndex === authUser && typeof item.email === 'string' && item.email.trim()) {
+        return item.email.trim();
+      }
+    }
+
+    return '';
+  }
+
+  async function runPoll() {
+    if (pollInFlight) {
+      return;
+    }
+
+    if (isSettingsPage() && !isSettingsPollEnabled()) {
+      return;
+    }
+
+    pollInFlight = true;
+    try {
+      await checkPlan();
+    } catch (error) {
+      // 未运行、超时或接口异常安静忽略，不在页面上留下痕迹。
+    } finally {
+      pollInFlight = false;
+      if (!isSettingsPage() || isSettingsPollEnabled()) {
+        scheduleNext();
+      }
+    }
+  }
+
+  /** 拉取刷新计划并按计划执行同步（后台标签页同样持续执行）。 */
   async function checkPlan() {
     const token = currentToken();
     if (!token) {
+      return;
+    }
+
+    if (isSettingsPage() && consoleState.busy) {
       return;
     }
 
@@ -627,6 +993,9 @@
 
     if (response.status === 401) {
       markUnpaired();
+      if (isSettingsPage()) {
+        applyUnpairedState(UNPAIRED_HINT);
+      }
       return;
     }
 
@@ -643,7 +1012,30 @@
 
     const tasks = plan && Array.isArray(plan.tasks) ? plan.tasks : [];
     const due = tasks.filter((task) => task && task.provider && task.due === true);
+    const hasGoogleTask = due.some((task) => isGoogleProvider(task.provider));
+    const reportDue = isBrowserAccountsReportDue();
 
+    let discovered = null;
+    if (hasGoogleTask || reportDue) {
+      discovered = await discoverGoogleAccounts();
+      if (isSettingsPage() && Array.isArray(discovered)) {
+        consoleState.discoveredGoogleAccounts = discovered;
+        consoleState.googleAccountsChecked = true;
+        renderStatus();
+      }
+
+      if (reportDue && Array.isArray(discovered)) {
+        await maybeReportBrowserAccounts(token, port, true, discovered);
+        if (!currentToken()) {
+          if (isSettingsPage()) {
+            applyUnpairedState(UNPAIRED_HINT);
+          }
+          return;
+        }
+      }
+    }
+
+    let executed = false;
     for (let index = 0; index < due.length; index += 1) {
       const task = due[index];
       if (!acquireLease(task)) {
@@ -651,26 +1043,43 @@
       }
 
       try {
-        await syncTask(task, token, port, 'schedule');
+        await syncTask(task, token, port, 'schedule', discovered || []);
+        executed = true;
       } finally {
         releaseLease(task);
       }
+
+      if (!currentToken()) {
+        if (isSettingsPage()) {
+          applyUnpairedState(UNPAIRED_HINT);
+        }
+        return;
+      }
+    }
+
+    if (executed && isSettingsPage() && !consoleState.busy && currentToken()) {
+      void refreshAccounts(false);
     }
   }
 
-  /** 执行单源同步并记录日志。 */
-  async function syncTask(task, token, port, trigger) {
-    const provider = String(task.provider || '');
-    const accountId = String(task.accountId || 'default');
+  /** 执行单源同步并记录脱敏日志。 */
+  async function syncTask(task, token, port, trigger, discovered) {
+    const provider = String((task && task.provider) || '');
+    const accountId = normalizeAccountId(task && task.accountId);
+    let googleAccounts = Array.isArray(discovered) ? discovered : null;
     let result;
 
     try {
+      if (isGoogleProvider(provider) && googleAccounts === null) {
+        googleAccounts = (await discoverGoogleAccounts()) || [];
+      }
+
       if (provider === 'GeminiWeb') {
-        result = await syncGemini(token, port, accountId);
+        result = await syncGemini(token, port, task, googleAccounts || []);
       } else if (provider === 'AntigravityWeb') {
-        result = await syncAntigravity(token, port, accountId);
+        result = await syncAntigravity(token, port, task, googleAccounts || []);
       } else if (provider === 'StitchWeb') {
-        result = await syncStitch(token, port, accountId);
+        result = await syncStitch(token, port, task, googleAccounts || []);
       } else if (provider === 'WorkBuddy') {
         result = await syncWorkBuddy(token, port, accountId);
       } else if (provider === 'DeepSeekWeb') {
@@ -682,7 +1091,13 @@
       result = { ok: false, message: '同步失败：' + describeError(error) + '。' };
     }
 
-    appendLog({ provider: provider, trigger: trigger, ok: result.ok, message: result.message });
+    appendLog({
+      provider: provider,
+      accountTag: buildSafeAccountTag(task),
+      trigger: trigger,
+      ok: result.ok,
+      message: result.message,
+    });
     return result;
   }
 
@@ -720,22 +1135,24 @@
 
   /* ---------------------------------------------------------------- 各来源 */
 
-  async function syncGemini(token, port, accountId) {
-    const accountHint = String(readValue(KEY.accountHint, '') || '');
-    let url =
+  async function syncGemini(token, port, task, discovered) {
+    const accountId = normalizeAccountId(task && task.accountId);
+    const authUser = resolveGoogleAuthUser(task, discovered);
+    const taskHint = task && typeof task.accountHint === 'string' ? task.accountHint.trim() : '';
+    const discoveredHint = findDiscoveredEmailByIndex(discovered, authUser);
+    const fallbackHint = authUser === 0 ? String(readValue(KEY.accountHint, '') || '') : '';
+    const accountHint = taskHint || discoveredHint || fallbackHint;
+
+    const url =
       GEMINI_ORIGIN + GEMINI_PATH +
       '?query_signature=' + encodeURIComponent(GEMINI_SIGNATURE) +
-      '&variables=' + encodeURIComponent(GEMINI_VARIABLES);
-
-    if (accountHint) {
-      url += '&authuser=' + encodeURIComponent(accountHint);
-    }
+      '&variables=' + encodeURIComponent(GEMINI_VARIABLES) +
+      '&authuser=' + encodeURIComponent(String(authUser));
 
     const response = await request({
       url: url,
-      // Referer 对齐 GeminiWebQuotaProvider.UsagePageUrl：从哔哩哔哩等非 Google 页面跨站调用时，
-      // 缺少该请求头会被判定为来源不明并被拒绝。
-      headers: { Accept: 'application/json', Referer: GEMINI_ORIGIN + '/usage' },
+      // 携带对应槽位的 Referer，避免跨站调用被判定为来源不明并被拒绝。
+      headers: { Accept: 'application/json', Referer: GEMINI_ORIGIN + '/u/' + authUser + '/usage' },
       timeout: 25000,
     });
 
@@ -748,13 +1165,14 @@
     });
   }
 
-  async function syncAntigravity(token, port, accountId) {
+  async function syncAntigravity(token, port, task, discovered) {
+    const accountId = normalizeAccountId(task && task.accountId);
+    const authUser = resolveGoogleAuthUser(task, discovered);
     const live = isGoogleHost(location.hostname) ? readSapisid() : '';
     const cached = String(readValue(KEY.sapisid, '') || '');
     const sapisid = live || cached;
 
-    // 页面上的 SAPISID 与缓存不一致说明期间重新登录过：立刻回写，避免常驻在
-    // 哔哩哔哩这类非 Google 页面上的标签页一直用已失效的旧值。
+    // 页面上的 SAPISID 与缓存不一致说明期间重新登录过：立刻回写，避免非 Google 常驻页继续使用失效值。
     if (live && live !== cached) {
       writeValue(KEY.sapisid, live);
     }
@@ -788,7 +1206,7 @@
         'Content-Type': 'application/json+protobuf',
         'x-goog-api-key': ANTIGRAVITY_API_KEY,
         'x-user-agent': ANTIGRAVITY_USER_AGENT,
-        'x-goog-authuser': '0',
+        'x-goog-authuser': String(authUser),
         Origin: ANTIGRAVITY_ORIGIN,
         Authorization: authorization,
       },
@@ -803,15 +1221,34 @@
     });
   }
 
+  function stitchSettingsPath(authUser) {
+    return '/u/' + authUser + '/settings';
+  }
+
+  function stitchBatchUrl(authUser, bl) {
+    const sourcePath = encodeURIComponent(stitchSettingsPath(authUser));
+    let url =
+      STITCH_ORIGIN + '/u/' + authUser + '/_/Nemo/data/batchexecute' +
+      '?rpcids=' + encodeURIComponent(STITCH_RPC_ID) +
+      '&source-path=' + sourcePath +
+      '&rt=c';
+
+    if (bl) {
+      url += '&bl=' + encodeURIComponent(bl);
+    }
+
+    return url;
+  }
+
   /**
-   * 请求一次 Stitch 设置页，提取 Wiz XSRF 令牌。
+   * 请求对应 Google 槽位的 Stitch 设置页，提取该账号专属 Wiz XSRF 令牌。
    *
    * 无法获取令牌时仅保留用于判定登录失效的短标识，不回传整页 HTML：
    * 设置页正文体积较大且包含页面内嵌数据，不应进入发往 127.0.0.1 的请求体。
    */
-  async function fetchStitchAuth() {
+  async function fetchStitchAuth(accountId, authUser) {
     const response = await request({
-      url: STITCH_ORIGIN + STITCH_SETTINGS_PATH,
+      url: STITCH_ORIGIN + stitchSettingsPath(authUser),
       headers: { Accept: 'text/html,application/xhtml+xml' },
       timeout: 20000,
     });
@@ -819,7 +1256,7 @@
     const parsed = extractStitchAuth(response.responseText);
 
     if (response.status === 200 && parsed.token) {
-      writeValue(KEY.stitchAt, parsed.token);
+      writeStitchToken(accountId, parsed.token, authUser);
       return { token: parsed.token, bl: parsed.bl, status: response.status, body: '' };
     }
 
@@ -848,20 +1285,15 @@
       : body.substring(0, STITCH_FAILURE_BODY_LIMIT);
   }
 
-  /** 用 Wiz 令牌请求 Stitch 的额度接口；表单是 f.req + at，不需要 SAPISIDHASH。 */
-  function postStitchBatch(auth) {
-    // bl（构建标识）是 query 参数而不是表单字段；缓存路径上没有它时直接省略。
-    const url = auth.bl
-      ? STITCH_BATCH_URL + '&bl=' + encodeURIComponent(auth.bl)
-      : STITCH_BATCH_URL;
-
+  /** 用 Wiz 令牌请求对应槽位的 Stitch 额度接口；表单为 f.req + at。 */
+  function postStitchBatch(auth, authUser) {
     return request({
       method: 'POST',
-      url: url,
+      url: stitchBatchUrl(authUser, auth.bl),
       data: 'f.req=' + encodeURIComponent(STITCH_FREQ) + '&at=' + encodeURIComponent(auth.token),
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        Referer: STITCH_ORIGIN + STITCH_SETTINGS_PATH,
+        Referer: STITCH_ORIGIN + stitchSettingsPath(authUser),
         Accept: '*/*',
       },
       timeout: 25000,
@@ -869,8 +1301,8 @@
   }
 
   /**
-   * 只有「令牌可能过期」时才值得刷新重试：
-   * 400 / 401 / 403，或 2xx 但响应里没有目标 RPC。429 与 5xx 属于站点侧问题，直接透传给 Pawland。
+   * 只有「令牌可能过期」时才刷新重试：
+   * 400 / 401 / 403，或 2xx 但响应里不含目标 RPC。429 与 5xx 属于站点侧问题，直接透传给 Pawland。
    */
   function needsStitchRetry(response) {
     if (!response) {
@@ -886,14 +1318,17 @@
       && String(response.responseText || '').indexOf(STITCH_RPC_ID) < 0;
   }
 
-  async function syncStitch(token, port, accountId) {
-    // Stitch 与 Gemini / Antigravity 共用 Google 登录态，只多一个短命的 Wiz XSRF 令牌。
-    const cached = String(readValue(KEY.stitchAt, '') || '');
+  async function syncStitch(token, port, task, discovered) {
+    const accountId = normalizeAccountId(task && task.accountId);
+    const authUser = resolveGoogleAuthUser(task, discovered);
+
+    // Stitch 按 accountId 隔离缓存短命 Wiz XSRF 令牌，槽位变化时自动失效重取。
+    const cached = readStitchToken(accountId, authUser);
     const usedCachedToken = Boolean(cached);
     let auth = { token: cached, bl: '', status: 0, body: '' };
 
     if (!auth.token) {
-      auth = await fetchStitchAuth();
+      auth = await fetchStitchAuth(accountId, authUser);
     }
 
     if (!auth.token) {
@@ -907,14 +1342,14 @@
     }
 
     // 本次新提取的令牌无需重复刷新：仅在使用缓存令牌失败时重试一次。
-    let response = await postStitchBatch(auth);
+    let response = await postStitchBatch(auth, authUser);
 
     if (usedCachedToken && needsStitchRetry(response)) {
-      deleteValue(KEY.stitchAt);
-      const refreshed = await fetchStitchAuth();
+      deleteStitchToken(accountId);
+      const refreshed = await fetchStitchAuth(accountId, authUser);
 
       response = refreshed.token
-        ? await postStitchBatch(refreshed)
+        ? await postStitchBatch(refreshed, authUser)
         : { status: refreshed.status, responseText: refreshed.body };
     }
 
@@ -1131,8 +1566,10 @@
       return;
     }
 
+    const pairedPort = Number(payload.port) || Number(port);
     writeValue(KEY.token, payload.token);
-    writeValue(KEY.port, Number(payload.port) || Number(port));
+    writeValue(KEY.port, pairedPort);
+    void maybeReportBrowserAccounts(payload.token, pairedPort, true, null);
 
     const version = payload.appVersion ? '，Pawland ' + payload.appVersion : '';
     setPairState(
@@ -1158,6 +1595,8 @@
     bridgeTone: '',
     bridgeText: '尚未连接',
     accounts: [],
+    discoveredGoogleAccounts: null,
+    googleAccountsChecked: false,
     updateIntervalMinutes: null,
     lastAccountsError: '',
     busy: false,
@@ -1187,6 +1626,24 @@
 
   function providerLabel(name) {
     return PROVIDER_LABELS[name] || String(name || '未知来源');
+  }
+
+  function formatAccountTitle(account) {
+    const base = providerLabel(account && account.provider);
+    const label = account && typeof account.label === 'string'
+      ? maskEmailsInText(account.label).trim()
+      : '';
+    return label ? base + ' · ' + label : base;
+  }
+
+  function buildManualTask(account) {
+    return {
+      provider: String((account && account.provider) || ''),
+      accountId: normalizeAccountId(account && account.accountId),
+      accountHint: account && typeof account.accountHint === 'string' ? account.accountHint : null,
+      authUser: account && Number.isInteger(account.authUser) ? account.authUser : null,
+      label: account && typeof account.label === 'string' ? account.label : '',
+    };
   }
 
   function formatMoment(value) {
@@ -1234,6 +1691,8 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 .pw-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
 .pw-input{width:130px;padding:7px 10px;border:1px solid var(--pw-line);border-radius:8px;background:var(--pw-input);color:var(--pw-text);font-size:13px;font-family:inherit;}
 .pw-input:focus{outline:2px solid var(--pw-accent);outline-offset:1px;}
+.pw-toggle{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--pw-text);cursor:pointer;user-select:none;}
+.pw-toggle input{width:16px;height:16px;margin:0;accent-color:var(--pw-accent);cursor:pointer;}
 .pw-btn{padding:7px 14px;border:1px solid var(--pw-line);border-radius:8px;background:var(--pw-input);color:var(--pw-text);font-size:13px;font-family:inherit;cursor:pointer;}
 .pw-btn:hover:not(:disabled){border-color:var(--pw-accent);}
 .pw-btn:disabled{opacity:.45;cursor:default;}
@@ -1324,13 +1783,53 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     const body = create('div');
     consoleState.els.pairStatus = create('span', 'pw-badge', '未配对');
     consoleState.els.bridgeStatus = create('span', 'pw-badge', '尚未连接');
+    consoleState.els.googleAccountsStatus = create('span', 'pw-badge', '检测中…');
     consoleState.els.intervalValue = create('span', '', '—');
 
     body.appendChild(statusRow('配对状态', consoleState.els.pairStatus));
     body.appendChild(statusRow('脚本版本', create('span', '', SCRIPT_VERSION)));
     body.appendChild(statusRow('桥接连接', consoleState.els.bridgeStatus));
+    body.appendChild(statusRow('浏览器 Google 账号', consoleState.els.googleAccountsStatus));
     body.appendChild(statusRow('Pawland 更新间隔', consoleState.els.intervalValue));
     section.appendChild(body);
+
+    const settingsPollToggle = create('label', 'pw-toggle');
+    const settingsPollCheckbox = document.createElement('input');
+    settingsPollCheckbox.type = 'checkbox';
+    settingsPollCheckbox.checked = isSettingsPollEnabled();
+    settingsPollToggle.appendChild(settingsPollCheckbox);
+    settingsPollToggle.appendChild(create('span', '', '允许本设置页参与后台定时轮询'));
+
+    const settingsPollHint = hintNode(
+      settingsPollCheckbox.checked
+        ? '已开启：本设置页将按轮询间隔在后台参与同步。'
+        : '已关闭：本设置页仅用于状态展示与手动同步。'
+    );
+    if (settingsPollCheckbox.checked) {
+      settingsPollHint.className = 'pw-hint pw-hint-ok';
+    }
+
+    settingsPollCheckbox.addEventListener('change', () => {
+      const enabled = settingsPollCheckbox.checked;
+      writeValue(KEY.settingsPoll, enabled);
+
+      if (enabled) {
+        if (currentToken()) {
+          startPolling();
+        }
+        setHint(settingsPollHint, '已开启：本设置页将按轮询间隔在后台参与同步。', 'ok');
+      } else {
+        stopPolling();
+        setHint(settingsPollHint, '已关闭：本设置页仅用于状态展示与手动同步。');
+      }
+    });
+
+    const settingsPollField = fieldBlock(
+      '本设置页后台常驻',
+      '开启后，直接固定本设置页即可作为极低内存的后台常驻同步页持续更新，无需在用户匹配中添加其他网址。',
+      [settingsPollToggle]);
+    settingsPollField.appendChild(settingsPollHint);
+    section.appendChild(settingsPollField);
 
     const pollInput = numberInput(currentPollSeconds(), POLL_MIN_SECONDS, POLL_MAX_SECONDS, 5);
     const pollSave = button('保存', 'pw-btn pw-btn-primary');
@@ -1400,7 +1899,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     });
     const reload = button('刷新状态', 'pw-btn');
     reload.addEventListener('click', () => {
-      void refreshAccounts();
+      void refreshAccounts(true);
     });
     actions.appendChild(syncAll);
     actions.appendChild(reload);
@@ -1421,6 +1920,12 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
   function buildResidentSection() {
     const section = create('section', 'pw-card');
     section.appendChild(create('h2', 'pw-h2', '常驻网页后台同步'));
+
+    section.appendChild(create(
+      'p',
+      'pw-desc',
+      '后台标签页已支持持续定时同步；开启上方「允许本设置页参与后台定时轮询」后，直接固定本设置页即可持续更新。' +
+      '如需 0 标签页后台常驻，也可改用 Pawland 浏览器同步扩展。'));
 
     section.appendChild(create('p', 'pw-subhead', '已配置的常驻网页'));
 
@@ -1490,6 +1995,25 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
               : '');
     }
 
+    if (els.googleAccountsStatus) {
+      if (!consoleState.paired) {
+        els.googleAccountsStatus.textContent = '待配对后检测';
+        els.googleAccountsStatus.className = 'pw-badge';
+      } else if (!consoleState.googleAccountsChecked) {
+        els.googleAccountsStatus.textContent = '检测中…';
+        els.googleAccountsStatus.className = 'pw-badge';
+      } else if (consoleState.discoveredGoogleAccounts === null) {
+        els.googleAccountsStatus.textContent = '未检测到';
+        els.googleAccountsStatus.className = 'pw-badge';
+      } else if (consoleState.discoveredGoogleAccounts.length === 0) {
+        els.googleAccountsStatus.textContent = '未检测到已登录账号';
+        els.googleAccountsStatus.className = 'pw-badge';
+      } else {
+        els.googleAccountsStatus.textContent = '已发现 ' + consoleState.discoveredGoogleAccounts.length + ' 个';
+        els.googleAccountsStatus.className = 'pw-badge pw-badge-ok';
+      }
+    }
+
     if (els.intervalValue) {
       els.intervalValue.textContent = consoleState.updateIntervalMinutes
         ? '每 ' + consoleState.updateIntervalMinutes + ' 分钟（轮流更新）'
@@ -1536,21 +2060,35 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     return create('p', 'pw-empty', text);
   }
 
-  function buildAccountCard(account) {
-    const enabled = account.enabled !== false;
-    const card = create('article', 'pw-account');
+  function appendAccountCacheBadge(tags, account) {
+    const provider = String(account.provider || '');
 
-    const top = create('div', 'pw-account-top');
-    const info = create('div');
+    if (provider === 'StitchWeb') {
+      const cached = hasStitchToken(account.accountId);
+      tags.appendChild(create(
+        'span',
+        'pw-badge' + (cached ? ' pw-badge-ok' : ''),
+        '设置页令牌' + (cached ? '：已缓存' : '：未缓存')));
+      return;
+    }
 
-    const name = providerLabel(account.provider)
-      + (account.label ? ' · ' + String(account.label) : '');
-    info.appendChild(create('p', 'pw-account-name', name));
+    if (provider === 'GeminiWeb') {
+      const discovered = Array.isArray(consoleState.discoveredGoogleAccounts)
+        && consoleState.discoveredGoogleAccounts.length > 0;
+      if (discovered) {
+        tags.appendChild(create('span', 'pw-badge pw-badge-ok', 'Google 账号：已发现'));
+        return;
+      }
 
-    const tags = create('div', 'pw-tags');
+      const cached = Boolean(readValue(KEY.accountHint, ''));
+      tags.appendChild(create(
+        'span',
+        'pw-badge' + (cached ? ' pw-badge-ok' : ''),
+        '登录账号' + (cached ? '：已缓存' : '：未缓存')));
+      return;
+    }
 
-    // 本地缓存状态排在启用状态之前：先展示对应站点凭据缓存情况，再展示账号启用状态。
-    const cache = credentialCacheOf(account.provider);
+    const cache = credentialCacheOf(provider);
     if (cache) {
       const cached = Boolean(readValue(cache.key, ''));
       tags.appendChild(create(
@@ -1558,6 +2096,32 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
         'pw-badge' + (cached ? ' pw-badge-ok' : ''),
         cache.name + (cached ? '：已缓存' : '：未缓存')));
     }
+  }
+
+  function buildAccountCard(account) {
+    const enabled = account.enabled !== false;
+    const card = create('article', 'pw-account');
+
+    const top = create('div', 'pw-account-top');
+    const info = create('div');
+
+    info.appendChild(create('p', 'pw-account-name', formatAccountTitle(account)));
+
+    const tags = create('div', 'pw-tags');
+
+    // Google 多账号来源展示脱敏邮箱或槽位提示，便于核对多账号绑定。
+    const hint = typeof account.accountHint === 'string' ? account.accountHint.trim() : '';
+    if (isGoogleProvider(account.provider)) {
+      const resolvedSlot = resolveGoogleAuthUser(account, consoleState.discoveredGoogleAccounts);
+      const slotText = hint
+        ? maskEmail(hint) + ' · 槽位 ' + resolvedSlot
+        : '槽位 ' + resolvedSlot;
+      tags.appendChild(create('span', 'pw-badge', slotText));
+    } else if (hint) {
+      tags.appendChild(create('span', 'pw-badge', maskEmail(hint)));
+    }
+
+    appendAccountCacheBadge(tags, account);
 
     tags.appendChild(create('span', 'pw-badge' + (enabled ? ' pw-badge-ok' : ''), enabled ? '已启用' : '已暂停'));
     if (account.succeeded === false) {
@@ -1647,7 +2211,9 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
         : at.toLocaleTimeString()));
       row.appendChild(create('span', entry.ok ? 'pw-log-ok' : 'pw-log-bad', entry.ok ? '成功' : '失败'));
 
+      const accountTag = entry.accountTag ? '（' + entry.accountTag + '）' : '';
       const label = providerLabel(entry.provider)
+        + accountTag
         + ' · ' + (TRIGGER_LABELS[entry.trigger] || TRIGGER_LABELS.schedule);
       row.appendChild(create('span', 'pw-log-text', label + '：' + (entry.message || '无附加说明')));
 
@@ -1683,6 +2249,8 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     markUnpaired();
     consoleState.paired = false;
     consoleState.accounts = [];
+    consoleState.discoveredGoogleAccounts = null;
+    consoleState.googleAccountsChecked = false;
     consoleState.updateIntervalMinutes = null;
     consoleState.lastAccountsError = '';
     consoleState.bridgeText = '配对已失效';
@@ -1726,12 +2294,14 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     return true;
   }
 
-  async function refreshAccounts() {
+  async function refreshAccounts(reportBrowserAccounts) {
     const seq = ++accountsRequestSeq;
 
     if (!currentToken()) {
       consoleState.paired = false;
       consoleState.accounts = [];
+      consoleState.discoveredGoogleAccounts = null;
+      consoleState.googleAccountsChecked = false;
       consoleState.updateIntervalMinutes = null;
       consoleState.bridgeText = '尚未配对';
       consoleState.bridgeOk = false;
@@ -1786,7 +2356,28 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       return;
     }
 
-    applyAccountsResponse(response.responseText);
+    if (!applyAccountsResponse(response.responseText)) {
+      return;
+    }
+
+    if (reportBrowserAccounts && currentToken()) {
+      const discovered = await maybeReportBrowserAccounts(currentToken(), consoleState.port, true, null);
+      if (seq !== accountsRequestSeq) {
+        return;
+      }
+
+      if (!currentToken()) {
+        applyUnpairedState(UNPAIRED_HINT);
+        return;
+      }
+
+      consoleState.googleAccountsChecked = true;
+      if (Array.isArray(discovered)) {
+        consoleState.discoveredGoogleAccounts = discovered;
+      }
+      renderStatus();
+      renderAccounts();
+    }
   }
 
   /* ------------------------------------------------------ 设置页：主动操作 */
@@ -1810,6 +2401,10 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     writeValue(KEY.pollSeconds, value);
     input.value = String(value);
+
+    if (isSettingsPage() && isSettingsPollEnabled() && currentToken() && !pollInFlight) {
+      scheduleNext();
+    }
 
     const token = currentToken();
     if (!token) {
@@ -1876,7 +2471,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     writeValue(KEY.port, value);
     consoleState.port = value;
     input.value = String(value);
-    void refreshAccounts();
+    void refreshAccounts(true);
 
     if (value === DEFAULT_PORT) {
       setHint(consoleState.els.portHint, '已保存默认端口 ' + DEFAULT_PORT + '，无需额外配置匹配规则。', 'ok');
@@ -1893,8 +2488,8 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
   /**
    * 清空已从 Pawland 移除的账号所对应的本地凭据缓存。
    *
-   * 判定依据为 Pawland 返回的账号清单：缓存对应来源已不在清单中即视为失效。
-   * 仍在使用的账号缓存、配对令牌、端口与轮询间隔保持不变；解除配对请在 Pawland 设置页操作。
+   * 判定依据为 Pawland 返回的账号清单：单值缓存按来源集合核对，Stitch 令牌按 accountId 集合精准清理，
+   * 并清理单值 Stitch 令牌键的残留。仍在使用的账号缓存、配对令牌、端口与轮询间隔保持不变。
    */
   async function clearStaleCredentials() {
     if (consoleState.busy) {
@@ -1904,9 +2499,9 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     consoleState.busy = true;
     updateAccountButtons();
 
-    // 先拉一次最新清单，避免按上一次渲染时的账号列表误删。
+    // 先拉取一次最新清单，避免按上一次渲染时的账号列表误删。
     try {
-      await refreshAccounts();
+      await refreshAccounts(false);
 
       if (!consoleState.paired) {
         setHint(consoleState.els.clearHint, '尚未与 Pawland 配对，无法判断失效凭据。', 'warn');
@@ -1919,19 +2514,52 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
         return;
       }
 
-      const active = new Set(consoleState.accounts.map((account) => String(account.provider || '')));
-      const stale = CREDENTIAL_CACHE.filter(
-        (entry) => Boolean(readValue(entry.key, '')) && !active.has(entry.provider));
+      const activeProviders = new Set(consoleState.accounts.map((account) => String(account.provider || '')));
+      const activeStitchIds = new Set(
+        consoleState.accounts
+          .filter((account) => account.provider === 'StitchWeb')
+          .map((account) => normalizeAccountId(account.accountId))
+      );
 
-      if (stale.length === 0) {
+      let removedCount = 0;
+
+      CREDENTIAL_CACHE.forEach((entry) => {
+        if (Boolean(readValue(entry.key, '')) && !activeProviders.has(entry.provider)) {
+          deleteValue(entry.key);
+          removedCount += 1;
+        }
+      });
+
+      if (readValue(LEGACY_STITCH_AT_KEY, '')) {
+        deleteValue(LEGACY_STITCH_AT_KEY);
+        removedCount += 1;
+      }
+
+      const stitchMap = readStitchTokensMap();
+      let stitchChanged = false;
+      Object.keys(stitchMap).forEach((id) => {
+        if (!activeStitchIds.has(id)) {
+          delete stitchMap[id];
+          stitchChanged = true;
+          removedCount += 1;
+        }
+      });
+
+      if (stitchChanged) {
+        if (Object.keys(stitchMap).length === 0) {
+          deleteValue(KEY.stitchTokens);
+        } else {
+          writeMap(KEY.stitchTokens, stitchMap);
+        }
+      }
+
+      if (removedCount === 0) {
         setHint(consoleState.els.clearHint, '没有失效凭据：本地缓存均对应当前已接入的账号。', 'ok');
         return;
       }
 
-      // 失效缓存已无对应账号，直接清除即可。
-      stale.forEach((entry) => deleteValue(entry.key));
       renderAccounts();
-      setHint(consoleState.els.clearHint, '已清除 ' + stale.length + ' 项失效凭据缓存。', 'ok');
+      setHint(consoleState.els.clearHint, '已清除 ' + removedCount + ' 项失效凭据缓存。', 'ok');
     } finally {
       consoleState.busy = false;
       updateAccountButtons();
@@ -1949,6 +2577,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       return;
     }
 
+    const title = formatAccountTitle(account);
     consoleState.busy = true;
     updateAccountButtons();
     if (buttonNode) {
@@ -1956,20 +2585,31 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       buttonNode.textContent = '同步中…';
     }
 
-    setAccountNote('正在同步 ' + providerLabel(provider) + '…');
+    setAccountNote('正在同步 ' + title + '…');
 
     try {
+      let discovered = null;
+      if (isGoogleProvider(provider)) {
+        discovered = await discoverGoogleAccounts();
+        if (Array.isArray(discovered)) {
+          consoleState.discoveredGoogleAccounts = discovered;
+          consoleState.googleAccountsChecked = true;
+          renderStatus();
+        }
+      }
+
       const result = await syncTask(
-        { provider: provider, accountId: account.accountId },
+        buildManualTask(account),
         currentToken(),
         consoleState.port,
-        'manual');
-      setAccountNote(providerLabel(provider) + '：' + result.message, result.ok ? 'ok' : 'bad');
+        'manual',
+        discovered || []);
+      setAccountNote(title + '：' + result.message, result.ok ? 'ok' : 'bad');
     } finally {
       consoleState.busy = false;
       renderLogs();
       if (currentToken()) {
-        await refreshAccounts();
+        await refreshAccounts(false);
       } else {
         applyUnpairedState(UNPAIRED_HINT);
       }
@@ -2000,15 +2640,30 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     let failed = 0;
 
     try {
+      let discovered = null;
+      if (targets.some((account) => isGoogleProvider(account.provider))) {
+        discovered = await discoverGoogleAccounts();
+        if (Array.isArray(discovered)) {
+          consoleState.discoveredGoogleAccounts = discovered;
+          consoleState.googleAccountsChecked = true;
+          renderStatus();
+          if (currentToken()) {
+            await maybeReportBrowserAccounts(currentToken(), consoleState.port, false, discovered);
+          }
+        }
+      }
+
       for (let index = 0; index < targets.length; index += 1) {
         const account = targets[index];
-        setAccountNote('正在同步 ' + providerLabel(account.provider) + '（' + (index + 1) + '/' + targets.length + '）…');
+        const title = formatAccountTitle(account);
+        setAccountNote('正在同步 ' + title + '（' + (index + 1) + '/' + targets.length + '）…');
 
         const result = await syncTask(
-          { provider: account.provider, accountId: account.accountId },
+          buildManualTask(account),
           currentToken(),
           consoleState.port,
-          'manual');
+          'manual',
+          discovered || []);
 
         if (result.ok) {
           succeeded += 1;
@@ -2039,7 +2694,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
       renderLogs();
       if (currentToken()) {
-        await refreshAccounts();
+        await refreshAccounts(false);
       } else {
         applyUnpairedState(UNPAIRED_HINT);
       }
@@ -2049,7 +2704,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
   /* ------------------------------------------------------ 设置页：装载 */
 
-  /** 接管 /settings 壳页并渲染脚本设置界面（不启动后台定时轮询）。 */
+  /** 接管 /settings 壳页并渲染脚本设置界面。 */
   function renderSettingsConsole(root) {
     const declared = Number(root.dataset.port);
     consoleState.port = Number.isInteger(declared) && declared >= PORT_MIN && declared <= PORT_MAX
@@ -2079,7 +2734,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
     renderStatus();
     renderAccounts();
     renderLogs();
-    void refreshAccounts();
+    void refreshAccounts(true);
   }
 
   /* ---------------------------------------------------------------- 菜单 */
@@ -2110,7 +2765,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
    * 配对前已打开的标签页在完成配对后可由此恢复轮询，无需手动刷新页面。
    */
   function startPolling() {
-    if (pollTimer !== null) {
+    if (pollTimer !== null || pollInFlight) {
       return;
     }
 
@@ -2118,6 +2773,33 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       pollTimer = null;
       void runPoll();
     }, START_DELAY_MS);
+  }
+
+  /**
+   * 监听切回前台事件：若配对前打开的标签页已完成配对则自动启动轮询；
+   * 若距上次检查已满轮询周期，则立即补触发一次同步。
+   */
+  function registerVisibilityListener() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !currentToken()) {
+        return;
+      }
+
+      if (isSettingsPage() && !isSettingsPollEnabled()) {
+        return;
+      }
+
+      if (pollTimer === null && !pollInFlight) {
+        startPolling();
+        return;
+      }
+
+      const last = Number(readValue(KEY.lastPlanAt, 0)) || 0;
+      if (Date.now() - last >= currentPollSeconds() * 900) {
+        stopPolling();
+        void runPoll();
+      }
+    });
   }
 
   function start() {
@@ -2128,6 +2810,10 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
 
     if (isSettingsPage()) {
       renderSettingsConsole(document.getElementById('pawland-settings-root'));
+      registerVisibilityListener();
+      if (currentToken() && isSettingsPollEnabled()) {
+        startPolling();
+      }
       return;
     }
 
@@ -2137,23 +2823,9 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
       // 页面结构异常时不影响轮询：缓存只是可选的加速项。
     }
 
-    // 监听注册在「未配对返回」之前：配对前已打开的 AI 页或常驻页在完成配对后切回前台，
+    // 监听注册在未配对返回之前：配对前已打开的 AI 页或常驻页在完成配对后切回前台，
     // 也可自动恢复轮询，无需手动刷新页面。
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden || !currentToken()) {
-        return;
-      }
-
-      if (pollTimer === null) {
-        startPolling();
-        return;
-      }
-
-      const last = Number(readValue(KEY.lastPlanAt, 0)) || 0;
-      if (Date.now() - last >= currentPollSeconds() * 900) {
-        void runPoll();
-      }
-    });
+    registerVisibilityListener();
 
     if (!currentToken()) {
       // 未配对时静默：不轮询、不发任何请求，只保留菜单入口供用户查看与配对。

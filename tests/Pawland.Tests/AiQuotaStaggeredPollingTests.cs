@@ -72,9 +72,9 @@ public sealed class AiQuotaStaggeredPollingTests : IDisposable
             new[]
             {
                 AiQuotaProviderKind.GeminiWeb,
+                AiQuotaProviderKind.AntigravityWeb,
                 AiQuotaProviderKind.WorkBuddy,
                 AiQuotaProviderKind.OpenCodeGo,
-                AiQuotaProviderKind.AntigravityWeb,
                 AiQuotaProviderKind.DeepSeekWeb,
                 AiQuotaProviderKind.GeminiWeb,
             },

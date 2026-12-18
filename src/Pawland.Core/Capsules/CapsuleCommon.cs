@@ -337,9 +337,14 @@ public static class CapsuleSummary
     }
 
     private static string SnapshotDisplayName(AiQuotaSnapshot snapshot)
-        => string.IsNullOrWhiteSpace(snapshot.DisplayName)
+    {
+        string baseName = string.IsNullOrWhiteSpace(snapshot.DisplayName)
             ? DisplayNameOf(snapshot.Provider)
-            : snapshot.DisplayName;
+            : snapshot.DisplayName.Trim();
+        string label = snapshot.AccountLabel?.Trim() ?? string.Empty;
+
+        return label.Length == 0 ? baseName : string.Concat(baseName, " · ", label);
+    }
 
     private static string FormatFailureTooltip(string name, AiQuotaSnapshot snapshot)
     {

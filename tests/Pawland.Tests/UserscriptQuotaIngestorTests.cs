@@ -484,4 +484,62 @@ public sealed class UserscriptQuotaIngestorTests
         Assert.False(result.Succeeded);
         Assert.False(string.IsNullOrWhiteSpace(result.Message));
     }
+
+    [Fact]
+    public void Dispatch_NormalizesAndPropagatesAccountIdAcrossOutcomes()
+    {
+        UserscriptQuotaIngestResult success = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                AccountId = "  acc_work  ",
+                Provider = "GeminiWeb",
+                Body = GeminiBody,
+            },
+            Now);
+
+        Assert.True(success.Accepted);
+        Assert.True(success.Succeeded);
+        Assert.Equal("acc_work", success.AccountId);
+        Assert.Equal("acc_work", Assert.IsType<AiQuotaSnapshot>(success.Snapshot).AccountId);
+
+        UserscriptQuotaIngestResult httpFailure = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                AccountId = "acc_work",
+                Provider = "AntigravityWeb",
+                StatusCode = 401,
+            },
+            Now);
+
+        Assert.True(httpFailure.Accepted);
+        Assert.False(httpFailure.Succeeded);
+        Assert.Equal("acc_work", httpFailure.AccountId);
+        Assert.Equal("acc_work", Assert.IsType<AiQuotaSnapshot>(httpFailure.Snapshot).AccountId);
+
+        UserscriptQuotaIngestResult fallback = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                AccountId = "   ",
+                Provider = "WorkBuddy",
+                Body = "not-json",
+            },
+            Now);
+
+        Assert.True(fallback.Accepted);
+        Assert.False(fallback.Succeeded);
+        Assert.Equal(QuotaEntryKey.DefaultAccountId, fallback.AccountId);
+        Assert.Equal(QuotaEntryKey.DefaultAccountId, Assert.IsType<AiQuotaSnapshot>(fallback.Snapshot).AccountId);
+
+        UserscriptQuotaIngestResult rejected = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                AccountId = "acc_work",
+                Provider = "ClaudeWeb",
+                Body = "{}",
+            },
+            Now);
+
+        Assert.False(rejected.Accepted);
+        Assert.Equal("acc_work", rejected.AccountId);
+    }
 }

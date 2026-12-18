@@ -9,6 +9,8 @@ public sealed class AiQuotaAggregate
 {
     public static AiQuotaAggregate Empty { get; } = new();
 
+    public QuotaEntryKey? TightestEntry { get; private init; }
+
     public AiQuotaProviderKind? TightestProvider { get; private init; }
 
     public string? TightestLabel { get; private init; }
@@ -28,9 +30,10 @@ public sealed class AiQuotaAggregate
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
-        var providers = new HashSet<AiQuotaProviderKind>();
-        var failedProviders = new HashSet<AiQuotaProviderKind>();
+        var entries = new HashSet<QuotaEntryKey>();
+        var failedEntries = new HashSet<QuotaEntryKey>();
         double? tightestPercent = null;
+        QuotaEntryKey? tightestEntry = null;
         AiQuotaProviderKind? tightestProvider = null;
         string? tightestLabel = null;
 
@@ -41,11 +44,12 @@ public sealed class AiQuotaAggregate
                 continue;
             }
 
-            providers.Add(snapshot.Provider);
+            QuotaEntryKey key = snapshot.EntryKey;
+            entries.Add(key);
 
             if (!snapshot.Succeeded)
             {
-                failedProviders.Add(snapshot.Provider);
+                failedEntries.Add(key);
                 continue;
             }
 
@@ -60,6 +64,7 @@ public sealed class AiQuotaAggregate
                 if (tightestPercent is null || clamped < tightestPercent.Value)
                 {
                     tightestPercent = clamped;
+                    tightestEntry = key;
                     tightestProvider = snapshot.Provider;
                     tightestLabel = window.Label;
                 }
@@ -68,12 +73,13 @@ public sealed class AiQuotaAggregate
 
         return new AiQuotaAggregate
         {
+            TightestEntry = tightestEntry,
             TightestProvider = tightestProvider,
             TightestLabel = tightestLabel,
             TightestRemainingPercent = tightestPercent,
             TightestRemainingRatio = tightestPercent is null ? null : tightestPercent.Value / 100.0,
-            ProviderCount = providers.Count,
-            FailedProviderCount = failedProviders.Count,
+            ProviderCount = entries.Count,
+            FailedProviderCount = failedEntries.Count,
         };
     }
 }

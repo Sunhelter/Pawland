@@ -81,14 +81,13 @@ internal sealed partial class IslandCapsuleWindow : Window, IIslandCapsuleHost
         bool quotaEnabled,
         AiQuotaCapsuleDisplayMode displayMode,
         AiQuotaDisplayStyle displayStyle,
-        int ringCount,
-        int balanceCount)
+        IReadOnlyList<bool> isBalanceItems)
     {
         const IslandAppearance appearance = IslandAppearance.FloatingIsland;
 
-        CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled, appearance, displayMode, displayStyle, ringCount, balanceCount);
+        CapsuleContent.ApplySlots(weatherEnabled, quotaEnabled, appearance, displayMode, displayStyle, isBalanceItems);
 
-        double width = CapsuleLayout.WidthFor(appearance, weatherEnabled, quotaEnabled, displayMode, ringCount, balanceCount, displayStyle);
+        double width = CapsuleLayout.WidthFor(appearance, weatherEnabled, quotaEnabled, displayMode, isBalanceItems, displayStyle);
         if (!AreClose(Width, width))
         {
             Width = width;

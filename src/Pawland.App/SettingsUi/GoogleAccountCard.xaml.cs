@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -5,7 +6,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Pawland.App.Capsules;
-using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
 
@@ -16,6 +16,7 @@ namespace Pawland.App.SettingsUi;
 /// </summary>
 internal sealed partial class GoogleAccountCard : UserControl
 {
+    private readonly string _accountId;
     private readonly SettingsSession _session;
     private readonly Dictionary<AiQuotaProviderKind, long> _pendingRevisions = [];
     private readonly BridgeCountdownTimer _countdown;
@@ -25,12 +26,13 @@ internal sealed partial class GoogleAccountCard : UserControl
     private bool _expanded;
     private bool _bridgeDown;
 
-    public GoogleAccountCard(SettingsSession session)
+    public GoogleAccountCard(string accountId, SettingsSession session)
     {
         ArgumentNullException.ThrowIfNull(session);
 
         InitializeComponent();
 
+        _accountId = QuotaEntryKey.NormalizeAccountId(accountId);
         _session = session;
         _countdown = new BridgeCountdownTimer(
             RefreshButton,
@@ -52,6 +54,8 @@ internal sealed partial class GoogleAccountCard : UserControl
 
     internal event EventHandler<GoogleScopesChangedEventArgs>? ScopesChanged;
 
+    internal string AccountId => _accountId;
+
     private bool IsPending => _pendingRevisions.Keys.Any(IsProviderPending);
 
     /// <summary>
@@ -63,15 +67,19 @@ internal sealed partial class GoogleAccountCard : UserControl
         _loading = true;
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-        IReadOnlyList<AiQuotaProviderKind> attached = [.. AiQuotaSettingsText.GoogleProviders.Where(quota.IsProviderAttached)];
+        QuotaAccountConfig? account = quota.FindAccount(QuotaAccountFamily.Google, _accountId);
+        IReadOnlyList<AiQuotaProviderKind> attached =
+        [
+            .. AiQuotaSettingsText.GoogleProviders.Where(kind => quota.IsEntryAttached(EntryKey(kind))),
+        ];
         Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots = SnapshotsOf(attached);
 
-        bool enabled = quota.HasAnyEnabledGoogleProvider();
+        bool enabled = attached.Any(kind => quota.IsEntryEnabled(EntryKey(kind)));
         DateTimeOffset now = DateTimeOffset.Now;
         bool anyExpired = HasAnyExpiredSnapshot(attached, snapshots, quota, now);
 
         EnableCheck.IsChecked = enabled;
-        NameText.Text = AiQuotaSettingsText.FormatGoogleTitle(quota.GetGoogleAccountLabel());
+        NameText.Text = AiQuotaSettingsText.FormatGoogleTitle(ResolveTitleLabel(quota, account));
         SubtitleText.Text = BuildSubtitle(attached, snapshots, quota, enabled, now);
         UpdatedText.Text = AiQuotaSettingsText.FormatGoogleFooter(attached, snapshots, now);
         UpdatedText.SetResourceReference(
@@ -127,6 +135,29 @@ internal sealed partial class GoogleAccountCard : UserControl
         Refresh();
     }
 
+    private QuotaEntryKey EntryKey(AiQuotaProviderKind kind) => QuotaEntryKey.Create(_accountId, kind);
+
+    private static string ResolveTitleLabel(AiQuotaSettings quota, QuotaAccountConfig? account)
+    {
+        if (account is not null && !string.IsNullOrWhiteSpace(account.Label))
+        {
+            return account.Label.Trim();
+        }
+
+        string masked = QuotaDetailRows.MaskEmail(account?.GoogleEmail);
+        if (masked.Length > 0)
+        {
+            return masked;
+        }
+
+        if (quota.GetAccounts(QuotaAccountFamily.Google).Count > 1 && account?.GoogleAuthUser is int authUser)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"槽位 {authUser}");
+        }
+
+        return string.Empty;
+    }
+
     private void BuildGoogleIcon()
     {
         GoogleIconCanvas.Children.Clear();
@@ -148,7 +179,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         foreach (AiQuotaProviderKind kind in attached)
         {
-            if (_session.Coordinator?.FindSnapshot(kind) is AiQuotaSnapshot snapshot)
+            if (_session.Coordinator?.FindSnapshot(EntryKey(kind)) is AiQuotaSnapshot snapshot)
             {
                 snapshots[kind] = snapshot;
             }
@@ -169,7 +200,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         for (int index = 0; index < attached.Count; index++)
         {
             AiQuotaProviderKind kind = attached[index];
-            bool enabled = quota.IsProviderEnabled(kind);
+            bool enabled = quota.IsEntryEnabled(EntryKey(kind));
 
             if (index > 0)
             {
@@ -277,12 +308,13 @@ internal sealed partial class GoogleAccountCard : UserControl
         }
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        QuotaEntryKey key = EntryKey(kind);
 
         // 已暂停或已移除的子产品不再纳入等待计数，避免整卡刷新按钮长期禁用。
-        return quota.IsProviderAttached(kind)
-            && quota.IsProviderEnabled(kind)
-            && coordinator.GetSyncRevision(kind) == baseline
-            && coordinator.IsBridgeRefreshQueued(kind);
+        return quota.IsEntryAttached(key)
+            && quota.IsEntryEnabled(key)
+            && coordinator.GetSyncRevision(key) == baseline
+            && coordinator.IsBridgeRefreshQueued(key);
     }
 
     private void PrunePendingRevisions()
@@ -295,7 +327,11 @@ internal sealed partial class GoogleAccountCard : UserControl
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
         AiQuotaProviderKind[] stale =
         [
-            .. _pendingRevisions.Keys.Where(kind => !quota.IsProviderAttached(kind) || !quota.IsProviderEnabled(kind)),
+            .. _pendingRevisions.Keys.Where(kind =>
+            {
+                QuotaEntryKey key = EntryKey(kind);
+                return !quota.IsEntryAttached(key) || !quota.IsEntryEnabled(key);
+            }),
         ];
 
         foreach (AiQuotaProviderKind kind in stale)
@@ -320,7 +356,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         RemoveButton.IsEnabled = attached.Count > 0;
     }
 
-    private static bool HasAnyExpiredSnapshot(
+    private bool HasAnyExpiredSnapshot(
         IReadOnlyList<AiQuotaProviderKind> attached,
         Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots,
         AiQuotaSettings quota,
@@ -328,7 +364,7 @@ internal sealed partial class GoogleAccountCard : UserControl
     {
         foreach (AiQuotaProviderKind kind in attached)
         {
-            if (quota.IsProviderEnabled(kind)
+            if (quota.IsEntryEnabled(EntryKey(kind))
                 && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot)
                 && (!snapshot.Succeeded || snapshot.IsExpiredAt(now)))
             {
@@ -339,7 +375,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         return false;
     }
 
-    private static string BuildSubtitle(
+    private string BuildSubtitle(
         IReadOnlyList<AiQuotaProviderKind> attached,
         Dictionary<AiQuotaProviderKind, AiQuotaSnapshot> snapshots,
         AiQuotaSettings quota,
@@ -356,7 +392,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         int expiredCount = 0;
         foreach (AiQuotaProviderKind kind in attached)
         {
-            if (quota.IsProviderEnabled(kind) && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot))
+            if (quota.IsEntryEnabled(EntryKey(kind)) && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot))
             {
                 snapshotCount++;
                 if (!snapshot.Succeeded || snapshot.IsExpiredAt(now))
@@ -392,7 +428,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         foreach (AiQuotaProviderKind kind in attached)
         {
-            if (!quota.IsProviderEnabled(kind)
+            if (!quota.IsEntryEnabled(EntryKey(kind))
                 || IsProviderPending(kind)
                 || !snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot)
                 || (snapshot.Succeeded && (!snapshot.IsExpiredAt(now) || string.IsNullOrWhiteSpace(snapshot.ErrorMessage))))
@@ -420,7 +456,7 @@ internal sealed partial class GoogleAccountCard : UserControl
     {
         bool awaitingPlan = _pendingRevisions.Keys.Any(
             kind => IsProviderPending(kind)
-                && (_session.Coordinator?.IsBridgeRefreshAwaitingPlan(kind) ?? false));
+                && (_session.Coordinator?.IsBridgeRefreshAwaitingPlan(EntryKey(kind)) ?? false));
 
         return QuotaDetailRows.FormatQueueButtonText(_session.Coordinator, awaitingPlan);
     }
@@ -451,8 +487,18 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
         bool enabled = EnableCheck.IsChecked == true;
+        bool changed = false;
 
-        if (!quota.SetGoogleProvidersEnabled(enabled))
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            QuotaEntryKey key = EntryKey(kind);
+            if (quota.IsEntryAttached(key))
+            {
+                changed |= quota.SetEntryEnabled(key, enabled);
+            }
+        }
+
+        if (!changed)
         {
             return;
         }
@@ -461,7 +507,7 @@ internal sealed partial class GoogleAccountCard : UserControl
         _session.SaveAndApply();
 
         _bridgeDown = enabled
-            && !QueueRefresh(AiQuotaSettingsText.GoogleProviders.Where(quota.IsProviderEnabled));
+            && !QueueRefresh(AiQuotaSettingsText.GoogleProviders.Where(kind => quota.IsEntryEnabled(EntryKey(kind))));
 
         if (_bridgeDown)
         {
@@ -481,7 +527,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
-        if (!quota.SetProviderEnabled(kind, enabled))
+        if (!quota.SetEntryEnabled(EntryKey(kind), enabled))
         {
             return;
         }
@@ -508,7 +554,7 @@ internal sealed partial class GoogleAccountCard : UserControl
 
     private void OnManageClick(object sender, RoutedEventArgs e)
     {
-        var dialog = new AddAccountDialog(_session, googleScopeMode: true);
+        var dialog = new AddAccountDialog(_session, editGoogleAccountId: _accountId);
 
         if (Window.GetWindow(this) is Window owner)
         {
@@ -521,14 +567,20 @@ internal sealed partial class GoogleAccountCard : UserControl
         }
 
         Refresh();
-        ScopesChanged?.Invoke(this, new GoogleScopesChangedEventArgs(dialog.AddedProviders));
+        ScopesChanged?.Invoke(this, new GoogleScopesChangedEventArgs(_accountId, dialog.AddedEntries));
     }
 
     private void OnRefreshClick(object sender, RoutedEventArgs e)
     {
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-        IReadOnlyList<AiQuotaProviderKind> enabled = [.. AiQuotaSettingsText.GoogleProviders.Where(
-            kind => quota.IsProviderEnabled(kind) && quota.IsProviderAttached(kind))];
+        IReadOnlyList<AiQuotaProviderKind> enabled =
+        [
+            .. AiQuotaSettingsText.GoogleProviders.Where(kind =>
+            {
+                QuotaEntryKey key = EntryKey(kind);
+                return quota.IsEntryEnabled(key) && quota.IsEntryAttached(key);
+            }),
+        ];
 
         if (enabled.Count == 0)
         {
@@ -554,8 +606,9 @@ internal sealed partial class GoogleAccountCard : UserControl
 
         foreach (AiQuotaProviderKind kind in kinds)
         {
-            _pendingRevisions[kind] = coordinator.GetSyncRevision(kind);
-            coordinator.RequestBridgeRefresh(kind);
+            QuotaEntryKey key = EntryKey(kind);
+            _pendingRevisions[kind] = coordinator.GetSyncRevision(key);
+            coordinator.RequestBridgeRefresh(key);
         }
 
         return true;
@@ -565,17 +618,13 @@ internal sealed partial class GoogleAccountCard : UserControl
     {
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
-        if (!quota.DetachAllGoogleProviders())
+        if (!quota.RemoveAccount(QuotaAccountFamily.Google, _accountId))
         {
             return;
         }
 
         _session.SaveAndApply();
-
-        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
-        {
-            _session.Coordinator?.ForgetProvider(kind);
-        }
+        _session.Coordinator?.ForgetAccount(QuotaAccountFamily.Google, _accountId);
 
         _pendingRevisions.Clear();
         AccountRemoved?.Invoke(this, EventArgs.Empty);
@@ -585,7 +634,9 @@ internal sealed partial class GoogleAccountCard : UserControl
 /// <summary>
 /// 管理服务弹窗保存事件参数
 /// </summary>
-internal sealed class GoogleScopesChangedEventArgs(IReadOnlyList<AiQuotaProviderKind> added) : EventArgs
+internal sealed class GoogleScopesChangedEventArgs(string accountId, IReadOnlyList<QuotaEntryKey> added) : EventArgs
 {
-    public IReadOnlyList<AiQuotaProviderKind> AddedProviders { get; } = added;
+    public string AccountId { get; } = accountId;
+
+    public IReadOnlyList<QuotaEntryKey> AddedEntries { get; } = added;
 }

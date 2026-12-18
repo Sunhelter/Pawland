@@ -13,7 +13,7 @@
         UseLayoutRounding="True"
         WindowStartupLocation="CenterOwner">
     <!--
-        添加账号弹窗
+        添加与管理模型用量账号弹窗
     -->
     <StackPanel>
         <ScrollViewer MaxHeight="640"
@@ -59,7 +59,7 @@
                              VerticalContentAlignment="Center" />
                 </Grid>
 
-                <!-- 网页来源：通过篡改猴脚本同步 -->
+                <!-- 网页来源：通过浏览器扩展或篡改猴同步 -->
                 <StackPanel x:Name="WebPanel" Margin="0,20,0,0">
                     <Border Padding="16,14" Style="{StaticResource SettingsCardStyle}">
                         <StackPanel>
@@ -73,7 +73,7 @@
                                            FontSize="13"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource TextFillColorPrimaryBrush}"
-                                           Text="通过篡改猴脚本同步" />
+                                           Text="通过浏览器扩展或篡改猴同步" />
 
                                 <TextBlock x:Name="ServiceDescriptionText"
                                            Grid.Column="1"
@@ -86,7 +86,7 @@
                                            TextWrapping="Wrap" />
                             </Grid>
 
-                            <!-- 已配对：脚本会按队列自动同步 -->
+                            <!-- 已配对：浏览器客户端会按队列自动同步 -->
                             <Border x:Name="PairReadyBar"
                                     Margin="0,12,0,0"
                                     Padding="10,8"
@@ -106,11 +106,11 @@
                                                VerticalAlignment="Center"
                                                FontSize="12"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                               Text="篡改猴脚本已配对，保存后将自动加入同步队列" />
+                                               Text="浏览器同步客户端已配对，保存后将自动加入同步队列" />
                                 </StackPanel>
                             </Border>
 
-                            <!-- 未配对：内嵌安装与一键配对 -->
+                            <!-- 未配对：内嵌获取扩展、安装脚本与一键配对 -->
                             <Border x:Name="PairMissingBar"
                                     Margin="0,12,0,0"
                                     Padding="10,8"
@@ -124,21 +124,39 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
+                                    <Grid VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
                                         <Ellipse Width="8"
                                                  Height="8"
-                                                 Margin="0,0,8,0"
-                                                 VerticalAlignment="Center"
+                                                 Margin="0,4,8,0"
+                                                 VerticalAlignment="Top"
                                                  Fill="{DynamicResource QuotaToneCautionBrush}" />
 
-                                        <TextBlock VerticalAlignment="Center"
+                                        <TextBlock Grid.Column="1"
+                                                   Margin="0,0,10,0"
+                                                   VerticalAlignment="Center"
                                                    FontSize="12"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                                   Text="尚未配对篡改猴脚本，请先安装并配对" />
-                                    </StackPanel>
+                                                   Text="尚未配对浏览器同步客户端，请先安装并配对"
+                                                   TextWrapping="Wrap" />
+                                    </Grid>
 
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <StackPanel Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                Orientation="Horizontal">
                                         <Button Height="28"
+                                                Padding="8,2"
+                                                VerticalAlignment="Center"
+                                                Click="OnGetExtensionClick"
+                                                Content="获取扩展"
+                                                FontSize="12" />
+
+                                        <Button Height="28"
+                                                Margin="6,0,0,0"
                                                 Padding="8,2"
                                                 VerticalAlignment="Center"
                                                 Click="OnInstallScriptClick"
@@ -157,10 +175,73 @@
                                 </Grid>
                             </Border>
 
-                            <!-- Google 账号：勾选接入范围与服务开通引导 -->
+                            <!-- Google 账号：浏览器账号绑定 + 勾选接入范围与服务开通引导 -->
                             <StackPanel x:Name="GoogleScopePanel"
                                         Margin="0,14,0,0"
                                         Visibility="Collapsed">
+                                <!-- 浏览器多账号绑定 -->
+                                <StackPanel x:Name="GoogleBindingSection" Margin="0,0,0,14">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBlock VerticalAlignment="Center"
+                                                   FontSize="12"
+                                                   FontWeight="Medium"
+                                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                   Text="浏览器账号" />
+
+                                        <TextBlock x:Name="GoogleBindingHintText"
+                                                   Grid.Column="1"
+                                                   HorizontalAlignment="Right"
+                                                   VerticalAlignment="Center"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="支持同一浏览器多账号分别同步" />
+                                    </Grid>
+
+                                    <ComboBox x:Name="GoogleBindingBox"
+                                              Height="34"
+                                              Margin="0,8,0,0"
+                                              SelectionChanged="OnGoogleBindingChanged" />
+
+                                    <StackPanel x:Name="ManualGoogleBindingPanel"
+                                                Margin="0,8,0,0"
+                                                Visibility="Collapsed">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="168" />
+                                                <ColumnDefinition Width="8" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <ComboBox x:Name="GoogleAuthUserBox"
+                                                      Height="34"
+                                                      VerticalAlignment="Center">
+                                                <ComboBoxItem Content="默认账号（槽位 0）" Tag="0" />
+                                                <ComboBoxItem Content="第 2 个账号（槽位 1）" Tag="1" />
+                                                <ComboBoxItem Content="第 3 个账号（槽位 2）" Tag="2" />
+                                                <ComboBoxItem Content="第 4 个账号（槽位 3）" Tag="3" />
+                                            </ComboBox>
+
+                                            <TextBox x:Name="GoogleEmailBox"
+                                                     Grid.Column="2"
+                                                     Height="34"
+                                                     VerticalAlignment="Center"
+                                                     VerticalContentAlignment="Center"
+                                                     ToolTip="可选：填写对应 Google 邮箱，用于跨会话稳定防串号" />
+                                        </Grid>
+
+                                        <TextBlock Margin="0,4,0,0"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   Text="右侧可填写对应 Google 邮箱（可选），切换默认主账号时仍可准确匹配"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </StackPanel>
+
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -329,7 +410,7 @@
                                 <TextBlock Margin="0,8,0,0"
                                            FontSize="11"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                           Text="若某项服务尚未开通，请先点击右侧「去开通」完成首次访问或协议确认；请仅勾选该 Google 账号已开通的服务，保存后篡改猴脚本将按勾选范围自动同步。"
+                                           Text="若某项服务尚未开通，请先点击右侧「去开通」完成首次访问或协议确认；请仅勾选该 Google 账号已开通的服务，保存后浏览器同步客户端将按勾选范围自动同步。"
                                            TextWrapping="Wrap" />
                             </StackPanel>
 
@@ -359,9 +440,9 @@
                             <StackPanel>
                                 <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="API Key" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="首次接入需填入 API Key；再次保存可留空以沿用已保存的 API Key" />
+                                           Text="支持添加多个 OpenCode Go 账号，每个账号均需输入对应的个人 API Key" />
                                 <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                           Text="经 Windows 本地加密保存，不写入配置文件" />
+                                           Text="经 Windows 本地加密独立保存，不写入配置文件" />
                                 <PasswordBox x:Name="ApiKeyBox"
                                              Height="34"
                                              Margin="0,8,0,0"

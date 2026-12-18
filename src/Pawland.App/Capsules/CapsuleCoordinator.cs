@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows.Threading;
 using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Bridge;
@@ -75,6 +76,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
         _bridge.Paired += OnBridgeStateChanged;
         _bridge.PlanChecked += OnBridgeStateChanged;
+        _bridge.BrowserAccountsUpdated += OnBridgeStateChanged;
         _bridge.Start();
 
         _carouselTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -103,6 +105,20 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     public Uri? BridgeSettingsUri => _bridge?.BuildSettingsUri();
 
+    public IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> DiscoveredGoogleAccounts
+        => _bridge?.DiscoveredGoogleAccounts ?? [];
+
+    public QuotaEntryKey? CurrentEntryKey
+    {
+        get
+        {
+            lock (_carouselGate)
+            {
+                return _carousel.CurrentEntry;
+            }
+        }
+    }
+
     public AiQuotaProviderKind? CurrentProviderKind
     {
         get
@@ -115,8 +131,8 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     public AiQuotaSnapshot? CurrentAiSnapshot
-        => CurrentProviderKind is AiQuotaProviderKind provider
-            ? _quota.CurrentSnapshots.FirstOrDefault(snapshot => snapshot.Provider == provider)
+        => CurrentEntryKey is QuotaEntryKey entry
+            ? _quota.CurrentSnapshots.FirstOrDefault(snapshot => snapshot.EntryKey == entry)
             : null;
 
     public WeatherSnapshot? CurrentWeather => _weather.Current;
@@ -310,19 +326,21 @@ internal sealed class CapsuleCoordinator : IDisposable
         => ResetWeatherAndRefreshAsync(clearAutoLocation: false, cancellationToken);
 
     /// <summary>
-    /// 手动刷新单个来源
+    /// 手动刷新单个条目
     /// </summary>
-    public async Task RefreshProviderAsync(AiQuotaProviderKind kind, CancellationToken cancellationToken = default)
+    public async Task RefreshEntryAsync(QuotaEntryKey key, CancellationToken cancellationToken = default)
     {
-        if (_disposed || cancellationToken.IsCancellationRequested)
+        if (_disposed || cancellationToken.IsCancellationRequested || !Enum.IsDefined(key.Provider))
         {
             return;
         }
 
-        // 网页源入队后直接返回，避免空采集覆盖脚本快照。
-        if (!_quota.UsesHttpPull(kind))
+        QuotaEntryKey normalized = QuotaEntryKey.Create(key.AccountId, key.Provider);
+
+        // 网页源入队后直接返回，避免空采集覆盖浏览器快照。
+        if (!_quota.UsesHttpPull(normalized.Provider))
         {
-            _bridge?.RequestRefresh(kind);
+            _bridge?.RequestRefresh(normalized);
             PublishUpdated();
             return;
         }
@@ -333,14 +351,14 @@ internal sealed class CapsuleCoordinator : IDisposable
         try
         {
             IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
-                .RefreshProviderAsync(kind, force: true, linked.Token)
+                .RefreshEntryAsync(normalized, force: true, linked.Token)
                 .ConfigureAwait(false);
 
             LogFailedSnapshots(snapshots, "quota/manual-single");
 
             if (snapshots.Count > 0)
             {
-                NoteProviderRefreshed(kind);
+                NoteEntryRefreshed(snapshots[0].EntryKey);
             }
         }
         catch (OperationCanceledException)
@@ -349,7 +367,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, $"quota/manual-single/{kind}", ex);
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, $"quota/manual-single/{normalized.Provider}", ex);
         }
         finally
         {
@@ -357,6 +375,12 @@ internal sealed class CapsuleCoordinator : IDisposable
             PublishUpdated();
         }
     }
+
+    /// <summary>
+    /// 手动刷新单个来源
+    /// </summary>
+    public Task RefreshProviderAsync(AiQuotaProviderKind kind, CancellationToken cancellationToken = default)
+        => RefreshEntryAsync(QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, kind), cancellationToken);
 
     public void Dispose() => DisposeCore(waitForBridge: false);
 
@@ -385,6 +409,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             bridge.SnapshotIngested -= OnBridgeSnapshotIngested;
             bridge.Paired -= OnBridgeStateChanged;
             bridge.PlanChecked -= OnBridgeStateChanged;
+            bridge.BrowserAccountsUpdated -= OnBridgeStateChanged;
 
             if (waitForBridge)
             {
@@ -432,35 +457,77 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         return new Uri(string.Concat(
             "http://127.0.0.1:",
-            bridge.BoundPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            bridge.BoundPort.ToString(CultureInfo.InvariantCulture),
             QuotaBridgeServer.PairPagePath,
             "?code=",
             code));
     }
 
     /// <summary>
+    /// 取条目快照，不论开关
+    /// </summary>
+    public AiQuotaSnapshot? FindSnapshot(QuotaEntryKey key) => _quota.FindSnapshot(key);
+
+    /// <summary>
     /// 取来源快照，不论开关
     /// </summary>
     public AiQuotaSnapshot? FindSnapshot(AiQuotaProviderKind kind) => _quota.FindSnapshot(kind);
 
-    public void ForgetProvider(AiQuotaProviderKind kind)
+    public void ForgetEntry(QuotaEntryKey key)
     {
         if (_disposed)
         {
             return;
         }
 
-        _quota.Forget(kind);
+        _quota.Forget(key);
         PublishUpdated();
     }
 
+    public void ForgetAccount(string accountId)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _quota.ForgetAccount(accountId);
+        PublishUpdated();
+    }
+
+    public void ForgetAccount(QuotaAccountFamily family, string accountId)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _quota.ForgetAccount(family, accountId);
+        PublishUpdated();
+    }
+
+    public void ForgetProvider(AiQuotaProviderKind kind)
+        => ForgetEntry(QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, kind));
+
+    public void RequestBridgeRefresh(QuotaEntryKey key) => _bridge?.RequestRefresh(key);
+
+    public void RequestBridgeRefreshAccount(string accountId) => _bridge?.RequestRefreshAccount(accountId);
+
     public void RequestBridgeRefresh(AiQuotaProviderKind kind) => _bridge?.RequestRefresh(kind);
 
+    public bool IsBridgeRefreshQueued(QuotaEntryKey key) => _bridge?.IsRefreshQueued(key) ?? false;
+
     public bool IsBridgeRefreshQueued(AiQuotaProviderKind kind) => _bridge?.IsRefreshQueued(kind) ?? false;
+
+    public bool IsBridgeRefreshAwaitingPlan(QuotaEntryKey key) => _bridge?.IsRefreshAwaitingPlan(key) ?? false;
 
     public bool IsBridgeRefreshAwaitingPlan(AiQuotaProviderKind kind) => _bridge?.IsRefreshAwaitingPlan(kind) ?? false;
 
     public void ClearBridgeRefreshQueue() => _bridge?.ClearRefreshQueue();
+
+    public void ClearDiscoveredGoogleAccounts() => _bridge?.ClearDiscoveredGoogleAccounts();
+
+    public long GetSyncRevision(QuotaEntryKey key) => _quota.GetSyncRevision(key);
 
     public long GetSyncRevision(AiQuotaProviderKind kind) => _quota.GetSyncRevision(kind);
 
@@ -727,7 +794,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
             if (refreshed.Count > 0)
             {
-                NoteProviderRefreshed(refreshed[0].Provider);
+                NoteEntryRefreshed(refreshed[0].EntryKey);
                 PublishUpdated();
             }
         }
@@ -756,7 +823,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
             lock (_carouselGate)
             {
-                _carousel.Tick(_quota.CurrentSnapshots, DateTimeOffset.Now);
+                _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
             }
         }
         catch (OperationCanceledException)
@@ -802,11 +869,11 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        NoteProviderRefreshed(e.Snapshot.Provider);
+        NoteEntryRefreshed(e.Snapshot.EntryKey);
         PublishUpdated();
     }
 
-    // 配对与计划检查后刷新界面。
+    // 配对、计划检查与浏览器账号发现更新后刷新界面。
     private void OnBridgeStateChanged(object? sender, EventArgs e)
     {
         if (!_disposed)
@@ -827,6 +894,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             previous.SnapshotIngested -= OnBridgeSnapshotIngested;
             previous.Paired -= OnBridgeStateChanged;
             previous.PlanChecked -= OnBridgeStateChanged;
+            previous.BrowserAccountsUpdated -= OnBridgeStateChanged;
 
             // 同步释放旧实例，否则端口未释放。
             DisposeBridgeServer(previous);
@@ -843,6 +911,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         replacement.SnapshotIngested += OnBridgeSnapshotIngested;
         replacement.Paired += OnBridgeStateChanged;
         replacement.PlanChecked += OnBridgeStateChanged;
+        replacement.BrowserAccountsUpdated += OnBridgeStateChanged;
 
         // 绑定失败由服务自身记日志。
         replacement.Start();
@@ -869,14 +938,14 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        AiQuotaProviderKind? before;
-        AiQuotaProviderKind? after;
+        QuotaEntryKey? before;
+        QuotaEntryKey? after;
 
         lock (_carouselGate)
         {
-            before = _carousel.CurrentProvider;
-            _carousel.Tick(_quota.CurrentSnapshots, DateTimeOffset.Now);
-            after = _carousel.CurrentProvider;
+            before = _carousel.CurrentEntry;
+            _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
+            after = _carousel.CurrentEntry;
         }
 
         if (after != before)
@@ -886,11 +955,11 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     // 两个线程都会推进轮播。
-    private void NoteProviderRefreshed(AiQuotaProviderKind kind)
+    private void NoteEntryRefreshed(QuotaEntryKey entry)
     {
         lock (_carouselGate)
         {
-            _carousel.OnProviderRefreshed(_quota.CurrentSnapshots, kind, DateTimeOffset.Now);
+            _carousel.OnEntryRefreshed(_quota.CurrentSnapshots, entry, DateTimeOffset.Now);
         }
     }
 
@@ -933,7 +1002,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         // 轮播尚未定源时做一次无推进对齐。
         lock (_carouselGate)
         {
-            _carousel.Tick(_quota.CurrentSnapshots, DateTimeOffset.Now);
+            _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
         }
 
         Updated?.Invoke(this, EventArgs.Empty);

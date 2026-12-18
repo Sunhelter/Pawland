@@ -357,7 +357,7 @@ internal sealed class AppShellController : IDisposable
     private IIslandCapsuleHost ChooseHost(IslandAppearance appearance)
         => appearance == IslandAppearance.NotchAttached ? _notchCapsule : _floatingCapsule;
 
-    // 只在开关、展示模式或启用来源数量变化时调用。
+    // 只在开关、展示模式、启用条目数量或自定义顺序变化时调用。
     private void ApplyCapsuleLayout()
     {
         bool weather = _settings.Island.IsWeatherShownOnIsland;
@@ -368,14 +368,21 @@ internal sealed class AppShellController : IDisposable
             ? AiQuotaCapsuleDisplayMode.SingleCarousel
             : aiQuota.CapsuleDisplayMode;
 
-        int rings = quota ? aiQuota.CountEnabledProviders(balanceProviders: false) : 0;
-        int balances = quota ? aiQuota.CountEnabledProviders(balanceProviders: true) : 0;
+        IReadOnlyList<QuotaEntryKey> enabledEntries = quota
+            ? aiQuota.ResolveOrderedEntries(enabledOnly: true)
+            : [];
+
+        var isBalanceItems = new bool[enabledEntries.Count];
+        for (int index = 0; index < enabledEntries.Count; index++)
+        {
+            isBalanceItems[index] = CapsuleSummary.IsBalanceProvider(enabledEntries[index].Provider);
+        }
 
         // 两块宿主都刷，自动切换形态时不会先闪一帧旧尺寸。
         IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
         foreach (IIslandCapsuleHost host in hosts)
         {
-            host.ApplyLayout(weather, quota, displayMode, aiQuota.DisplayStyle, rings, balances);
+            host.ApplyLayout(weather, quota, displayMode, aiQuota.DisplayStyle, isBalanceItems);
             host.ApplyDockEdge(_dockEdge);
         }
     }
@@ -391,7 +398,7 @@ internal sealed class AppShellController : IDisposable
         _notchCapsule.UpdateContent(weather, quota, entries);
     }
 
-    // 全部铺开按展示顺序取已启用来源，与宽度统计同源。
+    // 全部铺开按自定义展示顺序取已启用条目，仅在同平台多账号时附加微标。
     private List<QuotaSlotEntry> BuildQuotaEntries()
     {
         if (!_settings.Island.IsAiQuotaShownOnIsland)
@@ -400,14 +407,32 @@ internal sealed class AppShellController : IDisposable
         }
 
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        var entries = new List<QuotaSlotEntry>(AiQuotaSettingsText.ProviderDisplayOrder.Count);
-
-        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        IReadOnlyList<QuotaEntryKey> ordered = aiQuota.ResolveOrderedEntries(enabledOnly: true);
+        if (ordered.Count == 0)
         {
-            if (aiQuota.IsProviderEnabled(kind))
+            return [];
+        }
+
+        var providerCounts = new Dictionary<AiQuotaProviderKind, int>();
+        foreach (QuotaEntryKey key in ordered)
+        {
+            providerCounts[key.Provider] = providerCounts.GetValueOrDefault(key.Provider) + 1;
+        }
+
+        var duplicateCursors = new Dictionary<AiQuotaProviderKind, int>();
+        var entries = new List<QuotaSlotEntry>(ordered.Count);
+
+        foreach (QuotaEntryKey key in ordered)
+        {
+            string badge = string.Empty;
+            if (providerCounts[key.Provider] > 1)
             {
-                entries.Add(new QuotaSlotEntry(kind, _capsules.FindSnapshot(kind)));
+                int duplicateIndex = duplicateCursors.GetValueOrDefault(key.Provider) + 1;
+                duplicateCursors[key.Provider] = duplicateIndex;
+                badge = AiQuotaSettingsText.FormatCompactBadge(aiQuota.GetAccountLabel(key), duplicateIndex);
             }
+
+            entries.Add(new QuotaSlotEntry(key, _capsules.FindSnapshot(key), badge));
         }
 
         return entries;
@@ -504,8 +529,8 @@ internal sealed class AppShellController : IDisposable
     private CapsuleFlyoutModel BuildFlyoutModel()
     {
         var model = new CapsuleFlyoutModel();
-        bool aiConfigured = Enum.GetValues<AiQuotaProviderKind>()
-            .Any(kind => _settings.Island.AiQuota.IsProviderEnabled(kind));
+        AiQuotaSettings aiQuota = _settings.Island.AiQuota;
+        bool aiConfigured = aiQuota.ResolveOrderedEntries(enabledOnly: true).Count > 0;
 
         model.Update(
             _capsules.CurrentWeather,
@@ -514,7 +539,8 @@ internal sealed class AppShellController : IDisposable
             _settings.Island.IsAiQuotaShownOnIsland,
             aiConfigured,
             DateTimeOffset.Now,
-            _settings.Island.AiQuota.DisplayStyle);
+            aiQuota.DisplayStyle,
+            aiQuota.GetEffectiveEntryLabel);
         model.SetRefreshing(_capsules.IsRefreshing);
 
         return model;

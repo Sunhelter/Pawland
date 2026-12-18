@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using Pawland.App.Capsules;
 using Pawland.Core.AiQuota.Bridge;
 using Pawland.Core.Capsules;
-using Pawland.Core.Security;
 using Pawland.Core.Settings;
 
 namespace Pawland.App.SettingsUi;
@@ -15,13 +17,20 @@ namespace Pawland.App.SettingsUi;
 /// </summary>
 internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 {
+    private const string DisplayOrderDragFormat = "Pawland.AiQuota.DisplayOrderEntry";
+
+    private static readonly Geometry DragHandleGeometry = Geometry.Parse("M2,3 H12 M2,7 H12 M2,11 H12");
+
     private readonly SettingsSession _session;
-    private readonly Dictionary<AiQuotaProviderKind, ProviderCard> _cards = [];
+    private readonly Dictionary<string, GoogleAccountCard> _googleCards = new(StringComparer.Ordinal);
+    private readonly Dictionary<QuotaEntryKey, ProviderCard> _cards = [];
     private readonly DispatcherTimer _updateIntervalTimer;
     private readonly DispatcherTimer _carouselIntervalTimer;
     private readonly DispatcherTimer _bridgeHeartbeatTimer;
 
-    private GoogleAccountCard? _googleCard;
+    private Point? _dragStartPoint;
+    private QuotaEntryKey? _dragSourceKey;
+    private Border? _dragHighlightRow;
     private bool _loading = true;
 
     public AiQuotaPage(SettingsSession session)
@@ -41,8 +50,6 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         CarouselIntervalSlider.Minimum = AiQuotaSettings.MinCarouselIntervalSeconds;
         CarouselIntervalSlider.Maximum = AiQuotaSettings.MaxCarouselIntervalSeconds;
-
-        FillFixedProviderBox();
 
         _updateIntervalTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
@@ -73,23 +80,23 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         bool wasLoading = _loading;
         _loading = true;
 
-        AiQuotaCapsuleSwitch.IsChecked = _session.Settings.Island.AiQuota.Enabled;
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
-        // 脚本推送频繁触发重绘，避免覆盖用户正在编辑的端口输入。
+        AiQuotaCapsuleSwitch.IsChecked = quota.Enabled;
+
+        // 浏览器推送频繁触发重绘，避免覆盖用户正在编辑的端口输入。
         if (!BridgePortBox.IsKeyboardFocusWithin)
         {
-            BridgePortBox.Text = _session.Settings.Island.AiQuota.BridgePort.ToString(CultureInfo.InvariantCulture);
+            BridgePortBox.Text = quota.BridgePort.ToString(CultureInfo.InvariantCulture);
         }
 
         if (!UpdateIntervalSlider.IsMouseCaptureWithin)
         {
             UpdateIntervalSlider.Value = Math.Clamp(
-                _session.Settings.Island.AiQuota.StaggeredPollIntervalMinutes,
+                quota.StaggeredPollIntervalMinutes,
                 AiQuotaSettings.MinStaggeredPollIntervalMinutes,
                 AiQuotaSettings.MaxStaggeredPollIntervalMinutes);
         }
-
-        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
         DisplayStyleRingsOption.IsChecked = quota.DisplayStyle == AiQuotaDisplayStyle.DualRing;
         DisplayStyleNumericOption.IsChecked = quota.DisplayStyle == AiQuotaDisplayStyle.Numeric;
@@ -98,7 +105,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         DisplayModeSpreadOption.IsChecked = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.AllSpread;
 
         SettingsWindow.SelectComboItemByTag(CarouselModeBox, quota.CarouselMode);
-        SettingsWindow.SelectComboItemByTag(FixedProviderBox, quota.FixedCarouselProvider);
+        FillFixedProviderBox();
 
         if (!CarouselIntervalSlider.IsMouseCaptureWithin)
         {
@@ -134,12 +141,22 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         _bridgeHeartbeatTimer.Stop();
         _bridgeHeartbeatTimer.Tick -= OnBridgeHeartbeatTick;
 
+        ClearDragHighlight();
+        DisplayOrderPanel.Children.Clear();
+
         foreach (ProviderCard card in _cards.Values)
         {
             DetachCard(card);
         }
 
-        DetachGoogleCard();
+        _cards.Clear();
+
+        foreach (GoogleAccountCard google in _googleCards.Values)
+        {
+            DetachGoogleCard(google);
+        }
+
+        _googleCards.Clear();
     }
 
     private void UpdateVisibility()
@@ -241,12 +258,14 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
     private void OnFixedProviderChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_loading || !SettingsWindow.TryParseTag(FixedProviderBox.SelectedItem, out AiQuotaProviderKind kind))
+        if (_loading
+            || !SettingsWindow.TryReadTag(FixedProviderBox.SelectedItem, out string rawKey)
+            || !QuotaEntryKey.TryParseStorageKey(rawKey, out QuotaEntryKey key))
         {
             return;
         }
 
-        _session.Settings.Island.AiQuota.FixedCarouselProvider = kind;
+        _session.Settings.Island.AiQuota.SetFixedCarouselEntry(key);
         ShowBridgeAction(_session.SaveAndApply());
     }
 
@@ -259,16 +278,377 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
     private void FillFixedProviderBox()
     {
+        bool wasLoading = _loading;
+        _loading = true;
+
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        IReadOnlyList<QuotaEntryKey> entries = quota.ResolveOrderedEntries(enabledOnly: false);
+
         FixedProviderBox.Items.Clear();
 
-        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        if (entries.Count > 0)
         {
-            FixedProviderBox.Items.Add(new ComboBoxItem
+            foreach (QuotaEntryKey key in entries)
             {
-                Content = AiQuotaSettingsText.ProviderName(kind),
-                Tag = kind.ToString(),
-            });
+                FixedProviderBox.Items.Add(new ComboBoxItem
+                {
+                    Content = AiQuotaSettingsText.FormatEntryTitle(key.Provider, quota.GetEffectiveEntryLabel(key)),
+                    Tag = key.ToStorageKey(),
+                });
+            }
         }
+        else
+        {
+            foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+            {
+                QuotaEntryKey key = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, kind);
+                FixedProviderBox.Items.Add(new ComboBoxItem
+                {
+                    Content = AiQuotaSettingsText.ProviderName(kind),
+                    Tag = key.ToStorageKey(),
+                });
+            }
+        }
+
+        SelectFixedEntryItem(quota.ResolveFixedCarouselEntry());
+        _loading = wasLoading;
+    }
+
+    private void SelectFixedEntryItem(QuotaEntryKey? target)
+    {
+        if (FixedProviderBox.Items.Count == 0)
+        {
+            return;
+        }
+
+        if (target is QuotaEntryKey key)
+        {
+            string exactTag = key.ToStorageKey();
+            ComboBoxItem? providerFallback = null;
+
+            foreach (object item in FixedProviderBox.Items)
+            {
+                if (item is not ComboBoxItem combo || combo.Tag is not string tag)
+                {
+                    continue;
+                }
+
+                if (string.Equals(tag, exactTag, StringComparison.Ordinal))
+                {
+                    FixedProviderBox.SelectedItem = combo;
+                    return;
+                }
+
+                if (providerFallback is null
+                    && QuotaEntryKey.TryParseStorageKey(tag, out QuotaEntryKey candidate)
+                    && candidate.Provider == key.Provider)
+                {
+                    providerFallback = combo;
+                }
+            }
+
+            if (providerFallback is not null)
+            {
+                FixedProviderBox.SelectedItem = providerFallback;
+                return;
+            }
+        }
+
+        FixedProviderBox.SelectedIndex = 0;
+    }
+
+    private void RebuildDisplayOrderList()
+    {
+        ClearDragHighlight();
+        DisplayOrderPanel.Children.Clear();
+
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        IReadOnlyList<QuotaEntryKey> entries = quota.ResolveOrderedEntries(enabledOnly: false);
+
+        if (entries.Count < 2)
+        {
+            DisplayOrderEmptyText.Visibility = Visibility.Visible;
+            DisplayOrderPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        DisplayOrderEmptyText.Visibility = Visibility.Collapsed;
+        DisplayOrderPanel.Visibility = Visibility.Visible;
+
+        for (int index = 0; index < entries.Count; index++)
+        {
+            DisplayOrderPanel.Children.Add(BuildDisplayOrderRow(entries[index], index, entries.Count, quota));
+        }
+    }
+
+    private Border BuildDisplayOrderRow(QuotaEntryKey key, int index, int total, AiQuotaSettings quota)
+    {
+        bool enabled = quota.IsEntryEnabled(key);
+
+        var row = new Border
+        {
+            Margin = index > 0 ? new Thickness(0, 6, 0, 0) : new Thickness(0),
+            Padding = new Thickness(12, 8, 12, 8),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            AllowDrop = true,
+            Tag = key,
+        };
+        row.SetResourceReference(Border.BackgroundProperty, "SubtleFillColorSecondaryBrush");
+        row.SetResourceReference(Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var grip = new Path
+        {
+            Data = DragHandleGeometry,
+            Width = 12,
+            Height = 12,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+            StrokeThickness = 1.4,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Cursor = Cursors.SizeNS,
+            ToolTip = "拖动调整顺序",
+        };
+        grip.SetResourceReference(Shape.StrokeProperty, "TextFillColorTertiaryBrush");
+
+        var icon = new Path
+        {
+            Data = Geometry.Parse(ProviderIcons.Of(key.Provider)),
+            Width = 14,
+            Height = 14,
+            Margin = new Thickness(10, 0, 0, 0),
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity,
+        };
+        icon.SetResourceReference(Shape.FillProperty, "TextFillColorPrimaryBrush");
+        Grid.SetColumn(icon, 1);
+
+        var titlePanel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(8, 0, 12, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(titlePanel, 2);
+
+        var titleText = new TextBlock
+        {
+            Text = AiQuotaSettingsText.FormatEntryTitle(key.Provider, quota.GetEffectiveEntryLabel(key)),
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Opacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity,
+        };
+        titleText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
+        titlePanel.Children.Add(titleText);
+
+        if (!enabled)
+        {
+            var pausedText = new TextBlock
+            {
+                Text = "已暂停",
+                FontSize = 11,
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            pausedText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorTertiaryBrush");
+            titlePanel.Children.Add(pausedText);
+        }
+
+        var upButton = new Button
+        {
+            Content = "↑",
+            Width = 30,
+            Height = 28,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsEnabled = index > 0,
+            ToolTip = "上移",
+        };
+        upButton.Click += (_, _) => MoveDisplayOrderEntry(key, -1);
+        Grid.SetColumn(upButton, 3);
+
+        var downButton = new Button
+        {
+            Content = "↓",
+            Width = 30,
+            Height = 28,
+            Margin = new Thickness(6, 0, 0, 0),
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsEnabled = index < total - 1,
+            ToolTip = "下移",
+        };
+        downButton.Click += (_, _) => MoveDisplayOrderEntry(key, 1);
+        Grid.SetColumn(downButton, 4);
+
+        grid.Children.Add(grip);
+        grid.Children.Add(icon);
+        grid.Children.Add(titlePanel);
+        grid.Children.Add(upButton);
+        grid.Children.Add(downButton);
+        row.Child = grid;
+
+        row.PreviewMouseLeftButtonDown += OnOrderRowPreviewMouseLeftButtonDown;
+        row.PreviewMouseMove += OnOrderRowPreviewMouseMove;
+        row.PreviewMouseLeftButtonUp += OnOrderRowPreviewMouseLeftButtonUp;
+        row.DragOver += OnOrderRowDragOver;
+        row.DragLeave += OnOrderRowDragLeave;
+        row.Drop += OnOrderRowDrop;
+
+        return row;
+    }
+
+    private void OnOrderRowPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (QuotaDetailRows.IsInteractiveElement(e.OriginalSource as DependencyObject))
+        {
+            _dragStartPoint = null;
+            _dragSourceKey = null;
+            return;
+        }
+
+        if (sender is Border { Tag: QuotaEntryKey key })
+        {
+            _dragStartPoint = e.GetPosition(this);
+            _dragSourceKey = key;
+        }
+    }
+
+    private void OnOrderRowPreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        _dragStartPoint = null;
+        _dragSourceKey = null;
+    }
+
+    private void OnOrderRowPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed
+            || _dragStartPoint is not Point start
+            || _dragSourceKey is not QuotaEntryKey sourceKey
+            || sender is not Border row)
+        {
+            return;
+        }
+
+        Point current = e.GetPosition(this);
+        if (Math.Abs(current.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance
+            && Math.Abs(current.X - start.X) < SystemParameters.MinimumHorizontalDragDistance)
+        {
+            return;
+        }
+
+        _dragStartPoint = null;
+        _dragSourceKey = null;
+
+        var data = new DataObject(DisplayOrderDragFormat, sourceKey.ToStorageKey());
+
+        try
+        {
+            DragDrop.DoDragDrop(row, data, DragDropEffects.Move);
+        }
+        finally
+        {
+            ClearDragHighlight();
+        }
+    }
+
+    private void OnOrderRowDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DisplayOrderDragFormat) || sender is not Border row)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
+        e.Effects = DragDropEffects.Move;
+        e.Handled = true;
+
+        if (!ReferenceEquals(_dragHighlightRow, row))
+        {
+            ClearDragHighlight();
+            _dragHighlightRow = row;
+            row.SetResourceReference(Border.BorderBrushProperty, "AccentFillColorDefaultBrush");
+        }
+    }
+
+    private void OnOrderRowDragLeave(object sender, DragEventArgs e)
+    {
+        if (ReferenceEquals(_dragHighlightRow, sender))
+        {
+            ClearDragHighlight();
+        }
+    }
+
+    private void OnOrderRowDrop(object sender, DragEventArgs e)
+    {
+        ClearDragHighlight();
+
+        if (sender is not Border { Tag: QuotaEntryKey targetKey }
+            || e.Data.GetData(DisplayOrderDragFormat) is not string raw
+            || !QuotaEntryKey.TryParseStorageKey(raw, out QuotaEntryKey sourceKey))
+        {
+            return;
+        }
+
+        e.Handled = true;
+
+        if (sourceKey != targetKey)
+        {
+            ReorderDisplayOrderEntry(sourceKey, targetKey);
+        }
+    }
+
+    private void ClearDragHighlight()
+    {
+        if (_dragHighlightRow is Border row)
+        {
+            row.SetResourceReference(Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
+            _dragHighlightRow = null;
+        }
+    }
+
+    private void MoveDisplayOrderEntry(QuotaEntryKey key, int delta)
+    {
+        if (!_session.Settings.Island.AiQuota.MoveDisplayOrder(key, delta))
+        {
+            return;
+        }
+
+        ShowBridgeAction(_session.SaveAndApply());
+        FillFixedProviderBox();
+        RebuildDisplayOrderList();
+    }
+
+    private void ReorderDisplayOrderEntry(QuotaEntryKey sourceKey, QuotaEntryKey targetKey)
+    {
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        List<QuotaEntryKey> ordered = [.. quota.ResolveOrderedEntries(enabledOnly: false)];
+        int sourceIndex = ordered.IndexOf(sourceKey);
+        int targetIndex = ordered.IndexOf(targetKey);
+
+        if (sourceIndex < 0 || targetIndex < 0 || sourceIndex == targetIndex)
+        {
+            return;
+        }
+
+        ordered.RemoveAt(sourceIndex);
+        ordered.Insert(targetIndex, sourceKey);
+        quota.SetDisplayOrder(ordered);
+
+        ShowBridgeAction(_session.SaveAndApply());
+        FillFixedProviderBox();
+        RebuildDisplayOrderList();
     }
 
     private void UpdateBridgeStatus()
@@ -317,6 +697,13 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         {
             SettingsWindow.TryShowHint(this, text);
         }
+    }
+
+    private void OnGetExtensionClick(object sender, RoutedEventArgs e)
+    {
+        ShowBridgeAction(SettingsSession.TryOpenUrl(QuotaDetailRows.ExtensionGuideUrl)
+            ? "已用默认浏览器打开浏览器同步扩展说明页"
+            : $"无法自动打开浏览器，请手动访问 {QuotaDetailRows.ExtensionGuideUrl}");
     }
 
     private void OnInstallScriptClick(object sender, RoutedEventArgs e)
@@ -390,7 +777,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
 
         ShowBridgeAction(SettingsSession.TryOpenUrl(uri.AbsoluteUri)
-            ? "已打开配对页，篡改猴脚本会自动读取配对码完成配对"
+            ? "已打开配对页，浏览器同步扩展或篡改猴脚本会自动读取配对码完成配对"
             : "无法自动打开浏览器，请检查默认浏览器设置后重试");
     }
 
@@ -404,12 +791,13 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         auth.ResetToken();
 
-        // 取消配对后脚本无法连接，清空排队队列并重绘卡片以立即恢复刷新按钮。
+        // 取消配对后客户端无法连接，清空排队队列、浏览器账号发现缓存并重绘卡片以恢复按钮状态。
         _session.Coordinator?.ClearBridgeRefreshQueue();
+        _session.Coordinator?.ClearDiscoveredGoogleAccounts();
         UpdateBridgeStatus();
         RefreshAllCards();
 
-        ShowBridgeAction("已取消配对，脚本下次请求将提示重新配对；点击「一键配对」即可重新接入");
+        ShowBridgeAction("已取消配对，浏览器客户端下次请求将提示重新配对；点击「一键配对」即可重新接入");
     }
 
     private void OnBridgePortCommitted(object? sender, EventArgs e)
@@ -449,7 +837,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         UpdateBridgeStatus();
 
         ShowBridgeAction(_session.Coordinator?.BridgeServer is { IsRunning: true }
-            ? $"本地桥接端口已修改为 {port.ToString(CultureInfo.InvariantCulture)}，请在脚本设置页同步修改端口"
+            ? $"本地桥接端口已修改为 {port.ToString(CultureInfo.InvariantCulture)}，请在浏览器扩展或脚本设置中同步修改端口"
             : "新端口未能启动监听，请检查是否被其他程序占用");
     }
 
@@ -457,73 +845,105 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     {
         ProviderPanel.Children.Clear();
 
+        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        var activeGoogleIds = new HashSet<string>(StringComparer.Ordinal);
+        var activeEntryKeys = new HashSet<QuotaEntryKey>();
         int added = 0;
 
-        if (_session.Settings.Island.AiQuota.HasAnyAttachedGoogleProvider())
+        foreach (QuotaAccountConfig? account in quota.Accounts)
         {
-            GoogleAccountCard google = GetOrCreateGoogleCard();
-
-            // 先挂入可视树再刷新，使卡片内部提示可经 Window.GetWindow 找到宿主窗口。
-            ProviderPanel.Children.Add(google);
-            google.Refresh();
-            added++;
-        }
-
-        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
-        {
-            if (AiQuotaSettingsText.IsGoogleProvider(kind) || !HasAccount(kind))
+            if (account is null || account.Providers is null || account.Providers.Count == 0)
             {
                 continue;
             }
 
-            ProviderCard card = GetOrCreateCard(kind);
-            ProviderPanel.Children.Add(card);
-            card.Refresh();
-            added++;
+            string accountId = QuotaEntryKey.NormalizeAccountId(account.Id);
+
+            if (account.Family == QuotaAccountFamily.Google)
+            {
+                if (!activeGoogleIds.Add(accountId))
+                {
+                    continue;
+                }
+
+                GoogleAccountCard google = GetOrCreateGoogleCard(accountId);
+
+                // 先挂入可视树再刷新，使卡片内部提示可经 Window.GetWindow 找到宿主窗口。
+                ProviderPanel.Children.Add(google);
+                google.Refresh();
+                added++;
+                continue;
+            }
+
+            foreach (QuotaProviderBinding? binding in account.Providers)
+            {
+                if (binding is null)
+                {
+                    continue;
+                }
+
+                QuotaEntryKey entryKey = QuotaEntryKey.Create(accountId, binding.Provider);
+                if (!activeEntryKeys.Add(entryKey))
+                {
+                    continue;
+                }
+
+                ProviderCard card = GetOrCreateCard(entryKey);
+                ProviderPanel.Children.Add(card);
+                card.Refresh();
+                added++;
+            }
+        }
+
+        string[] staleGoogleIds = [.. _googleCards.Keys.Where(id => !activeGoogleIds.Contains(id))];
+        foreach (string staleId in staleGoogleIds)
+        {
+            if (_googleCards.Remove(staleId, out GoogleAccountCard? staleGoogle))
+            {
+                DetachGoogleCard(staleGoogle);
+            }
+        }
+
+        QuotaEntryKey[] staleEntries = [.. _cards.Keys.Where(key => !activeEntryKeys.Contains(key))];
+        foreach (QuotaEntryKey staleKey in staleEntries)
+        {
+            if (_cards.Remove(staleKey, out ProviderCard? staleCard))
+            {
+                DetachCard(staleCard);
+            }
         }
 
         EmptyStateCard.Visibility = added == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RebuildDisplayOrderList();
+        FillFixedProviderBox();
     }
 
-    private bool HasAccount(AiQuotaProviderKind kind)
+    private GoogleAccountCard GetOrCreateGoogleCard(string accountId)
     {
-        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-
-        if (quota.IsProviderAttached(kind) || quota.IsProviderEnabled(kind))
-        {
-            return true;
-        }
-
-        return kind == AiQuotaProviderKind.OpenCodeGo
-            && _session.HasSavedSecret(SecretSlots.OpenCodeGoApiKey);
-    }
-
-    private GoogleAccountCard GetOrCreateGoogleCard()
-    {
-        if (_googleCard is { } existing)
+        if (_googleCards.TryGetValue(accountId, out GoogleAccountCard? existing))
         {
             return existing;
         }
 
-        var card = new GoogleAccountCard(_session);
+        var card = new GoogleAccountCard(accountId, _session);
         card.EnabledChanged += OnCardEnabledChanged;
         card.AccountRemoved += OnGoogleAccountRemoved;
         card.ScopesChanged += OnGoogleScopesChanged;
-        _googleCard = card;
+        _googleCards.Add(accountId, card);
         return card;
     }
 
-    private ProviderCard GetOrCreateCard(AiQuotaProviderKind kind)
+    private ProviderCard GetOrCreateCard(QuotaEntryKey entryKey)
     {
-        if (_cards.TryGetValue(kind, out ProviderCard? existing))
+        if (_cards.TryGetValue(entryKey, out ProviderCard? existing))
         {
             return existing;
         }
 
-        var card = new ProviderCard(kind, AiQuotaSettingsText.ProviderName(kind), _session);
+        var card = new ProviderCard(entryKey, AiQuotaSettingsText.ProviderName(entryKey.Provider), _session);
         card.EnabledChanged += OnCardEnabledChanged;
         card.AccountRemoved += OnCardAccountRemoved;
-        _cards.Add(kind, card);
+        _cards.Add(entryKey, card);
         return card;
     }
 
@@ -534,7 +954,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             card.Refresh();
         }
 
-        _googleCard?.Refresh();
+        foreach (GoogleAccountCard google in _googleCards.Values)
+        {
+            google.Refresh();
+        }
     }
 
     private void DetachCard(ProviderCard card)
@@ -544,18 +967,12 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         card.Detach();
     }
 
-    private void DetachGoogleCard()
+    private void DetachGoogleCard(GoogleAccountCard google)
     {
-        if (_googleCard is not { } google)
-        {
-            return;
-        }
-
         google.EnabledChanged -= OnCardEnabledChanged;
         google.AccountRemoved -= OnGoogleAccountRemoved;
         google.ScopesChanged -= OnGoogleScopesChanged;
         google.Detach();
-        _googleCard = null;
     }
 
     private void OnCardEnabledChanged(object? sender, EventArgs e)
@@ -563,6 +980,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         if (!_session.IsClosed)
         {
             RefreshAllCards();
+            RebuildDisplayOrderList();
         }
     }
 
@@ -573,7 +991,12 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             return;
         }
 
-        DetachGoogleCard();
+        if (sender is GoogleAccountCard google)
+        {
+            DetachGoogleCard(google);
+            _googleCards.Remove(google.AccountId);
+        }
+
         RebuildCards();
     }
 
@@ -586,9 +1009,10 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         RebuildCards();
 
-        if (e.AddedProviders.Count > 0)
+        if (e.AddedEntries.Count > 0
+            && _googleCards.TryGetValue(e.AccountId, out GoogleAccountCard? googleCard))
         {
-            _googleCard?.QueueFirstRefresh(e.AddedProviders);
+            googleCard.QueueFirstRefresh(e.AddedEntries.Select(entry => entry.Provider));
         }
     }
 
@@ -602,7 +1026,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         if (sender is ProviderCard card)
         {
             DetachCard(card);
-            _cards.Remove(card.Kind);
+            _cards.Remove(card.EntryKey);
         }
 
         RebuildCards();
@@ -635,28 +1059,37 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
             return;
         }
 
-        // 即使未新增来源，仅改备注或摘除子服务时也需刷新列表展示。
+        // 即使未新增来源，仅改备注或调整子服务时也需刷新列表展示。
         Refresh();
 
-        var googleAdded = new List<AiQuotaProviderKind>();
+        var googleByAccount = new Dictionary<string, List<AiQuotaProviderKind>>(StringComparer.Ordinal);
 
-        foreach (AiQuotaProviderKind kind in dialog.AddedProviders)
+        foreach (QuotaEntryKey entry in dialog.AddedEntries)
         {
-            if (AiQuotaSettingsText.IsGoogleProvider(kind))
+            if (AiQuotaSettingsText.IsGoogleProvider(entry.Provider))
             {
-                googleAdded.Add(kind);
+                if (!googleByAccount.TryGetValue(entry.AccountId, out List<AiQuotaProviderKind>? providers))
+                {
+                    providers = [];
+                    googleByAccount[entry.AccountId] = providers;
+                }
+
+                providers.Add(entry.Provider);
                 continue;
             }
 
-            if (_cards.TryGetValue(kind, out ProviderCard? card))
+            if (_cards.TryGetValue(entry, out ProviderCard? card))
             {
                 _ = card.RefreshAsync();
             }
         }
 
-        if (googleAdded.Count > 0)
+        foreach (KeyValuePair<string, List<AiQuotaProviderKind>> pair in googleByAccount)
         {
-            _googleCard?.QueueFirstRefresh(googleAdded);
+            if (_googleCards.TryGetValue(pair.Key, out GoogleAccountCard? googleCard))
+            {
+                googleCard.QueueFirstRefresh(pair.Value);
+            }
         }
     }
 

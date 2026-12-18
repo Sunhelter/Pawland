@@ -14,10 +14,14 @@ public sealed record UserscriptQuotaIngestResult(
     string Provider,
     bool Succeeded,
     string Message,
-    AiQuotaSnapshot? Snapshot)
+    AiQuotaSnapshot? Snapshot,
+    string AccountId = QuotaEntryKey.DefaultAccountId)
 {
-    public static UserscriptQuotaIngestResult Reject(string provider, string message)
-        => new(false, provider, false, message, null);
+    public static UserscriptQuotaIngestResult Reject(
+        string provider,
+        string message,
+        string accountId = QuotaEntryKey.DefaultAccountId)
+        => new(false, provider, false, message, null, QuotaEntryKey.NormalizeAccountId(accountId));
 }
 
 /// <summary>
@@ -48,18 +52,20 @@ public sealed class UserscriptQuotaIngestor
             return UserscriptQuotaIngestResult.Reject(string.Empty, "请求正文为空。");
         }
 
+        string accountId = QuotaEntryKey.NormalizeAccountId(request.AccountId);
         string rawProvider = Limit(request.Provider?.Trim() ?? string.Empty, MaxProviderNameLength);
 
         if (rawProvider.Length == 0)
         {
-            return UserscriptQuotaIngestResult.Reject(string.Empty, "缺少 provider 字段。");
+            return UserscriptQuotaIngestResult.Reject(string.Empty, "缺少 provider 字段。", accountId);
         }
 
         if (!QuotaBridgeProtocol.TryParseProvider(rawProvider, out AiQuotaProviderKind kind))
         {
             return UserscriptQuotaIngestResult.Reject(
                 rawProvider,
-                $"不支持的额度来源「{rawProvider}」，请升级篡改猴脚本后重试。");
+                $"不支持的额度来源「{rawProvider}」，请升级篡改猴脚本后重试。",
+                accountId);
         }
 
         // 协议字段使用枚举名（脚本据此核对来源），面向用户的文案使用各来源的展示名。
@@ -71,12 +77,13 @@ public sealed class UserscriptQuotaIngestor
             // OpenCode Go 使用个人 API Key 直连刷新，不支持脚本推送。
             return UserscriptQuotaIngestResult.Reject(
                 providerName,
-                "OpenCode Go 使用个人 API Key 直连刷新，不支持通过篡改猴脚本同步。");
+                "OpenCode Go 使用个人 API Key 直连刷新，不支持通过篡改猴脚本同步。",
+                accountId);
         }
 
         if (request.StatusCode is int declared && declared is < 100 or > 599)
         {
-            return UserscriptQuotaIngestResult.Reject(providerName, "statusCode 必须是 100 到 599 之间的整数。");
+            return UserscriptQuotaIngestResult.Reject(providerName, "statusCode 必须是 100 到 599 之间的整数。", accountId);
         }
 
         DateTimeOffset fetchedAt = request.FetchedAt is DateTimeOffset value && value != default ? value : now;
@@ -89,19 +96,21 @@ public sealed class UserscriptQuotaIngestor
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return UserscriptQuotaIngestResult.Reject(providerName, $"解析 {displayName} 额度时出现异常，请稍后重试。");
+            return UserscriptQuotaIngestResult.Reject(providerName, $"解析 {displayName} 额度时出现异常，请稍后重试。", accountId);
         }
 
         if (snapshot is null)
         {
-            return UserscriptQuotaIngestResult.Reject(providerName, BuildMissingBodyMessage(kind));
+            return UserscriptQuotaIngestResult.Reject(providerName, BuildMissingBodyMessage(kind), accountId);
         }
+
+        snapshot.AccountId = accountId;
 
         string message = snapshot.Succeeded
             ? BuildSuccessMessage(displayName, snapshot)
             : snapshot.ErrorMessage ?? $"{displayName} 额度解析失败，请稍后重试。";
 
-        return new UserscriptQuotaIngestResult(true, providerName, snapshot.Succeeded, message, snapshot);
+        return new UserscriptQuotaIngestResult(true, providerName, snapshot.Succeeded, message, snapshot, accountId);
     }
 
     private static AiQuotaSnapshot? Parse(
