@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pawland 额度同步",
-  "version": "1.0.1.9",
+  "version": "1.0.2.1",
   "description": "在浏览器后台定时同步已登录站点的模型用量至 Pawland 灵动岛，支持多 Google 账号，Cookie 与会话令牌仅保留在浏览器中。",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -17,6 +17,11 @@
     "https://antigravity.google.com/*",
     "https://aicode.clients6.google.com/*",
     "https://stitch.google.com/*",
+    "https://flow.google.com/*",
+    "https://aistudio.google.com/*",
+    "https://alkalimakersuite-pa.clients6.google.com/*",
+    "https://cloudconsole-pa.clients6.google.com/*",
+    "https://payments.google.com/*",
     "https://www.workbuddy.cn/*",
     "https://*.codebuddy.cn/*",
     "https://platform.deepseek.com/*"
@@ -44,12 +49,21 @@
   "content_scripts": [
     {
       "matches": [
-        "http://127.0.0.1:*/pair*"
+        "http://127.0.0.1/pair*"
       ],
       "js": [
         "content/pair.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://127.0.0.1/settings*"
+      ],
+      "js": [
+        "content/settings.js"
+      ],
+      "run_at": "document_start"
     },
     {
       "matches": [
