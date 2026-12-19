@@ -412,4 +412,212 @@ public sealed class QuotaCyclePaceTests
         // 失败快照不输出节奏徽章
         Assert.Null(AiQuotaSettingsText.FormatCardPaceBadge(new AiQuotaSnapshot { Succeeded = false }, Now));
     }
+
+    [Fact]
+    public void FormatCardPaceBadge_EnforcesStrictPeriodPriorityAndOmitsBalanced()
+    {
+        // Weekly fast (delta +25) vs 5h fast (delta +50) -> Weekly 优先级高于 5h
+        var weeklyFast = new QuotaWindow
+        {
+            Label = "每周",
+            RemainingPercent = 25.0,
+            ResetsAt = Now.AddDays(3.5),
+        };
+        var strongerFiveHourFast = new QuotaWindow
+        {
+            Label = "滚动 5 小时",
+            RemainingPercent = 10.0,
+            ResetsAt = Now.AddHours(3),
+        };
+        var balancedWeekly = new QuotaWindow
+        {
+            Label = "每周",
+            RemainingPercent = 50.0,
+            ResetsAt = Now.AddDays(3.5),
+        };
+        var balancedFiveHour = new QuotaWindow
+        {
+            Label = "滚动 5 小时",
+            RemainingPercent = 50.0,
+            ResetsAt = Now.AddHours(2.5),
+        };
+        var relaxedWeekly = new QuotaWindow
+        {
+            Label = "每周",
+            RemainingPercent = 85.0,
+            ResetsAt = Now.AddDays(3.5),
+        };
+        var relaxedFiveHour = new QuotaWindow
+        {
+            Label = "滚动 5 小时",
+            RemainingPercent = 90.0,
+            ResetsAt = Now.AddHours(2),
+        };
+        var exhaustedWeekly = new QuotaWindow
+        {
+            Label = "每周",
+            RemainingPercent = 0.0,
+            ResetsAt = Now.AddDays(2),
+        };
+        var exhaustedFiveHour = new QuotaWindow
+        {
+            Label = "滚动 5 小时",
+            RemainingPercent = 0.0,
+            ResetsAt = Now.AddHours(1),
+        };
+
+        Assert.Equal(
+            new QuotaPaceBadge("周额度偏快", QuotaPaceLevel.Fast),
+            AiQuotaSettingsText.FormatCardPaceBadge(
+                new AiQuotaSnapshot { Provider = AiQuotaProviderKind.GeminiWeb, Succeeded = true, Windows = [strongerFiveHourFast, weeklyFast] },
+                Now));
+
+        Assert.Equal(
+            new QuotaPaceBadge("5 小时额度偏快", QuotaPaceLevel.Fast),
+            AiQuotaSettingsText.FormatCardPaceBadge(
+                new AiQuotaSnapshot { Provider = AiQuotaProviderKind.GeminiWeb, Succeeded = true, Windows = [balancedWeekly, strongerFiveHourFast] },
+                Now));
+
+        Assert.Equal(
+            new QuotaPaceBadge("周额度充裕 · 可多用", QuotaPaceLevel.Relaxed),
+            AiQuotaSettingsText.FormatCardPaceBadge(
+                new AiQuotaSnapshot { Provider = AiQuotaProviderKind.GeminiWeb, Succeeded = true, Windows = [relaxedFiveHour, relaxedWeekly] },
+                Now));
+
+        Assert.Equal(
+            new QuotaPaceBadge("5 小时额度充裕 · 可多用", QuotaPaceLevel.Relaxed),
+            AiQuotaSettingsText.FormatCardPaceBadge(
+                new AiQuotaSnapshot { Provider = AiQuotaProviderKind.GeminiWeb, Succeeded = true, Windows = [balancedWeekly, relaxedFiveHour] },
+                Now));
+
+        Assert.Null(
+            AiQuotaSettingsText.FormatCardPaceBadge(
+                new AiQuotaSnapshot { Provider = AiQuotaProviderKind.GeminiWeb, Succeeded = true, Windows = [balancedWeekly, balancedFiveHour] },
+                Now));
+
+        Assert.Equal(
+            new QuotaPaceBadge("周额度已用尽", QuotaPaceLevel.Exhausted),
+            AiQuotaSettingsText.FormatCardPaceBadge(
+                new AiQuotaSnapshot { Provider = AiQuotaProviderKind.GeminiWeb, Succeeded = true, Windows = [exhaustedFiveHour, exhaustedWeekly] },
+                Now));
+
+        // Stitch 每日窗口有周期进度且均衡时，不回退到「积分制 · 每日重置」
+        var stitchBalanced = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.StitchWeb,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = StitchWebQuotaProvider.DailyCreditsLabel,
+                    RemainingPercent = 50.0,
+                    ResetsAt = Now.AddHours(12),
+                },
+            ],
+        };
+        Assert.Null(AiQuotaSettingsText.FormatCardPaceBadge(stitchBalanced, Now));
+    }
+
+    [Fact]
+    public void FormatCardPaceBadge_BalanceProviders_HighlightsExpiringSoonOnlyWhenPositive()
+    {
+        var workBuddyExpiring = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 75.5,
+                    Unit = WorkBuddyQuotaProvider.CreditUnit,
+                    ResetsAt = Now.AddDays(3),
+                },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 500.0,
+                    Unit = WorkBuddyQuotaProvider.CreditUnit,
+                },
+            ],
+        };
+        Assert.Equal(
+            new QuotaPaceBadge("7 天内过期 75.5分", QuotaPaceLevel.Fast),
+            AiQuotaSettingsText.FormatCardPaceBadge(workBuddyExpiring, Now));
+
+        var workBuddyZero = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 0.0,
+                    Unit = WorkBuddyQuotaProvider.CreditUnit,
+                },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 500.0,
+                    Unit = WorkBuddyQuotaProvider.CreditUnit,
+                },
+            ],
+        };
+        Assert.Null(AiQuotaSettingsText.FormatCardPaceBadge(workBuddyZero, Now));
+
+        var billingExpiringWindow = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
+                    RemainingAmount = 40.0,
+                    Unit = "$",
+                    ResetsAt = Now.AddDays(3),
+                },
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 8.0,
+                    Unit = "$",
+                    ResetsAt = Now.AddDays(3),
+                },
+            ],
+        };
+        Assert.Equal(
+            new QuotaPaceBadge("7 天内过期 $8.00", QuotaPaceLevel.Fast),
+            AiQuotaSettingsText.FormatCardPaceBadge(billingExpiringWindow, Now));
+
+        var billingLater = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
+                    RemainingAmount = 40.0,
+                    Unit = "$",
+                    ResetsAt = Now.AddDays(15),
+                },
+            ],
+        };
+        Assert.Null(AiQuotaSettingsText.FormatCardPaceBadge(billingLater, Now));
+
+        var deepSeek = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.DeepSeekWeb,
+            Succeeded = true,
+            Windows = [new QuotaWindow { Label = "充值余额", RemainingAmount = 50.0, Unit = "CNY" }],
+        };
+        Assert.Null(AiQuotaSettingsText.FormatCardPaceBadge(deepSeek, Now));
+    }
 }

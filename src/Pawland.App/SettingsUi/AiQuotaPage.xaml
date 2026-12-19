@@ -307,14 +307,15 @@
                                             VerticalAlignment="Center"
                                             Click="OnInstallScriptClick"
                                             Content="安装脚本" />
-                                    <Button x:Name="ScriptSettingsButton"
+                                    <Button x:Name="ManageBrowserAccountsButton"
                                             Height="34"
-                                            MinWidth="88"
+                                            MinWidth="112"
                                             Margin="8,0,0,0"
                                             Padding="12,3"
                                             VerticalAlignment="Center"
-                                            Click="OnScriptSettingsClick"
-                                            Content="脚本设置" />
+                                            Click="OnManageBrowserAccountsClick"
+                                            Content="管理浏览器账号"
+                                            ToolTip="前往浏览器配置页管理 Google、WorkBuddy 与 DeepSeek 账号" />
                                 </StackPanel>
                             </Grid>
                         </Border>

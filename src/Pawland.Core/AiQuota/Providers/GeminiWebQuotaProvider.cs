@@ -45,6 +45,10 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
 
     private const string TierOnePlanName = "AI Pro";
 
+    private const string TierTwoPlanName = "AI Ultra";
+
+    private const string PlusPlanName = "AI Plus";
+
     public AiQuotaProviderKind Kind => AiQuotaProviderKind.GeminiWeb;
 
     public string DisplayName => "Gemini";
@@ -375,7 +379,28 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             return string.Empty;
         }
 
-        return string.Equals(tier.GetString(), "TIER1", StringComparison.Ordinal) ? TierOnePlanName : string.Empty;
+        string normalized = (tier.GetString() ?? string.Empty).Trim().ToUpperInvariant();
+        if (normalized.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        if (normalized is "TIER2" or "TIER_2" || normalized.Contains("ULTRA", StringComparison.Ordinal))
+        {
+            return TierTwoPlanName;
+        }
+
+        if (normalized is "TIER1" or "TIER_1" || normalized.Contains("PRO", StringComparison.Ordinal))
+        {
+            return TierOnePlanName;
+        }
+
+        if (normalized.Contains("PLUS", StringComparison.Ordinal))
+        {
+            return PlusPlanName;
+        }
+
+        return string.Empty;
     }
 
     private static IEnumerable<JsonElement> EnumerateItems(JsonElement root)

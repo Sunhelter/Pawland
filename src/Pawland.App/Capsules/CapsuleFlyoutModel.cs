@@ -2,7 +2,9 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
+using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
+using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using WeatherKind = Pawland.Core.Capsules.WeatherCondition;
 
@@ -245,7 +247,8 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             return;
         }
 
-        bool degraded = weather.IsStale || !string.IsNullOrWhiteSpace(weather.ErrorMessage);
+        bool expired = weather.IsExpiredAt(now);
+        bool degraded = expired || !string.IsNullOrWhiteSpace(weather.ErrorMessage);
 
         WeatherIcon = WeatherIcons.For(weather.Condition);
         WeatherTemperature = CapsuleSummary.FormatWeatherTemperature(weather);
@@ -259,7 +262,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         HumidityValue = CapsuleSummary.FormatHumidity(weather);
         WeatherOpacity = degraded ? StaleOpacity : 1.0;
 
-        string status = StatusText(weather.FetchedAt, weather.IsStale, weather.ErrorMessage, now, markExpired: false);
+        string status = StatusText(weather.FetchedAt, expired, weather.ErrorMessage, now, markExpired: false);
         WeatherStatus = status;
         WeatherStatusVisible = status.Length > 0;
     }
@@ -400,9 +403,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     {
         BalanceSummary? summary = CapsuleSummary.ResolveBalanceSummary(snapshot);
         bool expired = snapshot.IsExpiredAt(now);
-        string expiringDetail = summary is BalanceSummary detailInfo && detailInfo.ExpiringSoonAmount is double expiring
-            ? string.Concat("7 天内过期：", CapsuleSummary.FormatAmount(expiring, detailInfo.Unit))
-            : string.Empty;
+        (string detailText, bool detailIsCaution) = ResolveBalanceDetail(snapshot, summary, now);
 
         return new BentoCardModel
         {
@@ -415,12 +416,78 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
                 ? CapsuleSummary.FormatAmount(value.Amount, value.Unit)
                 : CapsuleSummary.AiPlaceholder,
             ValueLabel = summary is BalanceSummary info ? info.Label : "账户余额",
-            DetailText = expiringDetail,
-            DetailIsCaution = summary is BalanceSummary cautionInfo && cautionInfo.ExpiringSoonAmount is > 0.0,
+            DetailText = detailText,
+            DetailIsCaution = detailIsCaution,
             Status = BuildSourceStatus(snapshot, now),
             CardOpacity = expired ? StaleOpacity : 1.0,
             ToolTip = CapsuleSummary.FormatAiTooltip(snapshot, now),
         };
+    }
+
+    private static (string Text, bool IsCaution) ResolveBalanceDetail(
+        AiQuotaSnapshot snapshot,
+        BalanceSummary? summary,
+        DateTimeOffset now)
+    {
+        if (summary is BalanceSummary detailInfo && detailInfo.ExpiringSoonAmount is double expiring)
+        {
+            return (
+                string.Concat("7 天内过期：", CapsuleSummary.FormatAmount(expiring, detailInfo.Unit)),
+                expiring > 0.0);
+        }
+
+        IReadOnlyList<QuotaWindow> windows = snapshot.VisibleWindows();
+        if (snapshot.Provider == AiQuotaProviderKind.GoogleFlowWeb)
+        {
+            foreach (QuotaWindow window in windows)
+            {
+                if (window?.RemainingAmount is double remaining && double.IsFinite(remaining))
+                {
+                    return (QuotaDetailRows.FormatResetOrExpiryCompact(window, now), false);
+                }
+            }
+
+            return (string.Empty, false);
+        }
+
+        if (snapshot.Provider == AiQuotaProviderKind.AiStudioBillingWeb)
+        {
+            bool showingSpend = summary is BalanceSummary info
+                && string.Equals(info.Label, AiStudioBillingWebQuotaProvider.MonthlySpendLabel, StringComparison.Ordinal);
+
+            if (!showingSpend)
+            {
+                foreach (QuotaWindow window in windows)
+                {
+                    if (window is not null
+                        && string.Equals(window.Label, AiStudioBillingWebQuotaProvider.MonthlySpendLabel, StringComparison.Ordinal)
+                        && window.UsedAmount is double spend
+                        && double.IsFinite(spend))
+                    {
+                        return (
+                            string.Concat(
+                                AiStudioBillingWebQuotaProvider.MonthlySpendLabel,
+                                " ",
+                                CapsuleSummary.FormatAmount(spend, window.Unit)),
+                            false);
+                    }
+                }
+            }
+
+            foreach (QuotaWindow window in windows)
+            {
+                if (window?.RemainingAmount is double remaining && double.IsFinite(remaining))
+                {
+                    string expiry = QuotaDetailRows.FormatWindowCountdown(window, now);
+                    bool caution = window.ResetsAt is DateTimeOffset expiresAt
+                        && expiresAt > now
+                        && expiresAt - now <= TimeSpan.FromDays(7);
+                    return (expiry, caution);
+                }
+            }
+        }
+
+        return (string.Empty, false);
     }
 
     // 两档并列展示，缺失的一档不占位。
@@ -512,7 +579,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         if (weather is not null)
         {
             total++;
-            if (weather.IsStale || !string.IsNullOrWhiteSpace(weather.ErrorMessage))
+            if (weather.IsExpiredAt(now) || !string.IsNullOrWhiteSpace(weather.ErrorMessage))
             {
                 staleCount++;
             }

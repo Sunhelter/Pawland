@@ -171,6 +171,173 @@ public sealed class CapsuleSummaryTests
     }
 
     [Fact]
+    public void FormatAiSlot_FlowAndAiStudioBilling_UsesAmountNotPercentage()
+    {
+        var flow = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GoogleFlowWeb,
+            DisplayName = "Google Flow",
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = GoogleFlowWebQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 10050.0,
+                    Unit = GoogleFlowWebQuotaProvider.CreditsUnit,
+                },
+            ],
+        };
+        Assert.Equal("10,050 点", CapsuleSummary.FormatAiSlot(flow));
+
+        var billingWithCredit = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            DisplayName = "Gemini API",
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
+                    RemainingAmount = 4.70,
+                    UsedAmount = 5.30,
+                    TotalAmount = 10.00,
+                    RemainingPercent = 47.0,
+                    Unit = "$",
+                },
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.MonthlySpendLabel,
+                    UsedAmount = 0.0,
+                    Unit = "$",
+                },
+            ],
+        };
+        Assert.Equal("$4.70", CapsuleSummary.FormatAiSlot(billingWithCredit));
+
+        var billingSpendOnly = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            DisplayName = "Gemini API",
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.MonthlySpendLabel,
+                    UsedAmount = 0.0,
+                    Unit = "$",
+                },
+            ],
+        };
+        Assert.Equal("$0.00", CapsuleSummary.FormatAiSlot(billingSpendOnly));
+    }
+
+    [Fact]
+    public void ResolveBalanceSummary_AiStudioBillingWeb_ResolvesAvailableBalanceAndCarriesExpiring()
+    {
+        var unified = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            DisplayName = "Gemini API",
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 8.0,
+                    TotalAmount = 10.0,
+                    Unit = "$",
+                    ResetsAt = Now.AddDays(3),
+                },
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
+                    RemainingAmount = 45.0,
+                    TotalAmount = 55.0,
+                    RemainingPercent = 81.8182,
+                    Unit = "$",
+                },
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.OtherCreditsLabel,
+                    RemainingAmount = 300.0,
+                    Unit = "$",
+                },
+            ],
+        };
+
+        BalanceSummary? summary = CapsuleSummary.ResolveBalanceSummary(unified);
+        Assert.NotNull(summary);
+        Assert.Equal(45.0, summary.Value.Amount, 6);
+        Assert.Equal("$", summary.Value.Unit);
+        Assert.Equal(AiStudioBillingWebQuotaProvider.AvailableBalanceLabel, summary.Value.Label);
+        Assert.Equal(8.0, summary.Value.ExpiringSoonAmount!.Value, 6);
+        Assert.Equal("$45.00", CapsuleSummary.FormatAiSlot(unified));
+        Assert.Contains("7 天内过期 $8.00", CapsuleSummary.FormatAiTooltip(unified, Now), StringComparison.Ordinal);
+
+        // 兼容旧缓存快照中仍带「可用赠金」标签的窗口，并跳过「其他赠金」与「7 天内过期余额」。
+        var legacyCached = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 4.0,
+                    Unit = "$",
+                },
+                new QuotaWindow
+                {
+                    Label = "可用赠金",
+                    RemainingAmount = 25.0,
+                    Unit = "$",
+                },
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.OtherCreditsLabel,
+                    RemainingAmount = 300.0,
+                    Unit = "$",
+                },
+            ],
+        };
+        BalanceSummary? legacySummary = CapsuleSummary.ResolveBalanceSummary(legacyCached);
+        Assert.NotNull(legacySummary);
+        Assert.Equal(25.0, legacySummary.Value.Amount, 6);
+        Assert.Equal(AiStudioBillingWebQuotaProvider.AvailableBalanceLabel, legacySummary.Value.Label);
+        Assert.Equal(4.0, legacySummary.Value.ExpiringSoonAmount!.Value, 6);
+
+        var otherOnly = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.OtherCreditsLabel,
+                    RemainingAmount = 300.0,
+                    Unit = "$",
+                },
+            ],
+        };
+        BalanceSummary? otherSummary = CapsuleSummary.ResolveBalanceSummary(otherOnly);
+        Assert.NotNull(otherSummary);
+        Assert.Equal(300.0, otherSummary.Value.Amount, 6);
+        Assert.Equal(AiStudioBillingWebQuotaProvider.OtherCreditsLabel, otherSummary.Value.Label);
+    }
+
+    [Fact]
     public void FormatAiSlot_StaleSnapshot_StillShowsLastKnownValue()
     {
         var snapshot = new AiQuotaSnapshot
@@ -491,9 +658,12 @@ public sealed class CapsuleSummaryTests
     [Theory]
     [InlineData(AiQuotaProviderKind.WorkBuddy, true)]
     [InlineData(AiQuotaProviderKind.DeepSeekWeb, true)]
+    [InlineData(AiQuotaProviderKind.GoogleFlowWeb, true)]
+    [InlineData(AiQuotaProviderKind.AiStudioBillingWeb, true)]
     [InlineData(AiQuotaProviderKind.GeminiWeb, false)]
     [InlineData(AiQuotaProviderKind.OpenCodeGo, false)]
     [InlineData(AiQuotaProviderKind.AntigravityWeb, false)]
+    [InlineData(AiQuotaProviderKind.StitchWeb, false)]
     public void IsBalanceProvider_MatchesDisplayKind(AiQuotaProviderKind kind, bool expected)
         => Assert.Equal(expected, CapsuleSummary.IsBalanceProvider(kind));
 
@@ -502,6 +672,13 @@ public sealed class CapsuleSummaryTests
     {
         Assert.Equal("¥24.5", CapsuleSummary.FormatAmount(24.5, "CNY"));
         Assert.Equal("$8", CapsuleSummary.FormatAmount(8.0, "USD"));
+        Assert.Equal("$4.70", CapsuleSummary.FormatAmount(4.7, "$"));
+        Assert.Equal("$10.00", CapsuleSummary.FormatAmount(10.0, "$"));
+        Assert.Equal("$0.00", CapsuleSummary.FormatAmount(0.0, "$"));
+        Assert.Equal("¥12.50", CapsuleSummary.FormatAmount(12.5, "¥"));
+        Assert.Equal("€3.00", CapsuleSummary.FormatAmount(3.0, "€"));
+        Assert.Equal("£1.25", CapsuleSummary.FormatAmount(1.25, "£"));
+        Assert.Equal("10,050 点", CapsuleSummary.FormatAmount(10050.0, "点"));
         Assert.Equal("1,280分", CapsuleSummary.FormatAmount(1280.0, "积分"));
         Assert.Equal("37 次", CapsuleSummary.FormatAmount(37.0, "次"));
         Assert.Equal(CapsuleSummary.AiPlaceholder, CapsuleSummary.FormatAmount(double.NaN, "CNY"));

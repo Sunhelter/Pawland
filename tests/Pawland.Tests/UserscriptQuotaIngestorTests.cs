@@ -50,6 +50,28 @@ public sealed class UserscriptQuotaIngestorTests
         [["wrb.fr","N5xENe","[null,null,null,null,null,null,null,null,65,400,null,10000000,null,null,null,null,1,1]",null,null,null,"generic"]]
         """;
 
+    private const string GoogleFlowBody =
+        """
+        )]}'
+
+        96
+        [["wrb.fr","nzlxg","[10050,true,1,3,null,100,[1796800000]]",null,null,null,"generic"]]
+        """;
+
+    private const string AiStudioCreditsBody =
+        """
+        )]}'
+        [[
+          ["grant-1",null,["USD","10"],["USD","5",300000000],["USD","4",700000000],null,[1],null,["1798000000"]]
+        ]]
+        """;
+
+    private const string AiStudioCostBody =
+        """
+        )]}'
+        [[["费用","$5.30"],["节省的费用","-$5.30"],["总费用","$0.00"]]]
+        """;
+
     private readonly UserscriptQuotaIngestor _ingestor = new();
 
     [Fact]
@@ -204,6 +226,8 @@ public sealed class UserscriptQuotaIngestorTests
     [InlineData("AntigravityWeb", 401)]
     [InlineData("DeepSeekWeb", 403)]
     [InlineData("StitchWeb", 401)]
+    [InlineData("GoogleFlowWeb", 401)]
+    [InlineData("AiStudioBillingWeb", 403)]
     public void Dispatch_SessionRejectedStatus_GuidesUserBackToBrowser(string provider, int statusCode)
     {
         UserscriptQuotaIngestResult result = _ingestor.Dispatch(
@@ -232,6 +256,8 @@ public sealed class UserscriptQuotaIngestorTests
     [InlineData("WorkBuddy")]
     [InlineData("DeepSeekWeb")]
     [InlineData("StitchWeb")]
+    [InlineData("GoogleFlowWeb")]
+    [InlineData("AiStudioBillingWeb")]
     public void Dispatch_RateLimitedStatus_ReportsRetryLater(string provider)
     {
         UserscriptQuotaIngestResult result = _ingestor.Dispatch(
@@ -320,6 +346,142 @@ public sealed class UserscriptQuotaIngestorTests
         Assert.False(result.Accepted);
         Assert.Null(result.Snapshot);
         Assert.Contains("body", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Dispatch_GoogleFlowWeb_ReusesBatchExecuteParser()
+    {
+        UserscriptQuotaIngestResult result = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "GoogleFlowWeb",
+                Body = GoogleFlowBody,
+            },
+            Now);
+
+        Assert.True(result.Accepted);
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal("GoogleFlowWeb", result.Provider);
+
+        AiQuotaSnapshot snapshot = Assert.IsType<AiQuotaSnapshot>(result.Snapshot);
+        Assert.Equal(AiQuotaProviderKind.GoogleFlowWeb, snapshot.Provider);
+        Assert.Equal("Google Flow", snapshot.DisplayName);
+        Assert.Equal("AI Ultra", snapshot.PlanName);
+
+        QuotaWindow window = Assert.Single(snapshot.Windows);
+        Assert.Equal(GoogleFlowWebQuotaProvider.RemainingCreditsLabel, window.Label);
+        Assert.Equal(10050.0, window.RemainingAmount!.Value, 6);
+        Assert.Equal("点", window.Unit);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1796800000), window.ResetsAt);
+    }
+
+    [Fact]
+    public void Dispatch_AiStudioBillingWeb_ParsesCreditsAndCostBody()
+    {
+        UserscriptQuotaIngestResult result = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "AiStudioBillingWeb",
+                Body = AiStudioCreditsBody,
+                CostBody = AiStudioCostBody,
+            },
+            Now);
+
+        Assert.True(result.Accepted);
+        Assert.True(result.Succeeded, result.Message);
+        Assert.Equal("AiStudioBillingWeb", result.Provider);
+
+        AiQuotaSnapshot snapshot = Assert.IsType<AiQuotaSnapshot>(result.Snapshot);
+        Assert.Equal(AiQuotaProviderKind.AiStudioBillingWeb, snapshot.Provider);
+        Assert.Equal("Gemini API", snapshot.DisplayName);
+        Assert.Equal(2, snapshot.Windows.Count);
+
+        Assert.Equal(AiStudioBillingWebQuotaProvider.AvailableBalanceLabel, snapshot.Windows[0].Label);
+        Assert.Equal(4.70, snapshot.Windows[0].RemainingAmount!.Value, 6);
+        Assert.Equal(10.00, snapshot.Windows[0].TotalAmount!.Value, 6);
+        Assert.Equal("$", snapshot.Windows[0].Unit);
+
+        Assert.Equal(AiStudioBillingWebQuotaProvider.MonthlySpendLabel, snapshot.Windows[1].Label);
+        Assert.Equal(0.0, snapshot.Windows[1].UsedAmount!.Value, 6);
+        Assert.Equal("账面 $5.30 · 抵扣 $5.30", snapshot.Windows[1].ResetInText);
+    }
+
+    [Fact]
+    public void Dispatch_AiStudioBillingWeb_FlowsPrepayBodyAndAllowsEmptyCreditsBody()
+    {
+        UserscriptQuotaIngestResult withAll = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "AiStudioBillingWeb",
+                Body = AiStudioCreditsBody,
+                CostBody = AiStudioCostBody,
+                PrepayBody = """{"headline":"$5.00"}""",
+            },
+            Now);
+
+        Assert.True(withAll.Accepted);
+        Assert.True(withAll.Succeeded, withAll.Message);
+        AiQuotaSnapshot fullSnapshot = Assert.IsType<AiQuotaSnapshot>(withAll.Snapshot);
+        Assert.Equal(2, fullSnapshot.Windows.Count);
+        Assert.Equal(AiStudioBillingWebQuotaProvider.AvailableBalanceLabel, fullSnapshot.Windows[0].Label);
+        Assert.Equal(9.70, fullSnapshot.Windows[0].RemainingAmount!.Value, 6);
+        Assert.Equal(15.0, fullSnapshot.Windows[0].TotalAmount!.Value, 6);
+        Assert.Equal(AiStudioBillingWebQuotaProvider.MonthlySpendLabel, fullSnapshot.Windows[1].Label);
+
+        UserscriptQuotaIngestResult prepayOnly = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "AiStudioBillingWeb",
+                Body = "   ",
+                PrepayBody = """{"amount":5.0,"currency":"USD"}""",
+            },
+            Now);
+
+        Assert.True(prepayOnly.Accepted);
+        Assert.True(prepayOnly.Succeeded, prepayOnly.Message);
+        AiQuotaSnapshot prepaySnapshot = Assert.IsType<AiQuotaSnapshot>(prepayOnly.Snapshot);
+        QuotaWindow prepayWindow = Assert.Single(prepaySnapshot.Windows);
+        Assert.Equal(AiStudioBillingWebQuotaProvider.AvailableBalanceLabel, prepayWindow.Label);
+        Assert.Equal(5.0, prepayWindow.RemainingAmount!.Value, 6);
+
+        UserscriptQuotaIngestResult costOnly = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "AiStudioBillingWeb",
+                Body = null,
+                CostBody = AiStudioCostBody,
+            },
+            Now);
+
+        Assert.True(costOnly.Accepted);
+        Assert.True(costOnly.Succeeded, costOnly.Message);
+        Assert.Single(Assert.IsType<AiQuotaSnapshot>(costOnly.Snapshot).Windows);
+
+        UserscriptQuotaIngestResult missingAll = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "AiStudioBillingWeb",
+                Body = "  ",
+                CostBody = "",
+                PrepayBody = null,
+            },
+            Now);
+
+        Assert.False(missingAll.Accepted);
+        Assert.Null(missingAll.Snapshot);
+
+        UserscriptQuotaIngestResult http401WithPrepay = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                Provider = "AiStudioBillingWeb",
+                StatusCode = 401,
+                PrepayBody = """{"headline":"$5.00"}""",
+            },
+            Now);
+
+        Assert.True(http401WithPrepay.Accepted);
+        Assert.False(http401WithPrepay.Succeeded);
+        Assert.Contains("重新登录", http401WithPrepay.Message, StringComparison.Ordinal);
     }
 
     [Theory]

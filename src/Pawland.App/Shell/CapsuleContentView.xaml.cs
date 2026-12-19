@@ -85,7 +85,8 @@ internal sealed partial class CapsuleContentView : UserControl
         }
 
         bool carousel = displayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
-        CarouselSlot.Visibility = carousel ? Visibility.Visible : Visibility.Collapsed;
+        CarouselSlotHost.MaxWidth = Math.Max(0.0, AiSlot.Width - CapsuleLayout.AiStaleDotWidth);
+        CarouselSlotHost.Visibility = carousel ? Visibility.Visible : Visibility.Collapsed;
         SpreadSlot.Visibility = carousel ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -205,11 +206,12 @@ internal sealed partial class CapsuleContentView : UserControl
 
     private void UpdateWeather(WeatherSnapshot? weather)
     {
+        DateTimeOffset now = DateTimeOffset.Now;
         WeatherGlyphPath.Data = WeatherIcons.For(weather?.Condition ?? WeatherCondition.Unknown);
         WeatherTemperatureText.Text = CapsuleSummary.FormatCapsuleTemperature(weather);
-        WeatherSlot.ToolTip = BuildWeatherTooltip(weather);
+        WeatherSlot.ToolTip = BuildWeatherTooltip(weather, now);
 
-        bool stale = weather is null || weather.IsStale || !string.IsNullOrWhiteSpace(weather.ErrorMessage);
+        bool stale = weather is null || weather.IsExpiredAt(now) || !string.IsNullOrWhiteSpace(weather.ErrorMessage);
         WeatherSlot.Opacity = stale ? StaleOpacity : 1.0;
         WeatherStaleDot.Visibility = stale ? Visibility.Visible : Visibility.Hidden;
     }
@@ -655,7 +657,7 @@ internal sealed partial class CapsuleContentView : UserControl
     }
 
     // 城市取末级地名，过期补缓存时间。
-    private static string BuildWeatherTooltip(WeatherSnapshot? weather)
+    private static string BuildWeatherTooltip(WeatherSnapshot? weather, DateTimeOffset now)
     {
         if (weather is null)
         {
@@ -670,11 +672,11 @@ internal sealed partial class CapsuleContentView : UserControl
             ? string.Concat(city, " ", temperature)
             : string.Concat(city, " · ", condition, " ", temperature);
 
-        if (weather.IsStale || !string.IsNullOrWhiteSpace(weather.ErrorMessage))
+        if (weather.IsExpiredAt(now) || !string.IsNullOrWhiteSpace(weather.ErrorMessage))
         {
             string time = weather.FetchedAt == default
                 ? string.Empty
-                : AiQuotaSettingsText.FormatTimestamp(weather.FetchedAt, DateTimeOffset.Now);
+                : AiQuotaSettingsText.FormatTimestamp(weather.FetchedAt, now);
 
             return string.IsNullOrEmpty(time)
                 ? string.Concat(head, "（数据已过期）")

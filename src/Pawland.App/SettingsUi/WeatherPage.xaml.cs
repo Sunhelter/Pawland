@@ -684,7 +684,7 @@ internal sealed partial class WeatherPage : UserControl, ISettingsPage
 
         string suffix = !string.IsNullOrWhiteSpace(snapshot.ErrorMessage)
             ? string.Concat(" · ", snapshot.ErrorMessage.TrimEnd('。'), "（缓存于 ", time, "）")
-            : snapshot.IsStale
+            : snapshot.IsExpiredAt(DateTimeOffset.Now)
                 ? string.Concat(" · 缓存于 ", time)
                 : string.Concat(" · 更新于 ", time);
 

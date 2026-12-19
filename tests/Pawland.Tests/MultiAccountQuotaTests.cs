@@ -694,4 +694,324 @@ public sealed class MultiAccountQuotaTests : IDisposable
         AiQuotaSettings sanitized = store.Load().Island.AiQuota;
         Assert.Null(sanitized.FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId)?.AvatarUrl);
     }
+
+    [Fact]
+    public void ReplaceBridgeAccounts_PreservesOpenCodeGoMaintainsDisplayOrderAndCapsAt20()
+    {
+        var quota = new AiQuotaSettings();
+
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.OpenCodeGo,
+            Label = "主 API Key",
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.OpenCodeGo, Enabled = true }],
+        });
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_api2",
+            Family = QuotaAccountFamily.OpenCodeGo,
+            Label = "备用 API Key",
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.OpenCodeGo, Enabled = false }],
+        });
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_old",
+            Family = QuotaAccountFamily.Google,
+            Label = "旧 Google",
+            Providers =
+            [
+                new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true },
+                new QuotaProviderBinding { Provider = AiQuotaProviderKind.StitchWeb, Enabled = true },
+            ],
+        });
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.WorkBuddy,
+            Label = "保留 WorkBuddy",
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.WorkBuddy, Enabled = true }],
+        });
+
+        QuotaEntryKey openCodeDefault = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.OpenCodeGo);
+        QuotaEntryKey openCodeSecond = QuotaEntryKey.Create("acc_api2", AiQuotaProviderKind.OpenCodeGo);
+        QuotaEntryKey oldGemini = QuotaEntryKey.Create("acc_old", AiQuotaProviderKind.GeminiWeb);
+        QuotaEntryKey oldStitch = QuotaEntryKey.Create("acc_old", AiQuotaProviderKind.StitchWeb);
+        QuotaEntryKey workBuddyKey = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.WorkBuddy);
+        quota.SetDisplayOrder([oldGemini, openCodeDefault, workBuddyKey, oldStitch, openCodeSecond]);
+
+        IReadOnlyList<QuotaEntryKey> removed = quota.ReplaceBridgeAccounts(
+        [
+            // 非桥接家族、空来源与跨家族错配来源均应过滤。
+            new QuotaAccountConfig
+            {
+                Id = "acc_should_ignore",
+                Family = QuotaAccountFamily.OpenCodeGo,
+                Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.OpenCodeGo, Enabled = true }],
+            },
+            new QuotaAccountConfig
+            {
+                Id = "acc_empty_providers",
+                Family = QuotaAccountFamily.Google,
+                Providers = [],
+            },
+            new QuotaAccountConfig
+            {
+                Id = QuotaEntryKey.DefaultAccountId,
+                Family = QuotaAccountFamily.WorkBuddy,
+                Label = "更新后 WorkBuddy",
+                Providers =
+                [
+                    new QuotaProviderBinding { Provider = AiQuotaProviderKind.WorkBuddy, Enabled = false },
+                    new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true },
+                ],
+            },
+            // 同家族重复规范化 Id 去重：保留首项。
+            new QuotaAccountConfig
+            {
+                Id = " acc_new ",
+                Family = QuotaAccountFamily.Google,
+                Label = "  超长备注测试超过二十四个字符将被安全截断在这里用于验证上限  ",
+                GoogleEmail = "  new@example.com  ",
+                GoogleAuthUser = 3,
+                AvatarUrl = "https://lh3.googleusercontent.com/a/new-avatar=s96-c",
+                Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+            },
+            new QuotaAccountConfig
+            {
+                Id = "acc_new",
+                Family = QuotaAccountFamily.Google,
+                Label = "重复项应丢弃",
+                Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.StitchWeb, Enabled = true }],
+            },
+        ]);
+
+        Assert.Equal([oldGemini, oldStitch], removed);
+        Assert.Equal(2, quota.GetAccounts(QuotaAccountFamily.OpenCodeGo).Count);
+        Assert.Null(quota.FindAccount("acc_should_ignore"));
+        Assert.Null(quota.FindAccount("acc_old"));
+
+        QuotaAccountConfig newGoogle = Assert.IsType<QuotaAccountConfig>(quota.FindAccount(QuotaAccountFamily.Google, "acc_new"));
+        Assert.Equal(AiQuotaSettings.MaxAccountLabelLength, newGoogle.Label.Length);
+        Assert.Equal("new@example.com", newGoogle.GoogleEmail);
+        Assert.Equal(3, newGoogle.GoogleAuthUser);
+        Assert.Equal("https://lh3.googleusercontent.com/a/new-avatar=s96-c", newGoogle.AvatarUrl);
+        Assert.Equal([AiQuotaProviderKind.GeminiWeb], newGoogle.Providers.Select(item => item.Provider));
+
+        QuotaAccountConfig updatedWorkBuddy = Assert.IsType<QuotaAccountConfig>(
+            quota.FindAccount(QuotaAccountFamily.WorkBuddy, QuotaEntryKey.DefaultAccountId));
+        Assert.Equal("更新后 WorkBuddy", updatedWorkBuddy.Label);
+        Assert.Equal([AiQuotaProviderKind.WorkBuddy], updatedWorkBuddy.Providers.Select(item => item.Provider));
+        Assert.False(quota.IsEntryEnabled(workBuddyKey));
+
+        // 展示顺序保留既有条目顺序、剔除已移除条目、新增条目追加至末尾。
+        QuotaEntryKey newGemini = QuotaEntryKey.Create("acc_new", AiQuotaProviderKind.GeminiWeb);
+        Assert.Equal([openCodeDefault, workBuddyKey, openCodeSecond, newGemini], quota.ResolveOrderedEntries());
+
+        // 超过 20 个桥接账号时裁剪至上限，OpenCodeGo 仍完整保留。
+        var oversized = new List<QuotaAccountConfig>(25);
+        for (int index = 0; index < 25; index++)
+        {
+            oversized.Add(new QuotaAccountConfig
+            {
+                Id = $"acc_g_{index}",
+                Family = QuotaAccountFamily.Google,
+                Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+            });
+        }
+
+        quota.ReplaceBridgeAccounts(oversized);
+        Assert.Equal(20, quota.GetAccounts(QuotaAccountFamily.Google).Count);
+        Assert.Equal(2, quota.GetAccounts(QuotaAccountFamily.OpenCodeGo).Count);
+    }
+
+    [Fact]
+    public void ReplaceBridgeAccounts_ClearAllBridgeAccounts_DoesNotResurrectOnReload()
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(
+            _settingsPath,
+            """
+            {
+              "version": 1,
+              "island": {
+                "aiQuota": {
+                  "geminiWebEnabled": true,
+                  "workBuddyEnabled": true,
+                  "attachedProviders": ["GeminiWeb", "StitchWeb", "WorkBuddy"],
+                  "accountLabels": {
+                    "Google": "主力谷歌",
+                    "WorkBuddy": "工作积分"
+                  }
+                }
+              }
+            }
+            """);
+
+        var store = new JsonSettingsStore(_settingsPath);
+        PawlandSettings loaded = store.Load();
+        AiQuotaSettings quota = loaded.Island.AiQuota;
+
+        Assert.Equal(2, quota.Accounts.Count);
+
+        IReadOnlyList<QuotaEntryKey> removed = quota.ReplaceBridgeAccounts([]);
+        Assert.Equal(3, removed.Count);
+        Assert.Empty(quota.Accounts);
+        Assert.False(quota.GeminiWebEnabled);
+        Assert.False(quota.StitchWebEnabled);
+        Assert.False(quota.WorkBuddyEnabled);
+        Assert.Empty(quota.AttachedProviders);
+        Assert.Empty(quota.AccountLabels);
+        Assert.Empty(quota.DisplayOrder);
+
+        store.Save(loaded);
+        AiQuotaSettings reloaded = store.Load().Island.AiQuota;
+
+        Assert.Empty(reloaded.Accounts);
+        Assert.False(reloaded.GeminiWebEnabled);
+        Assert.False(reloaded.WorkBuddyEnabled);
+        Assert.False(reloaded.IsProviderAttached(AiQuotaProviderKind.GeminiWeb));
+        Assert.False(reloaded.IsProviderAttached(AiQuotaProviderKind.WorkBuddy));
+    }
+
+    [Fact]
+    public void SyncBridgeAccounts_ForgetsRemovedEntryCachesAndRetainsKeptAndOpenCodeGo()
+    {
+        var settings = new AiQuotaSettings();
+        QuotaEntryKey openCodeKey = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.OpenCodeGo);
+        QuotaEntryKey keepGemini = QuotaEntryKey.Create("acc_keep", AiQuotaProviderKind.GeminiWeb);
+        QuotaEntryKey removeStitch = QuotaEntryKey.Create("acc_keep", AiQuotaProviderKind.StitchWeb);
+        QuotaEntryKey removeWorkBuddy = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.WorkBuddy);
+
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.OpenCodeGo,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.OpenCodeGo, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_keep",
+            Family = QuotaAccountFamily.Google,
+            Providers =
+            [
+                new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true },
+                new QuotaProviderBinding { Provider = AiQuotaProviderKind.StitchWeb, Enabled = true },
+            ],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.WorkBuddy,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.WorkBuddy, Enabled = true }],
+        });
+
+        IAiQuotaProvider[] providers =
+        [
+            new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go"),
+            new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini") { Transport = AiQuotaProviderTransport.BridgePush },
+            new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch") { Transport = AiQuotaProviderTransport.BridgePush },
+            new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy") { Transport = AiQuotaProviderTransport.BridgePush },
+        ];
+        var cache = new JsonFileCache<AiQuotaCacheState>(_cachePath, CapsulesJsonContext.Default.AiQuotaCacheState);
+        var service = new AiQuotaCapsuleService(settings, providers, cache, () => Now);
+
+        service.IngestSnapshot(new AiQuotaSnapshot
+        {
+            AccountId = openCodeKey.AccountId,
+            Provider = AiQuotaProviderKind.OpenCodeGo,
+            DisplayName = "OpenCode Go",
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 80.0 }],
+        });
+        service.IngestSnapshot(new AiQuotaSnapshot
+        {
+            AccountId = "acc_keep",
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            DisplayName = "Gemini",
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 60.0 }],
+        });
+        service.IngestSnapshot(new AiQuotaSnapshot
+        {
+            AccountId = "acc_keep",
+            Provider = AiQuotaProviderKind.StitchWeb,
+            DisplayName = "Stitch",
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "每日", RemainingPercent = 50.0 }],
+        });
+        service.IngestSnapshot(new AiQuotaSnapshot
+        {
+            AccountId = QuotaEntryKey.DefaultAccountId,
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            DisplayName = "WorkBuddy",
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "积分", RemainingAmount = 100.0 }],
+        });
+
+        QuotaBridgeAccountsSyncSummary summary = service.SyncBridgeAccounts(
+        [
+            new QuotaAccountConfig
+            {
+                Id = "acc_keep",
+                Family = QuotaAccountFamily.Google,
+                Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+            },
+            new QuotaAccountConfig
+            {
+                Id = QuotaEntryKey.DefaultAccountId,
+                Family = QuotaAccountFamily.DeepSeekWeb,
+                Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.DeepSeekWeb, Enabled = true }],
+            },
+        ]);
+
+        Assert.Equal(2, summary.AccountCount);
+        Assert.Equal(2, summary.EntryCount);
+        Assert.Equal([removeStitch, removeWorkBuddy], summary.RemovedEntries);
+
+        Assert.NotNull(service.FindSnapshot(openCodeKey));
+        Assert.NotNull(service.FindSnapshot(keepGemini));
+        Assert.Null(service.FindSnapshot(removeStitch));
+        Assert.Null(service.FindSnapshot(removeWorkBuddy));
+
+        AiQuotaCacheState persisted = Assert.IsType<AiQuotaCacheState>(cache.Load());
+        Assert.NotNull(persisted.Find(openCodeKey));
+        Assert.NotNull(persisted.Find(keepGemini));
+        Assert.Null(persisted.Find(removeStitch));
+        Assert.Null(persisted.Find(removeWorkBuddy));
+    }
+
+    [Fact]
+    public void GoogleFamily_IncludesFlowAndAiStudioBillingAndCountsAsBalanceProviders()
+    {
+        Assert.Equal(QuotaAccountFamily.Google, AiQuotaSettings.FamilyOf(AiQuotaProviderKind.GoogleFlowWeb));
+        Assert.Equal(QuotaAccountFamily.Google, AiQuotaSettings.FamilyOf(AiQuotaProviderKind.AiStudioBillingWeb));
+
+        IReadOnlyList<AiQuotaProviderKind> googleProviders = AiQuotaSettings.ProvidersOf(QuotaAccountFamily.Google);
+        Assert.Contains(AiQuotaProviderKind.GoogleFlowWeb, googleProviders);
+        Assert.Contains(AiQuotaProviderKind.AiStudioBillingWeb, googleProviders);
+
+        var settings = new AiQuotaSettings();
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_google",
+            Family = QuotaAccountFamily.Google,
+            Providers =
+            [
+                new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true },
+                new QuotaProviderBinding { Provider = AiQuotaProviderKind.GoogleFlowWeb, Enabled = true },
+                new QuotaProviderBinding { Provider = AiQuotaProviderKind.AiStudioBillingWeb, Enabled = true },
+            ],
+        });
+
+        Assert.Equal(1, settings.CountEnabledProviders(balanceProviders: false));
+        Assert.Equal(2, settings.CountEnabledProviders(balanceProviders: true));
+
+        QuotaEntryKey flowKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GoogleFlowWeb);
+        QuotaEntryKey billingKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.AiStudioBillingWeb);
+        Assert.True(QuotaEntryKey.TryParseStorageKey("acc_google:GoogleFlowWeb", out QuotaEntryKey parsedFlow));
+        Assert.True(QuotaEntryKey.TryParseStorageKey("acc_google:AiStudioBillingWeb", out QuotaEntryKey parsedBilling));
+        Assert.Equal(flowKey, parsedFlow);
+        Assert.Equal(billingKey, parsedBilling);
+    }
 }

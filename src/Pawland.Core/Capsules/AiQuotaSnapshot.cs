@@ -14,6 +14,8 @@ public enum AiQuotaProviderKind
     AntigravityWeb = 3,
     DeepSeekWeb = 4,
     StitchWeb = 5,
+    GoogleFlowWeb = 6,
+    AiStudioBillingWeb = 7,
 }
 
 /// <summary>

@@ -26,6 +26,7 @@ public sealed class AiQuotaCapsuleService
     private readonly Func<DateTimeOffset> _clock;
     private readonly TimeSpan _sourceTimeout;
     private readonly Log? _log;
+    private readonly AiQuotaSyncQueue _syncQueue;
 
     private readonly Dictionary<QuotaEntryKey, AiQuotaSnapshot> _snapshots = [];
     private readonly Dictionary<QuotaEntryKey, AiQuotaSnapshot> _lastSuccess = [];
@@ -34,9 +35,7 @@ public sealed class AiQuotaCapsuleService
 
     private readonly Dictionary<RefreshScope, PendingRefresh> _pending = [];
     private DateTimeOffset? _lastAttemptAt;
-    private DateTimeOffset? _lastStaggeredAttemptAt;
     private int _consecutiveFailures;
-    private int _staggeredCursor;
 
     public AiQuotaCapsuleService(
         AiQuotaSettings settings,
@@ -62,7 +61,16 @@ public sealed class AiQuotaCapsuleService
         _clock = clock ?? (() => DateTimeOffset.Now);
         _sourceTimeout = timeout;
         _log = log;
+        _syncQueue = new AiQuotaSyncQueue(
+            () => _settings.Enabled,
+            () => _settings.ResolveOrderedEntries(enabledOnly: true),
+            kind => FindProvider(kind)?.Transport,
+            FindSnapshot,
+            () => StaggeredInterval,
+            _clock);
     }
+
+    public AiQuotaSyncQueue SyncQueue => _syncQueue;
 
     public event EventHandler<AiQuotaSnapshotIngestedEventArgs>? SnapshotIngested;
 
@@ -111,16 +119,7 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
-    public DateTimeOffset? NextStaggeredAt
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _lastStaggeredAttemptAt?.Add(StaggeredInterval);
-            }
-        }
-    }
+    public DateTimeOffset? NextStaggeredAt => _syncQueue.NextRegularSlotAt;
 
     public bool IsEnabled(QuotaEntryKey key) => _settings.IsEntryEnabled(key);
 
@@ -281,8 +280,10 @@ public sealed class AiQuotaCapsuleService
             }
 
             SaveCache(state);
-            return true;
         }
+
+        _syncQueue.Forget(normalized);
+        return true;
     }
 
     public bool Forget(AiQuotaProviderKind kind)
@@ -299,6 +300,68 @@ public sealed class AiQuotaCapsuleService
     /// </summary>
     public bool ForgetAccount(QuotaAccountFamily family, string accountId)
         => Enum.IsDefined(family) && ForgetAccountCore(accountId, family);
+
+    /// <summary>
+    /// 原子同步浏览器账号清单并清理已移除条目缓存
+    /// </summary>
+    public QuotaBridgeAccountsSyncSummary SyncBridgeAccounts(IReadOnlyList<QuotaAccountConfig> bridgeAccounts)
+    {
+        ArgumentNullException.ThrowIfNull(bridgeAccounts);
+
+        IReadOnlyList<QuotaEntryKey> removed;
+        int accountCount = 0;
+        int entryCount = 0;
+
+        lock (_cacheGate)
+        {
+            AiQuotaCacheState? updatedCache = null;
+
+            lock (_gate)
+            {
+                removed = _settings.ReplaceBridgeAccounts(bridgeAccounts);
+
+                foreach (QuotaAccountConfig account in _settings.GetAccounts())
+                {
+                    if (!AiQuotaSettings.IsBridgeFamily(account.Family))
+                    {
+                        continue;
+                    }
+
+                    accountCount++;
+                    entryCount += account.Providers?.Count ?? 0;
+                }
+
+                bool cacheChanged = false;
+                foreach (QuotaEntryKey key in removed)
+                {
+                    QuotaEntryKey normalized = QuotaEntryKey.Create(key.AccountId, key.Provider);
+                    cacheChanged |= _snapshots.Remove(normalized);
+                    cacheChanged |= _lastSuccess.Remove(normalized);
+                }
+
+                if (cacheChanged)
+                {
+                    updatedCache = new AiQuotaCacheState
+                    {
+                        SavedAt = _clock(),
+                        Snapshots = CollectLastSuccess(),
+                    };
+                }
+            }
+
+            if (updatedCache is not null)
+            {
+                SaveCache(updatedCache);
+            }
+        }
+
+        if (removed.Count > 0)
+        {
+            _syncQueue.ForgetEntries(removed);
+        }
+
+        return new QuotaBridgeAccountsSyncSummary(accountCount, entryCount, removed);
+    }
 
     public void RestoreFromCache()
     {
@@ -322,7 +385,7 @@ public sealed class AiQuotaCapsuleService
                     continue;
                 }
 
-                AiQuotaSnapshot restored = CloneSnapshot(cached, isStale: true, errorMessage: null);
+                AiQuotaSnapshot restored = CloneSnapshot(cached, isStale: false, errorMessage: null);
                 _snapshots[key] = restored;
                 _lastSuccess[key] = restored;
             }
@@ -338,16 +401,61 @@ public sealed class AiQuotaCapsuleService
     }
 
     public bool IsStaggeredDue(DateTimeOffset now)
+        => HasRefreshableEntries()
+            && _syncQueue.HasPendingWork(AiQuotaProviderTransport.HttpPull, now, yieldToOtherTransport: false);
+
+    /// <summary>
+    /// 按统一更新队列出队并执行直连拉取来源任务
+    /// </summary>
+    public async Task<IReadOnlyList<AiQuotaSnapshot>> ProcessHttpPullQueueAsync(
+        bool yieldToBridge,
+        CancellationToken cancellationToken = default)
     {
         if (!HasRefreshableEntries())
         {
-            return false;
+            return [];
         }
 
-        lock (_gate)
+        QuotaSyncBatch batch = _syncQueue.DequeueBatch(
+            AiQuotaProviderTransport.HttpPull,
+            _clock(),
+            yieldToOtherTransport: yieldToBridge);
+
+        var targets = new List<QuotaEntryKey>((batch.Regular is null ? 0 : 1) + batch.Manual.Count);
+        if (batch.Regular is QuotaSyncDispatchItem regular)
         {
-            return _lastStaggeredAttemptAt is not DateTimeOffset last || now - last >= StaggeredInterval;
+            targets.Add(regular.Entry);
         }
+
+        foreach (QuotaSyncDispatchItem manual in batch.Manual)
+        {
+            targets.Add(manual.Entry);
+        }
+
+        if (targets.Count == 0)
+        {
+            return [];
+        }
+
+        if (targets.Count == 1)
+        {
+            return await RefreshEntryAsync(targets[0], force: true, cancellationToken).ConfigureAwait(false);
+        }
+
+        var tasks = new Task<IReadOnlyList<AiQuotaSnapshot>>[targets.Count];
+        for (int index = 0; index < targets.Count; index++)
+        {
+            tasks[index] = RefreshEntryAsync(targets[index], force: true, cancellationToken);
+        }
+
+        IReadOnlyList<AiQuotaSnapshot>[] results = await Task.WhenAll(tasks).ConfigureAwait(false);
+        var combined = new List<AiQuotaSnapshot>(results.Length);
+        foreach (IReadOnlyList<AiQuotaSnapshot> item in results)
+        {
+            combined.AddRange(item);
+        }
+
+        return combined;
     }
 
     public Task<IReadOnlyList<AiQuotaSnapshot>> RefreshAsync(
@@ -396,6 +504,8 @@ public sealed class AiQuotaCapsuleService
 
         string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
 
+        HashSet<QuotaEntryKey>? targets = null;
+
         lock (_cacheGate)
         {
             var state = new AiQuotaCacheState();
@@ -403,7 +513,7 @@ public sealed class AiQuotaCapsuleService
 
             lock (_gate)
             {
-                var targets = new HashSet<QuotaEntryKey>();
+                targets = new HashSet<QuotaEntryKey>();
 
                 foreach (QuotaEntryKey key in _snapshots.Keys)
                 {
@@ -437,8 +547,14 @@ public sealed class AiQuotaCapsuleService
             }
 
             SaveCache(state);
-            return true;
         }
+
+        if (targets is { Count: > 0 })
+        {
+            _syncQueue.ForgetEntries(targets);
+        }
+
+        return true;
     }
 
     private static bool MatchesAccount(QuotaEntryKey key, string normalizedAccountId, QuotaAccountFamily? family)
@@ -660,14 +776,6 @@ public sealed class AiQuotaCapsuleService
             return [];
         }
 
-        if (scope.Kind == RefreshScopeKind.Next)
-        {
-            lock (_gate)
-            {
-                _lastStaggeredAttemptAt = now;
-            }
-        }
-
         if (_log?.IsEnabled(LogLevel.Debug) == true)
         {
             _log.Write(
@@ -818,6 +926,12 @@ public sealed class AiQuotaCapsuleService
         }
 
         TrySaveCache(cacheCandidates, now);
+
+        // 无论成功或失败均统一记账，清除手动排队与等待租约并更新冷却时间戳。
+        foreach (RefreshEntry target in targets)
+        {
+            _syncQueue.RecordSync(target.Key, now);
+        }
 
         lock (_gate)
         {
@@ -1007,18 +1121,18 @@ public sealed class AiQuotaCapsuleService
 
     private List<RefreshEntry> SelectNextEntryCore()
     {
-        lock (_gate)
+        if (!HasRefreshableEntries())
         {
-            List<RefreshEntry> enabled = SelectRefreshableEntries();
-            if (enabled.Count == 0)
-            {
-                return [];
-            }
-
-            int index = _staggeredCursor % enabled.Count;
-            _staggeredCursor = (index + 1) % enabled.Count;
-            return [enabled[index]];
+            return [];
         }
+
+        QuotaEntryKey? selected = _syncQueue.SelectNextForDirectCall(AiQuotaProviderTransport.HttpPull, _clock());
+        if (selected is not QuotaEntryKey entry || FindProvider(entry.Provider) is not IAiQuotaProvider provider)
+        {
+            return [];
+        }
+
+        return [new RefreshEntry(entry, provider)];
     }
 
     private bool HasAllEnabledSnapshotsCore()
@@ -1126,3 +1240,11 @@ public sealed class AiQuotaSnapshotIngestedEventArgs : EventArgs
 
     public AiQuotaSnapshot Snapshot { get; }
 }
+
+/// <summary>
+/// 浏览器账号同步摘要
+/// </summary>
+public sealed record QuotaBridgeAccountsSyncSummary(
+    int AccountCount,
+    int EntryCount,
+    IReadOnlyList<QuotaEntryKey> RemovedEntries);

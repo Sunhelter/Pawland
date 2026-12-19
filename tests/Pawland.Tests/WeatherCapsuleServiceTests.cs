@@ -307,21 +307,27 @@ public sealed class WeatherCapsuleServiceTests : IDisposable
     }
 
     [Fact]
-    public void RestoreFromCache_MarksSnapshotStaleAndKeepsRefreshDue()
+    public void RestoreFromCache_PreservesFreshFlagAndKeepsRefreshDue()
     {
+        DateTimeOffset cachedAt = _clock.Now.AddMinutes(-5);
         CreateCache().Save(new WeatherSnapshot
         {
             CityName = "西湖区",
             TemperatureCelsius = 18.0,
-            FetchedAt = _clock.Now.AddHours(-2),
+            FetchedAt = cachedAt,
+            IsStale = true,
+            ErrorMessage = "旧错误",
         });
         WeatherCapsuleService service = CreateService();
 
         service.RestoreFromCache();
 
         WeatherSnapshot current = Assert.IsType<WeatherSnapshot>(service.Current);
-        Assert.True(current.IsStale);
-        Assert.Equal(_clock.Now.AddHours(-2), current.FetchedAt);
+        Assert.False(current.IsStale);
+        Assert.Null(current.ErrorMessage);
+        Assert.Equal(cachedAt, current.FetchedAt);
+        Assert.False(current.IsExpiredAt(_clock.Now));
+        Assert.True(current.IsExpiredAt(_clock.Now.AddHours(2).AddSeconds(1)));
         Assert.True(service.IsRefreshDue(_clock.Now));
         Assert.Null(service.NextRefreshAt);
     }

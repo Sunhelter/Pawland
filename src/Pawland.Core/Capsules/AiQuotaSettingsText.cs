@@ -15,12 +15,15 @@ public static class AiQuotaSettingsText
     public const string ApiKeyMissing = "未配置";
     public const string BridgeUnpaired = "未配对 · 请安装脚本并点击「一键配对」";
     public const string BridgeWaiting = "等待篡改猴脚本同步…";
+    public const string BridgePaused = "已在配置网页暂停同步";
     public const string NoSyncRecord = "尚无同步记录";
     public const string GoogleAccountTitle = "Google 账号";
     public const string ValuePlaceholder = "--";
     public const string QueueButtonWaiting = "已加入更新队列";
     public const string QueueButtonDispatched = "等待脚本同步…";
     public const string SyncMethodApiKey = "API Key";
+    public const string SyncMethodBrowser = "浏览器";
+    public const string SyncMethodExtension = "浏览器扩展";
     public const string SyncMethodUserscript = "篡改猴脚本";
 
     public static string ProviderName(AiQuotaProviderKind kind) => kind switch
@@ -31,6 +34,8 @@ public static class AiQuotaSettingsText
         AiQuotaProviderKind.WorkBuddy => "WorkBuddy",
         AiQuotaProviderKind.DeepSeekWeb => "DeepSeek",
         AiQuotaProviderKind.StitchWeb => "Stitch",
+        AiQuotaProviderKind.GoogleFlowWeb => "Google Flow",
+        AiQuotaProviderKind.AiStudioBillingWeb => "Gemini API",
         _ => kind.ToString(),
     };
 
@@ -46,6 +51,12 @@ public static class AiQuotaSettingsText
         AiQuotaProviderKind.StitchWeb => authUser is int s and >= 0
             ? string.Create(CultureInfo.InvariantCulture, $"https://stitch.google.com/u/{s}/settings")
             : "https://stitch.google.com/",
+        AiQuotaProviderKind.GoogleFlowWeb => authUser is int f and >= 0
+            ? string.Create(CultureInfo.InvariantCulture, $"https://flow.google.com/u/{f}/")
+            : "https://flow.google.com/",
+        AiQuotaProviderKind.AiStudioBillingWeb => authUser is int b and >= 0
+            ? string.Create(CultureInfo.InvariantCulture, $"https://aistudio.google.com/u/{b}/billing")
+            : "https://aistudio.google.com/billing",
         AiQuotaProviderKind.WorkBuddy => "https://www.workbuddy.cn/",
         AiQuotaProviderKind.DeepSeekWeb => "https://platform.deepseek.com/",
         _ => null,
@@ -80,6 +91,8 @@ public static class AiQuotaSettingsText
         AiQuotaProviderKind.StitchWeb,
         AiQuotaProviderKind.WorkBuddy,
         AiQuotaProviderKind.DeepSeekWeb,
+        AiQuotaProviderKind.GoogleFlowWeb,
+        AiQuotaProviderKind.AiStudioBillingWeb,
     ];
 
     // 共享 Google 登录态的子产品顺序即聚合卡片内的展示顺序。
@@ -88,6 +101,8 @@ public static class AiQuotaSettingsText
         AiQuotaProviderKind.GeminiWeb,
         AiQuotaProviderKind.AntigravityWeb,
         AiQuotaProviderKind.StitchWeb,
+        AiQuotaProviderKind.GoogleFlowWeb,
+        AiQuotaProviderKind.AiStudioBillingWeb,
     ];
 
     public static bool IsGoogleProvider(AiQuotaProviderKind kind)
@@ -530,6 +545,7 @@ public static class AiQuotaSettingsText
         }
 
         var parts = new List<string>(3);
+        bool isBalance = CapsuleSummary.IsBalanceProvider(snapshot.Provider);
 
         foreach (QuotaWindow window in windows)
         {
@@ -540,7 +556,7 @@ public static class AiQuotaSettingsText
 
             string label = FormatWindowLabel(window);
 
-            if (window.RemainingPercent is double percent && double.IsFinite(percent))
+            if (!isBalance && window.RemainingPercent is double percent && double.IsFinite(percent))
             {
                 parts.Add(string.Concat(label, " ", FormatPercentWithTotal(window, percent)));
                 continue;
@@ -548,7 +564,19 @@ public static class AiQuotaSettingsText
 
             if (window.RemainingAmount is double amount && double.IsFinite(amount))
             {
-                parts.Add(string.Concat(label, " ", CapsuleSummary.FormatAmount(amount, window.Unit)));
+                string valueText = isBalance && window.TotalAmount is double total && double.IsFinite(total) && total > 0.0
+                    ? string.Concat(
+                        CapsuleSummary.FormatAmount(amount, window.Unit),
+                        " / ",
+                        CapsuleSummary.FormatAmount(total, window.Unit))
+                    : CapsuleSummary.FormatAmount(amount, window.Unit);
+                parts.Add(string.Concat(label, " ", valueText));
+                continue;
+            }
+
+            if (window.UsedAmount is double used && double.IsFinite(used))
+            {
+                parts.Add(string.Concat(label, " ", CapsuleSummary.FormatAmount(used, window.Unit)));
             }
         }
 
@@ -559,16 +587,27 @@ public static class AiQuotaSettingsText
     /// 格式化窗口核心数值
     /// </summary>
     public static string FormatWindowValue(QuotaWindow window)
+        => FormatWindowValue(window, isBalanceProvider: false);
+
+    /// <summary>
+    /// 按来源类别格式化窗口核心数值
+    /// </summary>
+    public static string FormatWindowValue(QuotaWindow window, bool isBalanceProvider)
     {
         ArgumentNullException.ThrowIfNull(window);
 
-        if (window.RemainingPercent is double percent && double.IsFinite(percent))
+        if (!isBalanceProvider && window.RemainingPercent is double percent && double.IsFinite(percent))
         {
             return CapsuleSummary.FormatPercent(QuotaUsage.UsedPercent(percent));
         }
 
-        return window.RemainingAmount is double amount && double.IsFinite(amount)
-            ? CapsuleSummary.FormatAmount(amount, window.Unit)
+        if (window.RemainingAmount is double amount && double.IsFinite(amount))
+        {
+            return CapsuleSummary.FormatAmount(amount, window.Unit);
+        }
+
+        return window.UsedAmount is double used && double.IsFinite(used)
+            ? CapsuleSummary.FormatAmount(used, window.Unit)
             : ValuePlaceholder;
     }
 
@@ -580,7 +619,7 @@ public static class AiQuotaSettingsText
         string countdown = QuotaResetFormatter.FormatCountdown(window, now);
 
         if (countdown.Length > 0
-            && string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+            && IsExpiryWindowLabel(window.Label)
             && countdown.EndsWith(QuotaResetFormatter.Suffix, StringComparison.Ordinal))
         {
             countdown = string.Concat(countdown[..^QuotaResetFormatter.Suffix.Length], "后过期");
@@ -631,7 +670,7 @@ public static class AiQuotaSettingsText
 
         string reset = FormatResetPoint(window, now);
         if (reset.Length > 0
-            && string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+            && IsExpiryWindowLabel(window.Label)
             && reset.EndsWith(" 重置", StringComparison.Ordinal))
         {
             reset = string.Concat(reset[..^" 重置".Length], " 过期");
@@ -707,6 +746,11 @@ public static class AiQuotaSettingsText
             return null;
         }
 
+        if (CapsuleSummary.IsBalanceProvider(snapshot.Provider))
+        {
+            return FormatBalanceCardPaceBadge(snapshot, now);
+        }
+
         IReadOnlyList<QuotaWindow> windows = snapshot.VisibleWindows();
         if (windows.Count == 0)
         {
@@ -714,12 +758,14 @@ public static class AiQuotaSettingsText
         }
 
         QuotaWindow? exhaustedWindow = null;
+        int exhaustedRank = -1;
         QuotaWindow? fastWindow = null;
+        int fastRank = -1;
         double fastDelta = double.NegativeInfinity;
         QuotaWindow? relaxedWindow = null;
-        double relaxedDelta = double.PositiveInfinity;
         int relaxedRank = -1;
-        bool hasBalanced = false;
+        double relaxedDelta = double.PositiveInfinity;
+        bool hasCyclePace = false;
         bool hasHighUsage = false;
         bool hasDailyPercentage = false;
 
@@ -748,35 +794,42 @@ public static class AiQuotaSettingsText
                 continue;
             }
 
+            hasCyclePace = true;
+            int currentRank = PeriodPriorityRank(window);
+
             switch (pace.Level)
             {
                 case QuotaPaceLevel.Exhausted:
-                    exhaustedWindow ??= window;
+                    if (exhaustedWindow is null || currentRank > exhaustedRank)
+                    {
+                        exhaustedWindow = window;
+                        exhaustedRank = currentRank;
+                    }
+
                     break;
                 case QuotaPaceLevel.Fast:
                     double currentFastDelta = pace.DeltaPercent ?? 0.0;
-                    if (fastWindow is null || currentFastDelta > fastDelta)
+                    if (fastWindow is null
+                        || currentRank > fastRank
+                        || (currentRank == fastRank && currentFastDelta > fastDelta))
                     {
                         fastWindow = window;
+                        fastRank = currentRank;
                         fastDelta = currentFastDelta;
                     }
 
                     break;
                 case QuotaPaceLevel.Relaxed:
                     double currentRelaxedDelta = pace.DeltaPercent ?? 0.0;
-                    int currentRank = PeriodPriorityRank(window);
                     if (relaxedWindow is null
                         || currentRank > relaxedRank
                         || (currentRank == relaxedRank && currentRelaxedDelta < relaxedDelta))
                     {
                         relaxedWindow = window;
-                        relaxedDelta = currentRelaxedDelta;
                         relaxedRank = currentRank;
+                        relaxedDelta = currentRelaxedDelta;
                     }
 
-                    break;
-                case QuotaPaceLevel.Balanced:
-                    hasBalanced = true;
                     break;
                 default:
                     break;
@@ -804,14 +857,79 @@ public static class AiQuotaSettingsText
                 QuotaPaceLevel.Relaxed);
         }
 
-        if (hasBalanced)
-        {
-            return new QuotaPaceBadge("节奏均衡", QuotaPaceLevel.Balanced);
-        }
-
-        if (snapshot.Provider == AiQuotaProviderKind.StitchWeb || hasDailyPercentage)
+        if (!hasCyclePace && (snapshot.Provider == AiQuotaProviderKind.StitchWeb || hasDailyPercentage))
         {
             return new QuotaPaceBadge("积分制 · 每日重置", QuotaPaceLevel.Unknown);
+        }
+
+        return null;
+    }
+
+    private static QuotaPaceBadge? FormatBalanceCardPaceBadge(AiQuotaSnapshot snapshot, DateTimeOffset now)
+    {
+        if (snapshot.Provider == AiQuotaProviderKind.WorkBuddy)
+        {
+            foreach (QuotaWindow window in snapshot.VisibleWindows())
+            {
+                if (window is not null
+                    && string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+                    && window.RemainingAmount is double exp
+                    && double.IsFinite(exp)
+                    && exp > 0.0)
+                {
+                    return new QuotaPaceBadge(
+                        string.Concat("7 天内过期 ", CapsuleSummary.FormatAmount(exp, window.Unit)),
+                        QuotaPaceLevel.Fast);
+                }
+            }
+
+            return null;
+        }
+
+        if (snapshot.Provider == AiQuotaProviderKind.AiStudioBillingWeb)
+        {
+            bool hasExpiringWindow = false;
+            QuotaWindow? availableWindow = null;
+
+            foreach (QuotaWindow window in snapshot.VisibleWindows())
+            {
+                if (window is null)
+                {
+                    continue;
+                }
+
+                if (string.Equals(window.Label, AiStudioBillingWebQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal))
+                {
+                    hasExpiringWindow = true;
+                    if (window.RemainingAmount is double exp && double.IsFinite(exp) && exp > 0.0)
+                    {
+                        return new QuotaPaceBadge(
+                            string.Concat("7 天内过期 ", CapsuleSummary.FormatAmount(exp, window.Unit)),
+                            QuotaPaceLevel.Fast);
+                    }
+                }
+                else if (availableWindow is null
+                    && string.Equals(window.Label, AiStudioBillingWebQuotaProvider.AvailableBalanceLabel, StringComparison.Ordinal))
+                {
+                    availableWindow = window;
+                }
+            }
+
+            if (!hasExpiringWindow
+                && availableWindow is not null
+                && availableWindow.RemainingAmount is double rem
+                && double.IsFinite(rem)
+                && rem > 0.0
+                && availableWindow.ResetsAt is DateTimeOffset expAt
+                && expAt > now
+                && expAt - now <= TimeSpan.FromDays(7))
+            {
+                return new QuotaPaceBadge(
+                    string.Concat("7 天内过期 ", CapsuleSummary.FormatAmount(rem, availableWindow.Unit)),
+                    QuotaPaceLevel.Fast);
+            }
+
+            return null;
         }
 
         return null;
@@ -1008,9 +1126,10 @@ public static class AiQuotaSettingsText
     public static string FormatSyncFooter(
         AiQuotaProviderKind kind,
         AiQuotaSnapshot? snapshot,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        string? clientKind = null)
     {
-        string method = SyncMethodOf(kind);
+        string method = SyncMethodOf(kind, clientKind);
         string prefix = char.IsAscii(method[0]) ? string.Concat("经 ", method, " 同步") : string.Concat("经", method, "同步");
 
         return string.Concat(
@@ -1019,8 +1138,20 @@ public static class AiQuotaSettingsText
             FormatSnapshotTime(snapshot, now) is string time && time.Length > 0 ? time : NoSyncRecord);
     }
 
-    public static string SyncMethodOf(AiQuotaProviderKind kind)
-        => kind == AiQuotaProviderKind.OpenCodeGo ? SyncMethodApiKey : SyncMethodUserscript;
+    public static string SyncMethodOf(AiQuotaProviderKind kind, string? clientKind = null)
+    {
+        if (kind == AiQuotaProviderKind.OpenCodeGo)
+        {
+            return SyncMethodApiKey;
+        }
+
+        return QuotaBridgeProtocol.NormalizeClientKind(clientKind) switch
+        {
+            QuotaBridgeProtocol.ClientKindExtension => SyncMethodExtension,
+            QuotaBridgeProtocol.ClientKindUserscript => SyncMethodUserscript,
+            _ => SyncMethodBrowser,
+        };
+    }
 
     public static string FormatSyncStatus(
         AiQuotaProviderKind kind,
@@ -1133,11 +1264,28 @@ public static class AiQuotaSettingsText
     private static string FormatCompactWindows(AiQuotaSnapshot snapshot)
     {
         var parts = new List<string>(2);
+        bool isBalance = CapsuleSummary.IsBalanceProvider(snapshot.Provider);
 
         foreach (QuotaWindow window in snapshot.VisibleWindows())
         {
             if (window is null || parts.Count == 2)
             {
+                continue;
+            }
+
+            if (isBalance)
+            {
+                if (window.RemainingAmount is double amount && double.IsFinite(amount))
+                {
+                    string text = window.TotalAmount is double total && double.IsFinite(total) && total > 0.0
+                        ? string.Concat(
+                            CapsuleSummary.FormatAmount(amount, window.Unit),
+                            " / ",
+                            CapsuleSummary.FormatAmount(total, window.Unit))
+                        : CapsuleSummary.FormatAmount(amount, window.Unit);
+                    parts.Add(text);
+                }
+
                 continue;
             }
 
@@ -1151,6 +1299,12 @@ public static class AiQuotaSettingsText
 
         return string.Join(" / ", parts);
     }
+
+    private static bool IsExpiryWindowLabel(string? label)
+        => string.Equals(label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+            || string.Equals(label, AiStudioBillingWebQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+            || string.Equals(label, AiStudioBillingWebQuotaProvider.AvailableBalanceLabel, StringComparison.Ordinal)
+            || string.Equals(label, AiStudioBillingWebQuotaProvider.OtherCreditsLabel, StringComparison.Ordinal);
 
     private static IReadOnlyList<AiQuotaProviderKind> NormalizeGoogleKinds(IEnumerable<AiQuotaProviderKind> kinds)
     {

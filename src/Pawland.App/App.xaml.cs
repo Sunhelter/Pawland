@@ -68,7 +68,7 @@ public partial class App : Application
         WindowMaterial.ApplyTheme(_settings.ThemeMode);
 
         // 由 App 持有，设置窗口复用同一组实例。
-        _capsuleComposition = new CapsuleComposition(_settings, PersistCurrentPlace);
+        _capsuleComposition = new CapsuleComposition(_settings, PersistCurrentPlace, PersistSettings);
         UiInteractionLogger.Attach(_capsuleComposition.Diagnostics);
         FocusVisualSuppressor.Attach();
         _capsuleCoordinator = new CapsuleCoordinator(_settings, _capsuleComposition, Dispatcher);
@@ -286,24 +286,53 @@ public partial class App : Application
                 "location/place",
                 string.Concat("当前城市：", place.FullName, "（", DescribeOrigin(origin), "）"));
 
-            try
-            {
-                _settingsStore?.Save(_settings);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // 写盘失败只影响下次启动。
-                _capsuleComposition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "location/persist", ex);
-            }
+            SaveSettingsToStore("location/persist");
         }
 
         if (Dispatcher.CheckAccess())
         {
             Apply();
         }
-        else
+        else if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
         {
             Dispatcher.BeginInvoke(new Action(Apply));
+        }
+    }
+
+    // 在界面线程原子写回当前配置，供桥接账号同步等后台路径持久化。
+    private void PersistSettings()
+    {
+        void Save() => SaveSettingsToStore("settings/persist");
+
+        if (Dispatcher.CheckAccess())
+        {
+            Save();
+            return;
+        }
+
+        if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+        {
+            try
+            {
+                Dispatcher.Invoke(Save);
+            }
+            catch (OperationCanceledException)
+            {
+                // 进程退出期间的正常取消。
+            }
+        }
+    }
+
+    private void SaveSettingsToStore(string logScope)
+    {
+        try
+        {
+            _settingsStore?.Save(_settings);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 写盘失败只影响下次启动。
+            _capsuleComposition?.Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, logScope, ex);
         }
     }
 

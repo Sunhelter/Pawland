@@ -12,7 +12,7 @@ using Pawland.Core.Settings;
 namespace Pawland.Tests;
 
 /// <summary>
-/// 本地回环桥接协议 v2 多账号调度、浏览器账号发现与双端识别测试
+/// 本地回环桥接协议 v3 多账号调度、全量账号同步与双端识别测试
 /// </summary>
 public sealed class QuotaBridgeMultiAccountTests
 {
@@ -255,113 +255,454 @@ public sealed class QuotaBridgeMultiAccountTests
     }
 
     [Fact]
-    public async Task BrowserAccounts_RequiresAuthSanitizesDeduplicatesCapsAndClearsMemory()
+    public async Task SyncAccounts_RequiresAuthAndAllowsOnlyGetAndPut()
     {
         await using BridgeHost host = BridgeHost.StartDualGoogle();
-        int updatedCount = 0;
-        host.Server.BrowserAccountsUpdated += (_, _) => updatedCount++;
+        int syncedCount = 0;
+        host.Server.AccountsSynced += (_, _) => syncedCount++;
 
-        // 未鉴权或错误令牌一律返回 401。
-        using (HttpResponseMessage missing = await host.PostBrowserAccountsAsync(
-            new QuotaBridgeBrowserAccountsRequest(),
-            token: null))
+        var emptyPayload = new QuotaBridgeSyncAccountsRequest();
+
+        using (HttpResponseMessage missing = await host.PutSyncAccountsAsync(emptyPayload, token: null))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, missing.StatusCode);
         }
 
-        using (HttpResponseMessage wrong = await host.PostBrowserAccountsAsync(
-            new QuotaBridgeBrowserAccountsRequest(),
-            token: "wrong-token"))
+        using (HttpResponseMessage wrong = await host.PutSyncAccountsAsync(emptyPayload, token: "wrong-token"))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
         }
 
-        Assert.Equal(0, updatedCount);
+        Assert.Equal(0, syncedCount);
 
         string token = await host.PairAsync();
 
-        // 非 POST 方法返回 405。
-        using (var getRequest = new HttpRequestMessage(HttpMethod.Get, QuotaBridgeServer.BrowserAccountsPath))
+        using var postRequest = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.AccountsPath)
         {
-            getRequest.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
-            using HttpResponseMessage methodNotAllowed = await host.Client.SendAsync(getRequest, TestRuntime.Token);
-            Assert.Equal(HttpStatusCode.MethodNotAllowed, methodNotAllowed.StatusCode);
-            Assert.Equal("POST", methodNotAllowed.Content.Headers.Allow.Single());
-        }
-
-        // 混合非法索引、空项、控制字符、重复索引、大小写重复邮箱与超长文本。
-        string longName = new('名', 80);
-        var payload = new QuotaBridgeBrowserAccountsRequest
-        {
-            Accounts =
-            [
-                new QuotaBridgeDiscoveredGoogleAccount { AuthUserIndex = -1, Email = "neg@example.com", DisplayName = "Neg" },
-                new QuotaBridgeDiscoveredGoogleAccount { AuthUserIndex = 100, Email = "over@example.com", DisplayName = "Over" },
-                new QuotaBridgeDiscoveredGoogleAccount { AuthUserIndex = 0, Email = "   ", DisplayName = "\r\n\t" },
-                new QuotaBridgeDiscoveredGoogleAccount { AuthUserIndex = 0, Email = "  user1@example.com\r\n ", DisplayName = $"  {longName}\0 " },
-                new QuotaBridgeDiscoveredGoogleAccount { AuthUserIndex = 0, Email = "dup-index@example.com", DisplayName = "DupIndex" },
-                new QuotaBridgeDiscoveredGoogleAccount { AuthUserIndex = 1, Email = "USER1@EXAMPLE.COM", DisplayName = "DupEmail" },
-                new QuotaBridgeDiscoveredGoogleAccount { AuthUserIndex = 2, Email = string.Empty, DisplayName = "  仅名称账号  " },
-            ],
+            Content = new StringContent("{}", Encoding.UTF8, "application/json"),
         };
+        postRequest.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
 
-        using (HttpResponseMessage response = await host.PostBrowserAccountsAsync(payload, token))
+        using HttpResponseMessage postResponse = await host.Client.SendAsync(postRequest, TestRuntime.Token);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, postResponse.StatusCode);
+        Assert.Equal(["GET", "PUT"], postResponse.Content.Headers.Allow.Order(StringComparer.Ordinal));
+
+        using var deleteRequest = new HttpRequestMessage(HttpMethod.Delete, QuotaBridgeServer.AccountsPath);
+        deleteRequest.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
+
+        using HttpResponseMessage deleteResponse = await host.Client.SendAsync(deleteRequest, TestRuntime.Token);
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, deleteResponse.StatusCode);
+        Assert.Equal(["GET", "PUT"], deleteResponse.Content.Headers.Allow.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task SyncAccounts_RejectsInvalidPayloadsWith400WithoutMutatingState()
+    {
+        await using BridgeHost host = BridgeHost.StartDualGoogle();
+        string token = await host.PairAsync();
+        int syncedCount = 0;
+        host.Server.AccountsSynced += (_, _) => syncedCount++;
+
+        int initialCount = host.Settings.Accounts.Count;
+
+        // 非法 JSON 与 null accounts。
+        foreach (string rawJson in new[] { "{", """{"accounts": null}""" })
         {
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestRuntime.Token));
-            Assert.True(doc.RootElement.GetProperty("accepted").GetBoolean());
-            Assert.Equal(2, doc.RootElement.GetProperty("count").GetInt32());
+            using HttpResponseMessage badJson = await host.PutRawAccountsAsync(rawJson, token);
+            Assert.Equal(HttpStatusCode.BadRequest, badJson.StatusCode);
         }
 
-        Assert.Equal(1, updatedCount);
-
-        IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> firstRead = host.Server.DiscoveredGoogleAccounts;
-        Assert.Equal(2, firstRead.Count);
-        Assert.Equal(0, firstRead[0].AuthUserIndex);
-        Assert.Equal("user1@example.com", firstRead[0].Email);
-        Assert.Equal(64, firstRead[0].DisplayName.Length);
-        Assert.Equal(2, firstRead[1].AuthUserIndex);
-        Assert.Equal(string.Empty, firstRead[1].Email);
-        Assert.Equal("仅名称账号", firstRead[1].DisplayName);
-
-        // 返回的是独立副本，外部修改不会污染服务端内存态。
-        firstRead[0].Email = "mutated@example.com";
-        Assert.Equal("user1@example.com", host.Server.DiscoveredGoogleAccounts[0].Email);
-
-        // 上限裁剪：超过 20 条仅保留前 20 条。
-        var oversized = new QuotaBridgeBrowserAccountsRequest();
-        for (int index = 0; index < 25; index++)
-        {
-            oversized.Accounts.Add(new QuotaBridgeDiscoveredGoogleAccount
+        // 拒绝 OpenCodeGo、未知家族、数字家族枚举、未知来源、跨家族错配与空来源。
+        QuotaBridgeSyncAccountsRequest[] invalidRequests =
+        [
+            new QuotaBridgeSyncAccountsRequest
             {
-                AuthUserIndex = index,
-                Email = $"user{index}@example.com",
-                DisplayName = $"用户 {index}",
+                Accounts =
+                [
+                    new QuotaBridgeSyncAccountItem
+                    {
+                        AccountId = "acc_api",
+                        Family = "OpenCodeGo",
+                        Providers = [new QuotaBridgeSyncProviderItem { Provider = "OpenCodeGo", Enabled = true }],
+                    },
+                ],
+            },
+            new QuotaBridgeSyncAccountsRequest
+            {
+                Accounts =
+                [
+                    new QuotaBridgeSyncAccountItem
+                    {
+                        AccountId = "acc_unknown",
+                        Family = "Claude",
+                        Providers = [new QuotaBridgeSyncProviderItem { Provider = "GeminiWeb", Enabled = true }],
+                    },
+                ],
+            },
+            new QuotaBridgeSyncAccountsRequest
+            {
+                Accounts =
+                [
+                    new QuotaBridgeSyncAccountItem
+                    {
+                        AccountId = "acc_num",
+                        Family = "0",
+                        Providers = [new QuotaBridgeSyncProviderItem { Provider = "GeminiWeb", Enabled = true }],
+                    },
+                ],
+            },
+            new QuotaBridgeSyncAccountsRequest
+            {
+                Accounts =
+                [
+                    new QuotaBridgeSyncAccountItem
+                    {
+                        AccountId = "acc_bad_provider",
+                        Family = "Google",
+                        Providers = [new QuotaBridgeSyncProviderItem { Provider = "ClaudeWeb", Enabled = true }],
+                    },
+                ],
+            },
+            new QuotaBridgeSyncAccountsRequest
+            {
+                Accounts =
+                [
+                    new QuotaBridgeSyncAccountItem
+                    {
+                        AccountId = "acc_mismatch",
+                        Family = "Google",
+                        Providers = [new QuotaBridgeSyncProviderItem { Provider = "WorkBuddy", Enabled = true }],
+                    },
+                ],
+            },
+            new QuotaBridgeSyncAccountsRequest
+            {
+                Accounts =
+                [
+                    new QuotaBridgeSyncAccountItem
+                    {
+                        AccountId = "acc_empty",
+                        Family = "WorkBuddy",
+                        Providers = [],
+                    },
+                ],
+            },
+            new QuotaBridgeSyncAccountsRequest
+            {
+                Accounts =
+                [
+                    new QuotaBridgeSyncAccountItem
+                    {
+                        AccountId = " acc_dup ",
+                        Family = "Google",
+                        Providers = [new QuotaBridgeSyncProviderItem { Provider = "GeminiWeb", Enabled = true }],
+                    },
+                    new QuotaBridgeSyncAccountItem
+                    {
+                        AccountId = "acc_dup",
+                        Family = "Google",
+                        Providers = [new QuotaBridgeSyncProviderItem { Provider = "StitchWeb", Enabled = true }],
+                    },
+                ],
+            },
+        ];
+
+        foreach (QuotaBridgeSyncAccountsRequest invalid in invalidRequests)
+        {
+            using HttpResponseMessage badResponse = await host.PutSyncAccountsAsync(invalid, token);
+            Assert.Equal(HttpStatusCode.BadRequest, badResponse.StatusCode);
+        }
+
+        // 超过 20 个账号返回 400。
+        var oversized = new QuotaBridgeSyncAccountsRequest();
+        for (int index = 0; index < 21; index++)
+        {
+            oversized.Accounts.Add(new QuotaBridgeSyncAccountItem
+            {
+                AccountId = $"acc_{index}",
+                Family = "Google",
+                Providers = [new QuotaBridgeSyncProviderItem { Provider = "GeminiWeb", Enabled = true }],
             });
         }
 
-        using (HttpResponseMessage capped = await host.PostBrowserAccountsAsync(oversized, token))
+        using (HttpResponseMessage overResponse = await host.PutSyncAccountsAsync(oversized, token))
         {
-            Assert.Equal(HttpStatusCode.OK, capped.StatusCode);
-            using JsonDocument doc = JsonDocument.Parse(await capped.Content.ReadAsStringAsync(TestRuntime.Token));
-            Assert.Equal(20, doc.RootElement.GetProperty("count").GetInt32());
+            Assert.Equal(HttpStatusCode.BadRequest, overResponse.StatusCode);
         }
 
-        Assert.Equal(20, host.Server.DiscoveredGoogleAccounts.Count);
-        Assert.Equal(2, updatedCount);
+        Assert.Equal(0, syncedCount);
+        Assert.Equal(initialCount, host.Settings.Accounts.Count);
+    }
 
-        // 清空逻辑触发一次事件，重复清空不重复触发。
-        host.Server.ClearDiscoveredGoogleAccounts();
-        Assert.Empty(host.Server.DiscoveredGoogleAccounts);
-        Assert.Equal(3, updatedCount);
+    [Fact]
+    public async Task SyncAccounts_ReplacesBridgeAccountsPreservesOpenCodeGoAndOrderAndCleansRemovedCache()
+    {
+        const string validAvatar = "https://lh3.googleusercontent.com/a/valid-avatar=s96-c";
+        const string ggphtAvatar = "https://yt3.ggpht.com/a/valid-ggpht=s96-c";
+        const string rejectedAvatar = "https://evil.example.com/phish.png";
 
-        host.Server.ClearDiscoveredGoogleAccounts();
-        Assert.Equal(3, updatedCount);
+        await using BridgeHost host = BridgeHost.StartDualGoogle();
+        string token = await host.PairAsync();
+        int syncedCount = 0;
+        host.Server.AccountsSynced += (_, _) => syncedCount++;
 
-        // 绝不将邮箱原文写入日志，也不生成持久化账号发现文件。
+        QuotaEntryKey defaultGemini = QuotaEntryKey.Create(QuotaBridgeProtocol.DefaultAccountId, AiQuotaProviderKind.GeminiWeb);
+        QuotaEntryKey defaultStitch = QuotaEntryKey.Create(QuotaBridgeProtocol.DefaultAccountId, AiQuotaProviderKind.StitchWeb);
+        QuotaEntryKey workGemini = QuotaEntryKey.Create("acc_work", AiQuotaProviderKind.GeminiWeb);
+        QuotaEntryKey workAntigravity = QuotaEntryKey.Create("acc_work", AiQuotaProviderKind.AntigravityWeb);
+        QuotaEntryKey openCodeKey = QuotaEntryKey.Create(QuotaBridgeProtocol.DefaultAccountId, AiQuotaProviderKind.OpenCodeGo);
+
+        host.Settings.SetDisplayOrder([workGemini, openCodeKey, defaultGemini, workAntigravity, defaultStitch]);
+
+        // 预先写入快照缓存：保留 acc_work:GeminiWeb，移除 default:GeminiWeb。
+        using (HttpResponseMessage ingestKeep = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest { AccountId = "acc_work", Provider = "GeminiWeb", Body = GeminiBodyWork },
+            token))
+        {
+            Assert.Equal(HttpStatusCode.OK, ingestKeep.StatusCode);
+        }
+
+        using (HttpResponseMessage ingestDrop = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest { AccountId = QuotaBridgeProtocol.DefaultAccountId, Provider = "GeminiWeb", Body = GeminiBodyPrimary },
+            token))
+        {
+            Assert.Equal(HttpStatusCode.OK, ingestDrop.StatusCode);
+        }
+
+        Assert.NotNull(host.Capsules.FindSnapshot(workGemini));
+        Assert.NotNull(host.Capsules.FindSnapshot(defaultGemini));
+
+        var payload = new QuotaBridgeSyncAccountsRequest
+        {
+            Accounts =
+            [
+                new QuotaBridgeSyncAccountItem
+                {
+                    AccountId = "acc_work",
+                    Family = "Google",
+                    Label = "工作号",
+                    AccountHint = "work@example.com",
+                    AuthUser = 2,
+                    AvatarUrl = validAvatar,
+                    Providers =
+                    [
+                        new QuotaBridgeSyncProviderItem { Provider = "GeminiWeb", Enabled = true },
+                    ],
+                },
+                new QuotaBridgeSyncAccountItem
+                {
+                    AccountId = "acc_fresh",
+                    Family = "Google",
+                    Label = "新账号",
+                    AccountHint = "fresh@example.com",
+                    AuthUser = 150,
+                    AvatarUrl = rejectedAvatar,
+                    Providers =
+                    [
+                        new QuotaBridgeSyncProviderItem { Provider = "StitchWeb", Enabled = false },
+                    ],
+                },
+                new QuotaBridgeSyncAccountItem
+                {
+                    AccountId = "acc_ggpht",
+                    Family = "Google",
+                    Label = "备用号",
+                    AccountHint = "alt@example.com",
+                    AuthUser = 1,
+                    AvatarUrl = ggphtAvatar,
+                    Providers =
+                    [
+                        new QuotaBridgeSyncProviderItem { Provider = "AntigravityWeb", Enabled = true },
+                    ],
+                },
+                new QuotaBridgeSyncAccountItem
+                {
+                    AccountId = QuotaBridgeProtocol.DefaultAccountId,
+                    Family = "WorkBuddy",
+                    Label = "积分",
+                    Providers =
+                    [
+                        new QuotaBridgeSyncProviderItem { Provider = "WorkBuddy", Enabled = true },
+                    ],
+                },
+                new QuotaBridgeSyncAccountItem
+                {
+                    AccountId = QuotaBridgeProtocol.DefaultAccountId,
+                    Family = "DeepSeekWeb",
+                    Label = "深度求索",
+                    Providers =
+                    [
+                        new QuotaBridgeSyncProviderItem { Provider = "DeepSeekWeb", Enabled = true },
+                    ],
+                },
+            ],
+        };
+
+        using (HttpResponseMessage syncResponse = await host.PutSyncAccountsAsync(
+            payload,
+            token,
+            clientKind: QuotaBridgeProtocol.ClientKindExtension))
+        {
+            Assert.Equal(HttpStatusCode.OK, syncResponse.StatusCode);
+            using JsonDocument doc = JsonDocument.Parse(await syncResponse.Content.ReadAsStringAsync(TestRuntime.Token));
+            Assert.True(doc.RootElement.GetProperty("accepted").GetBoolean());
+            Assert.Equal(5, doc.RootElement.GetProperty("accountCount").GetInt32());
+            Assert.Equal(5, doc.RootElement.GetProperty("entryCount").GetInt32());
+        }
+
+        Assert.Equal(1, syncedCount);
+
+        // OpenCodeGo 完整保留。
+        QuotaAccountConfig openCodeAccount = Assert.IsType<QuotaAccountConfig>(
+            host.Settings.FindAccount(QuotaAccountFamily.OpenCodeGo, QuotaBridgeProtocol.DefaultAccountId));
+        Assert.Equal("API Key", openCodeAccount.Label);
+
+        // 展示顺序：保留既有条目顺序，剔除已移除条目，新增条目追加至末尾。
+        QuotaEntryKey freshStitch = QuotaEntryKey.Create("acc_fresh", AiQuotaProviderKind.StitchWeb);
+        QuotaEntryKey ggphtAntigravity = QuotaEntryKey.Create("acc_ggpht", AiQuotaProviderKind.AntigravityWeb);
+        QuotaEntryKey workBuddy = QuotaEntryKey.Create(QuotaBridgeProtocol.DefaultAccountId, AiQuotaProviderKind.WorkBuddy);
+        QuotaEntryKey deepSeek = QuotaEntryKey.Create(QuotaBridgeProtocol.DefaultAccountId, AiQuotaProviderKind.DeepSeekWeb);
+        Assert.Equal(
+            [workGemini, openCodeKey, freshStitch, ggphtAntigravity, workBuddy, deepSeek],
+            host.Settings.ResolveOrderedEntries());
+
+        // 已移除条目缓存被彻底清理，保留条目缓存不受影响。
+        Assert.Null(host.Capsules.FindSnapshot(defaultGemini));
+        Assert.NotNull(host.Capsules.FindSnapshot(workGemini));
+
+        AiQuotaCacheState? persistedCache = host.LoadCache();
+        Assert.NotNull(persistedCache);
+        Assert.Null(persistedCache.Find(defaultGemini));
+        Assert.NotNull(persistedCache.Find(workGemini));
+
+        // 头像白名单与 AuthUser 越界规范化通过 GET /v1/bridge/accounts 验证。
+        using (HttpResponseMessage listResponse = await host.GetAccountsAsync(token))
+        {
+            Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+            using JsonDocument doc = JsonDocument.Parse(await listResponse.Content.ReadAsStringAsync(TestRuntime.Token));
+            JsonElement[] items = [.. doc.RootElement.GetProperty("accounts").EnumerateArray()];
+
+            JsonElement workItem = Assert.Single(items, item => item.GetProperty("accountId").GetString() == "acc_work");
+            Assert.Equal(validAvatar, workItem.GetProperty("avatarUrl").GetString());
+            Assert.Equal(2, workItem.GetProperty("authUser").GetInt32());
+
+            JsonElement freshItem = Assert.Single(items, item => item.GetProperty("accountId").GetString() == "acc_fresh");
+            Assert.False(freshItem.TryGetProperty("avatarUrl", out _));
+            Assert.False(freshItem.TryGetProperty("authUser", out _));
+            Assert.False(freshItem.GetProperty("enabled").GetBoolean());
+
+            JsonElement ggphtItem = Assert.Single(items, item => item.GetProperty("accountId").GetString() == "acc_ggpht");
+            Assert.Equal(ggphtAvatar, ggphtItem.GetProperty("avatarUrl").GetString());
+        }
+
+        // 日志绝不记录邮箱原文或头像 URL。
         string logText = host.ReadAllLogs();
-        Assert.DoesNotContain("user1@example.com", logText, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("user0@example.com", logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("work@example.com", logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("fresh@example.com", logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("alt@example.com", logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(validAvatar, logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(ggphtAvatar, logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(rejectedAvatar, logText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("googleusercontent.com", logText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SyncAccounts_CustomCallbackIsInvokedAndDrivesResponseAndEvent()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var settings = new AiQuotaSettings();
+            var capsules = new AiQuotaCapsuleService(
+                settings,
+                [new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini")],
+                new JsonFileCache<AiQuotaCacheState>(
+                    Path.Combine(directory, "cache.json"),
+                    CapsulesJsonContext.Default.AiQuotaCacheState));
+            var auth = new QuotaBridgeAuth(new InMemorySecretStore());
+
+            IReadOnlyList<QuotaAccountConfig>? captured = null;
+            using var server = new QuotaBridgeServer(
+                auth,
+                new UserscriptQuotaIngestor(),
+                capsules,
+                port: 0,
+                syncBridgeAccounts: accounts =>
+                {
+                    captured = accounts;
+                    return new QuotaBridgeAccountsSyncSummary(accounts.Count, 2, []);
+                });
+            Assert.True(server.Start());
+
+            int eventCount = 0;
+            server.AccountsSynced += (_, _) => eventCount++;
+
+            using var handler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false };
+            using var client = new HttpClient(handler)
+            {
+                BaseAddress = new Uri($"http://127.0.0.1:{server.BoundPort}"),
+                Timeout = TimeSpan.FromSeconds(15),
+            };
+
+            string code = auth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+            using var pairContent = new StringContent(
+                JsonSerializer.Serialize(
+                    new QuotaBridgePairRequest { Code = code },
+                    BridgeJsonContext.Default.QuotaBridgePairRequest),
+                Encoding.UTF8,
+                "application/json");
+            using HttpResponseMessage pairResp = await client.PostAsync(QuotaBridgeServer.PairApiPath, pairContent, TestRuntime.Token);
+            using JsonDocument pairDoc = JsonDocument.Parse(await pairResp.Content.ReadAsStringAsync(TestRuntime.Token));
+            string token = pairDoc.RootElement.GetProperty("token").GetString()!;
+
+            var payload = new QuotaBridgeSyncAccountsRequest
+            {
+                Accounts =
+                [
+                    new QuotaBridgeSyncAccountItem
+                    {
+                        AccountId = "acc_custom",
+                        Family = "Google",
+                        Label = "自定义回调",
+                        Providers =
+                        [
+                            new QuotaBridgeSyncProviderItem { Provider = "GeminiWeb", Enabled = true },
+                            new QuotaBridgeSyncProviderItem { Provider = "StitchWeb", Enabled = false },
+                        ],
+                    },
+                ],
+            };
+
+            using var request = new HttpRequestMessage(HttpMethod.Put, QuotaBridgeServer.AccountsPath)
+            {
+                Content = new StringContent(
+                    JsonSerializer.Serialize(payload, BridgeJsonContext.Default.QuotaBridgeSyncAccountsRequest),
+                    Encoding.UTF8,
+                    "application/json"),
+            };
+            request.Headers.TryAddWithoutValidation(QuotaBridgeProtocol.TokenHeaderName, token);
+
+            using HttpResponseMessage response = await client.SendAsync(request, TestRuntime.Token);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+            using JsonDocument doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestRuntime.Token));
+            Assert.True(doc.RootElement.GetProperty("accepted").GetBoolean());
+            Assert.Equal(1, doc.RootElement.GetProperty("accountCount").GetInt32());
+            Assert.Equal(2, doc.RootElement.GetProperty("entryCount").GetInt32());
+            Assert.Equal(1, eventCount);
+            Assert.NotNull(captured);
+            QuotaAccountConfig syncedAccount = Assert.Single(captured!);
+            Assert.Equal("acc_custom", syncedAccount.Id);
+            Assert.Equal(QuotaAccountFamily.Google, syncedAccount.Family);
+            Assert.Equal(2, syncedAccount.Providers.Count);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
     }
 
     [Fact]
@@ -447,90 +788,90 @@ public sealed class QuotaBridgeMultiAccountTests
     }
 
     [Fact]
-    public async Task AvatarUrl_SanitizedOnDiscoveryResolvedOnAccountsAndNeverLogged()
+    public async Task GoogleFlowAndAiStudioBilling_SyncPlanIngestAndPassThroughPlanNameInAccounts()
     {
-        const string configuredAvatar = "https://lh3.googleusercontent.com/a/configured-work-avatar=s96-c";
-        const string discoveredPrimaryAvatar = "https://lh3.googleusercontent.com/a/discovered-primary-avatar=s96-c";
-        const string discoveredWorkAvatar = "https://yt3.ggpht.com/discovered-work-fallback=s96-c";
-        const string rejectedAvatar = "https://evil.example.com/phish-avatar.png";
-
         await using BridgeHost host = BridgeHost.StartDualGoogle();
         string token = await host.PairAsync();
 
-        // acc_work 显式配置了头像；default 未配置头像，将从浏览器发现缓存按邮箱回退匹配。
-        QuotaAccountConfig workAccount = Assert.IsType<QuotaAccountConfig>(
-            host.Settings.FindAccount(QuotaAccountFamily.Google, "acc_work"));
-        workAccount.AvatarUrl = configuredAvatar;
-
-        var discoveredPayload = new QuotaBridgeBrowserAccountsRequest
+        var syncPayload = new QuotaBridgeSyncAccountsRequest
         {
             Accounts =
             [
-                new QuotaBridgeDiscoveredGoogleAccount
+                new QuotaBridgeSyncAccountItem
                 {
-                    AuthUserIndex = 0,
-                    Email = "user1@example.com",
-                    DisplayName = "个人号",
-                    AvatarUrl = discoveredPrimaryAvatar,
-                },
-                new QuotaBridgeDiscoveredGoogleAccount
-                {
-                    AuthUserIndex = 1,
-                    Email = "blocked@example.com",
-                    DisplayName = "非法头像账号",
-                    AvatarUrl = rejectedAvatar,
-                },
-                new QuotaBridgeDiscoveredGoogleAccount
-                {
-                    AuthUserIndex = 2,
-                    Email = "work@example.com",
-                    DisplayName = "工作号",
-                    AvatarUrl = discoveredWorkAvatar,
+                    AccountId = "acc_flow",
+                    Family = "Google",
+                    Label = "创作号",
+                    AccountHint = "creator@example.com",
+                    AuthUser = 1,
+                    Providers =
+                    [
+                        new QuotaBridgeSyncProviderItem { Provider = "GoogleFlowWeb", Enabled = true },
+                        new QuotaBridgeSyncProviderItem { Provider = "AiStudioBillingWeb", Enabled = true },
+                    ],
                 },
             ],
         };
 
-        using (HttpResponseMessage upload = await host.PostBrowserAccountsAsync(discoveredPayload, token))
+        using (HttpResponseMessage syncResponse = await host.PutSyncAccountsAsync(syncPayload, token))
         {
-            Assert.Equal(HttpStatusCode.OK, upload.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, syncResponse.StatusCode);
         }
 
-        // 发现态保留合法白名单头像，非法域名被清洗为 null。
-        IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered = host.Server.DiscoveredGoogleAccounts;
-        Assert.Equal(3, discovered.Count);
-        Assert.Equal(discoveredPrimaryAvatar, discovered[0].AvatarUrl);
-        Assert.Null(discovered[1].AvatarUrl);
-        Assert.Equal(discoveredWorkAvatar, discovered[2].AvatarUrl);
+        const string flowBody =
+            """
+            )]}'
+            [["wrb.fr","nzlxg","[10050,true,1,3,null,100,[1796800000]]",null,null,null,"generic"]]
+            """;
+        const string creditsBody =
+            """
+            )]}'
+            [[["grant-1",null,["USD","10"],["USD","5",300000000],["USD","4",700000000],null,[1],null,["1798000000"]]]]
+            """;
+        const string costBody =
+            """
+            )]}'
+            [[["费用","$5.30"],["节省的费用","-$5.30"],["总费用","$0.00"]]]
+            """;
 
-        // GET /v1/bridge/accounts 优先返回账号配置头像，缺失时回退匹配发现态同邮箱头像。
-        using (HttpResponseMessage accountsResponse = await host.GetAccountsAsync(token))
+        using (HttpResponseMessage flowIngest = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest { AccountId = "acc_flow", Provider = "GoogleFlowWeb", Body = flowBody },
+            token))
         {
-            Assert.Equal(HttpStatusCode.OK, accountsResponse.StatusCode);
-            using JsonDocument doc = JsonDocument.Parse(await accountsResponse.Content.ReadAsStringAsync(TestRuntime.Token));
-            JsonElement[] items = [.. doc.RootElement.GetProperty("accounts").EnumerateArray()];
-
-            JsonElement defaultGemini = Assert.Single(
-                items,
-                item => item.GetProperty("accountId").GetString() == QuotaBridgeProtocol.DefaultAccountId
-                    && item.GetProperty("provider").GetString() == "GeminiWeb");
-            Assert.Equal(discoveredPrimaryAvatar, defaultGemini.GetProperty("avatarUrl").GetString());
-
-            JsonElement workGemini = Assert.Single(
-                items,
-                item => item.GetProperty("accountId").GetString() == "acc_work"
-                    && item.GetProperty("provider").GetString() == "GeminiWeb");
-            Assert.Equal(configuredAvatar, workGemini.GetProperty("avatarUrl").GetString());
+            Assert.Equal(HttpStatusCode.OK, flowIngest.StatusCode);
         }
 
-        // 日志绝不记录头像 URL 或完整邮箱。
-        string logText = host.ReadAllLogs();
-        Assert.DoesNotContain(configuredAvatar, logText, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(discoveredPrimaryAvatar, logText, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(discoveredWorkAvatar, logText, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain(rejectedAvatar, logText, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("googleusercontent.com", logText, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("user1@example.com", logText, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("work@example.com", logText, StringComparison.OrdinalIgnoreCase);
+        using (HttpResponseMessage billingIngest = await host.PostIngestAsync(
+            new QuotaBridgeIngestRequest
+            {
+                AccountId = "acc_flow",
+                Provider = "AiStudioBillingWeb",
+                Body = creditsBody,
+                CostBody = costBody,
+            },
+            token))
+        {
+            Assert.Equal(HttpStatusCode.OK, billingIngest.StatusCode);
+        }
+
+        using HttpResponseMessage accountsResponse = await host.GetAccountsAsync(token);
+        Assert.Equal(HttpStatusCode.OK, accountsResponse.StatusCode);
+
+        using JsonDocument doc = JsonDocument.Parse(await accountsResponse.Content.ReadAsStringAsync(TestRuntime.Token));
+        JsonElement[] items = [.. doc.RootElement.GetProperty("accounts").EnumerateArray()];
+        Assert.Equal(2, items.Length);
+
+        JsonElement flowItem = Assert.Single(items, item => item.GetProperty("provider").GetString() == "GoogleFlowWeb");
+        Assert.Equal("Google", flowItem.GetProperty("family").GetString());
+        Assert.Equal("Google Flow", flowItem.GetProperty("displayName").GetString());
+        Assert.Equal("AI Ultra", flowItem.GetProperty("planName").GetString());
+        Assert.Equal("剩余点数 10,050 点", flowItem.GetProperty("summary").GetString());
+
+        JsonElement billingItem = Assert.Single(items, item => item.GetProperty("provider").GetString() == "AiStudioBillingWeb");
+        Assert.Equal("Google", billingItem.GetProperty("family").GetString());
+        Assert.Equal("Gemini API", billingItem.GetProperty("displayName").GetString());
+        Assert.Equal("7 天内过期余额 $4.70 / $10.00 · 可用余额 $4.70 / $10.00 · 本月费用 $0.00", billingItem.GetProperty("summary").GetString());
+        Assert.DoesNotContain("%", billingItem.GetProperty("summary").GetString()!, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -542,9 +883,12 @@ public sealed class QuotaBridgeMultiAccountTests
         private readonly string _logDirectory;
         private readonly HostClock _clock;
 
+        private readonly string _cachePath;
+
         private BridgeHost(
             string directory,
             string logDirectory,
+            string cachePath,
             QuotaBridgeServer server,
             QuotaBridgeAuth auth,
             AiQuotaSettings settings,
@@ -554,6 +898,7 @@ public sealed class QuotaBridgeMultiAccountTests
         {
             _directory = directory;
             _logDirectory = logDirectory;
+            _cachePath = cachePath;
             _clock = clock;
             Server = server;
             Auth = auth;
@@ -615,19 +960,22 @@ public sealed class QuotaBridgeMultiAccountTests
 
             IAiQuotaProvider[] providers =
             [
-                new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go"),
+                new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.GoogleFlowWeb, "Google Flow") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.AiStudioBillingWeb, "Gemini API") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go") { Transport = AiQuotaProviderTransport.HttpPull },
             ];
 
+            string cachePath = Path.Combine(directory, "ai-quota-cache.json");
             var capsules = new AiQuotaCapsuleService(
                 settings,
                 providers,
                 new JsonFileCache<AiQuotaCacheState>(
-                    Path.Combine(directory, "ai-quota-cache.json"),
+                    cachePath,
                     CapsulesJsonContext.Default.AiQuotaCacheState),
                 () => clock.Now);
 
@@ -653,7 +1001,7 @@ public sealed class QuotaBridgeMultiAccountTests
                 Timeout = TimeSpan.FromSeconds(15),
             };
 
-            return new BridgeHost(directory, logDirectory, server, auth, settings, capsules, client, clock);
+            return new BridgeHost(directory, logDirectory, cachePath, server, auth, settings, capsules, client, clock);
         }
 
         public void Advance(TimeSpan delta) => _clock.Now = _clock.Now.Add(delta);
@@ -722,15 +1070,15 @@ public sealed class QuotaBridgeMultiAccountTests
             return await Client.SendAsync(request, TestRuntime.Token).ConfigureAwait(false);
         }
 
-        public async Task<HttpResponseMessage> PostBrowserAccountsAsync(
-            QuotaBridgeBrowserAccountsRequest payload,
+        public async Task<HttpResponseMessage> PutSyncAccountsAsync(
+            QuotaBridgeSyncAccountsRequest payload,
             string? token,
             string? clientKind = null)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, QuotaBridgeServer.BrowserAccountsPath)
+            using var request = new HttpRequestMessage(HttpMethod.Put, QuotaBridgeServer.AccountsPath)
             {
                 Content = new StringContent(
-                    JsonSerializer.Serialize(payload, BridgeJsonContext.Default.QuotaBridgeBrowserAccountsRequest),
+                    JsonSerializer.Serialize(payload, BridgeJsonContext.Default.QuotaBridgeSyncAccountsRequest),
                     Encoding.UTF8,
                     "application/json"),
             };
@@ -738,6 +1086,20 @@ public sealed class QuotaBridgeMultiAccountTests
             ApplyHeaders(request, token, null, null, clientKind);
             return await Client.SendAsync(request, TestRuntime.Token).ConfigureAwait(false);
         }
+
+        public async Task<HttpResponseMessage> PutRawAccountsAsync(string json, string? token)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Put, QuotaBridgeServer.AccountsPath)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+
+            ApplyHeaders(request, token, null, null, null);
+            return await Client.SendAsync(request, TestRuntime.Token).ConfigureAwait(false);
+        }
+
+        public AiQuotaCacheState? LoadCache()
+            => new JsonFileCache<AiQuotaCacheState>(_cachePath, CapsulesJsonContext.Default.AiQuotaCacheState).Load();
 
         public string ReadAllLogs()
         {

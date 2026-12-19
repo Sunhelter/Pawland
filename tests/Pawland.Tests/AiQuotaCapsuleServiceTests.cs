@@ -309,20 +309,30 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
     }
 
     [Fact]
-    public void RestoreFromCache_MarksStaleAndKeepsRefreshDue()
+    public void RestoreFromCache_PreservesFreshFlagAndEvaluatesExpiryByAgeAndReset()
     {
-        DateTimeOffset cachedAt = _clock.Now.AddHours(-2);
+        DateTimeOffset recentCachedAt = _clock.Now.AddMinutes(-5);
         CreateCache().Save(new AiQuotaCacheState
         {
-            SavedAt = cachedAt,
+            SavedAt = recentCachedAt,
             Snapshots =
             [
                 new AiQuotaSnapshot
                 {
                     Provider = AiQuotaProviderKind.WorkBuddy,
                     DisplayName = "WorkBuddy",
-                    FetchedAt = cachedAt,
-                    Windows = [new QuotaWindow { Label = "套餐基础额度", RemainingAmount = 900, Unit = "积分" }],
+                    FetchedAt = recentCachedAt,
+                    IsStale = true,
+                    Windows =
+                    [
+                        new QuotaWindow
+                        {
+                            Label = "套餐基础额度",
+                            RemainingAmount = 900,
+                            Unit = "积分",
+                            ResetsAt = _clock.Now.AddHours(1),
+                        },
+                    ],
                 },
             ],
         });
@@ -331,8 +341,11 @@ public sealed class AiQuotaCapsuleServiceTests : IDisposable
         service.RestoreFromCache();
 
         AiQuotaSnapshot snapshot = Assert.Single(service.CurrentSnapshots);
-        Assert.True(snapshot.IsStale);
-        Assert.Equal(cachedAt, snapshot.FetchedAt);
+        Assert.False(snapshot.IsStale);
+        Assert.Equal(recentCachedAt, snapshot.FetchedAt);
+        Assert.False(snapshot.IsExpiredAt(_clock.Now));
+        Assert.True(snapshot.IsExpiredAt(_clock.Now.AddHours(1)));
+        Assert.True(snapshot.IsExpiredAt(_clock.Now.AddHours(2)));
         Assert.True(service.IsRefreshDue(_clock.Now));
         Assert.Null(service.NextRefreshAt);
     }
