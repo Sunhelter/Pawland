@@ -42,13 +42,15 @@
 
 ## 4. 模型用量胶囊（`Pawland.Core/AiQuota/`）
 
-- **来源与展示分类**：
+- **来源与展示分类（共 8 源）**：
   - **额度百分比类（4 源）**：`GeminiWeb`、`OpenCodeGo`、`AntigravityWeb`、`StitchWeb`；灵动岛使用双层圆环（外环 5 小时/滚动、内环每周；Stitch 单窗口落外环），设置页使用横向进度条。
-  - **余额/积分类（2 源）**：`WorkBuddy`（积分分组 `CreditGroups`）、`DeepSeekWeb`（账户余额与当日用量）；灵动岛以紧凑余额卡片展示。
+  - **余额/积分/赠金类（4 源）**：`WorkBuddy`（积分包与 7 天内过期汇总）、`DeepSeekWeb`（账户余额与当日用量）、`GoogleFlowWeb`（Flow 剩余点数与重置时间，并产出账号优先套餐等级）、`AiStudioBillingWeb`（Gemini API 可用赠金、其他赠金与本月费用）；灵动岛以紧凑余额/点数卡片展示。
+- **公共积分/赠金汇总抽象（`CreditBucketSummary`）**：`WorkBuddy` 积分包与 `AiStudioBillingWeb` 赠金包统一由 `Pawland.Core/Capsules/CreditBucketSummary.cs` 以 `CreditBucket`（可用 / 已用 / 总额 / 单位 / 过期时刻 / 资格标记）纯函数聚合计算总剩余、总已用、总容量、剩余比例、最早过期时刻及可选即将过期窗口。
 - **多账号与自定义排序**：
-  - Core 层统一以 `QuotaEntryKey(AccountId, Provider)` 为快照、缓存、轮播与调度主键；`AiQuotaSettings.Accounts` 持久化多账号配置（`Google` 与 `OpenCodeGo` 在界面开放多账号添加，既有单账号配置在 `Normalize()` 时平滑迁移为 `AccountId = "default"`）。
+  - Core 层统一以 `QuotaEntryKey(AccountId, Provider)` 为快照、缓存、轮播与调度主键；`AiQuotaSettings.Accounts` 持久化多账号配置（`Google` 与 `OpenCodeGo` 均支持多账号，既有单账号配置在 `Normalize()` 时平滑迁移为 `AccountId = "default"`）。
+  - **控制面与配置所有权分工**：API 直连来源（`OpenCodeGo`）由桌面端独立管理，新增弹窗每次均以空白表单创建独立 `accountId` 与加密密钥槽，编辑通过独立弹窗完成；浏览器同步来源（Google 系、`WorkBuddy`、`DeepSeekWeb`）的配置主权归浏览器侧统一管理，桌面端仅接收并持久化回抛的账号清单与额度快照，在设置页提供只读展示、拖拽排序（`DisplayOrder`）与跳转配置网页入口。
   - `AiQuotaSettings.DisplayOrder` 按 `QuotaEntryKey` 粒度保存用户自定义展示顺序，由 `ResolveOrderedEntries()` 统一驱动灵动岛收起态（全部铺开与定时轮播）、固定来源选择以及展开卡片 Bento 网格顺序。
-- **采集分工**：`OpenCodeGo` 使用个人 API Key（按账号加密槽位）+ HTTP 直连 `GET https://opencode.ai/inference/go/v1/usage`；其余 5 个网页源由浏览器同步扩展或篡改猴脚本原位采集并经本机回环桥接推送（详见 ADR-0008）。默认全部来源关闭，首次安装零外部请求。
+- **采集分工**：`OpenCodeGo` 使用个人 API Key（按账号加密槽位）+ HTTP 直连 `GET https://opencode.ai/inference/go/v1/usage`；其余 7 个网页源由浏览器同步扩展或篡改猴脚本原位采集并经本机回环桥接推送（详见 ADR-0008）。默认全部来源关闭，首次安装零外部请求。
 - **快照与调度**：
   - `AiQuotaSnapshot`（含 `AccountId`）/ `QuotaWindow` 内部以剩余比例存储，展示时统一换算为已用百分比并按三档语义色（`< 80%` 绿、`80%–99%` 黄、`≥ 100%` 红）着色，附带 `ResetCountdown` / `ResetPrecision` 与可选 `UsedAmount` / `TotalAmount`。
   - 后台调度由 `CapsuleCoordinator` 经 `PeriodicTimer` 异步驱动，按「更新间隔」（默认 2 分钟）错峰轮询，单源故障隔离；收起态单源轮播支持「按最新更新切换（默认）/ 自定义间隔 / 固定单源」；岛体隐藏、全屏避让或退出时取消令牌并停止定时与轮播，保持空闲零功耗。
