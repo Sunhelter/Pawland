@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Pawland.App.Capsules;
+using Pawland.App.Diagnostics;
 using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
 using Pawland.App.Tray;
@@ -68,6 +69,8 @@ public partial class App : Application
 
         // 由 App 持有，设置窗口复用同一组实例。
         _capsuleComposition = new CapsuleComposition(_settings, PersistCurrentPlace);
+        UiInteractionLogger.Attach(_capsuleComposition.Diagnostics);
+        FocusVisualSuppressor.Attach();
         _capsuleCoordinator = new CapsuleCoordinator(_settings, _capsuleComposition, Dispatcher);
 
         // 三条异常路径统一写日志。

@@ -46,8 +46,7 @@ internal interface IIslandCapsuleHost
         bool quotaEnabled,
         AiQuotaCapsuleDisplayMode displayMode,
         AiQuotaDisplayStyle displayStyle,
-        int ringCount,
-        int balanceCount);
+        IReadOnlyList<bool> isBalanceItems);
 
     void ApplyDockEdge(IslandDockEdge edge);
 

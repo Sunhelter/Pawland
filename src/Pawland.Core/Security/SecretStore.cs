@@ -1,4 +1,5 @@
 using System.Text;
+using Pawland.Core.Capsules;
 
 namespace Pawland.Core.Security;
 
@@ -30,6 +31,22 @@ public static class SecretSlots
     public const string QWeatherKey = "qweather-key";
     public const string OpenCodeGoApiKey = "opencode-go-api-key";
     public const string UserscriptBridgeToken = "userscript.bridge.token";
+
+    /// <summary>
+    /// 按账号标识解析 OpenCode Go 凭据槽位
+    /// </summary>
+    public static string OpenCodeGoApiKeyFor(string? accountId)
+    {
+        string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
+        if (string.Equals(normalized, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
+        {
+            return OpenCodeGoApiKey;
+        }
+
+        string slot = string.Concat(OpenCodeGoApiKey, ".", normalized);
+        EnsureValid(slot, nameof(accountId));
+        return slot;
+    }
 
     public static bool IsValid(string? slot)
     {

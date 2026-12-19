@@ -192,6 +192,17 @@ public sealed class Log
         Write(timestamp, level, scope, string.Concat(exception.GetType().FullName, ": ", root.Message));
     }
 
+    public void Write(LogLevel level, string scope, string message)
+    {
+        if (!IsEnabled(level))
+        {
+            return;
+        }
+
+        DateTimeOffset now = DateTimeOffset.Now;
+        _writer.Append(now, FormatEntry(now, level, scope, message));
+    }
+
     public void Write(DateTimeOffset timestamp, LogLevel level, string scope, string message)
     {
         if (!IsEnabled(level))

@@ -195,6 +195,59 @@ public sealed class SettingsPanelTextTests
     }
 
     [Fact]
+    public void FormatBridgeStatus_DistinguishesExtensionAndUserscriptClientKind()
+    {
+        var extensionState = new QuotaBridgeRuntimeState(
+            LastSyncAt: LocalSyncAt,
+            LastScriptVersion: "1.0.0",
+            LastSyncedProvider: AiQuotaProviderKind.GeminiWeb,
+            LastPlanCheckAt: LocalSyncAt.AddSeconds(40),
+            ScriptPollIntervalSeconds: 30,
+            ClientKind: QuotaBridgeProtocol.ClientKindExtension);
+
+        string extensionOnline = AiQuotaSettingsText.FormatBridgeStatus(
+            paired: true,
+            port: 19820,
+            failureReason: null,
+            state: extensionState,
+            now: LocalSyncAt.AddSeconds(65));
+        Assert.Equal(
+            "扩展在线 · v1.0.0 · 心跳 25 秒前 · 每 30 秒轮询 · 最近同步 1 分钟前（Gemini）",
+            extensionOnline);
+
+        string extensionStale = AiQuotaSettingsText.FormatBridgeStatus(
+            paired: true,
+            port: 19820,
+            failureReason: null,
+            state: extensionState,
+            now: LocalSyncAt.AddMinutes(5));
+        Assert.Equal(
+            "扩展已离线 · v1.0.0 · 上次心跳 4 分钟前 · 请确认浏览器正在运行 · 最近同步 5 分钟前（Gemini）",
+            extensionStale);
+
+        var extensionIdle = new QuotaBridgeRuntimeState(
+            LastSyncAt: null,
+            LastScriptVersion: "1.0.0",
+            LastSyncedProvider: null,
+            LastPlanCheckAt: null,
+            ScriptPollIntervalSeconds: 30,
+            ClientKind: QuotaBridgeProtocol.ClientKindExtension);
+        Assert.Equal(
+            "已配对 · v1.0.0 · 未检测到扩展轮询（请确认浏览器正在运行）",
+            AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, extensionIdle, LocalSyncAt));
+
+        var userscriptState = extensionState with { ClientKind = QuotaBridgeProtocol.ClientKindUserscript };
+        Assert.StartsWith(
+            "脚本在线 · v1.0.0",
+            AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, userscriptState, LocalSyncAt.AddSeconds(65)),
+            StringComparison.Ordinal);
+        Assert.StartsWith(
+            "脚本已离线 · v1.0.0",
+            AiQuotaSettingsText.FormatBridgeStatus(true, 19820, null, userscriptState, LocalSyncAt.AddMinutes(5)),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void FormatBridgeSnapshotStatus_UsesScriptSyncWording()
     {
         Assert.Equal(AiQuotaSettingsText.BridgeWaiting, AiQuotaSettingsText.FormatBridgeSnapshotStatus(null));
@@ -705,9 +758,22 @@ public sealed class SettingsPanelTextTests
             Succeeded = true,
             Windows =
             [
-                new QuotaWindow { Label = "套餐基础积分", RemainingAmount = 500.0, Unit = "积分" },
-                new QuotaWindow { Label = "平台奖励积分", RemainingAmount = 510.33, Unit = "积分" },
-                new QuotaWindow { Label = WorkBuddyQuotaProvider.ExpiringSoonLabel, RemainingAmount = 75.5, Unit = "积分" },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 75.5,
+                    TotalAmount = 200.0,
+                    RemainingPercent = 37.75,
+                    Unit = "积分",
+                },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 1010.33,
+                    TotalAmount = 2000.0,
+                    RemainingPercent = 50.5165,
+                    Unit = "积分",
+                },
             ],
         };
 
@@ -887,5 +953,137 @@ public sealed class SettingsPanelTextTests
         }
 
         Assert.False(settings.SetProviderEnabled((AiQuotaProviderKind)99, true));
+    }
+
+    [Fact]
+    public void GetReauthUrl_ReturnsExpectedLoginUrlForEachProvider()
+    {
+        Assert.Equal("https://gemini.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GeminiWeb));
+        Assert.Equal("https://gemini.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GeminiWeb, 0));
+        Assert.Equal("https://gemini.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GeminiWeb, -1));
+        Assert.Equal("https://gemini.google.com/u/2/app", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GeminiWeb, 2));
+
+        Assert.Equal("https://antigravity.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.AntigravityWeb));
+        Assert.Equal("https://antigravity.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.AntigravityWeb, 1));
+
+        Assert.Equal("https://stitch.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb));
+        Assert.Equal("https://stitch.google.com/u/0/settings", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb, 0));
+        Assert.Equal("https://stitch.google.com/u/3/settings", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb, 3));
+        Assert.Equal("https://stitch.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb, -1));
+
+        Assert.Equal("https://www.workbuddy.cn/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.WorkBuddy));
+        Assert.Equal("https://platform.deepseek.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.DeepSeekWeb));
+
+        Assert.Null(AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.OpenCodeGo));
+        Assert.Null(AiQuotaSettingsText.GetReauthUrl((AiQuotaProviderKind)99));
+    }
+
+    [Fact]
+    public void HasSyncError_DetectsFailedOrErrorMessageSnapshots()
+    {
+        Assert.False(AiQuotaSettingsText.HasSyncError(null));
+        Assert.False(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot { Succeeded = true }));
+        Assert.False(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot { Succeeded = true, ErrorMessage = "   " }));
+        Assert.False(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot { Succeeded = true, IsStale = true }));
+
+        Assert.True(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot { Succeeded = false }));
+        Assert.True(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot
+        {
+            Succeeded = true,
+            IsStale = true,
+            ErrorMessage = "WorkBuddy 网页登录已失效，请在浏览器中重新登录 workbuddy.cn 后重新同步。",
+        }));
+        Assert.True(AiQuotaSettingsText.HasSyncError(new AiQuotaSnapshot
+        {
+            Succeeded = true,
+            ErrorMessage = "网络请求超时，请稍后重试。",
+        }));
+    }
+
+    [Fact]
+    public void FormatCardError_ReturnsTrimmedMessageOrFallback()
+    {
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatCardError(null));
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot { Succeeded = true }));
+        Assert.Equal(string.Empty, AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot { Succeeded = true, IsStale = true }));
+
+        Assert.Equal(
+            "WorkBuddy 网页登录已失效，请在浏览器中重新登录 workbuddy.cn 后重新同步。",
+            AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot
+            {
+                Succeeded = true,
+                IsStale = true,
+                ErrorMessage = "  WorkBuddy 网页登录已失效，请在浏览器中重新登录 workbuddy.cn 后重新同步。  ",
+            }));
+
+        Assert.Equal(
+            "最近一次同步失败，请在浏览器中重新登录后重试。",
+            AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot { Succeeded = false }));
+        Assert.Equal(
+            "最近一次同步失败，请在浏览器中重新登录后重试。",
+            AiQuotaSettingsText.FormatCardError(new AiQuotaSnapshot { Succeeded = false, ErrorMessage = "   " }));
+    }
+
+    [Fact]
+    public void FormatSyncFooterAndGoogleFooter_DistinguishSyncErrorFromExpiry()
+    {
+        string clock = LocalSyncAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+
+        var cachedWithError = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            FetchedAt = LocalSyncAt,
+            Succeeded = true,
+            IsStale = true,
+            ErrorMessage = "WorkBuddy 网页登录已失效，请在浏览器中重新登录 workbuddy.cn 后重新同步。",
+        };
+        Assert.Equal(
+            $"经篡改猴脚本同步 · 缓存于 {clock} · 同步失败",
+            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, cachedWithError, LocalSyncAt));
+
+        var firstSyncFailed = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = false,
+            ErrorMessage = "WorkBuddy 网页登录已失效。",
+        };
+        Assert.Equal(
+            "经篡改猴脚本同步 · 同步失败",
+            AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, firstSyncFailed, LocalSyncAt));
+
+        var googleMixed = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>
+        {
+            [AiQuotaProviderKind.GeminiWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.GeminiWeb,
+                FetchedAt = LocalSyncAt,
+                Succeeded = true,
+            },
+            [AiQuotaProviderKind.AntigravityWeb] = new()
+            {
+                Provider = AiQuotaProviderKind.AntigravityWeb,
+                FetchedAt = LocalSyncAt,
+                Succeeded = true,
+                IsStale = true,
+                ErrorMessage = "Antigravity 网页登录已失效。",
+            },
+        };
+        Assert.Equal(
+            "经篡改猴脚本同步 · 刚刚更新 · 部分同步失败",
+            AiQuotaSettingsText.FormatGoogleFooter(
+                [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.AntigravityWeb],
+                googleMixed,
+                LocalSyncAt));
+
+        var googleAllFailed = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>
+        {
+            [AiQuotaProviderKind.AntigravityWeb] = googleMixed[AiQuotaProviderKind.AntigravityWeb],
+        };
+        Assert.Equal(
+            $"经篡改猴脚本同步 · 缓存于 {clock} · 同步失败",
+            AiQuotaSettingsText.FormatGoogleFooter(
+                [AiQuotaProviderKind.AntigravityWeb],
+                googleAllFailed,
+                LocalSyncAt));
     }
 }

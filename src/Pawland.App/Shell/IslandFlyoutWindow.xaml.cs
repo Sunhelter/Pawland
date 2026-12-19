@@ -7,6 +7,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Pawland.App.Capsules;
+using Pawland.App.Diagnostics;
 using Pawland.App.SettingsUi;
 using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
@@ -515,16 +516,17 @@ internal sealed partial class IslandFlyoutWindow : Window
         SlideHost.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 
-    private void StepPage(int stepDelta)
+    private FlyoutPage? StepPage(int stepDelta)
     {
         if (_model is not CapsuleFlyoutModel model
             || stepDelta == 0
             || FlyoutPager.Step(_targetPage, stepDelta, model.HasWeatherPage, model.HasQuotaPage) is not FlyoutPage target)
         {
-            return;
+            return null;
         }
 
         GoToPage(target, stepDelta, animate: true);
+        return target;
     }
 
     // 内容可滚动时滚轮留给内容并重置门控，避免残留刻度误触切页。
@@ -542,9 +544,9 @@ internal sealed partial class IslandFlyoutWindow : Window
         }
 
         int direction = _wheelGate.Consume(e.Delta, _clock.Elapsed);
-        if (direction != 0)
+        if (direction != 0 && StepPage(direction) is FlyoutPage target)
         {
-            StepPage(direction);
+            UiInteractionLogger.LogInput("IslandFlyoutWindow", "mouse-wheel", $"target={target}");
         }
 
         e.Handled = true;
@@ -579,12 +581,14 @@ internal sealed partial class IslandFlyoutWindow : Window
     private void OnWeatherDotClick(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        UiInteractionLogger.LogClick("IslandFlyoutWindow", "dot-click", "target=Weather");
         GoToDotPage(FlyoutPage.Weather);
     }
 
     private void OnQuotaDotClick(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        UiInteractionLogger.LogClick("IslandFlyoutWindow", "dot-click", "target=Quota");
         GoToDotPage(FlyoutPage.Quota);
     }
 
@@ -599,7 +603,9 @@ internal sealed partial class IslandFlyoutWindow : Window
         if (shouldOpen)
         {
             e.Handled = true;
-            OpenSettingsRequested?.Invoke(this, ResolveCurrentSettingsSection());
+            SettingsSection section = ResolveCurrentSettingsSection();
+            UiInteractionLogger.LogClick("IslandFlyoutWindow", "blank-open-settings", $"section={section}");
+            OpenSettingsRequested?.Invoke(this, section);
         }
     }
 

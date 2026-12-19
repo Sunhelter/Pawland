@@ -141,8 +141,9 @@ public sealed class UserscriptQuotaIngestorTests
         AiQuotaSnapshot snapshot = Assert.IsType<AiQuotaSnapshot>(result.Snapshot);
         Assert.Equal(AiQuotaProviderKind.WorkBuddy, snapshot.Provider);
         QuotaWindow window = Assert.Single(snapshot.Windows);
-        Assert.Equal("套餐基础积分", window.Label);
+        Assert.Equal(WorkBuddyQuotaProvider.RemainingCreditsLabel, window.Label);
         Assert.Equal(900.0, window.RemainingAmount!.Value, 6);
+        Assert.Equal(1000.0, window.TotalAmount!.Value, 6);
     }
 
     [Fact]
@@ -169,9 +170,11 @@ public sealed class UserscriptQuotaIngestorTests
 
         AiQuotaSnapshot snapshot = Assert.IsType<AiQuotaSnapshot>(result.Snapshot);
         Assert.Equal(2, snapshot.Windows.Count);
-        QuotaWindow expiring = Assert.Single(snapshot.Windows, item => item.Label == "7 天内过期积分");
-        Assert.Equal(36.5, expiring.RemainingAmount!.Value, 6);
-        Assert.Equal(Now.AddDays(4), expiring.ResetsAt);
+        Assert.Equal(WorkBuddyQuotaProvider.ExpiringSoonLabel, snapshot.Windows[0].Label);
+        Assert.Equal(36.5, snapshot.Windows[0].RemainingAmount!.Value, 6);
+        Assert.Equal(Now.AddDays(4), snapshot.Windows[0].ResetsAt);
+        Assert.Equal(WorkBuddyQuotaProvider.RemainingCreditsLabel, snapshot.Windows[1].Label);
+        Assert.Equal(900.0, snapshot.Windows[1].RemainingAmount!.Value, 6);
     }
 
     [Fact]
@@ -483,5 +486,63 @@ public sealed class UserscriptQuotaIngestorTests
         Assert.True(result.Accepted);
         Assert.False(result.Succeeded);
         Assert.False(string.IsNullOrWhiteSpace(result.Message));
+    }
+
+    [Fact]
+    public void Dispatch_NormalizesAndPropagatesAccountIdAcrossOutcomes()
+    {
+        UserscriptQuotaIngestResult success = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                AccountId = "  acc_work  ",
+                Provider = "GeminiWeb",
+                Body = GeminiBody,
+            },
+            Now);
+
+        Assert.True(success.Accepted);
+        Assert.True(success.Succeeded);
+        Assert.Equal("acc_work", success.AccountId);
+        Assert.Equal("acc_work", Assert.IsType<AiQuotaSnapshot>(success.Snapshot).AccountId);
+
+        UserscriptQuotaIngestResult httpFailure = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                AccountId = "acc_work",
+                Provider = "AntigravityWeb",
+                StatusCode = 401,
+            },
+            Now);
+
+        Assert.True(httpFailure.Accepted);
+        Assert.False(httpFailure.Succeeded);
+        Assert.Equal("acc_work", httpFailure.AccountId);
+        Assert.Equal("acc_work", Assert.IsType<AiQuotaSnapshot>(httpFailure.Snapshot).AccountId);
+
+        UserscriptQuotaIngestResult fallback = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                AccountId = "   ",
+                Provider = "WorkBuddy",
+                Body = "not-json",
+            },
+            Now);
+
+        Assert.True(fallback.Accepted);
+        Assert.False(fallback.Succeeded);
+        Assert.Equal(QuotaEntryKey.DefaultAccountId, fallback.AccountId);
+        Assert.Equal(QuotaEntryKey.DefaultAccountId, Assert.IsType<AiQuotaSnapshot>(fallback.Snapshot).AccountId);
+
+        UserscriptQuotaIngestResult rejected = _ingestor.Dispatch(
+            new QuotaBridgeIngestRequest
+            {
+                AccountId = "acc_work",
+                Provider = "ClaudeWeb",
+                Body = "{}",
+            },
+            Now);
+
+        Assert.False(rejected.Accepted);
+        Assert.Equal("acc_work", rejected.AccountId);
     }
 }

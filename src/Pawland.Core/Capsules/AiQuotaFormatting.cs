@@ -9,6 +9,8 @@ public sealed class AiQuotaAggregate
 {
     public static AiQuotaAggregate Empty { get; } = new();
 
+    public QuotaEntryKey? TightestEntry { get; private init; }
+
     public AiQuotaProviderKind? TightestProvider { get; private init; }
 
     public string? TightestLabel { get; private init; }
@@ -28,9 +30,10 @@ public sealed class AiQuotaAggregate
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
-        var providers = new HashSet<AiQuotaProviderKind>();
-        var failedProviders = new HashSet<AiQuotaProviderKind>();
+        var entries = new HashSet<QuotaEntryKey>();
+        var failedEntries = new HashSet<QuotaEntryKey>();
         double? tightestPercent = null;
+        QuotaEntryKey? tightestEntry = null;
         AiQuotaProviderKind? tightestProvider = null;
         string? tightestLabel = null;
 
@@ -41,11 +44,12 @@ public sealed class AiQuotaAggregate
                 continue;
             }
 
-            providers.Add(snapshot.Provider);
+            QuotaEntryKey key = snapshot.EntryKey;
+            entries.Add(key);
 
             if (!snapshot.Succeeded)
             {
-                failedProviders.Add(snapshot.Provider);
+                failedEntries.Add(key);
                 continue;
             }
 
@@ -60,6 +64,7 @@ public sealed class AiQuotaAggregate
                 if (tightestPercent is null || clamped < tightestPercent.Value)
                 {
                     tightestPercent = clamped;
+                    tightestEntry = key;
                     tightestProvider = snapshot.Provider;
                     tightestLabel = window.Label;
                 }
@@ -68,12 +73,13 @@ public sealed class AiQuotaAggregate
 
         return new AiQuotaAggregate
         {
+            TightestEntry = tightestEntry,
             TightestProvider = tightestProvider,
             TightestLabel = tightestLabel,
             TightestRemainingPercent = tightestPercent,
             TightestRemainingRatio = tightestPercent is null ? null : tightestPercent.Value / 100.0,
-            ProviderCount = providers.Count,
-            FailedProviderCount = failedProviders.Count,
+            ProviderCount = entries.Count,
+            FailedProviderCount = failedEntries.Count,
         };
     }
 }
@@ -87,6 +93,7 @@ public enum QuotaWindowRole
     Rolling = 1,
     Weekly = 2,
     Monthly = 3,
+    Daily = 4,
 }
 
 /// <summary>
@@ -124,7 +131,18 @@ public static class QuotaWindowClassifier
             return QuotaWindowRole.Monthly;
         }
 
-        if (ContainsAny(label, "小时", "hour", "rolling", "滚动", "5h", "short"))
+        // 显式标注滚动周期的窗口优先归为 Rolling，避免「滚动 24 小时」被误归类为固定每日窗。
+        if (ContainsAny(label, "rolling", "滚动"))
+        {
+            return QuotaWindowRole.Rolling;
+        }
+
+        if (ContainsAny(label, "今日", "每日", "每天", "当日", "daily", "24 小时", "24小时", "24h"))
+        {
+            return QuotaWindowRole.Daily;
+        }
+
+        if (ContainsAny(label, "小时", "hour", "5h", "short"))
         {
             return QuotaWindowRole.Rolling;
         }
@@ -181,6 +199,7 @@ public static class QuotaWindowClassifier
         ArgumentNullException.ThrowIfNull(windows);
 
         QuotaWindow? shortWindow = null;
+        QuotaWindow? dailyWindow = null;
         QuotaWindow? weeklyWindow = null;
 
         foreach (QuotaWindow window in windows)
@@ -195,6 +214,9 @@ public static class QuotaWindowClassifier
                 case QuotaWindowRole.Rolling when shortWindow is null:
                     shortWindow = window;
                     break;
+                case QuotaWindowRole.Daily when dailyWindow is null:
+                    dailyWindow = window;
+                    break;
                 case QuotaWindowRole.Weekly when weeklyWindow is null:
                     weeklyWindow = window;
                     break;
@@ -202,6 +224,8 @@ public static class QuotaWindowClassifier
                     break;
             }
         }
+
+        shortWindow ??= dailyWindow;
 
         // 标签无法识别或窗口未命名时按接口顺序回退：首个窗口作外环、第二个作内环。
         foreach (QuotaWindow window in windows)
@@ -377,6 +401,29 @@ public static class QuotaResetFormatter
 }
 
 /// <summary>
+/// 额度消耗节奏档位
+/// </summary>
+public enum QuotaPaceLevel
+{
+    Unknown = 0,
+    Relaxed = 1,
+    Balanced = 2,
+    Fast = 3,
+    Exhausted = 4,
+}
+
+/// <summary>
+/// 周期时间进度与消耗节奏评估结果
+/// </summary>
+public readonly record struct QuotaCyclePaceInfo(
+    TimeSpan? PeriodDuration,
+    TimeSpan? ElapsedDuration,
+    double? ElapsedPercent,
+    double UsedPercent,
+    double? DeltaPercent,
+    QuotaPaceLevel Level);
+
+/// <summary>
 /// 双环时间刻度进度推算
 /// </summary>
 public static class QuotaCyclePace
@@ -385,16 +432,103 @@ public static class QuotaCyclePace
 
     private const int MaxRollingHours = 168;
 
+    private const double ExhaustedUsedPercentThreshold = 99.5;
+
+    private const double FastDeltaThreshold = 15.0;
+
+    private const double HighUsageUsedThreshold = 85.0;
+
+    private const double HighUsageFastDeltaThreshold = 8.0;
+
+    private const double RelaxedDeltaThreshold = -20.0;
+
+    private const double RelaxedMinElapsedPercent = 25.0;
+
     /// <summary>
     /// 推算当前周期已流逝百分比
     /// </summary>
-    public static double? ElapsedPercent(QuotaWindow window, DateTimeOffset now)
-    {
-        ArgumentNullException.ThrowIfNull(window);
+    public static double? ElapsedPercent(QuotaWindow? window, DateTimeOffset now)
+        => TryComputeCycleProgress(window, now, out _, out _, out double elapsedPercent)
+            ? elapsedPercent
+            : null;
 
-        if (PeriodOf(window) is not TimeSpan cycle || cycle <= TimeSpan.Zero)
+    /// <summary>
+    /// 结合已用比例与周期时间进度评估消耗节奏
+    /// </summary>
+    public static QuotaCyclePaceInfo? Evaluate(QuotaWindow? window, DateTimeOffset now)
+    {
+        if (window?.RemainingPercent is not double remaining || !double.IsFinite(remaining))
         {
             return null;
+        }
+
+        double usedPercent = Math.Clamp(QuotaUsage.UsedPercent(remaining) ?? 0.0, 0.0, 100.0);
+        bool hasProgress = TryComputeCycleProgress(
+            window,
+            now,
+            out TimeSpan period,
+            out TimeSpan elapsedDuration,
+            out double elapsedPercent);
+
+        if (usedPercent >= ExhaustedUsedPercentThreshold)
+        {
+            TimeSpan? periodValue = hasProgress ? period : PeriodOf(window);
+            TimeSpan? elapsedValue = hasProgress ? elapsedDuration : null;
+            double? elapsedPercentValue = hasProgress ? elapsedPercent : null;
+            double? deltaValue = hasProgress ? usedPercent - elapsedPercent : null;
+
+            return new QuotaCyclePaceInfo(
+                periodValue,
+                elapsedValue,
+                elapsedPercentValue,
+                usedPercent,
+                deltaValue,
+                QuotaPaceLevel.Exhausted);
+        }
+
+        if (!hasProgress)
+        {
+            return null;
+        }
+
+        double delta = usedPercent - elapsedPercent;
+        QuotaPaceLevel level;
+        if (delta >= FastDeltaThreshold || (usedPercent >= HighUsageUsedThreshold && delta >= HighUsageFastDeltaThreshold))
+        {
+            level = QuotaPaceLevel.Fast;
+        }
+        else if (delta <= RelaxedDeltaThreshold && elapsedPercent >= RelaxedMinElapsedPercent)
+        {
+            level = QuotaPaceLevel.Relaxed;
+        }
+        else
+        {
+            level = QuotaPaceLevel.Balanced;
+        }
+
+        return new QuotaCyclePaceInfo(
+            period,
+            elapsedDuration,
+            elapsedPercent,
+            usedPercent,
+            delta,
+            level);
+    }
+
+    internal static bool TryComputeCycleProgress(
+        QuotaWindow? window,
+        DateTimeOffset now,
+        out TimeSpan period,
+        out TimeSpan elapsedDuration,
+        out double elapsedPercent)
+    {
+        period = default;
+        elapsedDuration = default;
+        elapsedPercent = 0.0;
+
+        if (window is null || PeriodOf(window) is not TimeSpan cycle || cycle <= TimeSpan.Zero)
+        {
+            return false;
         }
 
         TimeSpan? remaining = window.ResetsAt is DateTimeOffset resetsAt ? resetsAt - now : window.ResetCountdown;
@@ -402,22 +536,26 @@ public static class QuotaCyclePace
         // 缺少重置时刻、已过期或剩余时间超出周期时不给刻度，改用缓存时刻提示数据过期。
         if (remaining is not TimeSpan left || left <= TimeSpan.Zero || left > cycle)
         {
-            return null;
+            return false;
         }
 
-        double elapsed = (cycle - left).TotalMilliseconds / cycle.TotalMilliseconds * 100.0;
-        return Math.Clamp(elapsed, 0.0, 100.0);
+        TimeSpan elapsed = cycle - left;
+        period = cycle;
+        elapsedDuration = elapsed;
+        elapsedPercent = Math.Clamp(elapsed.TotalMilliseconds / cycle.TotalMilliseconds * 100.0, 0.0, 100.0);
+        return true;
     }
 
-    private static TimeSpan? PeriodOf(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
+    internal static TimeSpan? PeriodOf(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
     {
         QuotaWindowRole.Rolling => TimeSpan.FromHours(RollingHoursOf(window.Label)),
+        QuotaWindowRole.Daily => TimeSpan.FromHours(24),
         QuotaWindowRole.Weekly => TimeSpan.FromDays(7),
         QuotaWindowRole.Monthly => TimeSpan.FromDays(30),
         _ => null,
     };
 
-    private static int RollingHoursOf(string label)
+    internal static int RollingHoursOf(string label)
     {
         int hours = 0;
         bool started = false;

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows.Threading;
 using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Bridge;
@@ -14,12 +15,8 @@ namespace Pawland.App.Capsules;
 /// </summary>
 internal sealed class CapsuleCoordinator : IDisposable
 {
-    // 循环只判到期，节奏由服务决定。
-    private static readonly TimeSpan WeatherPollInterval = TimeSpan.FromSeconds(20);
-
-    private static readonly TimeSpan AiPollInterval = TimeSpan.FromSeconds(15);
-
-    private readonly object _gate = new();
+    // 统一节拍只判到期，具体刷新节奏由各服务决定。
+    private static readonly TimeSpan PollTickInterval = TimeSpan.FromSeconds(15);
 
     // 轮播状态由后台刷新与 UI 定时器共同修改。
     private readonly object _carouselGate = new();
@@ -28,9 +25,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     private readonly CapsuleComposition _composition;
     private readonly Dispatcher _dispatcher;
     private readonly CancellationTokenSource _lifetime = new();
-
-    // 取消但不释放，避免在途等待拿到已释放令牌。
-    private readonly List<CancellationTokenSource> _sessionSources = [];
+    private readonly PeriodicPollScheduler _pollScheduler;
 
     private readonly AiQuotaCarouselState _carousel;
     private readonly DispatcherTimer _carouselTimer;
@@ -41,9 +36,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     private string _weatherSignature;
     private int _bridgePort;
 
-    private CancellationTokenSource? _session;
-    private Task? _weatherTask;
-    private Task? _quotaTask;
+    private volatile bool _active;
     private int _inFlight;
 
     // 上一轮拉取所用的城市位置键。
@@ -66,6 +59,20 @@ internal sealed class CapsuleCoordinator : IDisposable
         _quota = composition.CreateAiQuotaService();
         _carousel = new AiQuotaCarouselState(settings.Island.AiQuota);
 
+        _pollScheduler = new PeriodicPollScheduler(
+            PollTickInterval,
+            (name, ex) => Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, name, ex));
+        _pollScheduler.Register(
+            "weather/loop",
+            () => _settings.Island.Weather.Enabled,
+            () => _weather.IsRefreshDue(DateTimeOffset.Now),
+            token => RefreshWeatherAsync(force: false, token));
+        _pollScheduler.Register(
+            "quota/loop",
+            () => _settings.Island.AiQuota.Enabled && _quota.HasRefreshableEntries(),
+            () => _quota.IsStaggeredDue(DateTimeOffset.Now),
+            RefreshStaggeredAsync);
+
         // 城市变化统一转成一次天气刷新。
         _composition.CurrentPlace.Changed += OnCurrentPlaceChanged;
 
@@ -75,6 +82,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
         _bridge.Paired += OnBridgeStateChanged;
         _bridge.PlanChecked += OnBridgeStateChanged;
+        _bridge.BrowserAccountsUpdated += OnBridgeBrowserAccountsUpdated;
         _bridge.Start();
 
         _carouselTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -103,6 +111,20 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     public Uri? BridgeSettingsUri => _bridge?.BuildSettingsUri();
 
+    public IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> DiscoveredGoogleAccounts
+        => _bridge?.DiscoveredGoogleAccounts ?? [];
+
+    public QuotaEntryKey? CurrentEntryKey
+    {
+        get
+        {
+            lock (_carouselGate)
+            {
+                return _carousel.CurrentEntry;
+            }
+        }
+    }
+
     public AiQuotaProviderKind? CurrentProviderKind
     {
         get
@@ -115,8 +137,8 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     public AiQuotaSnapshot? CurrentAiSnapshot
-        => CurrentProviderKind is AiQuotaProviderKind provider
-            ? _quota.CurrentSnapshots.FirstOrDefault(snapshot => snapshot.Provider == provider)
+        => CurrentEntryKey is QuotaEntryKey entry
+            ? _quota.CurrentSnapshots.FirstOrDefault(snapshot => snapshot.EntryKey == entry)
             : null;
 
     public WeatherSnapshot? CurrentWeather => _weather.Current;
@@ -127,28 +149,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     public bool IsRefreshing => Volatile.Read(ref _inFlight) > 0;
 
-    public bool IsActive
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _session is not null;
-            }
-        }
-    }
-
-    // 优先取当前会话令牌。
-    private CancellationToken LoopToken
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _session?.Token ?? _lifetime.Token;
-            }
-        }
-    }
+    public bool IsActive => _active;
 
     // 配置层已裁剪，这里再限制区间。
     private TimeSpan CarouselInterval => TimeSpan.FromSeconds(Math.Clamp(
@@ -176,50 +177,33 @@ internal sealed class CapsuleCoordinator : IDisposable
     /// </summary>
     public void SetActive(bool active)
     {
-        if (_disposed)
+        if (_disposed || active == _active)
         {
             return;
         }
 
-        CancellationTokenSource? session;
+        _active = active;
+        _pollScheduler.SyncState(active);
 
-        lock (_gate)
+        if (Diagnostics.IsEnabled(LogLevel.Debug))
         {
-            if (active == (_session is not null))
-            {
-                return;
-            }
-
-            if (active)
-            {
-                session = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-                _sessionSources.Add(session);
-                _session = session;
-            }
-            else
-            {
-                session = _session;
-                _session = null;
-            }
+            Diagnostics.Write(
+                DateTimeOffset.Now,
+                LogLevel.Debug,
+                "capsule/sync",
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"SetActive active={active} weatherEnabled={_settings.Island.Weather.Enabled} quotaEnabled={_settings.Island.AiQuota.Enabled} directHttpTargets={_quota.HasRefreshableEntries()} schedulerRunning={_pollScheduler.IsRunning}"));
         }
 
         if (active)
         {
-            StartLoops(session!.Token);
             UpdateCarouselTimer();
             PublishUpdated();
             return;
         }
 
-        session?.Cancel();
         _carouselTimer.Stop();
-
-        // 解除引用，新会话才能立刻启动循环。
-        lock (_gate)
-        {
-            _weatherTask = null;
-            _quotaTask = null;
-        }
     }
 
     /// <summary>
@@ -232,26 +216,36 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
+        bool weatherRebuilt = false;
         string signature = BuildWeatherSignature();
         if (!string.Equals(signature, _weatherSignature, StringComparison.Ordinal))
         {
             _weatherSignature = signature;
             _weather = _composition.CreateWeatherService();
             _weather.RestoreFromCache();
+            weatherRebuilt = true;
         }
 
         // 端口变化先停旧监听，否则新服务绑定失败。
+        bool bridgeRebuilt = false;
         if (_settings.Island.AiQuota.BridgePort != _bridgePort)
         {
             RebuildBridgeServer();
+            bridgeRebuilt = true;
         }
 
-        // 不重启会话：循环每轮重读开关与间隔。
         _carouselTimer.Interval = CarouselInterval;
+        _pollScheduler.SyncState(_active);
 
-        if (IsActive)
+        if (Diagnostics.IsEnabled(LogLevel.Debug))
         {
-            StartLoops(LoopToken);
+            Diagnostics.Write(
+                DateTimeOffset.Now,
+                LogLevel.Debug,
+                "capsule/sync",
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"ApplySettings active={_active} weatherRebuilt={weatherRebuilt} bridgeRebuilt={bridgeRebuilt} weatherEnabled={_settings.Island.Weather.Enabled} quotaEnabled={_settings.Island.AiQuota.Enabled} directHttpTargets={_quota.HasRefreshableEntries()} schedulerRunning={_pollScheduler.IsRunning}"));
         }
 
         UpdateCarouselTimer();
@@ -268,6 +262,19 @@ internal sealed class CapsuleCoordinator : IDisposable
             return Task.CompletedTask;
         }
 
+        bool hasDirectHttpTargets = _quota.HasRefreshableEntries();
+
+        if (Diagnostics.IsEnabled(LogLevel.Debug))
+        {
+            Diagnostics.Write(
+                DateTimeOffset.Now,
+                LogLevel.Debug,
+                "capsule/sync",
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"RefreshAllAsync weather={_settings.Island.Weather.Enabled} quota={_settings.Island.AiQuota.Enabled} directHttpTargets={hasDirectHttpTargets} schedulerRunning={_pollScheduler.IsRunning} bridgeRunning={_bridge is { IsRunning: true }}"));
+        }
+
         CancellationToken token = _lifetime.Token;
         var tasks = new List<Task>(2);
 
@@ -279,7 +286,11 @@ internal sealed class CapsuleCoordinator : IDisposable
         if (_settings.Island.AiQuota.Enabled)
         {
             _bridge?.RequestRefresh();
-            tasks.Add(RefreshAiQuotaAsync(force: true, token));
+
+            if (hasDirectHttpTargets)
+            {
+                tasks.Add(RefreshAiQuotaAsync(force: true, token));
+            }
         }
 
         return tasks.Count == 0 ? Task.CompletedTask : Task.WhenAll(tasks);
@@ -310,19 +321,37 @@ internal sealed class CapsuleCoordinator : IDisposable
         => ResetWeatherAndRefreshAsync(clearAutoLocation: false, cancellationToken);
 
     /// <summary>
-    /// 手动刷新单个来源
+    /// 手动刷新单个条目
     /// </summary>
-    public async Task RefreshProviderAsync(AiQuotaProviderKind kind, CancellationToken cancellationToken = default)
+    public async Task RefreshEntryAsync(QuotaEntryKey key, CancellationToken cancellationToken = default)
     {
-        if (_disposed || cancellationToken.IsCancellationRequested)
+        if (_disposed || cancellationToken.IsCancellationRequested || !Enum.IsDefined(key.Provider))
         {
             return;
         }
 
-        // 网页源入队后直接返回，避免空采集覆盖脚本快照。
-        if (!_quota.UsesHttpPull(kind))
+        QuotaEntryKey normalized = QuotaEntryKey.Create(key.AccountId, key.Provider);
+        bool usesHttpPull = _quota.UsesHttpPull(normalized.Provider);
+
+        if (Diagnostics.IsEnabled(LogLevel.Debug))
         {
-            _bridge?.RequestRefresh(kind);
+            Diagnostics.Write(
+                DateTimeOffset.Now,
+                LogLevel.Debug,
+                "quota/sync",
+                usesHttpPull
+                    ? string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"RefreshEntryAsync provider={normalized.Provider} account={normalized.AccountId} mode=http")
+                    : string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"RefreshEntryAsync provider={normalized.Provider} account={normalized.AccountId} mode=bridge bridgeRunning={_bridge is { IsRunning: true }}"));
+        }
+
+        // 网页源入队后直接返回，避免空采集覆盖浏览器快照。
+        if (!usesHttpPull)
+        {
+            _bridge?.RequestRefresh(normalized);
             PublishUpdated();
             return;
         }
@@ -333,14 +362,14 @@ internal sealed class CapsuleCoordinator : IDisposable
         try
         {
             IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
-                .RefreshProviderAsync(kind, force: true, linked.Token)
+                .RefreshEntryAsync(normalized, force: true, linked.Token)
                 .ConfigureAwait(false);
 
             LogFailedSnapshots(snapshots, "quota/manual-single");
 
             if (snapshots.Count > 0)
             {
-                NoteProviderRefreshed(kind);
+                NoteEntryRefreshed(snapshots[0].EntryKey);
             }
         }
         catch (OperationCanceledException)
@@ -349,7 +378,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, $"quota/manual-single/{kind}", ex);
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, $"quota/manual-single/{normalized.Provider}", ex);
         }
         finally
         {
@@ -357,6 +386,12 @@ internal sealed class CapsuleCoordinator : IDisposable
             PublishUpdated();
         }
     }
+
+    /// <summary>
+    /// 手动刷新单个来源
+    /// </summary>
+    public Task RefreshProviderAsync(AiQuotaProviderKind kind, CancellationToken cancellationToken = default)
+        => RefreshEntryAsync(QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, kind), cancellationToken);
 
     public void Dispose() => DisposeCore(waitForBridge: false);
 
@@ -385,6 +420,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             bridge.SnapshotIngested -= OnBridgeSnapshotIngested;
             bridge.Paired -= OnBridgeStateChanged;
             bridge.PlanChecked -= OnBridgeStateChanged;
+            bridge.BrowserAccountsUpdated -= OnBridgeBrowserAccountsUpdated;
 
             if (waitForBridge)
             {
@@ -397,23 +433,11 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
 
         // 先取消，在途等待与请求立即返回。
+        _active = false;
+        _pollScheduler.Dispose();
         _lifetime.Cancel();
         _carouselTimer.Stop();
         _carouselTimer.Tick -= OnCarouselTick;
-
-        lock (_gate)
-        {
-            _session = null;
-            _weatherTask = null;
-            _quotaTask = null;
-        }
-
-        foreach (CancellationTokenSource source in _sessionSources)
-        {
-            source.Dispose();
-        }
-
-        _sessionSources.Clear();
         _lifetime.Dispose();
     }
 
@@ -432,51 +456,79 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         return new Uri(string.Concat(
             "http://127.0.0.1:",
-            bridge.BoundPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            bridge.BoundPort.ToString(CultureInfo.InvariantCulture),
             QuotaBridgeServer.PairPagePath,
             "?code=",
             code));
     }
 
     /// <summary>
+    /// 取条目快照，不论开关
+    /// </summary>
+    public AiQuotaSnapshot? FindSnapshot(QuotaEntryKey key) => _quota.FindSnapshot(key);
+
+    /// <summary>
     /// 取来源快照，不论开关
     /// </summary>
     public AiQuotaSnapshot? FindSnapshot(AiQuotaProviderKind kind) => _quota.FindSnapshot(kind);
 
-    public void ForgetProvider(AiQuotaProviderKind kind)
+    public void ForgetEntry(QuotaEntryKey key)
     {
         if (_disposed)
         {
             return;
         }
 
-        _quota.Forget(kind);
+        _quota.Forget(key);
         PublishUpdated();
     }
 
+    public void ForgetAccount(string accountId)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _quota.ForgetAccount(accountId);
+        PublishUpdated();
+    }
+
+    public void ForgetAccount(QuotaAccountFamily family, string accountId)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _quota.ForgetAccount(family, accountId);
+        PublishUpdated();
+    }
+
+    public void ForgetProvider(AiQuotaProviderKind kind)
+        => ForgetEntry(QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, kind));
+
+    public void RequestBridgeRefresh(QuotaEntryKey key) => _bridge?.RequestRefresh(key);
+
+    public void RequestBridgeRefreshAccount(string accountId) => _bridge?.RequestRefreshAccount(accountId);
+
     public void RequestBridgeRefresh(AiQuotaProviderKind kind) => _bridge?.RequestRefresh(kind);
 
+    public bool IsBridgeRefreshQueued(QuotaEntryKey key) => _bridge?.IsRefreshQueued(key) ?? false;
+
     public bool IsBridgeRefreshQueued(AiQuotaProviderKind kind) => _bridge?.IsRefreshQueued(kind) ?? false;
+
+    public bool IsBridgeRefreshAwaitingPlan(QuotaEntryKey key) => _bridge?.IsRefreshAwaitingPlan(key) ?? false;
 
     public bool IsBridgeRefreshAwaitingPlan(AiQuotaProviderKind kind) => _bridge?.IsRefreshAwaitingPlan(kind) ?? false;
 
     public void ClearBridgeRefreshQueue() => _bridge?.ClearRefreshQueue();
 
+    public void ClearDiscoveredGoogleAccounts() => _bridge?.ClearDiscoveredGoogleAccounts();
+
+    public long GetSyncRevision(QuotaEntryKey key) => _quota.GetSyncRevision(key);
+
     public long GetSyncRevision(AiQuotaProviderKind kind) => _quota.GetSyncRevision(kind);
-
-    // 同一会话内重复调用不会启动第二条。
-    private void StartLoops(CancellationToken token)
-    {
-        if (_settings.Island.Weather.Enabled && _weatherTask is not { IsCompleted: false })
-        {
-            _weatherTask = RunWeatherLoopAsync(token);
-        }
-
-        if (_settings.Island.AiQuota.Enabled && _quotaTask is not { IsCompleted: false })
-        {
-            _quotaTask = RunAiQuotaLoopAsync(token);
-        }
-    }
 
     // 只有自定义间隔模式下的单源轮播需要外部时钟。
     private void UpdateCarouselTimer()
@@ -503,72 +555,6 @@ internal sealed class CapsuleCoordinator : IDisposable
             _carouselTimer.Stop();
         }
     }
-
-    private Task RunWeatherLoopAsync(CancellationToken token)
-        => RunLoopAsync(
-            WeatherPollInterval,
-            () => _weather.IsRefreshDue(DateTimeOffset.Now),
-            () => _settings.Island.Weather.Enabled,
-            t => RefreshWeatherAsync(force: false, t),
-            "weather/loop",
-            token);
-
-    private Task RunAiQuotaLoopAsync(CancellationToken token)
-        => RunLoopAsync(
-            AiPollInterval,
-            () => _quota.IsStaggeredDue(DateTimeOffset.Now),
-            () => _settings.Island.AiQuota.Enabled,
-            RefreshStaggeredAsync,
-            "quota/loop",
-            token);
-
-    // 首轮先判到期，之后每次到期才刷新。
-    private Task RunLoopAsync(
-        TimeSpan interval,
-        Func<bool> isDue,
-        Func<bool> enabled,
-        Func<CancellationToken, Task> refresh,
-        string scope,
-        CancellationToken token)
-        => Task.Run(
-            async () =>
-            {
-                try
-                {
-                    if (isDue())
-                    {
-                        await refresh(token).ConfigureAwait(false);
-                    }
-
-                    if (token.IsCancellationRequested)
-                    {
-                        return;
-                    }
-
-                    using var timer = new PeriodicTimer(interval);
-                    using CancellationTokenRegistration _ = token.Register(
-                        static state => ((PeriodicTimer)state!).Dispose(),
-                        timer);
-
-                    while (await timer.WaitForNextTickAsync(CancellationToken.None).ConfigureAwait(false))
-                    {
-                        if (enabled() && isDue())
-                        {
-                            await refresh(token).ConfigureAwait(false);
-                        }
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    // 隐藏或退出时的正常取消。
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    // 后台线程异常会结束进程，统一收敛。
-                    Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, scope, ex);
-                }
-            },
-            CancellationToken.None);
 
     // 异常收敛在这里，不影响循环与界面。
     private async Task RefreshWeatherAsync(bool force, CancellationToken token)
@@ -661,7 +647,7 @@ internal sealed class CapsuleCoordinator : IDisposable
                     return;
                 }
 
-                _ = RefreshWeatherAsync(force: true, LoopToken);
+                _ = RefreshWeatherAsync(force: true, _lifetime.Token);
             }),
             DispatcherPriority.Background);
     }
@@ -717,6 +703,11 @@ internal sealed class CapsuleCoordinator : IDisposable
     // 队列只排主动拉取源。
     private async Task RefreshStaggeredAsync(CancellationToken token)
     {
+        if (Diagnostics.IsEnabled(LogLevel.Debug))
+        {
+            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Debug, "quota/sync", "RefreshStaggeredAsync triggered");
+        }
+
         try
         {
             IReadOnlyList<AiQuotaSnapshot> refreshed = await _quota
@@ -727,7 +718,19 @@ internal sealed class CapsuleCoordinator : IDisposable
 
             if (refreshed.Count > 0)
             {
-                NoteProviderRefreshed(refreshed[0].Provider);
+                if (Diagnostics.IsEnabled(LogLevel.Debug))
+                {
+                    AiQuotaSnapshot first = refreshed[0];
+                    Diagnostics.Write(
+                        DateTimeOffset.Now,
+                        LogLevel.Debug,
+                        "quota/sync",
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"RefreshStaggeredAsync completed provider={first.Provider} account={first.AccountId} ok={first.Succeeded}"));
+                }
+
+                NoteEntryRefreshed(refreshed[0].EntryKey);
                 PublishUpdated();
             }
         }
@@ -756,7 +759,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
             lock (_carouselGate)
             {
-                _carousel.Tick(_quota.CurrentSnapshots, DateTimeOffset.Now);
+                _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
             }
         }
         catch (OperationCanceledException)
@@ -802,16 +805,73 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        NoteProviderRefreshed(e.Snapshot.Provider);
+        NoteEntryRefreshed(e.Snapshot.EntryKey);
         PublishUpdated();
     }
 
-    // 配对与计划检查后刷新界面。
+    // 配对与计划检查更新后刷新界面。
     private void OnBridgeStateChanged(object? sender, EventArgs e)
     {
         if (!_disposed)
         {
             PublishUpdated();
+        }
+    }
+
+    // 浏览器账号列表更新后同步已绑定 Google 账号头像，统一在界面线程更新配置。
+    private void OnBridgeBrowserAccountsUpdated(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered = _bridge?.DiscoveredGoogleAccounts ?? [];
+        Publish(() =>
+        {
+            SyncDiscoveredGoogleAvatars(discovered);
+            OnUpdated();
+        });
+    }
+
+    private void SyncDiscoveredGoogleAvatars(IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered)
+    {
+        if (_disposed || discovered.Count == 0)
+        {
+            return;
+        }
+
+        var avatarByEmail = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (QuotaBridgeDiscoveredGoogleAccount item in discovered)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.Email))
+            {
+                continue;
+            }
+
+            if (QuotaAccountConfig.NormalizeAvatarUrl(item.AvatarUrl) is string normalizedAvatar)
+            {
+                avatarByEmail[item.Email.Trim()] = normalizedAvatar;
+            }
+        }
+
+        if (avatarByEmail.Count == 0)
+        {
+            return;
+        }
+
+        foreach (QuotaAccountConfig account in _settings.Island.AiQuota.GetAccounts(QuotaAccountFamily.Google))
+        {
+            if (string.IsNullOrWhiteSpace(account.GoogleEmail))
+            {
+                continue;
+            }
+
+            if (avatarByEmail.TryGetValue(account.GoogleEmail.Trim(), out string? avatarUrl)
+                && !string.Equals(account.AvatarUrl, avatarUrl, StringComparison.Ordinal))
+            {
+                account.AvatarUrl = avatarUrl;
+            }
         }
     }
 
@@ -827,6 +887,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             previous.SnapshotIngested -= OnBridgeSnapshotIngested;
             previous.Paired -= OnBridgeStateChanged;
             previous.PlanChecked -= OnBridgeStateChanged;
+            previous.BrowserAccountsUpdated -= OnBridgeBrowserAccountsUpdated;
 
             // 同步释放旧实例，否则端口未释放。
             DisposeBridgeServer(previous);
@@ -843,6 +904,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         replacement.SnapshotIngested += OnBridgeSnapshotIngested;
         replacement.Paired += OnBridgeStateChanged;
         replacement.PlanChecked += OnBridgeStateChanged;
+        replacement.BrowserAccountsUpdated += OnBridgeBrowserAccountsUpdated;
 
         // 绑定失败由服务自身记日志。
         replacement.Start();
@@ -869,14 +931,14 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        AiQuotaProviderKind? before;
-        AiQuotaProviderKind? after;
+        QuotaEntryKey? before;
+        QuotaEntryKey? after;
 
         lock (_carouselGate)
         {
-            before = _carousel.CurrentProvider;
-            _carousel.Tick(_quota.CurrentSnapshots, DateTimeOffset.Now);
-            after = _carousel.CurrentProvider;
+            before = _carousel.CurrentEntry;
+            _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
+            after = _carousel.CurrentEntry;
         }
 
         if (after != before)
@@ -886,11 +948,11 @@ internal sealed class CapsuleCoordinator : IDisposable
     }
 
     // 两个线程都会推进轮播。
-    private void NoteProviderRefreshed(AiQuotaProviderKind kind)
+    private void NoteEntryRefreshed(QuotaEntryKey entry)
     {
         lock (_carouselGate)
         {
-            _carousel.OnProviderRefreshed(_quota.CurrentSnapshots, kind, DateTimeOffset.Now);
+            _carousel.OnEntryRefreshed(_quota.CurrentSnapshots, entry, DateTimeOffset.Now);
         }
     }
 
@@ -933,7 +995,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         // 轮播尚未定源时做一次无推进对齐。
         lock (_carouselGate)
         {
-            _carousel.Tick(_quota.CurrentSnapshots, DateTimeOffset.Now);
+            _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
         }
 
         Updated?.Invoke(this, EventArgs.Empty);

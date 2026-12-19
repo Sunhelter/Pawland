@@ -88,6 +88,7 @@ internal sealed class CapsuleComposition : IDisposable
         // 与胶囊服务共用同一份加密存储。
         BridgeAuth = new QuotaBridgeAuth(Secrets);
         BridgeIngestor = new UserscriptQuotaIngestor();
+        Avatars = new AvatarCacheService(_httpClient, Path.Combine(PawlandPaths.CacheDirectory, "avatars"));
     }
 
     public ISecretStore Secrets { get; }
@@ -95,6 +96,8 @@ internal sealed class CapsuleComposition : IDisposable
     public QuotaBridgeAuth BridgeAuth { get; }
 
     public UserscriptQuotaIngestor BridgeIngestor { get; }
+
+    public AvatarCacheService Avatars { get; }
 
     public Log Diagnostics { get; }
 
@@ -159,7 +162,7 @@ internal sealed class CapsuleComposition : IDisposable
             Path.Combine(PawlandPaths.CacheDirectory, AiQuotaCacheFileName),
             CapsulesJsonContext.Default.AiQuotaCacheState);
 
-        return new AiQuotaCapsuleService(_settings.Island.AiQuota, CreateAiQuotaProviders(), cache);
+        return new AiQuotaCapsuleService(_settings.Island.AiQuota, CreateAiQuotaProviders(), cache, log: Diagnostics);
     }
 
     /// <summary>
@@ -196,6 +199,8 @@ internal sealed class CapsuleComposition : IDisposable
 /// </summary>
 internal sealed class LoggingHttpMessageHandler : DelegatingHandler
 {
+    private const int MaxErrorSummaryLength = 200;
+
     private readonly Log _log;
 
     public LoggingHttpMessageHandler(Log log, HttpMessageHandler innerHandler)
@@ -209,7 +214,19 @@ internal sealed class LoggingHttpMessageHandler : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         bool logging = _log.IsEnabled(LogLevel.Debug);
-        long started = logging ? Stopwatch.GetTimestamp() : 0L;
+        long started = 0L;
+        string method = string.Empty;
+        string target = string.Empty;
+
+        if (logging)
+        {
+            started = Stopwatch.GetTimestamp();
+            method = request.Method.Method;
+            string formatted = LogRedactor.FormatHttpTarget(request.RequestUri);
+            target = formatted.Length > 0 ? formatted : "(null)";
+
+            _log.Write(DateTimeOffset.Now, LogLevel.Debug, "http", string.Concat("-> ", method, " ", target));
+        }
 
         try
         {
@@ -217,32 +234,91 @@ internal sealed class LoggingHttpMessageHandler : DelegatingHandler
 
             if (logging)
             {
-                Write(request, string.Create(
+                long elapsedMs = ElapsedMilliseconds(started);
+                string errorSummary = !response.IsSuccessStatusCode
+                    && response.Content is { } errorContent
+                    && IsTextLikeMediaType(errorContent.Headers.ContentType?.MediaType)
+                        ? await TryReadErrorSummaryAsync(errorContent, cancellationToken).ConfigureAwait(false)
+                        : string.Empty;
+
+                long? contentLength = response.Content?.Headers.ContentLength;
+                string bytesText = contentLength is long length
+                    ? length.ToString(CultureInfo.InvariantCulture)
+                    : response.Content is null ? "0" : "?";
+
+                string message = string.Create(
                     CultureInfo.InvariantCulture,
-                    $"-> {(int)response.StatusCode} · {ElapsedMilliseconds(started)} ms"));
+                    $"<- {method} {target} status={(int)response.StatusCode} ({elapsedMs} ms, {bytesText} B)");
+
+                if (errorSummary.Length > 0)
+                {
+                    message = string.Concat(message, " err=", errorSummary);
+                }
+
+                _log.Write(DateTimeOffset.Now, LogLevel.Debug, "http", message);
             }
 
             return response;
         }
+        catch (OperationCanceledException ex) when (logging)
+        {
+            string reason = cancellationToken.IsCancellationRequested ? "canceled" : "timeout";
+            string detail = LogRedactor.RedactSensitiveText(ex.Message, MaxErrorSummaryLength);
+            string message = detail.Length > 0
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"<- {method} {target} {reason} ({ElapsedMilliseconds(started)} ms) {detail}")
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"<- {method} {target} {reason} ({ElapsedMilliseconds(started)} ms)");
+
+            _log.Write(DateTimeOffset.Now, LogLevel.Debug, "http", message);
+            throw;
+        }
         catch (Exception ex) when (logging && ex is not OutOfMemoryException)
         {
-            Write(request, string.Create(
-                CultureInfo.InvariantCulture,
-                $"-> {ex.GetType().Name}: {ex.Message} · {ElapsedMilliseconds(started)} ms"));
+            string detail = LogRedactor.RedactSensitiveText(ex.Message, MaxErrorSummaryLength);
+            string message = detail.Length > 0
+                ? string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"<- {method} {target} {ex.GetType().Name} ({ElapsedMilliseconds(started)} ms) {detail}")
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"<- {method} {target} {ex.GetType().Name} ({ElapsedMilliseconds(started)} ms)");
 
+            _log.Write(DateTimeOffset.Now, LogLevel.Debug, "http", message);
             throw;
         }
     }
 
-    // 只记协议、主机与路径，查询串不写盘。
-    private void Write(HttpRequestMessage request, string outcome)
+    private static async Task<string> TryReadErrorSummaryAsync(HttpContent content, CancellationToken cancellationToken)
     {
-        string target = string.Concat(request.Method.Method, " ", Describe(request.RequestUri));
-        _log.Write(DateTimeOffset.Now, LogLevel.Debug, "http", string.Concat(target, " ", outcome));
+        try
+        {
+            // 先缓冲内容，避免下游调用方再次读取响应流时内容已耗尽。
+            await content.LoadIntoBufferAsync(cancellationToken).ConfigureAwait(false);
+            string body = await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            return LogRedactor.SummarizeErrorBody(body, MaxErrorSummaryLength);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return string.Empty;
+        }
     }
 
-    private static string Describe(Uri? uri)
-        => uri is null ? "(null)" : string.Concat(uri.Scheme, "://", uri.Authority, uri.AbsolutePath);
+    private static bool IsTextLikeMediaType(string? mediaType)
+    {
+        if (string.IsNullOrWhiteSpace(mediaType))
+        {
+            return false;
+        }
+
+        return mediaType.StartsWith("text/", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(mediaType, "application/xml", StringComparison.OrdinalIgnoreCase)
+            || mediaType.EndsWith("+json", StringComparison.OrdinalIgnoreCase)
+            || mediaType.EndsWith("+xml", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static long ElapsedMilliseconds(long started)
         => (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;

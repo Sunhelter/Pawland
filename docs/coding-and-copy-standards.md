@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | 主工程源码 | `src/Pawland.Core/`、`src/Pawland.Native/`、`src/Pawland.Pet/`、`src/Pawland.App/` | 全量遵循本规范的代码、注释与文案规则 |
 | 单元测试 | `tests/Pawland.Tests/`、`tests/Pawland.Native.Tests/` | 全量遵循代码与注释规则；文案耦合断言须与 Core 同步 |
+| 浏览器扩展 | `extension/` | 遵循第 2.4 节及第 3、4 节注释与文案规则 |
 | 用户脚本 | `script/pawland-quota-bridge.user.js`、`script/README.md` | 遵循第 2.4 节及第 3、4 节注释与文案规则 |
 | 活跃文档 | `README.md`、`ROADMAP.md`、`AGENTS.md`、`docs/README.md` 及新增文档 | 与本规范术语及 `「」` 引号口径保持一致 |
 | 架构文档 | `docs/adr/*.md` | 作为当前架构真源维护，演进时直接更新正文、清理过时方案与修改历史，并遵循本规范术语与 `「」` 引号口径 |
@@ -22,7 +23,7 @@
 ### 2.1 文件与编译基线
 
 1. **字符编码与空白**：统一使用 UTF-8（无 BOM）、LF 换行符及文件末尾换行；除 Markdown 文件外禁止保留行尾空格。
-2. **缩进规范**：C# 与 XAML 使用 4 空格缩进；JSON、YAML、YAML-like 配置、`website/**` 及 `script/**.js` 使用 2 空格缩进。
+2. **缩进规范**：C# 与 XAML 使用 4 空格缩进；JSON、YAML、YAML-like 配置、`website/**`、`extension/**` 及 `script/**.js` 使用 2 空格缩进。
 3. **零警告基线**：启用 `<Nullable>enable</Nullable>`、`<ImplicitUsings>enable</ImplicitUsings>`、`<AnalysisLevel>latest-recommended</AnalysisLevel>` 与 `<EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>`；`dotnet build` 与 `dotnet test` 须达到 **0 Warning(s)**。
 
 ### 2.2 C# 语言与分层规范
@@ -53,12 +54,12 @@
 4. **静止零功耗**：`CompositionTarget.Rendering` 在弹簧或动画收敛当帧必须立即取消订阅；所有 `DispatcherTimer` 仅在活跃交互或倒计时窗口期运行，到达终态、窗口关闭或控件 `Detach()` 时必须立即停表并解绑事件。
 5. **设置页视觉一致**：设置页根容器外边距统一为 `32,8,32,32`；标准输入/按钮/下拉控件高度统一 `34px`；动态时间、百分比与计数统一启用 `Typography.NumeralAlignment="Tabular"`；非模态提示统一使用设置窗口顶部浮层 `ShowHint`。
 
-### 2.4 篡改猴用户脚本规范（ADR-0008）
+### 2.4 浏览器同步扩展与篡改猴用户脚本规范（ADR-0008）
 
-1. **DOM 与注入安全**：严禁使用 `innerHTML`、`outerHTML`、`insertAdjacentHTML`、`document.write`、`eval` 与 `new Function`，所有页面元素构建一律使用 `document.createElement` 与 `textContent`。
-2. **最小权限与零泄露**：严禁申请 `GM_cookie`；`@match` 与 `@connect` 严格限定于受支持站点与本机回环页；禁止在控制台打印、本地同步日志或发往 `127.0.0.1` 的请求体中写入 Cookie、`SAPISID`、`userToken`、`SNlM0e` 或整页 HTML。
-3. **页面边界与状态闭环**：`/settings` 控制台页面严禁启动后台定时轮询；异步查询接口须具备请求序号保护，避免慢响应覆盖最新状态；样式变量不得闲置，提示色调须与语义匹配（警告用警告色、错误用错误色）。
-4. **语法与版本同步**：统一 2 空格缩进，使用 `const` / `let`（禁用 `var`），语句末尾保持分号，及时清理废弃参数与冗余状态字段；每次修改脚本须递增 `@version`（同步更新脚本内 `SCRIPT_VERSION` 回退值及 `script/README.md`），并在提交前通过 `node --check`。
+1. **DOM 与注入安全**：严禁使用 `innerHTML`、`outerHTML`、`insertAdjacentHTML`、`document.write`、`eval` 与 `new Function`，所有页面与弹窗元素构建一律使用 `document.createElement` 与 `textContent`。
+2. **最小权限与零泄露**：篡改猴脚本严禁申请 `GM_cookie`；扩展与脚本的匹配域名严格限定于受支持站点、`accounts.google.com` 与本机回环地址；禁止在控制台打印、本地同步日志或发往 `127.0.0.1` 的业务快照请求体中写入 Cookie、`SAPISID`、`userToken`、`SNlM0e` 或整页 HTML。
+3. **页面边界与状态闭环**：异步查询接口须具备请求序号保护，避免慢响应覆盖最新状态；样式变量不得闲置，提示色调须与语义匹配（警告用警告色、错误用错误色）；跨标签页或定时调度须做好节流与租约释放。
+4. **语法与版本同步**：统一 2 空格缩进，使用 `const` / `let`（禁用 `var`），语句末尾保持分号，及时清理废弃参数与冗余状态字段；每次修改篡改猴脚本须递增 `@version`（同步更新脚本内 `SCRIPT_VERSION` 回退值及 `script/README.md`），扩展同步更新 `extension/manifest.json` 版本，提交前全部 JS 须通过 `node --check`。
 
 ### 2.5 测试与 Git 规范
 

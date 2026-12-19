@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Pawland.App.Capsules;
+using Pawland.App.Diagnostics;
 using Pawland.App.SettingsUi;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
@@ -60,6 +61,8 @@ internal sealed class AppShellController : IDisposable
 
     // 拖拽会话：按下时的归一化锚点、位置、起手形态与上次工作区快照。
     private bool _isDragging;
+    private bool _dragMoved;
+    private PixelPoint _dragStartPointer;
     private DragAnchor _dragAnchor = DragAnchor.Center;
     private PixelPoint _islandPosition;
     private PixelPoint _islandDragOrigin;
@@ -357,7 +360,7 @@ internal sealed class AppShellController : IDisposable
     private IIslandCapsuleHost ChooseHost(IslandAppearance appearance)
         => appearance == IslandAppearance.NotchAttached ? _notchCapsule : _floatingCapsule;
 
-    // 只在开关、展示模式或启用来源数量变化时调用。
+    // 只在开关、展示模式、启用条目数量或自定义顺序变化时调用。
     private void ApplyCapsuleLayout()
     {
         bool weather = _settings.Island.IsWeatherShownOnIsland;
@@ -368,14 +371,21 @@ internal sealed class AppShellController : IDisposable
             ? AiQuotaCapsuleDisplayMode.SingleCarousel
             : aiQuota.CapsuleDisplayMode;
 
-        int rings = quota ? aiQuota.CountEnabledProviders(balanceProviders: false) : 0;
-        int balances = quota ? aiQuota.CountEnabledProviders(balanceProviders: true) : 0;
+        IReadOnlyList<QuotaEntryKey> enabledEntries = quota
+            ? aiQuota.ResolveOrderedEntries(enabledOnly: true)
+            : [];
+
+        var isBalanceItems = new bool[enabledEntries.Count];
+        for (int index = 0; index < enabledEntries.Count; index++)
+        {
+            isBalanceItems[index] = CapsuleSummary.IsBalanceProvider(enabledEntries[index].Provider);
+        }
 
         // 两块宿主都刷，自动切换形态时不会先闪一帧旧尺寸。
         IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
         foreach (IIslandCapsuleHost host in hosts)
         {
-            host.ApplyLayout(weather, quota, displayMode, aiQuota.DisplayStyle, rings, balances);
+            host.ApplyLayout(weather, quota, displayMode, aiQuota.DisplayStyle, isBalanceItems);
             host.ApplyDockEdge(_dockEdge);
         }
     }
@@ -391,7 +401,7 @@ internal sealed class AppShellController : IDisposable
         _notchCapsule.UpdateContent(weather, quota, entries);
     }
 
-    // 全部铺开按展示顺序取已启用来源，与宽度统计同源。
+    // 全部铺开按自定义展示顺序取已启用条目，仅在同平台多账号时附加微标。
     private List<QuotaSlotEntry> BuildQuotaEntries()
     {
         if (!_settings.Island.IsAiQuotaShownOnIsland)
@@ -400,14 +410,32 @@ internal sealed class AppShellController : IDisposable
         }
 
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        var entries = new List<QuotaSlotEntry>(AiQuotaSettingsText.ProviderDisplayOrder.Count);
-
-        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        IReadOnlyList<QuotaEntryKey> ordered = aiQuota.ResolveOrderedEntries(enabledOnly: true);
+        if (ordered.Count == 0)
         {
-            if (aiQuota.IsProviderEnabled(kind))
+            return [];
+        }
+
+        var providerCounts = new Dictionary<AiQuotaProviderKind, int>();
+        foreach (QuotaEntryKey key in ordered)
+        {
+            providerCounts[key.Provider] = providerCounts.GetValueOrDefault(key.Provider) + 1;
+        }
+
+        var duplicateCursors = new Dictionary<AiQuotaProviderKind, int>();
+        var entries = new List<QuotaSlotEntry>(ordered.Count);
+
+        foreach (QuotaEntryKey key in ordered)
+        {
+            string badge = string.Empty;
+            if (providerCounts[key.Provider] > 1)
             {
-                entries.Add(new QuotaSlotEntry(kind, _capsules.FindSnapshot(kind)));
+                int duplicateIndex = duplicateCursors.GetValueOrDefault(key.Provider) + 1;
+                duplicateCursors[key.Provider] = duplicateIndex;
+                badge = AiQuotaSettingsText.FormatCompactBadge(aiQuota.GetAccountLabel(key), duplicateIndex);
             }
+
+            entries.Add(new QuotaSlotEntry(key, _capsules.FindSnapshot(key), badge));
         }
 
         return entries;
@@ -504,8 +532,8 @@ internal sealed class AppShellController : IDisposable
     private CapsuleFlyoutModel BuildFlyoutModel()
     {
         var model = new CapsuleFlyoutModel();
-        bool aiConfigured = Enum.GetValues<AiQuotaProviderKind>()
-            .Any(kind => _settings.Island.AiQuota.IsProviderEnabled(kind));
+        AiQuotaSettings aiQuota = _settings.Island.AiQuota;
+        bool aiConfigured = aiQuota.ResolveOrderedEntries(enabledOnly: true).Count > 0;
 
         model.Update(
             _capsules.CurrentWeather,
@@ -514,7 +542,8 @@ internal sealed class AppShellController : IDisposable
             _settings.Island.IsAiQuotaShownOnIsland,
             aiConfigured,
             DateTimeOffset.Now,
-            _settings.Island.AiQuota.DisplayStyle);
+            aiQuota.DisplayStyle,
+            aiQuota.GetEffectiveEntryLabel);
         model.SetRefreshing(_capsules.IsRefreshing);
 
         return model;
@@ -599,10 +628,14 @@ internal sealed class AppShellController : IDisposable
         StopSpringAnimation();
 
         _isDragging = true;
+        _dragMoved = false;
+        _dragStartPointer = e.Pointer;
         _islandDragOrigin = _islandPosition;
         _dragOriginAppearance = _appearance;
         _dragOriginPositionMode = _positionMode;
         _dragOriginDockEdge = _dockEdge;
+
+        UiInteractionLogger.LogClick("AppShellController", "capsule-press", $"appearance={_appearance} mode={_positionMode}");
 
         PixelSize currentSize = _capsule.PhysicalSize;
         (_, _lastWorkArea) = MonitorAt(CenterOf(_islandPosition, currentSize));
@@ -618,6 +651,13 @@ internal sealed class AppShellController : IDisposable
         if (!_isDragging)
         {
             return;
+        }
+
+        if (!_dragMoved
+            && (Math.Abs(e.Pointer.X - _dragStartPointer.X) >= 4.0
+                || Math.Abs(e.Pointer.Y - _dragStartPointer.Y) >= 4.0))
+        {
+            _dragMoved = true;
         }
 
         (MonitorInfo monitor, PixelRect workArea) = MonitorAt(e.Pointer);
@@ -660,7 +700,9 @@ internal sealed class AppShellController : IDisposable
 
     private void FinishIslandDrag(PixelPoint pointer)
     {
+        bool dragged = _dragMoved;
         _isDragging = false;
+        _dragMoved = false;
         EndCancelHotkey();
         _capsule.CancelPointerDrag();
         _ghost.HidePreview();
@@ -728,6 +770,11 @@ internal sealed class AppShellController : IDisposable
         Save();
         EvaluateClickThrough();
         PlacementChanged?.Invoke(this, EventArgs.Empty);
+
+        UiInteractionLogger.LogClick(
+            "AppShellController",
+            dragged ? "capsule-drag-end" : "capsule-click",
+            $"appearance={_appearance} mode={_positionMode} edge={_dockEdge}");
     }
 
     private void SwitchHost(IslandAppearance target)
@@ -852,12 +899,13 @@ internal sealed class AppShellController : IDisposable
         double maxHeightDip = ComputeMaxFlyoutHeightDip(capsuleBounds, workArea, gap, monitor);
 
         // 先按目标工作区限高与内容定高，落点再按新高度计算。
+        FlyoutPage? hoveredPage = ResolveHoveredFlyoutPage();
         _suppressFlyoutDpiSync = true;
         try
         {
             _flyout.SetMaxHeightLimit(maxHeightDip);
             _flyoutModel = BuildFlyoutModel();
-            _flyout.SetModel(_flyoutModel, ResolveHoveredFlyoutPage());
+            _flyout.SetModel(_flyoutModel, hoveredPage);
 
             FlyoutPlacement placement = ResolveFlyoutPlacement(monitor, workArea, capsuleBounds, gap);
             _flyout.ShowAt(placement.Position, placement.Direction, monitor.Dpi);
@@ -868,6 +916,10 @@ internal sealed class AppShellController : IDisposable
         }
 
         _hoverTimer.Start();
+        UiInteractionLogger.LogClick(
+            "AppShellController",
+            "flyout-open",
+            $"page={hoveredPage?.ToString() ?? "current"} appearance={_appearance}");
     }
 
     private (MonitorInfo Monitor, PixelRect WorkArea, PixelRect CapsuleBounds, double GapPixels) GetFlyoutContext()
@@ -1428,9 +1480,15 @@ internal sealed class AppShellController : IDisposable
 
         StopSpringAnimation();
         _isDragging = false;
+        _dragMoved = false;
         EndCancelHotkey();
         _ghost.HidePreview();
         _capsule.CancelPointerDrag();
+
+        UiInteractionLogger.LogClick(
+            "AppShellController",
+            "capsule-drag-cancel",
+            $"appearance={_dragOriginAppearance} mode={_dragOriginPositionMode} edge={_dragOriginDockEdge}");
 
         _suppressDpiReanchor = true;
         try

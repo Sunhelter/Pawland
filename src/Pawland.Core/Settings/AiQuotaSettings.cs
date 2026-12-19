@@ -1,6 +1,119 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using Pawland.Core.AiQuota;
 using Pawland.Core.Capsules;
 
 namespace Pawland.Core.Settings;
+
+/// <summary>
+/// 模型用量账号家族
+/// </summary>
+public enum QuotaAccountFamily
+{
+    Google = 0,
+    OpenCodeGo = 1,
+    WorkBuddy = 2,
+    DeepSeekWeb = 3,
+}
+
+/// <summary>
+/// 账号下单个子服务绑定
+/// </summary>
+public sealed class QuotaProviderBinding
+{
+    public AiQuotaProviderKind Provider { get; set; }
+
+    public bool Enabled { get; set; }
+}
+
+/// <summary>
+/// 单个模型用量账号配置
+/// </summary>
+public sealed class QuotaAccountConfig
+{
+    public const int MaxGoogleEmailLength = 128;
+
+    public const int MaxAvatarUrlLength = 512;
+
+    public const int MinGoogleAuthUser = 0;
+
+    public const int MaxGoogleAuthUser = 99;
+
+    public string Id { get; set; } = QuotaEntryKey.DefaultAccountId;
+
+    public QuotaAccountFamily Family { get; set; }
+
+    public string Label { get; set; } = string.Empty;
+
+    public string? GoogleEmail { get; set; }
+
+    public int? GoogleAuthUser { get; set; }
+
+    public string? AvatarUrl { get; set; }
+
+    public List<QuotaProviderBinding> Providers { get; set; } = [];
+
+    /// <summary>
+    /// 按 Google 头像域名白名单校验并规范化头像地址
+    /// </summary>
+    public static string? NormalizeAvatarUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string trimmed = raw.Trim();
+        if (trimmed.Length == 0 || trimmed.Length > MaxAvatarUrlLength)
+        {
+            return null;
+        }
+
+        foreach (char character in trimmed)
+        {
+            if (char.IsControl(character) || char.IsWhiteSpace(character))
+            {
+                return null;
+            }
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out Uri? uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || !uri.IsDefaultPort
+            || uri.HostNameType != UriHostNameType.Dns
+            || !IsAllowedAvatarHost(uri.Host))
+        {
+            return null;
+        }
+
+        string normalized = uri.AbsoluteUri;
+        return normalized.Length <= MaxAvatarUrlLength ? normalized : null;
+    }
+
+    private static bool IsAllowedAvatarHost(string host)
+    {
+        if (string.IsNullOrEmpty(host))
+        {
+            return false;
+        }
+
+        return IsDomainOrSubdomain(host, "googleusercontent.com")
+            || IsDomainOrSubdomain(host, "ggpht.com");
+    }
+
+    private static bool IsDomainOrSubdomain(string host, string rootDomain)
+    {
+        if (string.Equals(host, rootDomain, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return host.Length > rootDomain.Length + 1
+            && host.EndsWith(rootDomain, StringComparison.OrdinalIgnoreCase)
+            && host[host.Length - rootDomain.Length - 1] == '.';
+    }
+}
 
 /// <summary>
 /// 模型用量胶囊配置
@@ -29,17 +142,108 @@ public sealed class AiQuotaSettings
 
     public const int MaxBridgePort = 65535;
 
+    private static readonly IReadOnlyList<AiQuotaProviderKind> OpenCodeGoProviders = [AiQuotaProviderKind.OpenCodeGo];
+    private static readonly IReadOnlyList<AiQuotaProviderKind> WorkBuddyProviders = [AiQuotaProviderKind.WorkBuddy];
+    private static readonly IReadOnlyList<AiQuotaProviderKind> DeepSeekWebProviders = [AiQuotaProviderKind.DeepSeekWeb];
+
+    private bool _geminiWebEnabled;
+    private bool _workBuddyEnabled;
+    private bool _openCodeGoEnabled;
+    private bool _antigravityWebEnabled;
+    private bool _deepSeekWebEnabled;
+    private bool _stitchWebEnabled;
+    private AiQuotaProviderKind _fixedCarouselProvider = AiQuotaProviderKind.GeminiWeb;
+    private List<QuotaAccountConfig> _accounts = [];
+    private List<string> _displayOrder = [];
+    private bool _hasExplicitAccounts;
+
     public bool Enabled { get; set; } = true;
 
-    public bool GeminiWebEnabled { get; set; }
-    public bool WorkBuddyEnabled { get; set; }
-    public bool OpenCodeGoEnabled { get; set; }
-    public bool AntigravityWebEnabled { get; set; }
-    public bool DeepSeekWebEnabled { get; set; }
-    public bool StitchWebEnabled { get; set; }
+    public bool GeminiWebEnabled
+    {
+        get => _geminiWebEnabled;
+        set
+        {
+            _geminiWebEnabled = value;
+            SyncDefaultAccountEnabled(AiQuotaProviderKind.GeminiWeb, value);
+        }
+    }
+
+    public bool WorkBuddyEnabled
+    {
+        get => _workBuddyEnabled;
+        set
+        {
+            _workBuddyEnabled = value;
+            SyncDefaultAccountEnabled(AiQuotaProviderKind.WorkBuddy, value);
+        }
+    }
+
+    public bool OpenCodeGoEnabled
+    {
+        get => _openCodeGoEnabled;
+        set
+        {
+            _openCodeGoEnabled = value;
+            SyncDefaultAccountEnabled(AiQuotaProviderKind.OpenCodeGo, value);
+        }
+    }
+
+    public bool AntigravityWebEnabled
+    {
+        get => _antigravityWebEnabled;
+        set
+        {
+            _antigravityWebEnabled = value;
+            SyncDefaultAccountEnabled(AiQuotaProviderKind.AntigravityWeb, value);
+        }
+    }
+
+    public bool DeepSeekWebEnabled
+    {
+        get => _deepSeekWebEnabled;
+        set
+        {
+            _deepSeekWebEnabled = value;
+            SyncDefaultAccountEnabled(AiQuotaProviderKind.DeepSeekWeb, value);
+        }
+    }
+
+    public bool StitchWebEnabled
+    {
+        get => _stitchWebEnabled;
+        set
+        {
+            _stitchWebEnabled = value;
+            SyncDefaultAccountEnabled(AiQuotaProviderKind.StitchWeb, value);
+        }
+    }
 
     public List<string> AttachedProviders { get; set; } = [];
     public Dictionary<string, string> AccountLabels { get; set; } = [];
+
+    public List<QuotaAccountConfig> Accounts
+    {
+        get => _accounts;
+        set
+        {
+            if (value is null)
+            {
+                _accounts = [];
+                _hasExplicitAccounts = false;
+                return;
+            }
+
+            _accounts = value;
+            _hasExplicitAccounts = true;
+        }
+    }
+
+    public List<string> DisplayOrder
+    {
+        get => _displayOrder;
+        set => _displayOrder = value ?? [];
+    }
 
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
     public int StaggeredPollIntervalMinutes { get; set; } = DefaultStaggeredPollIntervalMinutes;
@@ -47,26 +251,534 @@ public sealed class AiQuotaSettings
     public AiQuotaDisplayStyle DisplayStyle { get; set; } = AiQuotaDisplayStyle.DualRing;
     public AiQuotaCarouselMode CarouselMode { get; set; } = AiQuotaCarouselMode.OnLatestRefresh;
     public int CarouselIntervalSeconds { get; set; } = DefaultCarouselIntervalSeconds;
-    public AiQuotaProviderKind FixedCarouselProvider { get; set; } = AiQuotaProviderKind.GeminiWeb;
+
+    public AiQuotaProviderKind FixedCarouselProvider
+    {
+        get => _fixedCarouselProvider;
+        set
+        {
+            if (_fixedCarouselProvider == value)
+            {
+                return;
+            }
+
+            _fixedCarouselProvider = value;
+
+            // 仅当未指向自定义多账号条目时同步更新 FixedCarouselEntry，避免覆盖多账号固定项。
+            if (Enum.IsDefined(value)
+                && (string.IsNullOrWhiteSpace(FixedCarouselEntry)
+                    || (QuotaEntryKey.TryParseStorageKey(FixedCarouselEntry, out QuotaEntryKey current)
+                        && string.Equals(current.AccountId, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))))
+            {
+                FixedCarouselEntry = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, value).ToStorageKey();
+            }
+        }
+    }
+
+    public string? FixedCarouselEntry { get; set; }
     public int BridgePort { get; set; } = DefaultBridgePort;
+
+    /// <summary>
+    /// 映射子服务到所属账号家族
+    /// </summary>
+    public static QuotaAccountFamily FamilyOf(AiQuotaProviderKind kind) => kind switch
+    {
+        AiQuotaProviderKind.GeminiWeb or AiQuotaProviderKind.AntigravityWeb or AiQuotaProviderKind.StitchWeb => QuotaAccountFamily.Google,
+        AiQuotaProviderKind.OpenCodeGo => QuotaAccountFamily.OpenCodeGo,
+        AiQuotaProviderKind.WorkBuddy => QuotaAccountFamily.WorkBuddy,
+        AiQuotaProviderKind.DeepSeekWeb => QuotaAccountFamily.DeepSeekWeb,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "未知的模型用量来源。"),
+    };
+
+    /// <summary>
+    /// 获取账号家族支持的子服务列表
+    /// </summary>
+    public static IReadOnlyList<AiQuotaProviderKind> ProvidersOf(QuotaAccountFamily family) => family switch
+    {
+        QuotaAccountFamily.Google => AiQuotaSettingsText.GoogleProviders,
+        QuotaAccountFamily.OpenCodeGo => OpenCodeGoProviders,
+        QuotaAccountFamily.WorkBuddy => WorkBuddyProviders,
+        QuotaAccountFamily.DeepSeekWeb => DeepSeekWebProviders,
+        _ => [],
+    };
+
+    /// <summary>
+    /// 生成不与现有账号冲突的短唯一账号标识
+    /// </summary>
+    public string CreateAccountId()
+    {
+        Span<byte> random = stackalloc byte[4];
+
+        while (true)
+        {
+            RandomNumberGenerator.Fill(random);
+            string candidate = string.Concat("acc_", Convert.ToHexStringLower(random));
+            if (FindAccount(candidate) is null)
+            {
+                return candidate;
+            }
+        }
+    }
+
+    public QuotaAccountConfig? FindAccount(string? accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId))
+        {
+            return null;
+        }
+
+        string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
+        return _accounts.Find(account =>
+            account is not null
+            && string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalized, StringComparison.Ordinal));
+    }
+
+    public QuotaAccountConfig? FindAccount(QuotaAccountFamily family, string? accountId)
+    {
+        if (!Enum.IsDefined(family) || string.IsNullOrWhiteSpace(accountId))
+        {
+            return null;
+        }
+
+        string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
+        return _accounts.Find(account =>
+            account is not null
+            && account.Family == family
+            && string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalized, StringComparison.Ordinal));
+    }
+
+    public IReadOnlyList<QuotaAccountConfig> GetAccounts(QuotaAccountFamily? family = null)
+        => family is QuotaAccountFamily target
+            ? [.. _accounts.Where(account => account is not null && account.Family == target)]
+            : [.. _accounts.Where(account => account is not null)];
+
+    /// <summary>
+    /// 新增或更新账号配置
+    /// </summary>
+    public void AddOrUpdateAccount(QuotaAccountConfig account)
+    {
+        ArgumentNullException.ThrowIfNull(account);
+
+        QuotaAccountConfig? normalized = NormalizeAccount(account);
+        if (normalized is null)
+        {
+            if (Enum.IsDefined(account.Family))
+            {
+                RemoveAccount(account.Family, QuotaEntryKey.NormalizeAccountId(account.Id));
+            }
+
+            return;
+        }
+
+        _hasExplicitAccounts = true;
+        int index = _accounts.FindIndex(existing =>
+            existing is not null
+            && existing.Family == normalized.Family
+            && string.Equals(QuotaEntryKey.NormalizeAccountId(existing.Id), normalized.Id, StringComparison.Ordinal));
+
+        if (index >= 0)
+        {
+            // 更新 Google 账号时未传入头像字段则保留既有有效头像。
+            if (normalized.Family == QuotaAccountFamily.Google
+                && account.AvatarUrl is null
+                && _accounts[index] is { AvatarUrl: string existingAvatar })
+            {
+                normalized.AvatarUrl = QuotaAccountConfig.NormalizeAvatarUrl(existingAvatar);
+            }
+
+            _accounts[index] = normalized;
+        }
+        else
+        {
+            _accounts.Add(normalized);
+        }
+
+        PruneDisplayOrder();
+
+        if (string.Equals(normalized.Id, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
+        {
+            SyncLegacyFieldsFromDefaultAccounts();
+        }
+    }
+
+    /// <summary>
+    /// 按账号标识移除账号并清理排序项
+    /// </summary>
+    public bool RemoveAccount(string accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId))
+        {
+            return false;
+        }
+
+        string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
+        var removedFamilies = new HashSet<QuotaAccountFamily>();
+        bool removed = false;
+
+        for (int index = _accounts.Count - 1; index >= 0; index--)
+        {
+            QuotaAccountConfig? account = _accounts[index];
+            if (account is null
+                || !string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalized, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            removedFamilies.Add(account.Family);
+            _accounts.RemoveAt(index);
+            removed = true;
+        }
+
+        if (!removed)
+        {
+            return false;
+        }
+
+        PruneDisplayOrder();
+
+        if (string.Equals(normalized, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
+        {
+            ClearLegacyFamilies(removedFamilies);
+            SyncLegacyFieldsFromDefaultAccounts();
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 按家族与账号标识移除指定账号
+    /// </summary>
+    public bool RemoveAccount(QuotaAccountFamily family, string accountId)
+    {
+        if (!Enum.IsDefined(family) || string.IsNullOrWhiteSpace(accountId))
+        {
+            return false;
+        }
+
+        string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
+        int index = _accounts.FindIndex(account =>
+            account is not null
+            && account.Family == family
+            && string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalized, StringComparison.Ordinal));
+
+        if (index < 0)
+        {
+            return false;
+        }
+
+        _accounts.RemoveAt(index);
+        PruneDisplayOrder();
+
+        if (string.Equals(normalized, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
+        {
+            ClearLegacyFamilies([family]);
+            SyncLegacyFieldsFromDefaultAccounts();
+        }
+
+        return true;
+    }
+
+    public QuotaAccountConfig? FindAccountForEntry(QuotaEntryKey key)
+    {
+        if (!Enum.IsDefined(key.Provider))
+        {
+            return null;
+        }
+
+        return FindAccount(FamilyOf(key.Provider), QuotaEntryKey.NormalizeAccountId(key.AccountId));
+    }
+
+    public bool IsEntryAttached(QuotaEntryKey key)
+        => FindBinding(key) is not null;
+
+    public bool IsEntryEnabled(QuotaEntryKey key)
+        => FindBinding(key)?.Enabled ?? false;
+
+    /// <summary>
+    /// 启停指定账号下的单个子服务条目
+    /// </summary>
+    public bool SetEntryEnabled(QuotaEntryKey key, bool enabled)
+    {
+        if (FindBinding(key) is not QuotaProviderBinding binding || binding.Enabled == enabled)
+        {
+            return false;
+        }
+
+        binding.Enabled = enabled;
+
+        if (string.Equals(
+            QuotaEntryKey.NormalizeAccountId(key.AccountId),
+            QuotaEntryKey.DefaultAccountId,
+            StringComparison.Ordinal))
+        {
+            SetLegacyEnabledField(key.Provider, enabled);
+        }
+
+        return true;
+    }
+
+    public string GetAccountLabel(QuotaEntryKey key)
+    {
+        if (!Enum.IsDefined(key.Provider))
+        {
+            return string.Empty;
+        }
+
+        if (FindAccountForEntry(key) is QuotaAccountConfig account)
+        {
+            string label = NormalizeLabel(account.Label);
+            if (label.Length > 0)
+            {
+                return label;
+            }
+        }
+
+        if (string.Equals(
+            QuotaEntryKey.NormalizeAccountId(key.AccountId),
+            QuotaEntryKey.DefaultAccountId,
+            StringComparison.Ordinal))
+        {
+            return AiQuotaSettingsText.IsGoogleProvider(key.Provider)
+                ? GetGoogleAccountLabel()
+                : GetAccountLabel(key.Provider);
+        }
+
+        return string.Empty;
+    }
+
+    public string GetAccountLabel(string accountId)
+        => FindAccount(accountId) is QuotaAccountConfig account
+            ? NormalizeLabel(account.Label)
+            : string.Empty;
+
+    /// <summary>
+    /// 解析用于界面区分展示的条目备注名
+    /// </summary>
+    public string GetEffectiveEntryLabel(QuotaEntryKey key)
+    {
+        if (!Enum.IsDefined(key.Provider))
+        {
+            return string.Empty;
+        }
+
+        string explicitLabel = GetAccountLabel(key);
+        if (explicitLabel.Length > 0)
+        {
+            return explicitLabel;
+        }
+
+        QuotaAccountFamily family = FamilyOf(key.Provider);
+        string normalizedId = QuotaEntryKey.NormalizeAccountId(key.AccountId);
+        List<QuotaAccountConfig> peers = [.. _accounts.Where(account => account is not null && account.Family == family)];
+
+        if (peers.Count <= 1)
+        {
+            return string.Empty;
+        }
+
+        int index = peers.FindIndex(account =>
+            string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalizedId, StringComparison.Ordinal));
+        if (index < 0)
+        {
+            return string.Empty;
+        }
+
+        QuotaAccountConfig current = peers[index];
+        if (family == QuotaAccountFamily.Google)
+        {
+            string masked = AiQuotaText.MaskEmail(current.GoogleEmail);
+            if (masked.Length > 0)
+            {
+                return masked;
+            }
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"账号 {index + 1}");
+    }
+
+    /// <summary>
+    /// 按自定义展示顺序解析全部或已启用的条目列表
+    /// </summary>
+    public IReadOnlyList<QuotaEntryKey> ResolveOrderedEntries(bool enabledOnly = false)
+    {
+        var allEntries = new List<QuotaEntryKey>();
+        var entrySet = new HashSet<QuotaEntryKey>();
+
+        foreach (QuotaAccountConfig? account in _accounts)
+        {
+            if (account is null || !Enum.IsDefined(account.Family) || account.Providers is null)
+            {
+                continue;
+            }
+
+            string accountId = QuotaEntryKey.NormalizeAccountId(account.Id);
+            foreach (AiQuotaProviderKind kind in ProvidersOf(account.Family))
+            {
+                QuotaProviderBinding? binding = account.Providers.Find(item => item is not null && item.Provider == kind);
+                if (binding is null)
+                {
+                    continue;
+                }
+
+                QuotaEntryKey key = QuotaEntryKey.Create(accountId, kind);
+                if (entrySet.Add(key))
+                {
+                    allEntries.Add(key);
+                }
+            }
+        }
+
+        var ordered = new List<QuotaEntryKey>(allEntries.Count);
+        var placed = new HashSet<QuotaEntryKey>();
+
+        foreach (string raw in _displayOrder)
+        {
+            if (!QuotaEntryKey.TryParseStorageKey(raw, out QuotaEntryKey parsed)
+                || !entrySet.Contains(parsed)
+                || !placed.Add(parsed))
+            {
+                continue;
+            }
+
+            if (!enabledOnly || IsEntryEnabled(parsed))
+            {
+                ordered.Add(parsed);
+            }
+        }
+
+        foreach (QuotaEntryKey key in allEntries)
+        {
+            if (!placed.Add(key))
+            {
+                continue;
+            }
+
+            if (!enabledOnly || IsEntryEnabled(key))
+            {
+                ordered.Add(key);
+            }
+        }
+
+        return ordered;
+    }
+
+    /// <summary>
+    /// 写入自定义条目展示顺序
+    /// </summary>
+    public void SetDisplayOrder(IEnumerable<QuotaEntryKey> order)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+
+        var next = new List<string>();
+        var seen = new HashSet<QuotaEntryKey>();
+
+        foreach (QuotaEntryKey item in order)
+        {
+            if (!Enum.IsDefined(item.Provider))
+            {
+                continue;
+            }
+
+            QuotaEntryKey normalized = QuotaEntryKey.Create(item.AccountId, item.Provider);
+            if (!IsEntryAttached(normalized) || !seen.Add(normalized))
+            {
+                continue;
+            }
+
+            next.Add(normalized.ToStorageKey());
+        }
+
+        _displayOrder = next;
+    }
+
+    /// <summary>
+    /// 按位移调整单个条目在展示顺序中的位置
+    /// </summary>
+    public bool MoveDisplayOrder(QuotaEntryKey key, int delta)
+    {
+        if (!Enum.IsDefined(key.Provider) || delta == 0)
+        {
+            return false;
+        }
+
+        QuotaEntryKey normalized = QuotaEntryKey.Create(key.AccountId, key.Provider);
+        List<QuotaEntryKey> ordered = [.. ResolveOrderedEntries(enabledOnly: false)];
+        int index = ordered.IndexOf(normalized);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        int target = Math.Clamp(index + delta, 0, ordered.Count - 1);
+        if (target == index)
+        {
+            return false;
+        }
+
+        ordered.RemoveAt(index);
+        ordered.Insert(target, normalized);
+        SetDisplayOrder(ordered);
+        return true;
+    }
+
+    /// <summary>
+    /// 解析固定轮播目标条目
+    /// </summary>
+    public QuotaEntryKey? ResolveFixedCarouselEntry()
+    {
+        if (QuotaEntryKey.TryParseStorageKey(FixedCarouselEntry, out QuotaEntryKey parsed))
+        {
+            return parsed;
+        }
+
+        return Enum.IsDefined(_fixedCarouselProvider)
+            ? QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, _fixedCarouselProvider)
+            : null;
+    }
+
+    /// <summary>
+    /// 设置固定轮播目标条目
+    /// </summary>
+    public void SetFixedCarouselEntry(QuotaEntryKey key)
+    {
+        if (!Enum.IsDefined(key.Provider))
+        {
+            return;
+        }
+
+        QuotaEntryKey normalized = QuotaEntryKey.Create(key.AccountId, key.Provider);
+        FixedCarouselEntry = normalized.ToStorageKey();
+        _fixedCarouselProvider = normalized.Provider;
+    }
 
     public bool IsProviderEnabled(AiQuotaProviderKind kind) => kind switch
     {
-        AiQuotaProviderKind.GeminiWeb => GeminiWebEnabled,
-        AiQuotaProviderKind.WorkBuddy => WorkBuddyEnabled,
-        AiQuotaProviderKind.OpenCodeGo => OpenCodeGoEnabled,
-        AiQuotaProviderKind.AntigravityWeb => AntigravityWebEnabled,
-        AiQuotaProviderKind.DeepSeekWeb => DeepSeekWebEnabled,
-        AiQuotaProviderKind.StitchWeb => StitchWebEnabled,
+        AiQuotaProviderKind.GeminiWeb => _geminiWebEnabled,
+        AiQuotaProviderKind.WorkBuddy => _workBuddyEnabled,
+        AiQuotaProviderKind.OpenCodeGo => _openCodeGoEnabled,
+        AiQuotaProviderKind.AntigravityWeb => _antigravityWebEnabled,
+        AiQuotaProviderKind.DeepSeekWeb => _deepSeekWebEnabled,
+        AiQuotaProviderKind.StitchWeb => _stitchWebEnabled,
         _ => false,
     };
 
     /// <summary>
-    /// 统计已启用的同类来源数量
+    /// 统计全部账号下已启用的同类来源条目数量
     /// </summary>
     public int CountEnabledProviders(bool balanceProviders)
-        => AiQuotaSettingsText.ProviderDisplayOrder.Count(
-            kind => IsProviderEnabled(kind) && CapsuleSummary.IsBalanceProvider(kind) == balanceProviders);
+    {
+        int count = 0;
+
+        foreach (QuotaEntryKey key in ResolveOrderedEntries(enabledOnly: true))
+        {
+            if (CapsuleSummary.IsBalanceProvider(key.Provider) == balanceProviders)
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
 
     public bool SetProviderEnabled(AiQuotaProviderKind kind, bool enabled)
     {
@@ -90,7 +802,10 @@ public sealed class AiQuotaSettings
     }
 
     public bool IsProviderAttached(AiQuotaProviderKind kind)
-        => Enum.IsDefined(kind) && AttachedProviders.Contains(kind.ToString(), StringComparer.Ordinal);
+        => Enum.IsDefined(kind)
+            && (_hasExplicitAccounts
+                ? IsEntryAttached(QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, kind))
+                : AttachedProviders.Contains(kind.ToString(), StringComparer.Ordinal));
 
     public bool AttachProvider(AiQuotaProviderKind kind)
     {
@@ -100,15 +815,63 @@ public sealed class AiQuotaSettings
         }
 
         AttachedProviders.Add(kind.ToString());
+        EnsureDefaultAccountBinding(kind, enabled: IsProviderEnabled(kind));
         return true;
     }
 
     public bool DetachProvider(AiQuotaProviderKind kind)
-        => Enum.IsDefined(kind) && AttachedProviders.Remove(kind.ToString());
+    {
+        if (!Enum.IsDefined(kind))
+        {
+            return false;
+        }
 
-    public string GetAccountLabel(AiQuotaProviderKind kind) => ReadLabel(kind.ToString());
+        bool removed = AttachedProviders.Remove(kind.ToString());
+        removed |= RemoveDefaultAccountBinding(kind);
 
-    public void SetAccountLabel(AiQuotaProviderKind kind, string? label) => WriteLabel(kind.ToString(), label);
+        if (removed)
+        {
+            SetLegacyEnabledField(kind, false);
+            PruneDisplayOrder();
+        }
+
+        return removed;
+    }
+
+    public string GetAccountLabel(AiQuotaProviderKind kind)
+    {
+        if (!Enum.IsDefined(kind))
+        {
+            return string.Empty;
+        }
+
+        if (!AiQuotaSettingsText.IsGoogleProvider(kind)
+            && FindAccount(FamilyOf(kind), QuotaEntryKey.DefaultAccountId) is QuotaAccountConfig account)
+        {
+            string accountLabel = NormalizeLabel(account.Label);
+            if (accountLabel.Length > 0)
+            {
+                return accountLabel;
+            }
+        }
+
+        return ReadLabel(kind.ToString());
+    }
+
+    public void SetAccountLabel(AiQuotaProviderKind kind, string? label)
+    {
+        if (!Enum.IsDefined(kind))
+        {
+            return;
+        }
+
+        WriteLabel(kind.ToString(), label);
+
+        if (FindAccount(FamilyOf(kind), QuotaEntryKey.DefaultAccountId) is QuotaAccountConfig account)
+        {
+            account.Label = NormalizeLabel(label);
+        }
+    }
 
     public bool HasAnyAttachedGoogleProvider() => AiQuotaSettingsText.GoogleProviders.Any(IsProviderAttached);
 
@@ -119,6 +882,15 @@ public sealed class AiQuotaSettings
     /// </summary>
     public string GetGoogleAccountLabel()
     {
+        if (FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId) is QuotaAccountConfig account)
+        {
+            string accountLabel = NormalizeLabel(account.Label);
+            if (accountLabel.Length > 0)
+            {
+                return accountLabel;
+            }
+        }
+
         string shared = ReadLabel(GoogleAccountLabelKey);
         if (shared.Length > 0)
         {
@@ -127,7 +899,7 @@ public sealed class AiQuotaSettings
 
         foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
         {
-            string label = GetAccountLabel(kind);
+            string label = ReadLabel(kind.ToString());
             if (label.Length > 0)
             {
                 return label;
@@ -147,6 +919,11 @@ public sealed class AiQuotaSettings
         foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
         {
             AccountLabels.Remove(kind.ToString());
+        }
+
+        if (FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId) is QuotaAccountConfig account)
+        {
+            account.Label = NormalizeLabel(label);
         }
     }
 
@@ -179,6 +956,7 @@ public sealed class AiQuotaSettings
             changed |= AccountLabels.Remove(kind.ToString());
         }
 
+        changed |= RemoveAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId);
         changed |= AccountLabels.Remove(GoogleAccountLabelKey);
         return changed;
     }
@@ -206,16 +984,7 @@ public sealed class AiQuotaSettings
             CarouselMode = AiQuotaCarouselMode.OnLatestRefresh;
         }
 
-        if (!Enum.IsDefined(FixedCarouselProvider))
-        {
-            FixedCarouselProvider = AiQuotaProviderKind.GeminiWeb;
-        }
-
-        // 仅保留已定义来源，并将已启用来源补入已接入清单。
-        AttachedProviders = [.. Enum.GetValues<AiQuotaProviderKind>()
-            .Where(kind => IsProviderEnabled(kind)
-                || (AttachedProviders?.Contains(kind.ToString(), StringComparer.Ordinal) ?? false))
-            .Select(kind => kind.ToString())];
+        AttachedProviders ??= [];
 
         if (AccountLabels is null)
         {
@@ -228,6 +997,19 @@ public sealed class AiQuotaSettings
                 WriteLabel(key, AccountLabels[key]);
             }
         }
+
+        // 仅在尚未显式配置多账号列表，或列表为空但旧单账号字段存在数据时执行迁移。
+        if ((!_hasExplicitAccounts || _accounts.Count == 0) && HasAnyLegacyAccountData())
+        {
+            _accounts = MigrateLegacyAccounts();
+        }
+
+        _accounts = NormalizeAccountList(_accounts);
+        _hasExplicitAccounts = _accounts.Count > 0;
+
+        NormalizeFixedCarousel();
+        PruneDisplayOrder();
+        SyncLegacyFieldsFromDefaultAccounts();
 
         RefreshIntervalMinutes = Math.Clamp(
             RefreshIntervalMinutes,
@@ -248,20 +1030,441 @@ public sealed class AiQuotaSettings
         }
     }
 
+    private QuotaProviderBinding? FindBinding(QuotaEntryKey key)
+    {
+        if (FindAccountForEntry(key) is not QuotaAccountConfig account || account.Providers is null)
+        {
+            return null;
+        }
+
+        return account.Providers.Find(binding => binding is not null && binding.Provider == key.Provider);
+    }
+
+    private void SyncDefaultAccountEnabled(AiQuotaProviderKind kind, bool enabled)
+    {
+        QuotaAccountFamily family = FamilyOf(kind);
+        QuotaAccountConfig? account = FindAccount(family, QuotaEntryKey.DefaultAccountId);
+
+        if (account is null)
+        {
+            if (!enabled)
+            {
+                return;
+            }
+
+            account = new QuotaAccountConfig
+            {
+                Id = QuotaEntryKey.DefaultAccountId,
+                Family = family,
+                Label = family == QuotaAccountFamily.Google ? ReadGoogleLegacyLabel() : ReadLabel(kind.ToString()),
+                Providers = [new QuotaProviderBinding { Provider = kind, Enabled = true }],
+            };
+            _accounts.Add(account);
+            return;
+        }
+
+        account.Providers ??= [];
+        QuotaProviderBinding? binding = account.Providers.Find(item => item is not null && item.Provider == kind);
+        if (binding is not null)
+        {
+            binding.Enabled = enabled;
+            return;
+        }
+
+        if (enabled)
+        {
+            account.Providers.Add(new QuotaProviderBinding { Provider = kind, Enabled = true });
+        }
+    }
+
+    private void EnsureDefaultAccountBinding(AiQuotaProviderKind kind, bool enabled)
+    {
+        QuotaAccountFamily family = FamilyOf(kind);
+        QuotaAccountConfig? account = FindAccount(family, QuotaEntryKey.DefaultAccountId);
+
+        if (account is null)
+        {
+            account = new QuotaAccountConfig
+            {
+                Id = QuotaEntryKey.DefaultAccountId,
+                Family = family,
+                Label = family == QuotaAccountFamily.Google ? ReadGoogleLegacyLabel() : ReadLabel(kind.ToString()),
+                Providers = [new QuotaProviderBinding { Provider = kind, Enabled = enabled }],
+            };
+            _accounts.Add(account);
+            return;
+        }
+
+        account.Providers ??= [];
+        QuotaProviderBinding? binding = account.Providers.Find(item => item is not null && item.Provider == kind);
+        if (binding is null)
+        {
+            account.Providers.Add(new QuotaProviderBinding { Provider = kind, Enabled = enabled });
+        }
+    }
+
+    private bool RemoveDefaultAccountBinding(AiQuotaProviderKind kind)
+    {
+        QuotaAccountFamily family = FamilyOf(kind);
+        QuotaAccountConfig? account = FindAccount(family, QuotaEntryKey.DefaultAccountId);
+        if (account is null || account.Providers is null)
+        {
+            return false;
+        }
+
+        int removedCount = account.Providers.RemoveAll(binding => binding is null || binding.Provider == kind);
+        if (removedCount == 0)
+        {
+            return false;
+        }
+
+        if (account.Providers.Count == 0)
+        {
+            _accounts.Remove(account);
+        }
+
+        return true;
+    }
+
+    private bool HasAnyLegacyAccountData()
+    {
+        foreach (AiQuotaProviderKind kind in Enum.GetValues<AiQuotaProviderKind>())
+        {
+            if (IsProviderEnabled(kind))
+            {
+                return true;
+            }
+
+            if (AttachedProviders.Contains(kind.ToString(), StringComparer.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private List<QuotaAccountConfig> MigrateLegacyAccounts()
+    {
+        var migrated = new List<QuotaAccountConfig>();
+        var googleBindings = new List<QuotaProviderBinding>();
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            bool enabled = IsProviderEnabled(kind);
+            bool attached = enabled || AttachedProviders.Contains(kind.ToString(), StringComparer.Ordinal);
+            if (attached)
+            {
+                googleBindings.Add(new QuotaProviderBinding { Provider = kind, Enabled = enabled });
+            }
+        }
+
+        if (googleBindings.Count > 0)
+        {
+            migrated.Add(new QuotaAccountConfig
+            {
+                Id = QuotaEntryKey.DefaultAccountId,
+                Family = QuotaAccountFamily.Google,
+                Label = ReadGoogleLegacyLabel(),
+                Providers = googleBindings,
+            });
+        }
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        {
+            if (AiQuotaSettingsText.IsGoogleProvider(kind))
+            {
+                continue;
+            }
+
+            bool enabled = IsProviderEnabled(kind);
+            bool attached = enabled || AttachedProviders.Contains(kind.ToString(), StringComparer.Ordinal);
+            if (!attached)
+            {
+                continue;
+            }
+
+            migrated.Add(new QuotaAccountConfig
+            {
+                Id = QuotaEntryKey.DefaultAccountId,
+                Family = FamilyOf(kind),
+                Label = ReadLabel(kind.ToString()),
+                Providers = [new QuotaProviderBinding { Provider = kind, Enabled = enabled }],
+            });
+        }
+
+        return migrated;
+    }
+
+    private static List<QuotaAccountConfig> NormalizeAccountList(List<QuotaAccountConfig>? rawAccounts)
+    {
+        if (rawAccounts is null || rawAccounts.Count == 0)
+        {
+            return [];
+        }
+
+        var result = new List<QuotaAccountConfig>(rawAccounts.Count);
+        var seenDefaultFamilies = new HashSet<QuotaAccountFamily>();
+        var seenCustomIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (QuotaAccountConfig? raw in rawAccounts)
+        {
+            if (raw is null)
+            {
+                continue;
+            }
+
+            QuotaAccountConfig? normalized = NormalizeAccount(raw);
+            if (normalized is null)
+            {
+                continue;
+            }
+
+            if (string.Equals(normalized.Id, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
+            {
+                if (!seenDefaultFamilies.Add(normalized.Family))
+                {
+                    continue;
+                }
+            }
+            else if (!seenCustomIds.Add(normalized.Id))
+            {
+                continue;
+            }
+
+            result.Add(normalized);
+        }
+
+        return result;
+    }
+
+    private static QuotaAccountConfig? NormalizeAccount(QuotaAccountConfig account)
+    {
+        if (!Enum.IsDefined(account.Family))
+        {
+            return null;
+        }
+
+        IReadOnlyList<AiQuotaProviderKind> allowed = ProvidersOf(account.Family);
+        var bindings = new List<QuotaProviderBinding>(allowed.Count);
+
+        if (account.Providers is not null)
+        {
+            foreach (AiQuotaProviderKind kind in allowed)
+            {
+                QuotaProviderBinding? matched = account.Providers.Find(item => item is not null && item.Provider == kind);
+                if (matched is not null)
+                {
+                    bindings.Add(new QuotaProviderBinding { Provider = kind, Enabled = matched.Enabled });
+                }
+            }
+        }
+
+        if (bindings.Count == 0)
+        {
+            return null;
+        }
+
+        bool isGoogle = account.Family == QuotaAccountFamily.Google;
+
+        return new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.NormalizeAccountId(account.Id),
+            Family = account.Family,
+            Label = NormalizeLabel(account.Label),
+            GoogleEmail = isGoogle ? NormalizeGoogleEmail(account.GoogleEmail) : null,
+            GoogleAuthUser = isGoogle ? NormalizeGoogleAuthUser(account.GoogleAuthUser) : null,
+            AvatarUrl = isGoogle ? QuotaAccountConfig.NormalizeAvatarUrl(account.AvatarUrl) : null,
+            Providers = bindings,
+        };
+    }
+
+    private void NormalizeFixedCarousel()
+    {
+        if (!string.IsNullOrWhiteSpace(FixedCarouselEntry))
+        {
+            if (QuotaEntryKey.TryParseStorageKey(FixedCarouselEntry, out QuotaEntryKey parsed))
+            {
+                FixedCarouselEntry = parsed.ToStorageKey();
+                _fixedCarouselProvider = parsed.Provider;
+            }
+            else
+            {
+                FixedCarouselEntry = null;
+            }
+        }
+        else if (Enum.IsDefined(_fixedCarouselProvider))
+        {
+            FixedCarouselEntry = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, _fixedCarouselProvider).ToStorageKey();
+        }
+        else
+        {
+            FixedCarouselEntry = null;
+        }
+
+        if (!Enum.IsDefined(_fixedCarouselProvider))
+        {
+            _fixedCarouselProvider = AiQuotaProviderKind.GeminiWeb;
+        }
+    }
+
+    private void PruneDisplayOrder()
+    {
+        if (_displayOrder.Count == 0)
+        {
+            return;
+        }
+
+        var next = new List<string>(_displayOrder.Count);
+        var seen = new HashSet<QuotaEntryKey>();
+
+        foreach (string raw in _displayOrder)
+        {
+            if (!QuotaEntryKey.TryParseStorageKey(raw, out QuotaEntryKey parsed)
+                || !IsEntryAttached(parsed)
+                || !seen.Add(parsed))
+            {
+                continue;
+            }
+
+            next.Add(parsed.ToStorageKey());
+        }
+
+        _displayOrder = next;
+    }
+
+    private void SyncLegacyFieldsFromDefaultAccounts()
+    {
+        var attached = new List<string>();
+
+        foreach (AiQuotaProviderKind kind in Enum.GetValues<AiQuotaProviderKind>())
+        {
+            QuotaEntryKey key = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, kind);
+            bool isAttached = IsEntryAttached(key);
+            bool isEnabled = IsEntryEnabled(key);
+
+            SetLegacyEnabledField(kind, isEnabled);
+            if (isAttached)
+            {
+                attached.Add(kind.ToString());
+            }
+        }
+
+        AttachedProviders = attached;
+
+        if (FindAccount(QuotaAccountFamily.Google, QuotaEntryKey.DefaultAccountId) is QuotaAccountConfig googleDefault)
+        {
+            WriteLabel(GoogleAccountLabelKey, googleDefault.Label);
+            foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+            {
+                AccountLabels.Remove(kind.ToString());
+            }
+        }
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.ProviderDisplayOrder)
+        {
+            if (AiQuotaSettingsText.IsGoogleProvider(kind))
+            {
+                continue;
+            }
+
+            if (FindAccount(FamilyOf(kind), QuotaEntryKey.DefaultAccountId) is QuotaAccountConfig defaultAccount)
+            {
+                WriteLabel(kind.ToString(), defaultAccount.Label);
+            }
+        }
+    }
+
+    private void ClearLegacyFamilies(IEnumerable<QuotaAccountFamily> families)
+    {
+        foreach (QuotaAccountFamily family in families)
+        {
+            foreach (AiQuotaProviderKind kind in ProvidersOf(family))
+            {
+                SetLegacyEnabledField(kind, false);
+                AttachedProviders.Remove(kind.ToString());
+                AccountLabels.Remove(kind.ToString());
+            }
+
+            if (family == QuotaAccountFamily.Google)
+            {
+                AccountLabels.Remove(GoogleAccountLabelKey);
+            }
+        }
+    }
+
+    private void SetLegacyEnabledField(AiQuotaProviderKind kind, bool enabled)
+    {
+        switch (kind)
+        {
+            case AiQuotaProviderKind.GeminiWeb: _geminiWebEnabled = enabled; break;
+            case AiQuotaProviderKind.WorkBuddy: _workBuddyEnabled = enabled; break;
+            case AiQuotaProviderKind.OpenCodeGo: _openCodeGoEnabled = enabled; break;
+            case AiQuotaProviderKind.AntigravityWeb: _antigravityWebEnabled = enabled; break;
+            case AiQuotaProviderKind.DeepSeekWeb: _deepSeekWebEnabled = enabled; break;
+            case AiQuotaProviderKind.StitchWeb: _stitchWebEnabled = enabled; break;
+            default: break;
+        }
+    }
+
+    private string ReadGoogleLegacyLabel()
+    {
+        string shared = ReadLabel(GoogleAccountLabelKey);
+        if (shared.Length > 0)
+        {
+            return shared;
+        }
+
+        foreach (AiQuotaProviderKind kind in AiQuotaSettingsText.GoogleProviders)
+        {
+            string label = ReadLabel(kind.ToString());
+            if (label.Length > 0)
+            {
+                return label;
+            }
+        }
+
+        return string.Empty;
+    }
+
     private string ReadLabel(string key)
-        => AccountLabels.TryGetValue(key, out string? label) ? label?.Trim() ?? string.Empty : string.Empty;
+        => AccountLabels.TryGetValue(key, out string? label) ? NormalizeLabel(label) : string.Empty;
 
     private void WriteLabel(string key, string? label)
     {
-        string trimmed = label?.Trim() ?? string.Empty;
-        if (trimmed.Length == 0)
+        string normalized = NormalizeLabel(label);
+        if (normalized.Length == 0)
         {
             AccountLabels.Remove(key);
             return;
         }
 
-        AccountLabels[key] = trimmed.Length > MaxAccountLabelLength
+        AccountLabels[key] = normalized;
+    }
+
+    private static string NormalizeLabel(string? label)
+    {
+        string trimmed = label?.Trim() ?? string.Empty;
+        return trimmed.Length > MaxAccountLabelLength
             ? trimmed[..MaxAccountLabelLength]
             : trimmed;
     }
+
+    private static string? NormalizeGoogleEmail(string? email)
+    {
+        string trimmed = email?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        return trimmed.Length > QuotaAccountConfig.MaxGoogleEmailLength
+            ? trimmed[..QuotaAccountConfig.MaxGoogleEmailLength]
+            : trimmed;
+    }
+
+    private static int? NormalizeGoogleAuthUser(int? authUser)
+        => authUser is >= QuotaAccountConfig.MinGoogleAuthUser and <= QuotaAccountConfig.MaxGoogleAuthUser
+            ? authUser
+            : null;
 }

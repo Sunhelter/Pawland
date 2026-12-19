@@ -168,8 +168,9 @@ public static class CapsuleSummary
 
         if (snapshot.Provider == AiQuotaProviderKind.WorkBuddy)
         {
-            double total = 0.0;
-            bool hasAny = false;
+            double? remainingCredits = null;
+            double fallbackTotal = 0.0;
+            bool hasFallback = false;
             double? expiringSoon = null;
             string unit = WorkBuddyQuotaProvider.CreditUnit;
 
@@ -186,15 +187,27 @@ public static class CapsuleSummary
                     continue;
                 }
 
-                total += Math.Max(0.0, remaining);
-                hasAny = true;
                 if (!string.IsNullOrWhiteSpace(window.Unit))
                 {
                     unit = window.Unit;
                 }
+
+                if (string.Equals(window.Label, WorkBuddyQuotaProvider.RemainingCreditsLabel, StringComparison.Ordinal))
+                {
+                    remainingCredits = Math.Max(0.0, remaining);
+                    continue;
+                }
+
+                fallbackTotal += Math.Max(0.0, remaining);
+                hasFallback = true;
             }
 
-            return hasAny ? new BalanceSummary(total, unit, "可用总积分", expiringSoon) : null;
+            if (remainingCredits is double directTotal)
+            {
+                return new BalanceSummary(directTotal, unit, "可用总积分", expiringSoon);
+            }
+
+            return hasFallback ? new BalanceSummary(fallbackTotal, unit, "可用总积分", expiringSoon) : null;
         }
 
         QuotaWindow? primary = FirstAmountWindow(snapshot);
@@ -337,9 +350,14 @@ public static class CapsuleSummary
     }
 
     private static string SnapshotDisplayName(AiQuotaSnapshot snapshot)
-        => string.IsNullOrWhiteSpace(snapshot.DisplayName)
+    {
+        string baseName = string.IsNullOrWhiteSpace(snapshot.DisplayName)
             ? DisplayNameOf(snapshot.Provider)
-            : snapshot.DisplayName;
+            : snapshot.DisplayName.Trim();
+        string label = snapshot.AccountLabel?.Trim() ?? string.Empty;
+
+        return label.Length == 0 ? baseName : string.Concat(baseName, " · ", label);
+    }
 
     private static string FormatFailureTooltip(string name, AiQuotaSnapshot snapshot)
     {
@@ -386,6 +404,7 @@ public static class CapsuleSummary
     {
         QuotaWindowRole.Weekly => "周",
         QuotaWindowRole.Monthly => "月",
+        QuotaWindowRole.Daily => "日",
         _ => "5h",
     };
 

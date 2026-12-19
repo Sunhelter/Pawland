@@ -34,6 +34,44 @@ public static class AiQuotaSettingsText
         _ => kind.ToString(),
     };
 
+    /// <summary>
+    /// 获取网页来源重新登录地址
+    /// </summary>
+    public static string? GetReauthUrl(AiQuotaProviderKind kind, int? authUser = null) => kind switch
+    {
+        AiQuotaProviderKind.GeminiWeb => authUser is int g and > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"https://gemini.google.com/u/{g}/app")
+            : "https://gemini.google.com/",
+        AiQuotaProviderKind.AntigravityWeb => "https://antigravity.google.com/",
+        AiQuotaProviderKind.StitchWeb => authUser is int s and >= 0
+            ? string.Create(CultureInfo.InvariantCulture, $"https://stitch.google.com/u/{s}/settings")
+            : "https://stitch.google.com/",
+        AiQuotaProviderKind.WorkBuddy => "https://www.workbuddy.cn/",
+        AiQuotaProviderKind.DeepSeekWeb => "https://platform.deepseek.com/",
+        _ => null,
+    };
+
+    /// <summary>
+    /// 判断快照是否存在同步错误
+    /// </summary>
+    public static bool HasSyncError(AiQuotaSnapshot? snapshot)
+        => snapshot is not null && (!snapshot.Succeeded || !string.IsNullOrWhiteSpace(snapshot.ErrorMessage));
+
+    /// <summary>
+    /// 格式化卡片常驻错误提示
+    /// </summary>
+    public static string FormatCardError(AiQuotaSnapshot? snapshot)
+    {
+        if (!HasSyncError(snapshot))
+        {
+            return string.Empty;
+        }
+
+        return string.IsNullOrWhiteSpace(snapshot!.ErrorMessage)
+            ? "最近一次同步失败，请在浏览器中重新登录后重试。"
+            : snapshot.ErrorMessage.Trim();
+    }
+
     public static IReadOnlyList<AiQuotaProviderKind> ProviderDisplayOrder { get; } =
     [
         AiQuotaProviderKind.GeminiWeb,
@@ -59,6 +97,31 @@ public static class AiQuotaSettingsText
         => string.IsNullOrWhiteSpace(label)
             ? GoogleAccountTitle
             : string.Concat(GoogleAccountTitle, " · ", label.Trim());
+
+    /// <summary>
+    /// 格式化单个账号条目的展示标题
+    /// </summary>
+    public static string FormatEntryTitle(AiQuotaProviderKind kind, string? label)
+    {
+        string name = ProviderName(kind);
+        string trimmed = label?.Trim() ?? string.Empty;
+        return trimmed.Length == 0 ? name : string.Concat(name, " · ", trimmed);
+    }
+
+    /// <summary>
+    /// 格式化收起态同平台多账号微标文本
+    /// </summary>
+    public static string FormatCompactBadge(string? label, int duplicateIndex)
+    {
+        string trimmed = label?.Trim() ?? string.Empty;
+        if (trimmed.Length > 0)
+        {
+            return StringInfo.GetNextTextElement(trimmed);
+        }
+
+        int index = duplicateIndex > 0 ? duplicateIndex : 1;
+        return index.ToString(CultureInfo.InvariantCulture);
+    }
 
     public static string FormatGoogleScope(IEnumerable<AiQuotaProviderKind> attached)
     {
@@ -135,12 +198,8 @@ public static class AiQuotaSettingsText
         ArgumentNullException.ThrowIfNull(attached);
 
         DateTimeOffset current = now ?? DateTimeOffset.Now;
-        if (FindLatestGoogleSync(attached, snapshots) is not DateTimeOffset latest)
-        {
-            return BridgeWaiting;
-        }
-
         int total = 0;
+        int errorCount = 0;
         int expiredCount = 0;
 
         foreach (AiQuotaProviderKind kind in NormalizeGoogleKinds(attached))
@@ -148,20 +207,43 @@ public static class AiQuotaSettingsText
             if (snapshots is not null && snapshots.TryGetValue(kind, out AiQuotaSnapshot? snapshot) && snapshot is not null)
             {
                 total++;
-                if (!snapshot.Succeeded || snapshot.IsExpiredAt(current))
+                if (HasSyncError(snapshot))
+                {
+                    errorCount++;
+                }
+                else if (snapshot.IsExpiredAt(current))
                 {
                     expiredCount++;
                 }
             }
         }
 
-        string time = FormatTimestamp(latest, current);
-        if (total > 0 && expiredCount == total)
+        if (FindLatestGoogleSync(attached, snapshots) is not DateTimeOffset latest)
         {
-            return string.Concat("经", SyncMethodUserscript, "同步 · 缓存于 ", time, " · 数据已过期");
+            return errorCount > 0
+                ? string.Concat("经", SyncMethodUserscript, "同步 · 同步失败")
+                : BridgeWaiting;
+        }
+
+        string time = FormatTimestamp(latest, current);
+        if (total > 0 && errorCount == total)
+        {
+            return string.Concat("经", SyncMethodUserscript, "同步 · 缓存于 ", time, " · 同步失败");
+        }
+
+        if (total > 0 && errorCount + expiredCount == total)
+        {
+            return errorCount > 0
+                ? string.Concat("经", SyncMethodUserscript, "同步 · 缓存于 ", time, " · 部分同步失败")
+                : string.Concat("经", SyncMethodUserscript, "同步 · 缓存于 ", time, " · 数据已过期");
         }
 
         string freshTime = FormatFreshUpdateText(latest, current);
+        if (errorCount > 0)
+        {
+            return string.Concat("经", SyncMethodUserscript, "同步 · ", freshTime, " · 部分同步失败");
+        }
+
         if (expiredCount > 0)
         {
             return string.Concat("经", SyncMethodUserscript, "同步 · ", freshTime, " · 部分数据已过期");
@@ -282,11 +364,16 @@ public static class AiQuotaSettingsText
             ? string.Concat(" · v", runtime.LastScriptVersion.Trim())
             : string.Empty;
 
+        bool isExtension = string.Equals(
+            runtime.ClientKind,
+            QuotaBridgeProtocol.ClientKindExtension,
+            StringComparison.OrdinalIgnoreCase);
+
         var status = new StringBuilder();
         switch (activity)
         {
             case BridgeScriptActivity.Online:
-                status.Append("脚本在线").Append(versionSuffix);
+                status.Append(isExtension ? "扩展在线" : "脚本在线").Append(versionSuffix);
                 if (runtime.LastPlanCheckAt is DateTimeOffset liveCheck)
                 {
                     status.Append(" · 心跳 ").Append(FormatHeartbeatTime(liveCheck, current));
@@ -300,17 +387,21 @@ public static class AiQuotaSettingsText
                 break;
 
             case BridgeScriptActivity.Stale:
-                status.Append("脚本已离线").Append(versionSuffix);
+                status.Append(isExtension ? "扩展已离线" : "脚本已离线").Append(versionSuffix);
                 if (runtime.LastPlanCheckAt is DateTimeOffset staleCheck)
                 {
                     status.Append(" · 上次心跳 ").Append(FormatHeartbeatTime(staleCheck, current));
                 }
 
-                status.Append(" · 请保持已匹配网页开启");
+                status.Append(isExtension ? " · 请确认浏览器正在运行" : " · 请保持已匹配网页开启");
                 break;
 
             default:
-                status.Append("已配对").Append(versionSuffix).Append(" · 未检测到脚本轮询（请保持已匹配网页开启）");
+                status.Append("已配对")
+                    .Append(versionSuffix)
+                    .Append(isExtension
+                        ? " · 未检测到扩展轮询（请确认浏览器正在运行）"
+                        : " · 未检测到脚本轮询（请保持已匹配网页开启）");
                 break;
         }
 
@@ -498,7 +589,10 @@ public static class AiQuotaSettingsText
         return countdown.Length == 0 ? value : string.Concat(value, " · ", countdown);
     }
 
-    public static string FormatWindowCaption(QuotaWindow window, DateTimeOffset now)
+    /// <summary>
+    /// 格式化单个额度窗口的展示标题
+    /// </summary>
+    public static string FormatWindowTitle(QuotaWindow window)
     {
         ArgumentNullException.ThrowIfNull(window);
 
@@ -509,6 +603,15 @@ public static class AiQuotaSettingsText
             label = string.Concat(window.Group, " · ", label);
         }
 
+        return label;
+    }
+
+    public static string FormatWindowCaption(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        string label = FormatWindowTitle(window);
+
         if (FormatUsedTotal(window) is string pair)
         {
             label = string.Concat(label, " · ", pair);
@@ -518,6 +621,221 @@ public static class AiQuotaSettingsText
 
         return reset.Length == 0 ? label : string.Concat(label, " · ", reset);
     }
+
+    /// <summary>
+    /// 格式化窗口周期已过时长与重置时刻
+    /// </summary>
+    public static string FormatWindowElapsedDetail(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        string reset = FormatResetPoint(window, now);
+        if (reset.Length > 0
+            && string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+            && reset.EndsWith(" 重置", StringComparison.Ordinal))
+        {
+            reset = string.Concat(reset[..^" 重置".Length], " 过期");
+        }
+
+        if (!QuotaCyclePace.TryComputeCycleProgress(
+            window,
+            now,
+            out TimeSpan period,
+            out TimeSpan elapsed,
+            out double elapsedPercent))
+        {
+            return reset;
+        }
+
+        int percent = (int)Math.Round(Math.Clamp(elapsedPercent, 0.0, 100.0), MidpointRounding.AwayFromZero);
+        string progress;
+        if (period <= TimeSpan.FromHours(24))
+        {
+            double totalHours = Math.Round(period.TotalHours, 1, MidpointRounding.AwayFromZero);
+            double elapsedHours = Math.Clamp(
+                Math.Round(elapsed.TotalHours, 1, MidpointRounding.AwayFromZero),
+                0.0,
+                totalHours);
+            progress = string.Create(
+                CultureInfo.InvariantCulture,
+                $"已过 {elapsedHours:0.#} / {totalHours:0.#}h ({percent}%)");
+        }
+        else
+        {
+            double totalDays = Math.Round(period.TotalDays, 1, MidpointRounding.AwayFromZero);
+            double elapsedDays = Math.Clamp(
+                Math.Round(elapsed.TotalDays, 1, MidpointRounding.AwayFromZero),
+                0.0,
+                totalDays);
+            progress = string.Create(
+                CultureInfo.InvariantCulture,
+                $"已过 {elapsedDays:0.#} / {totalDays:0.#} 天 ({percent}%)");
+        }
+
+        return reset.Length == 0 ? progress : string.Concat(progress, " · ", reset);
+    }
+
+    /// <summary>
+    /// 格式化单个窗口的消耗节奏标签与档位
+    /// </summary>
+    public static QuotaPaceBadge? FormatWindowPaceBadge(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        if (QuotaCyclePace.Evaluate(window, now) is not QuotaCyclePaceInfo pace)
+        {
+            return null;
+        }
+
+        return pace.Level switch
+        {
+            QuotaPaceLevel.Exhausted => new QuotaPaceBadge("已用尽 · 等待刷新", QuotaPaceLevel.Exhausted),
+            QuotaPaceLevel.Fast => new QuotaPaceBadge("用量高于时间进度 · 建议省着用", QuotaPaceLevel.Fast),
+            QuotaPaceLevel.Relaxed => new QuotaPaceBadge("用量远低于时间 · 可放心多用", QuotaPaceLevel.Relaxed),
+            QuotaPaceLevel.Balanced => new QuotaPaceBadge("节奏均衡", QuotaPaceLevel.Balanced),
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// 提炼卡片标题栏总节奏标签
+    /// </summary>
+    public static QuotaPaceBadge? FormatCardPaceBadge(AiQuotaSnapshot? snapshot, DateTimeOffset now)
+    {
+        if (snapshot is null || !snapshot.Succeeded)
+        {
+            return null;
+        }
+
+        IReadOnlyList<QuotaWindow> windows = snapshot.VisibleWindows();
+        if (windows.Count == 0)
+        {
+            return null;
+        }
+
+        QuotaWindow? exhaustedWindow = null;
+        QuotaWindow? fastWindow = null;
+        double fastDelta = double.NegativeInfinity;
+        QuotaWindow? relaxedWindow = null;
+        double relaxedDelta = double.PositiveInfinity;
+        int relaxedRank = -1;
+        bool hasBalanced = false;
+        bool hasHighUsage = false;
+        bool hasDailyPercentage = false;
+
+        foreach (QuotaWindow window in windows)
+        {
+            if (window is null)
+            {
+                continue;
+            }
+
+            if (window.RemainingPercent is double rem && double.IsFinite(rem))
+            {
+                if (QuotaUsage.UsedPercent(rem) is double used && used >= QuotaUsage.CautionUsedPercent)
+                {
+                    hasHighUsage = true;
+                }
+
+                if (QuotaWindowClassifier.Classify(window) == QuotaWindowRole.Daily)
+                {
+                    hasDailyPercentage = true;
+                }
+            }
+
+            if (QuotaCyclePace.Evaluate(window, now) is not QuotaCyclePaceInfo pace)
+            {
+                continue;
+            }
+
+            switch (pace.Level)
+            {
+                case QuotaPaceLevel.Exhausted:
+                    exhaustedWindow ??= window;
+                    break;
+                case QuotaPaceLevel.Fast:
+                    double currentFastDelta = pace.DeltaPercent ?? 0.0;
+                    if (fastWindow is null || currentFastDelta > fastDelta)
+                    {
+                        fastWindow = window;
+                        fastDelta = currentFastDelta;
+                    }
+
+                    break;
+                case QuotaPaceLevel.Relaxed:
+                    double currentRelaxedDelta = pace.DeltaPercent ?? 0.0;
+                    int currentRank = PeriodPriorityRank(window);
+                    if (relaxedWindow is null
+                        || currentRank > relaxedRank
+                        || (currentRank == relaxedRank && currentRelaxedDelta < relaxedDelta))
+                    {
+                        relaxedWindow = window;
+                        relaxedDelta = currentRelaxedDelta;
+                        relaxedRank = currentRank;
+                    }
+
+                    break;
+                case QuotaPaceLevel.Balanced:
+                    hasBalanced = true;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        if (exhaustedWindow is not null)
+        {
+            return new QuotaPaceBadge(
+                string.Concat(FormatPeriodDisplayName(exhaustedWindow), "已用尽"),
+                QuotaPaceLevel.Exhausted);
+        }
+
+        if (fastWindow is not null)
+        {
+            return new QuotaPaceBadge(
+                string.Concat(FormatPeriodDisplayName(fastWindow), "偏快"),
+                QuotaPaceLevel.Fast);
+        }
+
+        if (relaxedWindow is not null && !hasHighUsage)
+        {
+            return new QuotaPaceBadge(
+                string.Concat(FormatPeriodDisplayName(relaxedWindow), "充裕 · 可多用"),
+                QuotaPaceLevel.Relaxed);
+        }
+
+        if (hasBalanced)
+        {
+            return new QuotaPaceBadge("节奏均衡", QuotaPaceLevel.Balanced);
+        }
+
+        if (snapshot.Provider == AiQuotaProviderKind.StitchWeb || hasDailyPercentage)
+        {
+            return new QuotaPaceBadge("积分制 · 每日重置", QuotaPaceLevel.Unknown);
+        }
+
+        return null;
+    }
+
+    private static string FormatPeriodDisplayName(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
+    {
+        QuotaWindowRole.Weekly => "周额度",
+        QuotaWindowRole.Monthly => "月额度",
+        QuotaWindowRole.Rolling => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{QuotaCyclePace.RollingHoursOf(window.Label)} 小时额度"),
+        QuotaWindowRole.Daily => window.Label.Contains("积分", StringComparison.Ordinal) ? "今日积分" : "今日额度",
+        _ => "额度",
+    };
+
+    private static int PeriodPriorityRank(QuotaWindow window) => QuotaWindowClassifier.Classify(window) switch
+    {
+        QuotaWindowRole.Monthly => 4,
+        QuotaWindowRole.Weekly => 3,
+        QuotaWindowRole.Daily => 2,
+        QuotaWindowRole.Rolling => 1,
+        _ => 0,
+    };
 
     private static string FormatWindowLabel(QuotaWindow window)
     {
@@ -727,14 +1045,19 @@ public static class AiQuotaSettingsText
 
     public static string FormatSnapshotTime(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
     {
-        if (snapshot is null || snapshot.FetchedAt == default)
+        if (snapshot is null)
         {
             return string.Empty;
         }
 
+        if (snapshot.FetchedAt == default)
+        {
+            return HasSyncError(snapshot) ? "同步失败" : string.Empty;
+        }
+
         DateTimeOffset current = now ?? DateTimeOffset.Now;
 
-        if (!snapshot.Succeeded)
+        if (HasSyncError(snapshot))
         {
             return string.Concat("缓存于 ", FormatTimestamp(snapshot.FetchedAt, current), " · 同步失败");
         }
@@ -839,6 +1162,11 @@ public static class AiQuotaSettingsText
     private static string FormatGoogleScopeNames(IEnumerable<AiQuotaProviderKind> attached)
         => string.Join(" / ", NormalizeGoogleKinds(attached).Select(ProviderName));
 }
+
+/// <summary>
+/// 额度节奏徽章文案与档位
+/// </summary>
+public readonly record struct QuotaPaceBadge(string Text, QuotaPaceLevel Level);
 
 /// <summary>
 /// 浏览器同步脚本当前运行态
