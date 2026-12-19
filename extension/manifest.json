@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pawland 额度同步",
-  "version": "1.0.2.1",
+  "version": "1.0.2",
   "description": "在浏览器后台定时同步已登录站点的模型用量至 Pawland 灵动岛，支持多 Google 账号，Cookie 与会话令牌仅保留在浏览器中。",
   "minimum_chrome_version": "120",
   "permissions": [

@@ -4,7 +4,7 @@
 
 Cookie 与会话令牌仅保留在浏览器中，扩展仅向本机 Pawland 发送各站点额度接口的原始响应。
 
-当前版本：`1.0.2.1`（以 `extension/manifest.json` 为单一真源）。
+当前版本：`1.0.2`（以 `extension/manifest.json` 为单一真源）。
 
 ## 支持来源
 

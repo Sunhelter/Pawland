@@ -22,7 +22,7 @@
   - 仅注册三份极轻内容脚本：`content/pair.js`（匹配 `http://127.0.0.1/pair*`，自动完成一键配对）、`content/settings.js`（匹配 `http://127.0.0.1/settings*`，以 `document_start` 优先接管 `#pawland-settings-root` 并渲染浏览器账号配置页）与 `content/deepseek-token.js`（匹配 `https://platform.deepseek.com/*`，同步 `localStorage.userToken` 至扩展私有 `chrome.storage.local`）。
   - 所有站点请求与定时调度均在 `background/service-worker.js` 中执行；`/settings` 配置页统一承载浏览器账号增删改、启停、按需扫描已登录 Google 账号候选、立即同步、轮询间隔（30–600 秒，默认 30 秒）、端口、缓存清理与最近 30 条脱敏同步日志；Popup 保持轻量状态展示与「管理账号与设置」「全部立即同步」快捷入口。
 - **篡改猴脚本规范（`script/`）**：
-  - 修改脚本须递增 `@version`（同步更新 `SCRIPT_VERSION` 回退值与 `script/README.md`）并通过 `node --check`，合入 `main` 后经 GreasyFork Webhook 自动发布。
+  - 修改脚本须与 Pawland 主版本号及浏览器扩展版本号保持一致（同步更新 `@version`、`SCRIPT_VERSION` 回退值与 `script/README.md`）并通过 `node --check`，合入 `main` 后经 GreasyFork Webhook 自动发布。
   - `@match` 仅限受支持 AI 站点与本机配对/设置页；`@connect` 仅限 `127.0.0.1`、受支持站点额度域名、`payments.google.com` 与 `accounts.google.com`；`@grant` 严禁申请 `GM_cookie`。
   - 后台轮询不再受 `document.hidden` 阻断，并允许本机 `/settings` 页面作为超轻量常驻同步页参与轮询（跨标签页经 `lastPlanAt` 节流防重复请求）。
 - **本地私有缓存与脱敏**：所有凭据（`SAPISID`、`userToken`、按账号隔离的 Stitch `SNlM0e`）仅存于扩展私有存储（`chrome.storage.local` / `GM_setValue`），绝不写入发往 `127.0.0.1` 的业务快照正文或同步日志。
@@ -37,7 +37,7 @@
   - `GET /v1/bridge/health`：无需鉴权，返回 `app`、`protocol`（`3`）、`paired`。
   - `GET /pair`：返回严格 CSP（无内联脚本、`Cache-Control: no-store`）中文配对与安装引导页（同时引导浏览器扩展与篡改猴脚本）。
   - `POST /v1/bridge/pair`：用一次性配对码兑换持久令牌。
-  - `GET /v1/bridge/plan`（需鉴权）：服务端按 `QuotaEntryKey(accountId, provider)` 维度统一调度刷新计划，返回「常规任务至多 1 条（受 `StaggeredPollIntervalMinutes` 默认 2 分钟全局门控，按上次同步/派发时间轮转且派发即让位防队头阻塞）+ 手动队列任务若干条（带 `manual: true`，3 分钟派发租约）」，每条任务附带 `accountId`、可选 `accountHint`（目标 Google 邮箱）与 `authUser`（兜底槽位索引）。
+  - `GET /v1/bridge/plan`（需鉴权）：委托 `AiQuotaSyncQueue` 按 `QuotaEntryKey(accountId, provider)` 统一调度全部卡片（网页源与 API Key 共享同一个 `StaggeredPollIntervalMinutes` 默认 2 分钟常规门控与轮转顺序，直连来源存在且更久未更新时自动让位），返回「常规任务至多 1 条（派发即让位防队头阻塞）+ 网页手动队列任务若干条（带 `manual: true`，3 分钟派发租约）」，每条任务附带 `accountId`、可选 `accountHint`（目标 Google 邮箱）与 `authUser`（兜底槽位索引）。
   - `POST /v1/bridge/ingest`（需鉴权）：按 `(accountId, provider)`（缺省 `accountId` 回退 `"default"` 兼容 v1）接收原始响应，经 `UserscriptQuotaIngestor` 解析并调用 `AiQuotaCapsuleService.IngestSnapshot` 写缓存与触发 `SnapshotIngested` 事件；响应回传 `accountId` 与 `provider`。
   - `GET /v1/bridge/accounts`（需鉴权）：按自定义展示顺序返回全部已接入网页条目（含 `accountId`、`provider`、`displayName`、`label`、`accountHint`、`authUser`、启停、最近同步摘要与错误信息，不含凭据）。
   - `PUT /v1/bridge/accounts`（需鉴权）：接收浏览器侧保存的全部 `BridgePush` 账号清单（`accountId`、`family`、`label`、`accountHint`、`authUser`、`avatarUrl`、`providers`），严格拒绝任何 `HttpPull` 家族（如 `OpenCodeGo`）与非法来源归属；在桌面端原子替换全部浏览器侧账号并持久化、保留既有 `DisplayOrder` 顺序并清理已移除条目的快照缓存，完全不影响桌面端 API 账号。
