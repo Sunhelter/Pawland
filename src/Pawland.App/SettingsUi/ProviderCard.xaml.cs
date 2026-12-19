@@ -46,7 +46,7 @@ internal sealed partial class ProviderCard : UserControl
             UpdateActionState);
 
         NameText.Text = AiQuotaSettingsText.ProviderName(_entryKey.Provider);
-        ApplyRemoveButtonCopy();
+        ApplyRoleVisibility();
         QuotaDetailRows.ApplyExpanded(DetailPanel, ExpandGlyph, ExpandButton, _expanded);
 
         Refresh();
@@ -62,6 +62,10 @@ internal sealed partial class ProviderCard : UserControl
     internal AiQuotaProviderKind Kind => _entryKey.Provider;
 
     internal string DiagnosticContext => $"provider={_entryKey.Provider} account={_entryKey.AccountId}";
+
+    internal bool SuppressNextClick { get; set; }
+
+    private bool IsApiProvider => _entryKey.Provider == AiQuotaProviderKind.OpenCodeGo;
 
     private bool IsPending
     {
@@ -90,13 +94,14 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     /// <summary>
-    /// 切换拖拽悬停时的卡片边框高亮
+    /// 切换拖拽过程中的卡片高亮与轻微透明态
     /// </summary>
-    public void SetDragHighlight(bool highlighted)
+    public void SetDragging(bool dragging)
     {
         CardBorder.SetResourceReference(
             Border.BorderBrushProperty,
-            highlighted ? "AccentFillColorDefaultBrush" : "ControlStrokeColorDefaultBrush");
+            dragging ? "AccentFillColorDefaultBrush" : "ControlStrokeColorDefaultBrush");
+        CardBorder.Opacity = dragging ? 0.95 : 1.0;
     }
 
     /// <summary>
@@ -124,6 +129,7 @@ internal sealed partial class ProviderCard : UserControl
         QuotaAccountConfig? account = quota.FindAccountForEntry(_entryKey);
         bool enabled = quota.IsEntryEnabled(_entryKey);
 
+        ApplyRoleVisibility();
         EnableCheck.IsChecked = enabled;
         NameText.Text = AiQuotaSettingsText.ProviderName(_entryKey.Provider);
 
@@ -152,7 +158,7 @@ internal sealed partial class ProviderCard : UserControl
             TextBlock.ForegroundProperty,
             enabled && (expired || hasSyncError) ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
 
-        UpdateErrorBanner(account, snapshot, enabled, hasSyncError);
+        UpdateErrorBanner(snapshot, enabled, hasSyncError);
         PublishNotice(enabled ? BuildNotice(snapshot, now) : string.Empty);
 
         double baseOpacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity;
@@ -164,7 +170,7 @@ internal sealed partial class ProviderCard : UserControl
 
         QuotaDetailRows.Fill(QuotaPanel, snapshot, now);
         UpdateActionState();
-        _countdown.Sync(IsPending && _entryKey.Provider != AiQuotaProviderKind.OpenCodeGo);
+        _countdown.Sync(IsPending && !IsApiProvider);
 
         _loading = wasLoading;
     }
@@ -199,24 +205,15 @@ internal sealed partial class ProviderCard : UserControl
         NumericPillsPanel.Children.Clear();
     }
 
-    private void ApplyRemoveButtonCopy()
+    private void ApplyRoleVisibility()
     {
-        if (AiQuotaSettingsText.IsGoogleProvider(_entryKey.Provider))
-        {
-            CredentialButton.Content = "移除服务";
-            CredentialButton.ToolTip = "停止同步该服务、清除本地额度数据，并从「已接入账号」中移除";
-            return;
-        }
+        bool isApiProvider = IsApiProvider;
 
-        if (_entryKey.Provider == AiQuotaProviderKind.OpenCodeGo)
-        {
-            CredentialButton.Content = "清除 API Key";
-            CredentialButton.ToolTip = "清除已保存的 API Key，并从「已接入账号」中移除该账号";
-            return;
-        }
-
-        CredentialButton.Content = "移除账号";
-        CredentialButton.ToolTip = "停止同步该账号、清除本地额度数据，并从「已接入账号」中移除";
+        EnableCheck.Visibility = isApiProvider ? Visibility.Visible : Visibility.Collapsed;
+        EditButton.Visibility = isApiProvider ? Visibility.Visible : Visibility.Collapsed;
+        RefreshButton.Visibility = isApiProvider ? Visibility.Visible : Visibility.Collapsed;
+        CredentialButton.Visibility = isApiProvider ? Visibility.Visible : Visibility.Collapsed;
+        ManageInWebButton.Visibility = isApiProvider ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateAccountBadge(AiQuotaSettings quota)
@@ -265,7 +262,7 @@ internal sealed partial class ProviderCard : UserControl
     {
         string? statusTag = ResolveStatusTag(snapshot, enabled, hasSyncError, expired, now);
 
-        if (displayStyle == AiQuotaDisplayStyle.Numeric && TryBuildNumericPills(snapshot, statusTag, now))
+        if (displayStyle == AiQuotaDisplayStyle.Numeric && TryBuildNumericPills(snapshot, statusTag, enabled, now))
         {
             RingSummaryText.Visibility = Visibility.Collapsed;
             NumericPillsPanel.Visibility = Visibility.Visible;
@@ -275,10 +272,14 @@ internal sealed partial class ProviderCard : UserControl
         NumericPillsPanel.Children.Clear();
         NumericPillsPanel.Visibility = Visibility.Collapsed;
         RingSummaryText.Visibility = Visibility.Visible;
-        BuildRingSummaryInlines(snapshot, statusTag, now);
+        BuildRingSummaryInlines(snapshot, statusTag, enabled, now);
     }
 
-    private void BuildRingSummaryInlines(AiQuotaSnapshot? snapshot, string? statusTag, DateTimeOffset now)
+    private void BuildRingSummaryInlines(
+        AiQuotaSnapshot? snapshot,
+        string? statusTag,
+        bool enabled,
+        DateTimeOffset now)
     {
         RingSummaryText.Inlines.Clear();
 
@@ -294,9 +295,17 @@ internal sealed partial class ProviderCard : UserControl
             {
                 hasContent = AppendStitchSummaryInlines(windows, now);
             }
-            else if (_entryKey.Provider == AiQuotaProviderKind.DeepSeekWeb)
+            else if (_entryKey.Provider == AiQuotaProviderKind.GoogleFlowWeb)
             {
-                hasContent = AppendDeepSeekSummaryInlines(snapshot);
+                hasContent = AppendGoogleFlowSummaryInlines(windows, now);
+            }
+            else if (_entryKey.Provider == AiQuotaProviderKind.AiStudioBillingWeb)
+            {
+                hasContent = AppendAiStudioBillingSummaryInlines(windows, now);
+            }
+            else if (CapsuleSummary.IsBalanceProvider(_entryKey.Provider))
+            {
+                hasContent = AppendBalanceSummaryInlines(snapshot);
             }
             else
             {
@@ -320,7 +329,10 @@ internal sealed partial class ProviderCard : UserControl
                 AddInlineRun(RingSummaryText.Inlines, " · ", "TextFillColorTertiaryBrush");
             }
 
-            AddInlineRun(RingSummaryText.Inlines, statusTag, "QuotaToneCautionTextBrush");
+            AddInlineRun(
+                RingSummaryText.Inlines,
+                statusTag,
+                enabled ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
         }
     }
 
@@ -425,7 +437,9 @@ internal sealed partial class ProviderCard : UserControl
 
         foreach (QuotaWindow window in windows)
         {
-            if (window?.RemainingAmount is not double remaining || !double.IsFinite(remaining))
+            if (window?.RemainingAmount is not double remaining
+                || !double.IsFinite(remaining)
+                || string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal))
             {
                 continue;
             }
@@ -435,11 +449,7 @@ internal sealed partial class ProviderCard : UserControl
                 AddInlineRun(RingSummaryText.Inlines, " · ", "TextFillColorTertiaryBrush");
             }
 
-            bool isExpiring = string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal);
-            string prefix = isExpiring ? "7 天过期 " : "剩余积分 ";
-            string valueKey = isExpiring ? "QuotaToneCautionTextBrush" : QuotaTonePalette.InfoTextBrushKey;
-
-            AddInlineRun(RingSummaryText.Inlines, prefix, "TextFillColorSecondaryBrush");
+            AddInlineRun(RingSummaryText.Inlines, "剩余积分 ", "TextFillColorSecondaryBrush");
 
             if (window.TotalAmount is double total
                 && double.IsFinite(total)
@@ -447,17 +457,17 @@ internal sealed partial class ProviderCard : UserControl
                 && window.RemainingPercent is double remPct
                 && double.IsFinite(remPct))
             {
-                int roundedPct = (int)Math.Round(Math.Clamp(remPct, 0.0, 100.0), MidpointRounding.AwayFromZero);
+                int roundedUsed = (int)Math.Round(QuotaUsage.FillPercent(remPct), MidpointRounding.AwayFromZero);
                 AddInlineRun(
                     RingSummaryText.Inlines,
                     string.Create(
                         CultureInfo.InvariantCulture,
                         $"{QuotaDetailRows.FormatCreditNumber(Math.Max(0.0, remaining))} / {QuotaDetailRows.FormatCreditNumber(total)}"),
-                    valueKey,
+                    QuotaTonePalette.InfoTextBrushKey,
                     FontWeights.SemiBold);
                 AddInlineRun(
                     RingSummaryText.Inlines,
-                    string.Create(CultureInfo.InvariantCulture, $" ({roundedPct}%)"),
+                    string.Create(CultureInfo.InvariantCulture, $" (已用 {roundedUsed}%)"),
                     "TextFillColorTertiaryBrush");
             }
             else
@@ -465,7 +475,7 @@ internal sealed partial class ProviderCard : UserControl
                 AddInlineRun(
                     RingSummaryText.Inlines,
                     string.Concat(QuotaDetailRows.FormatCreditNumber(Math.Max(0.0, remaining)), " 积分"),
-                    valueKey,
+                    QuotaTonePalette.InfoTextBrushKey,
                     FontWeights.SemiBold);
             }
 
@@ -475,7 +485,124 @@ internal sealed partial class ProviderCard : UserControl
         return count > 0;
     }
 
-    private bool AppendDeepSeekSummaryInlines(AiQuotaSnapshot snapshot)
+    private bool AppendGoogleFlowSummaryInlines(IReadOnlyList<QuotaWindow> windows, DateTimeOffset now)
+    {
+        foreach (QuotaWindow window in windows)
+        {
+            if (window?.RemainingAmount is not double remaining || !double.IsFinite(remaining))
+            {
+                continue;
+            }
+
+            string label = string.IsNullOrWhiteSpace(window.Label)
+                ? GoogleFlowWebQuotaProvider.RemainingCreditsLabel
+                : window.Label;
+            AddInlineRun(RingSummaryText.Inlines, string.Concat(label, " "), "TextFillColorSecondaryBrush");
+            AddInlineRun(
+                RingSummaryText.Inlines,
+                AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true),
+                "AccentTextFillColorPrimaryBrush",
+                FontWeights.SemiBold);
+
+            string resetText = QuotaDetailRows.FormatResetOrExpiryCompact(window, now);
+            if (resetText.Length > 0)
+            {
+                AddInlineRun(RingSummaryText.Inlines, string.Concat(" · ", resetText), "TextFillColorTertiaryBrush");
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool AppendAiStudioBillingSummaryInlines(IReadOnlyList<QuotaWindow> windows, DateTimeOffset now)
+    {
+        int count = 0;
+
+        foreach (QuotaWindow window in windows)
+        {
+            if (window is null)
+            {
+                continue;
+            }
+
+            if (count == 3)
+            {
+                break;
+            }
+
+            if (string.Equals(window.Label, AiStudioBillingWebQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            bool hasRemaining = window.RemainingAmount is double remaining && double.IsFinite(remaining);
+            bool hasUsed = window.UsedAmount is double used && double.IsFinite(used);
+            if (!hasRemaining && !hasUsed)
+            {
+                continue;
+            }
+
+            if (count > 0)
+            {
+                AddInlineRun(RingSummaryText.Inlines, " · ", "TextFillColorTertiaryBrush");
+            }
+
+            string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;
+            AddInlineRun(RingSummaryText.Inlines, string.Concat(label, " "), "TextFillColorSecondaryBrush");
+
+            if (hasRemaining
+                && window.RemainingAmount is double remainingAmount
+                && window.TotalAmount is double total
+                && double.IsFinite(total)
+                && total > 0.0)
+            {
+                double safeRemaining = Math.Max(0.0, remainingAmount);
+                double usedPercent = window.RemainingPercent is double remPct && double.IsFinite(remPct)
+                    ? QuotaUsage.FillPercent(remPct)
+                    : Math.Clamp((total - safeRemaining) / total * 100.0, 0.0, 100.0);
+                int roundedUsed = (int)Math.Round(usedPercent, MidpointRounding.AwayFromZero);
+
+                AddInlineRun(
+                    RingSummaryText.Inlines,
+                    string.Concat(
+                        CapsuleSummary.FormatAmount(safeRemaining, window.Unit),
+                        " / ",
+                        CapsuleSummary.FormatAmount(total, window.Unit)),
+                    QuotaTonePalette.InfoTextBrushKey,
+                    FontWeights.SemiBold);
+                AddInlineRun(
+                    RingSummaryText.Inlines,
+                    string.Create(CultureInfo.InvariantCulture, $" (已用 {roundedUsed}%)"),
+                    "TextFillColorTertiaryBrush");
+            }
+            else
+            {
+                string valueText = AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true);
+                AddInlineRun(
+                    RingSummaryText.Inlines,
+                    valueText,
+                    hasRemaining ? "AccentTextFillColorPrimaryBrush" : "TextFillColorPrimaryBrush",
+                    FontWeights.SemiBold);
+
+                if (hasRemaining)
+                {
+                    string expiry = QuotaDetailRows.FormatWindowCountdown(window, now);
+                    if (expiry.Length > 0)
+                    {
+                        AddInlineRun(RingSummaryText.Inlines, string.Concat(" · ", expiry), "TextFillColorTertiaryBrush");
+                    }
+                }
+            }
+
+            count++;
+        }
+
+        return count > 0;
+    }
+
+    private bool AppendBalanceSummaryInlines(AiQuotaSnapshot snapshot)
     {
         if (CapsuleSummary.ResolveBalanceSummary(snapshot) is not BalanceSummary summary)
         {
@@ -491,7 +618,11 @@ internal sealed partial class ProviderCard : UserControl
         return true;
     }
 
-    private bool TryBuildNumericPills(AiQuotaSnapshot? snapshot, string? statusTag, DateTimeOffset now)
+    private bool TryBuildNumericPills(
+        AiQuotaSnapshot? snapshot,
+        string? statusTag,
+        bool enabled,
+        DateTimeOffset now)
     {
         NumericPillsPanel.Children.Clear();
 
@@ -505,7 +636,9 @@ internal sealed partial class ProviderCard : UserControl
         {
             foreach (QuotaWindow window in windows)
             {
-                if (window?.RemainingAmount is double remaining && double.IsFinite(remaining))
+                if (window?.RemainingAmount is double remaining
+                    && double.IsFinite(remaining)
+                    && !string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal))
                 {
                     NumericPillsPanel.Children.Add(BuildWorkBuddyPill(window, remaining));
                 }
@@ -519,11 +652,50 @@ internal sealed partial class ProviderCard : UserControl
                 NumericPillsPanel.Children.Add(BuildStitchPill(window, now));
             }
         }
-        else if (_entryKey.Provider == AiQuotaProviderKind.DeepSeekWeb)
+        else if (_entryKey.Provider == AiQuotaProviderKind.GoogleFlowWeb)
+        {
+            foreach (QuotaWindow window in windows)
+            {
+                if (window?.RemainingAmount is double remaining && double.IsFinite(remaining))
+                {
+                    NumericPillsPanel.Children.Add(BuildGoogleFlowPill(window, now));
+                    break;
+                }
+            }
+        }
+        else if (_entryKey.Provider == AiQuotaProviderKind.AiStudioBillingWeb)
+        {
+            int count = 0;
+
+            foreach (QuotaWindow window in windows)
+            {
+                if (window is null)
+                {
+                    continue;
+                }
+
+                if (count == 3)
+                {
+                    break;
+                }
+
+                if (string.Equals(window.Label, AiStudioBillingWebQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (BuildAiStudioBillingPill(window, now) is Border pill)
+                {
+                    NumericPillsPanel.Children.Add(pill);
+                    count++;
+                }
+            }
+        }
+        else if (CapsuleSummary.IsBalanceProvider(_entryKey.Provider))
         {
             if (CapsuleSummary.ResolveBalanceSummary(snapshot) is BalanceSummary summary)
             {
-                NumericPillsPanel.Children.Add(BuildDeepSeekPill(summary));
+                NumericPillsPanel.Children.Add(BuildBalancePill(summary));
             }
         }
         else
@@ -548,9 +720,9 @@ internal sealed partial class ProviderCard : UserControl
         {
             Border statusPill = QuotaDetailRows.CreateBadge(
                 statusTag,
-                "QuotaBadgeCautionBackgroundBrush",
-                "QuotaBadgeCautionBorderBrush",
-                "QuotaToneCautionTextBrush",
+                enabled ? "QuotaBadgeCautionBackgroundBrush" : QuotaTonePalette.NeutralBadgeBackgroundBrushKey,
+                enabled ? "QuotaBadgeCautionBorderBrush" : QuotaTonePalette.NeutralBadgeBorderBrushKey,
+                enabled ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush",
                 FontWeights.Medium,
                 fontSize: 11,
                 cornerRadius: 5);
@@ -634,12 +806,6 @@ internal sealed partial class ProviderCard : UserControl
 
     private static Border BuildWorkBuddyPill(QuotaWindow window, double remainingAmount)
     {
-        bool isExpiring = string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal);
-        string label = isExpiring ? "7 天过期" : "剩余积分";
-        string bgKey = isExpiring ? "QuotaBadgeCautionBackgroundBrush" : QuotaTonePalette.InfoBadgeBackgroundBrushKey;
-        string borderKey = isExpiring ? "QuotaBadgeCautionBorderBrush" : QuotaTonePalette.InfoBadgeBorderBrushKey;
-        string valueKey = isExpiring ? "QuotaToneCautionTextBrush" : QuotaTonePalette.InfoTextBrushKey;
-
         double safeRemaining = Math.Max(0.0, remainingAmount);
         string valueText;
         string? trailing = null;
@@ -650,21 +816,103 @@ internal sealed partial class ProviderCard : UserControl
             && window.RemainingPercent is double remPct
             && double.IsFinite(remPct))
         {
-            int roundedPct = (int)Math.Round(Math.Clamp(remPct, 0.0, 100.0), MidpointRounding.AwayFromZero);
+            int roundedUsed = (int)Math.Round(QuotaUsage.FillPercent(remPct), MidpointRounding.AwayFromZero);
             valueText = QuotaDetailRows.FormatCreditNumber(safeRemaining);
             trailing = string.Create(
                 CultureInfo.InvariantCulture,
-                $"/ {QuotaDetailRows.FormatCreditNumber(total)} ({roundedPct}%)");
+                $"/ {QuotaDetailRows.FormatCreditNumber(total)} (已用 {roundedUsed}%)");
         }
         else
         {
             valueText = string.Concat(QuotaDetailRows.FormatCreditNumber(safeRemaining), " 积分");
         }
 
-        return CreateNumericPill(label, valueText, trailing, bgKey, borderKey, valueKey);
+        return CreateNumericPill(
+            "剩余积分",
+            valueText,
+            trailing,
+            QuotaTonePalette.InfoBadgeBackgroundBrushKey,
+            QuotaTonePalette.InfoBadgeBorderBrushKey,
+            QuotaTonePalette.InfoTextBrushKey);
     }
 
-    private static Border BuildDeepSeekPill(BalanceSummary summary)
+    private static Border BuildGoogleFlowPill(QuotaWindow window, DateTimeOffset now)
+    {
+        string label = string.IsNullOrWhiteSpace(window.Label)
+            ? GoogleFlowWebQuotaProvider.RemainingCreditsLabel
+            : window.Label;
+        string resetText = QuotaDetailRows.FormatResetOrExpiryCompact(window, now);
+
+        return CreateNumericPill(
+            label,
+            AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true),
+            trailing: resetText.Length > 0 ? string.Concat("· ", resetText) : null,
+            QuotaTonePalette.NeutralBadgeBackgroundBrushKey,
+            QuotaTonePalette.NeutralBadgeBorderBrushKey,
+            "AccentTextFillColorPrimaryBrush");
+    }
+
+    private static Border? BuildAiStudioBillingPill(QuotaWindow window, DateTimeOffset now)
+    {
+        bool hasRemaining = window.RemainingAmount is double remaining && double.IsFinite(remaining);
+        bool hasUsed = window.UsedAmount is double used && double.IsFinite(used);
+
+        if (!hasRemaining && !hasUsed)
+        {
+            return null;
+        }
+
+        string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;
+
+        if (hasRemaining)
+        {
+            string valueText;
+            string? trailing = null;
+            if (window.RemainingAmount is double remainingAmount
+                && window.TotalAmount is double total
+                && double.IsFinite(total)
+                && total > 0.0)
+            {
+                double safeRemaining = Math.Max(0.0, remainingAmount);
+                double usedPercent = window.RemainingPercent is double remPct && double.IsFinite(remPct)
+                    ? QuotaUsage.FillPercent(remPct)
+                    : Math.Clamp((total - safeRemaining) / total * 100.0, 0.0, 100.0);
+                int roundedUsed = (int)Math.Round(usedPercent, MidpointRounding.AwayFromZero);
+
+                valueText = CapsuleSummary.FormatAmount(safeRemaining, window.Unit);
+                trailing = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"/ {CapsuleSummary.FormatAmount(total, window.Unit)} (已用 {roundedUsed}%)");
+            }
+            else
+            {
+                valueText = AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true);
+                string expiry = QuotaDetailRows.FormatWindowCountdown(window, now);
+                if (expiry.Length > 0)
+                {
+                    trailing = string.Concat("· ", expiry);
+                }
+            }
+
+            return CreateNumericPill(
+                label,
+                valueText,
+                trailing,
+                QuotaTonePalette.InfoBadgeBackgroundBrushKey,
+                QuotaTonePalette.InfoBadgeBorderBrushKey,
+                QuotaTonePalette.InfoTextBrushKey);
+        }
+
+        return CreateNumericPill(
+            label,
+            AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true),
+            trailing: null,
+            QuotaTonePalette.NeutralBadgeBackgroundBrushKey,
+            QuotaTonePalette.NeutralBadgeBorderBrushKey,
+            "TextFillColorPrimaryBrush");
+    }
+
+    private static Border BuildBalancePill(BalanceSummary summary)
         => CreateNumericPill(
             summary.Label,
             CapsuleSummary.FormatAmount(summary.Amount, summary.Unit),
@@ -753,14 +1001,19 @@ internal sealed partial class ProviderCard : UserControl
         inlines.Add(run);
     }
 
-    private static string? ResolveStatusTag(
+    private string? ResolveStatusTag(
         AiQuotaSnapshot? snapshot,
         bool enabled,
         bool hasSyncError,
         bool expired,
         DateTimeOffset now)
     {
-        if (!enabled || snapshot is null)
+        if (!enabled)
+        {
+            return IsApiProvider ? null : AiQuotaSettingsText.BridgePaused;
+        }
+
+        if (snapshot is null)
         {
             return null;
         }
@@ -786,7 +1039,11 @@ internal sealed partial class ProviderCard : UserControl
 
     private string BuildSyncFooter(QuotaAccountConfig? account, AiQuotaSnapshot? snapshot, DateTimeOffset now)
     {
-        string baseFooter = AiQuotaSettingsText.FormatSyncFooter(_entryKey.Provider, snapshot, now);
+        string baseFooter = AiQuotaSettingsText.FormatSyncFooter(
+            _entryKey.Provider,
+            snapshot,
+            now,
+            _session.Coordinator?.BridgeServer?.SyncState.ClientKind);
         if (!AiQuotaSettingsText.IsGoogleProvider(_entryKey.Provider) || account is null)
         {
             return baseFooter;
@@ -880,7 +1137,6 @@ internal sealed partial class ProviderCard : UserControl
     }
 
     private void UpdateErrorBanner(
-        QuotaAccountConfig? account,
         AiQuotaSnapshot? snapshot,
         bool enabled,
         bool hasSyncError)
@@ -888,18 +1144,11 @@ internal sealed partial class ProviderCard : UserControl
         if (!enabled || !hasSyncError)
         {
             ErrorText.Text = string.Empty;
-            ReauthButton.Visibility = Visibility.Collapsed;
             ErrorBanner.Visibility = Visibility.Collapsed;
             return;
         }
 
         ErrorText.Text = AiQuotaSettingsText.FormatCardError(snapshot);
-        int? authUser = AiQuotaSettingsText.IsGoogleProvider(_entryKey.Provider)
-            ? account?.GoogleAuthUser
-            : null;
-        ReauthButton.Visibility = AiQuotaSettingsText.GetReauthUrl(_entryKey.Provider, authUser) is not null
-            ? Visibility.Visible
-            : Visibility.Collapsed;
         ErrorBanner.Visibility = Visibility.Visible;
     }
 
@@ -911,6 +1160,12 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnCardClick(object sender, MouseButtonEventArgs e)
     {
+        if (SuppressNextClick)
+        {
+            SuppressNextClick = false;
+            return;
+        }
+
         var source = e.OriginalSource as DependencyObject;
         if (QuotaDetailRows.IsInteractiveElement(source)
             || IsDescendantOf(source, DragHandle)
@@ -921,6 +1176,7 @@ internal sealed partial class ProviderCard : UserControl
 
         _expanded = !_expanded;
         QuotaDetailRows.ApplyExpanded(DetailPanel, ExpandGlyph, ExpandButton, _expanded);
+        e.Handled = true;
         UiInteractionLogger.LogClick("ProviderCard", "card-toggle", $"{DiagnosticContext} expanded={_expanded}");
     }
 
@@ -942,13 +1198,18 @@ internal sealed partial class ProviderCard : UserControl
 
     private void UpdateActionState()
     {
+        if (!IsApiProvider)
+        {
+            ManageInWebButton.IsEnabled = _session.Coordinator?.BridgeSettingsUri is not null;
+            return;
+        }
+
         bool enabled = _session.Settings.Island.AiQuota.IsEntryEnabled(_entryKey);
         bool pending = IsPending;
 
+        EditButton.IsEnabled = !_refreshing;
         RefreshButton.IsEnabled = enabled && !_refreshing && !pending && _session.Coordinator is not null;
-        RefreshButton.Content = pending && _entryKey.Provider != AiQuotaProviderKind.OpenCodeGo
-            ? BuildQueueButtonText()
-            : _refreshing ? "刷新中…" : "立即刷新";
+        RefreshButton.Content = _refreshing ? "刷新中…" : "立即刷新";
         CredentialButton.IsEnabled = !_refreshing && _session.Composition is not null;
     }
 
@@ -983,94 +1244,72 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnRefreshClick(object sender, RoutedEventArgs e) => _ = RefreshAsync();
 
-    private void OnReauthClick(object sender, RoutedEventArgs e)
+    private void OnEditClick(object sender, RoutedEventArgs e)
     {
-        QuotaAccountConfig? account = _session.Settings.Island.AiQuota.FindAccountForEntry(_entryKey);
-        int? authUser = AiQuotaSettingsText.IsGoogleProvider(_entryKey.Provider)
-            ? account?.GoogleAuthUser
-            : null;
-        string? url = AiQuotaSettingsText.GetReauthUrl(_entryKey.Provider, authUser);
-        if (url is null)
+        if (!IsApiProvider || _refreshing)
         {
             return;
         }
 
-        UiInteractionLogger.LogClick("ProviderCard", "reauth", $"{DiagnosticContext} url={url}");
+        var dialog = new EditApiAccountDialog(_session, _entryKey);
+        if (Window.GetWindow(this) is Window owner)
+        {
+            dialog.Owner = owner;
+        }
 
-        string hint = SettingsSession.TryOpenUrl(url)
-            ? "已在浏览器中打开登录页，完成登录后请点击「立即刷新」"
-            : $"无法自动打开浏览器，请手动访问 {url}";
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        Refresh();
+
+        if (dialog.KeyUpdated)
+        {
+            _ = RefreshAsync();
+        }
+    }
+
+    private void OnManageInWebClick(object sender, RoutedEventArgs e)
+    {
+        Uri? uri = _session.Coordinator?.BridgeSettingsUri;
+        if (uri is null)
+        {
+            SettingsWindow.TryShowHint(this, "本地桥接服务未运行，无法打开浏览器配置页；请检查端口是否被占用后重试");
+            return;
+        }
+
+        UiInteractionLogger.LogClick("ProviderCard", "manage-in-web", DiagnosticContext);
+
+        string hint = SettingsSession.TryOpenUrl(uri.AbsoluteUri)
+            ? "已用默认浏览器打开浏览器配置页"
+            : $"无法自动打开浏览器，请手动访问 {uri.AbsoluteUri}";
         SettingsWindow.TryShowHint(this, hint);
     }
 
     private void OnCredentialClick(object sender, RoutedEventArgs e)
     {
-        if (_session.Composition is not { } composition)
+        if (!IsApiProvider || _session.Composition is not { } composition)
         {
             return;
         }
 
-        if (_entryKey.Provider == AiQuotaProviderKind.OpenCodeGo)
+        try
         {
-            try
-            {
-                composition.Secrets.Delete(SecretSlots.OpenCodeGoApiKeyFor(_entryKey.AccountId));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-            {
-                PublishNotice($"清除失败：{ex.Message.TrimEnd('。')}", force: true);
-                return;
-            }
+            composition.Secrets.Delete(SecretSlots.OpenCodeGoApiKeyFor(_entryKey.AccountId));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            PublishNotice($"清除失败：{ex.Message.TrimEnd('。')}", force: true);
+            return;
         }
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-        QuotaAccountFamily family = AiQuotaSettings.FamilyOf(_entryKey.Provider);
-
-        if (family == QuotaAccountFamily.Google)
-        {
-            RemoveGoogleProviderBinding(quota, _entryKey);
-        }
-        else
-        {
-            quota.RemoveAccount(family, _entryKey.AccountId);
-        }
+        quota.RemoveAccount(QuotaAccountFamily.OpenCodeGo, _entryKey.AccountId);
 
         _session.SaveAndApply();
 
         _session.Coordinator?.ForgetEntry(_entryKey);
         AccountRemoved?.Invoke(this, EventArgs.Empty);
-    }
-
-    private static void RemoveGoogleProviderBinding(AiQuotaSettings quota, QuotaEntryKey key)
-    {
-        QuotaAccountConfig? existing = quota.FindAccount(QuotaAccountFamily.Google, key.AccountId);
-        if (existing is null)
-        {
-            return;
-        }
-
-        List<QuotaProviderBinding> remaining =
-        [
-            .. existing.Providers
-                .Where(item => item is not null && item.Provider != key.Provider)
-                .Select(item => new QuotaProviderBinding { Provider = item.Provider, Enabled = item.Enabled }),
-        ];
-
-        if (remaining.Count == 0)
-        {
-            quota.RemoveAccount(QuotaAccountFamily.Google, key.AccountId);
-            return;
-        }
-
-        quota.AddOrUpdateAccount(new QuotaAccountConfig
-        {
-            Id = existing.Id,
-            Family = QuotaAccountFamily.Google,
-            Label = existing.Label,
-            GoogleEmail = existing.GoogleEmail,
-            GoogleAuthUser = existing.GoogleAuthUser,
-            AvatarUrl = existing.AvatarUrl,
-            Providers = remaining,
-        });
     }
 }

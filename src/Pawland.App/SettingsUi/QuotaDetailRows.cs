@@ -54,6 +54,7 @@ internal static class QuotaDetailRows
 
         DateTimeOffset current = now ?? DateTimeOffset.Now;
         IReadOnlyList<QuotaWindow> windows = snapshot.VisibleWindows();
+        bool isBalance = CapsuleSummary.IsBalanceProvider(snapshot.Provider);
 
         for (int index = 0; index < windows.Count; index++)
         {
@@ -67,7 +68,7 @@ internal static class QuotaDetailRows
 
             if (snapshot.Provider == AiQuotaProviderKind.WorkBuddy)
             {
-                if (HasWorkBuddyRatio(window))
+                if (HasCreditRatio(window))
                 {
                     panel.Children.Add(BuildWorkBuddyProgressRow(window, current, isLast));
                 }
@@ -79,15 +80,29 @@ internal static class QuotaDetailRows
                 continue;
             }
 
+            if (isBalance)
+            {
+                if (HasCreditRatio(window))
+                {
+                    panel.Children.Add(BuildBalanceCreditProgressRow(window, current, isLast));
+                }
+                else if (window.RemainingAmount is double || window.UsedAmount is double)
+                {
+                    panel.Children.Add(BuildValueRow(window, isBalanceProvider: true, current, isLast));
+                }
+
+                continue;
+            }
+
             if (AiQuotaSettingsText.IsProgressWindow(window))
             {
                 panel.Children.Add(BuildProgressRow(window, snapshot.Provider, current, isLast));
                 continue;
             }
 
-            if (window.RemainingAmount is double)
+            if (window.RemainingAmount is double || window.UsedAmount is double)
             {
-                panel.Children.Add(BuildValueRow(window, current, isLast));
+                panel.Children.Add(BuildValueRow(window, isBalanceProvider: false, current, isLast));
             }
         }
     }
@@ -284,7 +299,60 @@ internal static class QuotaDetailRows
         return string.Empty;
     }
 
-    private static bool HasWorkBuddyRatio(QuotaWindow window)
+    /// <summary>
+    /// 格式化重置或过期短标签
+    /// </summary>
+    internal static string FormatResetOrExpiryCompact(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        string point = AiQuotaSettingsText.FormatWindowElapsedDetail(window, now);
+        return point.Length > 0 ? point : FormatWindowCountdown(window, now);
+    }
+
+    /// <summary>
+    /// 格式化重置或过期完整明细文本
+    /// </summary>
+    internal static string FormatResetOrExpiryDetail(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        string countdown = FormatWindowCountdown(window, now);
+        string point = AiQuotaSettingsText.FormatWindowElapsedDetail(window, now);
+
+        if (countdown.Length > 0 && point.Length > 0 && !string.Equals(countdown, point, StringComparison.Ordinal))
+        {
+            return string.Concat(countdown, " · ", point);
+        }
+
+        return countdown.Length > 0 ? countdown : point;
+    }
+
+    /// <summary>
+    /// 格式化带过期语义替换的倒计时文本
+    /// </summary>
+    internal static string FormatWindowCountdown(QuotaWindow window, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+
+        string countdown = QuotaResetFormatter.FormatCountdown(window, now);
+        if (countdown.Length > 0
+            && IsExpiryWindowLabel(window.Label)
+            && countdown.EndsWith(QuotaResetFormatter.Suffix, StringComparison.Ordinal))
+        {
+            return string.Concat(countdown[..^QuotaResetFormatter.Suffix.Length], "后过期");
+        }
+
+        return countdown;
+    }
+
+    private static bool IsExpiryWindowLabel(string? label)
+        => string.Equals(label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+            || string.Equals(label, AiStudioBillingWebQuotaProvider.AvailableBalanceLabel, StringComparison.Ordinal)
+            || string.Equals(label, AiStudioBillingWebQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal)
+            || string.Equals(label, AiStudioBillingWebQuotaProvider.OtherCreditsLabel, StringComparison.Ordinal);
+
+    private static bool HasCreditRatio(QuotaWindow window)
         => window.RemainingAmount is double remaining
             && double.IsFinite(remaining)
             && window.TotalAmount is double total
@@ -339,22 +407,6 @@ internal static class QuotaDetailRows
             headerLeft.Children.Add(detail);
         }
 
-        if (ResolveWindowBadge(window, provider, now) is QuotaPaceBadge badge)
-        {
-            Border badgeBorder = CreateBadge(
-                badge.Text,
-                QuotaTonePalette.PaceBadgeBackgroundBrushKey(badge.Level),
-                QuotaTonePalette.PaceBadgeBorderBrushKey(badge.Level),
-                QuotaTonePalette.PaceBadgeTextBrushKey(badge.Level),
-                fontWeight: badge.Level is QuotaPaceLevel.Fast or QuotaPaceLevel.Exhausted or QuotaPaceLevel.Relaxed
-                    ? FontWeights.Medium
-                    : FontWeights.Normal,
-                fontSize: 10,
-                cornerRadius: 3);
-            badgeBorder.Margin = new Thickness(8, 0, 0, 0);
-            headerLeft.Children.Add(badgeBorder);
-        }
-
         var value = new TextBlock
         {
             Text = AiQuotaSettingsText.FormatWindowValue(window),
@@ -387,12 +439,55 @@ internal static class QuotaDetailRows
         bool isExpiring = string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal);
         double remaining = Math.Max(0.0, window.RemainingAmount!.Value);
         double total = window.TotalAmount!.Value;
-        double remainingPercent = Math.Clamp(window.RemainingPercent!.Value, 0.0, 100.0);
-        int roundedPercent = (int)Math.Round(remainingPercent, MidpointRounding.AwayFromZero);
+        double usedPercent = QuotaUsage.FillPercent(window.RemainingPercent);
+        int roundedUsed = (int)Math.Round(usedPercent, MidpointRounding.AwayFromZero);
+        QuotaUsageTone tone = QuotaUsage.FromUsed(usedPercent);
 
-        string fillBrushKey = isExpiring ? "QuotaToneCautionBrush" : QuotaTonePalette.InfoFillBrushKey;
-        string valueBrushKey = isExpiring ? "QuotaToneCautionTextBrush" : QuotaTonePalette.InfoTextBrushKey;
+        return BuildCreditProgressRow(
+            titleText: BuildWindowLabel(window),
+            subtitleText: isExpiring ? AiQuotaSettingsText.FormatWindowElapsedDetail(window, now) : "总可用额度进度",
+            showExpiringBadge: isExpiring && remaining > 0.0,
+            primaryValueText: string.Concat("剩余 ", FormatCreditNumber(remaining)),
+            secondaryValueText: string.Create(CultureInfo.InvariantCulture, $" / {FormatCreditNumber(total)} 积分 · 已用 {roundedUsed}%"),
+            usedPercent: usedPercent,
+            fillBrushKey: isExpiring ? "QuotaToneCautionBrush" : QuotaTonePalette.FillBrushKey(tone),
+            valueBrushKey: isExpiring ? "QuotaToneCautionTextBrush" : QuotaTonePalette.TextBrushKey(tone),
+            isLast: isLast);
+    }
 
+    private static Grid BuildBalanceCreditProgressRow(QuotaWindow window, DateTimeOffset now, bool isLast)
+    {
+        bool isExpiring = string.Equals(window.Label, AiStudioBillingWebQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal);
+        double total = window.TotalAmount!.Value;
+        double usedPercent = QuotaUsage.FillPercent(window.RemainingPercent);
+        int roundedUsed = (int)Math.Round(usedPercent, MidpointRounding.AwayFromZero);
+        QuotaUsageTone tone = QuotaUsage.FromUsed(usedPercent);
+
+        return BuildCreditProgressRow(
+            titleText: BuildWindowLabel(window),
+            subtitleText: FormatResetOrExpiryDetail(window, now),
+            showExpiringBadge: isExpiring && window.RemainingAmount > 0.0,
+            primaryValueText: string.Concat("剩余 ", AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true)),
+            secondaryValueText: string.Create(
+                CultureInfo.InvariantCulture,
+                $" / {CapsuleSummary.FormatAmount(total, window.Unit)} · 已用 {roundedUsed}%"),
+            usedPercent: usedPercent,
+            fillBrushKey: isExpiring ? "QuotaToneCautionBrush" : QuotaTonePalette.FillBrushKey(tone),
+            valueBrushKey: isExpiring ? "QuotaToneCautionTextBrush" : QuotaTonePalette.TextBrushKey(tone),
+            isLast: isLast);
+    }
+
+    private static Grid BuildCreditProgressRow(
+        string titleText,
+        string subtitleText,
+        bool showExpiringBadge,
+        string primaryValueText,
+        string secondaryValueText,
+        double usedPercent,
+        string fillBrushKey,
+        string valueBrushKey,
+        bool isLast)
+    {
         var grid = new Grid { Margin = new Thickness(0, 0, 0, isLast ? 0 : 12) };
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -407,7 +502,7 @@ internal static class QuotaDetailRows
 
         var title = new TextBlock
         {
-            Text = BuildWindowLabel(window),
+            Text = titleText,
             FontSize = 12,
             FontWeight = FontWeights.Medium,
             VerticalAlignment = VerticalAlignment.Center,
@@ -415,48 +510,32 @@ internal static class QuotaDetailRows
         title.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
         headerLeft.Children.Add(title);
 
-        if (isExpiring)
+        if (subtitleText.Length > 0)
         {
-            string expiryDetail = AiQuotaSettingsText.FormatWindowElapsedDetail(window, now);
-            if (expiryDetail.Length > 0)
+            var detail = new TextBlock
             {
-                var detail = new TextBlock
-                {
-                    Text = expiryDetail,
-                    Margin = new Thickness(8, 0, 0, 0),
-                    FontSize = 11,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
-                };
-                detail.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-                headerLeft.Children.Add(detail);
-            }
-
-            if (remaining > 0.0)
-            {
-                Border badge = CreateBadge(
-                    "即将到期",
-                    "QuotaBadgeCautionBackgroundBrush",
-                    "QuotaBadgeCautionBorderBrush",
-                    "QuotaToneCautionTextBrush",
-                    FontWeights.Medium,
-                    fontSize: 10,
-                    cornerRadius: 3);
-                badge.Margin = new Thickness(8, 0, 0, 0);
-                headerLeft.Children.Add(badge);
-            }
-        }
-        else
-        {
-            var subtitle = new TextBlock
-            {
-                Text = "总可用额度进度",
+                Text = subtitleText,
                 Margin = new Thickness(8, 0, 0, 0),
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
+                Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
             };
-            subtitle.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-            headerLeft.Children.Add(subtitle);
+            detail.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            headerLeft.Children.Add(detail);
+        }
+
+        if (showExpiringBadge)
+        {
+            Border badge = CreateBadge(
+                "即将到期",
+                "QuotaBadgeCautionBackgroundBrush",
+                "QuotaBadgeCautionBorderBrush",
+                "QuotaToneCautionTextBrush",
+                FontWeights.Medium,
+                fontSize: 10,
+                cornerRadius: 3);
+            badge.Margin = new Thickness(8, 0, 0, 0);
+            headerLeft.Children.Add(badge);
         }
 
         var valueBlock = new TextBlock
@@ -468,15 +547,13 @@ internal static class QuotaDetailRows
             Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
         };
 
-        var primaryRun = new Run(FormatCreditNumber(remaining))
+        var primaryRun = new Run(primaryValueText)
         {
             FontWeight = FontWeights.SemiBold,
         };
         primaryRun.SetResourceReference(TextElement.ForegroundProperty, valueBrushKey);
 
-        var secondaryRun = new Run(string.Create(
-            CultureInfo.InvariantCulture,
-            $" / {FormatCreditNumber(total)} 积分 ({roundedPercent}%)"))
+        var secondaryRun = new Run(secondaryValueText)
         {
             FontSize = 11,
         };
@@ -486,7 +563,7 @@ internal static class QuotaDetailRows
         valueBlock.Inlines.Add(secondaryRun);
         Grid.SetColumn(valueBlock, 1);
 
-        Grid barHost = BuildProgressBarWithTick(remainingPercent, fillBrushKey, elapsedPercent: null);
+        Grid barHost = BuildProgressBarWithTick(usedPercent, fillBrushKey, elapsedPercent: null);
         barHost.Margin = new Thickness(0, 4, 0, 0);
         Grid.SetRow(barHost, 1);
         Grid.SetColumnSpan(barHost, 2);
@@ -535,25 +612,69 @@ internal static class QuotaDetailRows
         return grid;
     }
 
-    private static Grid BuildValueRow(QuotaWindow window, DateTimeOffset now, bool isLast)
+    private static Grid BuildValueRow(
+        QuotaWindow window,
+        bool isBalanceProvider,
+        DateTimeOffset now,
+        bool isLast)
     {
         var grid = new Grid { Margin = new Thickness(0, 0, 0, isLast ? 0 : 6) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        string subtitleText = !string.IsNullOrWhiteSpace(window.ResetInText)
+            ? window.ResetInText.Trim()
+            : isBalanceProvider
+                ? FormatResetOrExpiryDetail(window, now)
+                : string.Empty;
+
         var label = new TextBlock
         {
             Text = BuildWindowLabel(window),
             FontSize = 12,
+            FontWeight = subtitleText.Length > 0 ? FontWeights.Medium : FontWeights.Normal,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        label.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-        Grid.SetColumn(label, 0);
+        label.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            subtitleText.Length > 0 ? "TextFillColorPrimaryBrush" : "TextFillColorSecondaryBrush");
 
+        if (subtitleText.Length > 0)
+        {
+            var leftStack = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            leftStack.Children.Add(label);
+
+            var subtitle = new TextBlock
+            {
+                Text = subtitleText,
+                Margin = new Thickness(0, 2, 0, 0),
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
+            };
+            subtitle.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+            leftStack.Children.Add(subtitle);
+            Grid.SetColumn(leftStack, 0);
+            grid.Children.Add(leftStack);
+        }
+        else
+        {
+            Grid.SetColumn(label, 0);
+            grid.Children.Add(label);
+        }
+
+        string valueText = isBalanceProvider
+            ? AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true)
+            : AiQuotaSettingsText.FormatWindowDetail(window, now);
+
+        bool isSpendMetric = isBalanceProvider && window.RemainingAmount is null && window.UsedAmount is double;
         var value = new TextBlock
         {
-            Text = AiQuotaSettingsText.FormatWindowDetail(window, now),
+            Text = valueText,
             Margin = new Thickness(12, 0, 0, 0),
             FontFamily = MonoFont,
             FontSize = 13,
@@ -561,10 +682,11 @@ internal static class QuotaDetailRows
             VerticalAlignment = VerticalAlignment.Center,
             Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
         };
-        value.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextFillColorPrimaryBrush");
+        value.SetResourceReference(
+            TextBlock.ForegroundProperty,
+            isSpendMetric ? "TextFillColorPrimaryBrush" : "AccentTextFillColorPrimaryBrush");
         Grid.SetColumn(value, 1);
 
-        grid.Children.Add(label);
         grid.Children.Add(value);
         return grid;
     }
@@ -661,36 +783,6 @@ internal static class QuotaDetailRows
         }
 
         return string.Join(" · ", parts);
-    }
-
-    private static QuotaPaceBadge? ResolveWindowBadge(
-        QuotaWindow window,
-        AiQuotaProviderKind provider,
-        DateTimeOffset now)
-    {
-        if (AiQuotaSettingsText.FormatWindowPaceBadge(window, now) is QuotaPaceBadge paceBadge)
-        {
-            return paceBadge;
-        }
-
-        if (provider == AiQuotaProviderKind.StitchWeb
-            && window.RemainingAmount is double remaining
-            && double.IsFinite(remaining)
-            && window.TotalAmount is double total
-            && double.IsFinite(total)
-            && total > 0.0)
-        {
-            string remainingText = FormatCreditNumber(Math.Max(0.0, remaining));
-            QuotaUsageTone tone = QuotaUsage.FromRemaining(window.RemainingPercent);
-            return tone switch
-            {
-                QuotaUsageTone.Critical => new QuotaPaceBadge("今日积分已用尽", QuotaPaceLevel.Exhausted),
-                QuotaUsageTone.Caution => new QuotaPaceBadge($"剩余 {remainingText} 积分", QuotaPaceLevel.Fast),
-                _ => new QuotaPaceBadge($"积分充足 · 剩余 {remainingText}", QuotaPaceLevel.Relaxed),
-            };
-        }
-
-        return null;
     }
 
     private static string BuildWindowLabel(QuotaWindow window)

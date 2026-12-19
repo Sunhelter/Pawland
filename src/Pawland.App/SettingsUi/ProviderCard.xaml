@@ -9,12 +9,13 @@
     -->
     <Border x:Name="CardBorder"
             Margin="0,0,0,6"
-            AllowDrop="True"
-            MouseLeftButtonUp="OnCardClick"
             Style="{StaticResource SettingsCardStyle}">
         <StackPanel>
             <!-- 标题行 -->
-            <Border x:Name="HeaderRow" Style="{StaticResource SettingsRowStyle}">
+            <Border x:Name="HeaderRow"
+                    Background="Transparent"
+                    MouseLeftButtonUp="OnCardClick"
+                    Style="{StaticResource SettingsRowStyle}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -134,29 +135,12 @@
             <StackPanel x:Name="ErrorBanner" Visibility="Collapsed">
                 <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
                 <Border Padding="16,10">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <TextBlock x:Name="ErrorText"
-                                   VerticalAlignment="Center"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource QuotaToneCautionTextBrush}"
-                                   TextWrapping="Wrap"
-                                   Typography.NumeralAlignment="Tabular" />
-
-                        <Button x:Name="ReauthButton"
-                                Grid.Column="1"
-                                Height="34"
-                                Margin="12,0,0,0"
-                                Padding="12,3"
-                                VerticalAlignment="Center"
-                                Click="OnReauthClick"
-                                Content="重新登录"
-                                Visibility="Collapsed" />
-                    </Grid>
+                    <TextBlock x:Name="ErrorText"
+                               VerticalAlignment="Center"
+                               FontSize="12"
+                               Foreground="{DynamicResource QuotaToneCautionTextBrush}"
+                               TextWrapping="Wrap"
+                               Typography.NumeralAlignment="Tabular" />
                 </Border>
             </StackPanel>
 
@@ -178,6 +162,8 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
                         <TextBlock x:Name="UpdatedText"
@@ -185,22 +171,43 @@
                                    VerticalAlignment="Center"
                                    Style="{StaticResource SettingsValueStyle}" />
 
-                        <Button x:Name="RefreshButton"
+                        <Button x:Name="EditButton"
                                 Grid.Column="1"
                                 Height="34"
-                                MinWidth="128"
+                                Padding="12,3"
+                                VerticalAlignment="Center"
+                                Click="OnEditClick"
+                                Content="编辑" />
+
+                        <Button x:Name="RefreshButton"
+                                Grid.Column="2"
+                                Height="34"
+                                MinWidth="104"
+                                Margin="8,0,0,0"
                                 Padding="12,3"
                                 VerticalAlignment="Center"
                                 Click="OnRefreshClick"
                                 Content="立即刷新" />
 
                         <Button x:Name="CredentialButton"
-                                Grid.Column="2"
+                                Grid.Column="3"
                                 Height="34"
                                 Margin="8,0,0,0"
                                 Padding="12,3"
                                 VerticalAlignment="Center"
-                                Click="OnCredentialClick" />
+                                Click="OnCredentialClick"
+                                Content="移除账号"
+                                ToolTip="清除已保存的 API Key，并从「已接入账号」中移除该账号" />
+
+                        <Button x:Name="ManageInWebButton"
+                                Grid.Column="4"
+                                Height="34"
+                                Padding="12,3"
+                                VerticalAlignment="Center"
+                                Click="OnManageInWebClick"
+                                Content="在网页中管理"
+                                ToolTip="前往浏览器配置页管理该账号的启停、备注与同步状态"
+                                Visibility="Collapsed" />
                     </Grid>
                 </Border>
             </StackPanel>

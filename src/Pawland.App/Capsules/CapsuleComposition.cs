@@ -38,11 +38,13 @@ internal sealed class CapsuleComposition : IDisposable
 
     public CapsuleComposition(
         PawlandSettings settings,
-        Action<LocationPlace, PlaceOrigin, DateTimeOffset?>? persistPlace = null)
+        Action<LocationPlace, PlaceOrigin, DateTimeOffset?>? persistPlace = null,
+        Action? persistSettings = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
         _settings = settings;
+        PersistSettings = persistSettings;
 
         // 凭据经 DpapiSecretStore 写入磁盘，本类不接触明文配置。
         Secrets = new DpapiSecretStore(PawlandPaths.CredentialsDirectory);
@@ -90,6 +92,8 @@ internal sealed class CapsuleComposition : IDisposable
         BridgeIngestor = new UserscriptQuotaIngestor();
         Avatars = new AvatarCacheService(_httpClient, Path.Combine(PawlandPaths.CacheDirectory, "avatars"));
     }
+
+    public Action? PersistSettings { get; }
 
     public ISecretStore Secrets { get; }
 
@@ -168,7 +172,9 @@ internal sealed class CapsuleComposition : IDisposable
     /// <summary>
     /// 创建本地回环桥接服务
     /// </summary>
-    public QuotaBridgeServer CreateBridgeServer(AiQuotaCapsuleService quota)
+    public QuotaBridgeServer CreateBridgeServer(
+        AiQuotaCapsuleService quota,
+        Func<IReadOnlyList<QuotaAccountConfig>, QuotaBridgeAccountsSyncSummary>? syncBridgeAccounts = null)
     {
         ArgumentNullException.ThrowIfNull(quota);
 
@@ -177,7 +183,8 @@ internal sealed class CapsuleComposition : IDisposable
             BridgeIngestor,
             quota,
             _settings.Island.AiQuota.BridgePort,
-            Diagnostics);
+            Diagnostics,
+            syncBridgeAccounts: syncBridgeAccounts);
     }
 
     // 网页源只承载纯函数解析与来源元信息。
@@ -189,6 +196,8 @@ internal sealed class CapsuleComposition : IDisposable
         new AntigravityWebQuotaProvider(),
         new StitchWebQuotaProvider(),
         new DeepSeekWebQuotaProvider(),
+        new GoogleFlowWebQuotaProvider(),
+        new AiStudioBillingWebQuotaProvider(),
     ];
 
     public void Dispose() => _httpClient.Dispose();

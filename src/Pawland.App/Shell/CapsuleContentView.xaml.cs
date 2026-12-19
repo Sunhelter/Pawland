@@ -85,7 +85,8 @@ internal sealed partial class CapsuleContentView : UserControl
         }
 
         bool carousel = displayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
-        CarouselSlot.Visibility = carousel ? Visibility.Visible : Visibility.Collapsed;
+        CarouselSlotHost.MaxWidth = Math.Max(0.0, AiSlot.Width - CapsuleLayout.AiStaleDotWidth);
+        CarouselSlotHost.Visibility = carousel ? Visibility.Visible : Visibility.Collapsed;
         SpreadSlot.Visibility = carousel ? Visibility.Collapsed : Visibility.Visible;
     }
 

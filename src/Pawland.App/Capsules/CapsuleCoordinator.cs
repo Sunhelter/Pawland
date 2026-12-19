@@ -42,6 +42,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     // 上一轮拉取所用的城市位置键。
     private volatile string _refreshingPlaceKey = string.Empty;
 
+    private int _suppressNextAccountsSyncedPublish;
     private bool _disposed;
 
     public CapsuleCoordinator(PawlandSettings settings, CapsuleComposition composition, Dispatcher dispatcher)
@@ -78,11 +79,11 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         // 桥接从启动起常驻监听，不随显隐与形态切换停止。
         _bridgePort = settings.Island.AiQuota.BridgePort;
-        _bridge = composition.CreateBridgeServer(_quota);
+        _bridge = composition.CreateBridgeServer(_quota, SyncBridgeAccountsOnUiThread);
         _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
         _bridge.Paired += OnBridgeStateChanged;
         _bridge.PlanChecked += OnBridgeStateChanged;
-        _bridge.BrowserAccountsUpdated += OnBridgeBrowserAccountsUpdated;
+        _bridge.AccountsSynced += OnBridgeAccountsSynced;
         _bridge.Start();
 
         _carouselTimer = new DispatcherTimer(DispatcherPriority.Background)
@@ -110,9 +111,6 @@ internal sealed class CapsuleCoordinator : IDisposable
     public QuotaBridgeServer? BridgeServer => _bridge;
 
     public Uri? BridgeSettingsUri => _bridge?.BuildSettingsUri();
-
-    public IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> DiscoveredGoogleAccounts
-        => _bridge?.DiscoveredGoogleAccounts ?? [];
 
     public QuotaEntryKey? CurrentEntryKey
     {
@@ -420,7 +418,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             bridge.SnapshotIngested -= OnBridgeSnapshotIngested;
             bridge.Paired -= OnBridgeStateChanged;
             bridge.PlanChecked -= OnBridgeStateChanged;
-            bridge.BrowserAccountsUpdated -= OnBridgeBrowserAccountsUpdated;
+            bridge.AccountsSynced -= OnBridgeAccountsSynced;
 
             if (waitForBridge)
             {
@@ -523,8 +521,6 @@ internal sealed class CapsuleCoordinator : IDisposable
     public bool IsBridgeRefreshAwaitingPlan(AiQuotaProviderKind kind) => _bridge?.IsRefreshAwaitingPlan(kind) ?? false;
 
     public void ClearBridgeRefreshQueue() => _bridge?.ClearRefreshQueue();
-
-    public void ClearDiscoveredGoogleAccounts() => _bridge?.ClearDiscoveredGoogleAccounts();
 
     public long GetSyncRevision(QuotaEntryKey key) => _quota.GetSyncRevision(key);
 
@@ -818,61 +814,65 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    // 浏览器账号列表更新后同步已绑定 Google 账号头像，统一在界面线程更新配置。
-    private void OnBridgeBrowserAccountsUpdated(object? sender, EventArgs e)
+    // 浏览器同步账号清单时切回界面线程原子更新、写盘并通知刷新。
+    private QuotaBridgeAccountsSyncSummary SyncBridgeAccountsOnUiThread(IReadOnlyList<QuotaAccountConfig> accounts)
+    {
+        ArgumentNullException.ThrowIfNull(accounts);
+
+        if (_disposed || _dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished)
+        {
+            return new QuotaBridgeAccountsSyncSummary(0, 0, []);
+        }
+
+        QuotaBridgeAccountsSyncSummary Execute()
+        {
+            if (_disposed || _dispatcher.HasShutdownStarted || _dispatcher.HasShutdownFinished)
+            {
+                return new QuotaBridgeAccountsSyncSummary(0, 0, []);
+            }
+
+            QuotaBridgeAccountsSyncSummary summary = _quota.SyncBridgeAccounts(accounts);
+
+            lock (_carouselGate)
+            {
+                _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
+            }
+
+            _composition.PersistSettings?.Invoke();
+            _pollScheduler.SyncState(_active);
+            Interlocked.Exchange(ref _suppressNextAccountsSyncedPublish, 1);
+            PublishUpdated();
+            return summary;
+        }
+
+        if (_dispatcher.CheckAccess())
+        {
+            return Execute();
+        }
+
+        try
+        {
+            return _dispatcher.Invoke(Execute);
+        }
+        catch (OperationCanceledException)
+        {
+            return new QuotaBridgeAccountsSyncSummary(0, 0, []);
+        }
+    }
+
+    private void OnBridgeAccountsSynced(object? sender, EventArgs e)
     {
         if (_disposed)
         {
             return;
         }
 
-        IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered = _bridge?.DiscoveredGoogleAccounts ?? [];
-        Publish(() =>
-        {
-            SyncDiscoveredGoogleAvatars(discovered);
-            OnUpdated();
-        });
-    }
-
-    private void SyncDiscoveredGoogleAvatars(IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> discovered)
-    {
-        if (_disposed || discovered.Count == 0)
+        if (Interlocked.Exchange(ref _suppressNextAccountsSyncedPublish, 0) == 1)
         {
             return;
         }
 
-        var avatarByEmail = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (QuotaBridgeDiscoveredGoogleAccount item in discovered)
-        {
-            if (item is null || string.IsNullOrWhiteSpace(item.Email))
-            {
-                continue;
-            }
-
-            if (QuotaAccountConfig.NormalizeAvatarUrl(item.AvatarUrl) is string normalizedAvatar)
-            {
-                avatarByEmail[item.Email.Trim()] = normalizedAvatar;
-            }
-        }
-
-        if (avatarByEmail.Count == 0)
-        {
-            return;
-        }
-
-        foreach (QuotaAccountConfig account in _settings.Island.AiQuota.GetAccounts(QuotaAccountFamily.Google))
-        {
-            if (string.IsNullOrWhiteSpace(account.GoogleEmail))
-            {
-                continue;
-            }
-
-            if (avatarByEmail.TryGetValue(account.GoogleEmail.Trim(), out string? avatarUrl)
-                && !string.Equals(account.AvatarUrl, avatarUrl, StringComparison.Ordinal))
-            {
-                account.AvatarUrl = avatarUrl;
-            }
-        }
+        PublishUpdated();
     }
 
     // 先停旧监听再绑新端口。
@@ -887,7 +887,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             previous.SnapshotIngested -= OnBridgeSnapshotIngested;
             previous.Paired -= OnBridgeStateChanged;
             previous.PlanChecked -= OnBridgeStateChanged;
-            previous.BrowserAccountsUpdated -= OnBridgeBrowserAccountsUpdated;
+            previous.AccountsSynced -= OnBridgeAccountsSynced;
 
             // 同步释放旧实例，否则端口未释放。
             DisposeBridgeServer(previous);
@@ -900,11 +900,11 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        QuotaBridgeServer replacement = _composition.CreateBridgeServer(_quota);
+        QuotaBridgeServer replacement = _composition.CreateBridgeServer(_quota, SyncBridgeAccountsOnUiThread);
         replacement.SnapshotIngested += OnBridgeSnapshotIngested;
         replacement.Paired += OnBridgeStateChanged;
         replacement.PlanChecked += OnBridgeStateChanged;
-        replacement.BrowserAccountsUpdated += OnBridgeBrowserAccountsUpdated;
+        replacement.AccountsSynced += OnBridgeAccountsSynced;
 
         // 绑定失败由服务自身记日志。
         replacement.Start();

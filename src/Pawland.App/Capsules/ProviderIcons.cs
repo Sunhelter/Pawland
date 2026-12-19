@@ -54,6 +54,15 @@ internal static class ProviderIcons
         "M11 12A1.25 1.25 0 1 0 8.5 12A1.25 1.25 0 1 0 11 12Z" +
         "M15.5 12A1.25 1.25 0 1 0 13 12A1.25 1.25 0 1 0 15.5 12Z";
 
+    public const string GoogleFlow =
+        "M2.5 7.6C5 3.1 9.5 3.1 12 7.6C14.5 12.1 19 12.1 21.5 7.6L21.5 10.9C19 15.4 14.5 15.4 12 10.9C9.5 6.4 5 6.4 2.5 10.9Z" +
+        "M2.5 13.1C5 8.6 9.5 8.6 12 13.1C14.5 17.6 19 17.6 21.5 13.1L21.5 16.4C19 20.9 14.5 20.9 12 16.4C9.5 11.9 5 11.9 2.5 16.4Z";
+
+    // 圆角徽章顺时针、星形内孔逆时针，两种填充规则都镂空。
+    public const string AiStudioBilling =
+        "M7 3H17A4 4 0 0 1 21 7V17A4 4 0 0 1 17 21H7A4 4 0 0 1 3 17V7A4 4 0 0 1 7 3Z" +
+        "M12 6Q11 11 6 12Q11 13 12 18Q13 13 18 12Q13 11 12 6Z";
+
     private const string GoogleBlue =
         "M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z";
 
@@ -83,6 +92,8 @@ internal static class ProviderIcons
         AiQuotaProviderKind.AntigravityWeb => Antigravity,
         AiQuotaProviderKind.DeepSeekWeb => DeepSeek,
         AiQuotaProviderKind.StitchWeb => Stitch,
+        AiQuotaProviderKind.GoogleFlowWeb => GoogleFlow,
+        AiQuotaProviderKind.AiStudioBillingWeb => AiStudioBilling,
         _ => OpenCodeGo,
     };
 
