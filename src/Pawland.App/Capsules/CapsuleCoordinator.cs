@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows.Threading;
 using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Bridge;
+using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Location;
@@ -26,6 +27,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly PeriodicPollScheduler _pollScheduler;
+    private readonly PeriodicPollScheduler _quotaScheduler;
 
     private readonly AiQuotaCarouselState _carousel;
     private readonly DispatcherTimer _carouselTimer;
@@ -68,18 +70,26 @@ internal sealed class CapsuleCoordinator : IDisposable
             () => _settings.Island.Weather.Enabled,
             () => _weather.IsRefreshDue(DateTimeOffset.Now),
             token => RefreshWeatherAsync(force: false, token));
-        _pollScheduler.Register(
+
+        // 额度统一队列与桥接服务同生命周期，不随岛体显隐暂停；无直连来源或总开关关闭时自动停表。
+        _quotaScheduler = new PeriodicPollScheduler(
+            PollTickInterval,
+            (name, ex) => Diagnostics.Write(DateTimeOffset.Now, LogLevel.Error, name, ex));
+        _quotaScheduler.Register(
             "quota/loop",
             () => _settings.Island.AiQuota.Enabled && _quota.HasRefreshableEntries(),
-            () => _quota.IsStaggeredDue(DateTimeOffset.Now),
-            RefreshStaggeredAsync);
+            () => _quota.SyncQueue.HasPendingWork(
+                AiQuotaProviderTransport.HttpPull,
+                DateTimeOffset.Now,
+                yieldToOtherTransport: IsBridgeClientOnline(DateTimeOffset.Now)),
+            token => ProcessHttpPullQueueAsync(trackGlobalRefresh: false, token));
 
         // 城市变化统一转成一次天气刷新。
         _composition.CurrentPlace.Changed += OnCurrentPlaceChanged;
 
         // 桥接从启动起常驻监听，不随显隐与形态切换停止。
         _bridgePort = settings.Island.AiQuota.BridgePort;
-        _bridge = composition.CreateBridgeServer(_quota, SyncBridgeAccountsOnUiThread);
+        _bridge = composition.CreateBridgeServer(_quota, SyncBridgeAccountsOnUiThread, ShouldYieldBridgeToHttpPull);
         _bridge.SnapshotIngested += OnBridgeSnapshotIngested;
         _bridge.Paired += OnBridgeStateChanged;
         _bridge.PlanChecked += OnBridgeStateChanged;
@@ -167,6 +177,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         _weather.RestoreFromCache();
         _quota.RestoreFromCache();
+        _quotaScheduler.SyncState(true);
         PublishUpdated();
     }
 
@@ -234,6 +245,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         _carouselTimer.Interval = CarouselInterval;
         _pollScheduler.SyncState(_active);
+        _quotaScheduler.SyncState(true);
 
         if (Diagnostics.IsEnabled(LogLevel.Debug))
         {
@@ -243,7 +255,7 @@ internal sealed class CapsuleCoordinator : IDisposable
                 "capsule/sync",
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"ApplySettings active={_active} weatherRebuilt={weatherRebuilt} bridgeRebuilt={bridgeRebuilt} weatherEnabled={_settings.Island.Weather.Enabled} quotaEnabled={_settings.Island.AiQuota.Enabled} directHttpTargets={_quota.HasRefreshableEntries()} schedulerRunning={_pollScheduler.IsRunning}"));
+                    $"ApplySettings active={_active} weatherRebuilt={weatherRebuilt} bridgeRebuilt={bridgeRebuilt} weatherEnabled={_settings.Island.Weather.Enabled} quotaEnabled={_settings.Island.AiQuota.Enabled} directHttpTargets={_quota.HasRefreshableEntries()} schedulerRunning={_pollScheduler.IsRunning} quotaSchedulerRunning={_quotaScheduler.IsRunning}"));
         }
 
         UpdateCarouselTimer();
@@ -283,11 +295,11 @@ internal sealed class CapsuleCoordinator : IDisposable
 
         if (_settings.Island.AiQuota.Enabled)
         {
-            _bridge?.RequestRefresh();
+            _quota.SyncQueue.EnqueueManualAll();
 
             if (hasDirectHttpTargets)
             {
-                tasks.Add(RefreshAiQuotaAsync(force: true, token));
+                tasks.Add(ProcessHttpPullQueueAsync(trackGlobalRefresh: true, token));
             }
         }
 
@@ -346,43 +358,17 @@ internal sealed class CapsuleCoordinator : IDisposable
                         $"RefreshEntryAsync provider={normalized.Provider} account={normalized.AccountId} mode=bridge bridgeRunning={_bridge is { IsRunning: true }}"));
         }
 
-        // 网页源入队后直接返回，避免空采集覆盖浏览器快照。
+        // 所有来源统一先入桌面端手动队列，再按执行方式分派。
+        _quota.SyncQueue.EnqueueManual(normalized);
+
         if (!usesHttpPull)
         {
-            _bridge?.RequestRefresh(normalized);
             PublishUpdated();
             return;
         }
 
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
-        BeginRefresh();
-
-        try
-        {
-            IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
-                .RefreshEntryAsync(normalized, force: true, linked.Token)
-                .ConfigureAwait(false);
-
-            LogFailedSnapshots(snapshots, "quota/manual-single");
-
-            if (snapshots.Count > 0)
-            {
-                NoteEntryRefreshed(snapshots[0].EntryKey);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // 退出或隐藏时的正常取消。
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, $"quota/manual-single/{normalized.Provider}", ex);
-        }
-        finally
-        {
-            EndRefresh();
-            PublishUpdated();
-        }
+        await ProcessHttpPullQueueAsync(trackGlobalRefresh: true, linked.Token).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -433,6 +419,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         // 先取消，在途等待与请求立即返回。
         _active = false;
         _pollScheduler.Dispose();
+        _quotaScheduler.Dispose();
         _lifetime.Cancel();
         _carouselTimer.Stop();
         _carouselTimer.Tick -= OnCarouselTick;
@@ -696,67 +683,63 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
     }
 
-    // 队列只排主动拉取源。
-    private async Task RefreshStaggeredAsync(CancellationToken token)
+    private bool ShouldYieldBridgeToHttpPull()
+        => !_disposed && _settings.Island.AiQuota.Enabled && _quota.HasRefreshableEntries();
+
+    private bool IsBridgeClientOnline(DateTimeOffset now)
     {
-        if (Diagnostics.IsEnabled(LogLevel.Debug))
+        QuotaBridgeServer? bridge = _bridge;
+        return bridge is not null
+            && AiQuotaSettingsText.ResolveBridgeScriptActivity(
+                paired: BridgeAuth.IsPaired,
+                port: bridge.BoundPort,
+                failureReason: bridge.FailureReason,
+                lastPlanCheckAt: bridge.LastPlanCheckAt,
+                scriptPollIntervalSeconds: bridge.ScriptPollIntervalSeconds,
+                now: now) == BridgeScriptActivity.Online;
+    }
+
+    // 所有直连来源均经统一队列出队执行，与网页源共用冷却与轮转。
+    private async Task ProcessHttpPullQueueAsync(bool trackGlobalRefresh, CancellationToken token)
+    {
+        if (trackGlobalRefresh)
         {
-            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Debug, "quota/sync", "RefreshStaggeredAsync triggered");
+            BeginRefresh();
         }
 
         try
         {
-            IReadOnlyList<AiQuotaSnapshot> refreshed = await _quota
-                .RefreshNextAsync(token)
+            IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
+                .ProcessHttpPullQueueAsync(yieldToBridge: IsBridgeClientOnline(DateTimeOffset.Now), token)
                 .ConfigureAwait(false);
 
-            LogFailedSnapshots(refreshed, "quota/staggered");
+            LogFailedSnapshots(snapshots, trackGlobalRefresh ? "quota/manual" : "quota/staggered");
 
-            if (refreshed.Count > 0)
+            if (snapshots.Count > 0)
             {
                 if (Diagnostics.IsEnabled(LogLevel.Debug))
                 {
-                    AiQuotaSnapshot first = refreshed[0];
+                    AiQuotaSnapshot first = snapshots[0];
                     Diagnostics.Write(
                         DateTimeOffset.Now,
                         LogLevel.Debug,
                         "quota/sync",
                         string.Create(
                             CultureInfo.InvariantCulture,
-                            $"RefreshStaggeredAsync completed provider={first.Provider} account={first.AccountId} ok={first.Succeeded}"));
+                            $"ProcessHttpPullQueueAsync completed count={snapshots.Count} first={first.Provider}:{first.AccountId} ok={first.Succeeded}"));
                 }
 
-                NoteEntryRefreshed(refreshed[0].EntryKey);
+                foreach (AiQuotaSnapshot snapshot in snapshots)
+                {
+                    NoteEntryRefreshed(snapshot.EntryKey);
+                }
+
                 PublishUpdated();
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!trackGlobalRefresh)
         {
             throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "quota/staggered", ex);
-        }
-    }
-
-    // 单源故障由服务层隔离。
-    private async Task RefreshAiQuotaAsync(bool force, CancellationToken token)
-    {
-        BeginRefresh();
-
-        try
-        {
-            IReadOnlyList<AiQuotaSnapshot> snapshots = await _quota
-                .RefreshAsync(force, token)
-                .ConfigureAwait(false);
-
-            LogFailedSnapshots(snapshots, "quota/manual-all");
-
-            lock (_carouselGate)
-            {
-                _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
-            }
         }
         catch (OperationCanceledException)
         {
@@ -764,12 +747,19 @@ internal sealed class CapsuleCoordinator : IDisposable
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            Diagnostics.Write(DateTimeOffset.Now, LogLevel.Warning, "quota/manual-all", ex);
+            Diagnostics.Write(
+                DateTimeOffset.Now,
+                LogLevel.Warning,
+                trackGlobalRefresh ? "quota/manual" : "quota/staggered",
+                ex);
         }
         finally
         {
-            EndRefresh();
-            PublishUpdated();
+            if (trackGlobalRefresh)
+            {
+                EndRefresh();
+                PublishUpdated();
+            }
         }
     }
 
@@ -900,7 +890,7 @@ internal sealed class CapsuleCoordinator : IDisposable
             return;
         }
 
-        QuotaBridgeServer replacement = _composition.CreateBridgeServer(_quota, SyncBridgeAccountsOnUiThread);
+        QuotaBridgeServer replacement = _composition.CreateBridgeServer(_quota, SyncBridgeAccountsOnUiThread, ShouldYieldBridgeToHttpPull);
         replacement.SnapshotIngested += OnBridgeSnapshotIngested;
         replacement.Paired += OnBridgeStateChanged;
         replacement.PlanChecked += OnBridgeStateChanged;

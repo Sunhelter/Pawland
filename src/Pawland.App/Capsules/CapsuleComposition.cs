@@ -174,7 +174,8 @@ internal sealed class CapsuleComposition : IDisposable
     /// </summary>
     public QuotaBridgeServer CreateBridgeServer(
         AiQuotaCapsuleService quota,
-        Func<IReadOnlyList<QuotaAccountConfig>, QuotaBridgeAccountsSyncSummary>? syncBridgeAccounts = null)
+        Func<IReadOnlyList<QuotaAccountConfig>, QuotaBridgeAccountsSyncSummary>? syncBridgeAccounts = null,
+        Func<bool>? shouldYieldToHttpPull = null)
     {
         ArgumentNullException.ThrowIfNull(quota);
 
@@ -184,7 +185,8 @@ internal sealed class CapsuleComposition : IDisposable
             quota,
             _settings.Island.AiQuota.BridgePort,
             Diagnostics,
-            syncBridgeAccounts: syncBridgeAccounts);
+            syncBridgeAccounts: syncBridgeAccounts,
+            shouldYieldToHttpPull: shouldYieldToHttpPull);
     }
 
     // 网页源只承载纯函数解析与来源元信息。

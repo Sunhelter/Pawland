@@ -8,7 +8,7 @@
 
 - **加密存储**：`Pawland.Core` 定义 `ISecretStore`（逻辑槽位读写删）；`Pawland.Native` 的 `DpapiSecretStore` 通过 `[LibraryImport]` 调用 Windows DPAPI（当前用户作用域、`CRYPTPROTECT_UI_FORBIDDEN`、应用级熵 `Pawland.SecretStore.v1`），密文按 `<sha256(槽位名)>.bin` 原子写入 `%APPDATA%\Pawland\credentials\`（上限 1 MB）。
 - **槽位清单（`SecretSlots`）**：固定槽位为 `QWeatherKey`、`OpenCodeGoApiKey`（默认账号）与 `UserscriptBridgeToken`；多账号 `OpenCodeGo` 使用 `SecretSlots.OpenCodeGoApiKeyFor(accountId)` 按 `opencode-go-api-key.<accountId>` 隔离存储。`settings.json` 严禁包含任何敏感凭据。
-- **离线缓存**：快照与定位/映射缓存经源生成 `System.Text.Json` 原子写入 `%APPDATA%\Pawland\cache\`。拉取失败或断网时保留上次成功快照并标注 `IsStale = true` 与中文原因，不将未知或失败展示为 `0%` 或清空页面。
+- **离线缓存**：快照与定位/映射缓存经源生成 `System.Text.Json` 原子写入 `%APPDATA%\Pawland\cache\`。启动恢复离线缓存时保留原始 `FetchedAt` 且不强制标记 `IsStale = true`，是否过期统一由 `WeatherSnapshot.IsExpiredAt(now)` / `AiQuotaSnapshot.IsExpiredAt(now)`（默认 2 小时或窗口已重置）判定；`IsStale = true` 仅在拉取失败或断网回退旧快照时标记，并附中文原因，不将未知或失败展示为 `0%` 或清空页面。
 
 ## 2. 双路径定位与独立自动定位服务（`Pawland.Core/Location/`）
 
@@ -53,4 +53,4 @@
 - **采集分工**：`OpenCodeGo` 使用个人 API Key（按账号加密槽位）+ HTTP 直连 `GET https://opencode.ai/inference/go/v1/usage`；其余 7 个网页源由浏览器同步扩展或篡改猴脚本原位采集并经本机回环桥接推送（详见 ADR-0008）。默认全部来源关闭，首次安装零外部请求。
 - **快照与调度**：
   - `AiQuotaSnapshot`（含 `AccountId`）/ `QuotaWindow` 内部以剩余比例存储，展示时统一换算为已用百分比并按三档语义色（`< 80%` 绿、`80%–99%` 黄、`≥ 100%` 红）着色，附带 `ResetCountdown` / `ResetPrecision` 与可选 `UsedAmount` / `TotalAmount`。
-  - 后台调度由 `CapsuleCoordinator` 经 `PeriodicTimer` 异步驱动，按「更新间隔」（默认 2 分钟）错峰轮询，单源故障隔离；收起态单源轮播支持「按最新更新切换（默认）/ 自定义间隔 / 固定单源」；岛体隐藏、全屏避让或退出时取消令牌并停止定时与轮播，保持空闲零功耗。
+  - 后台调度由桌面端 `AiQuotaSyncQueue` 统一管理所有卡片（浏览器同步源与 API Key 直连源），共用同一个 `StaggeredPollIntervalMinutes`（默认 2 分钟）常规门控、按最久未更新轮转排序与手动优先队列（3 分钟派发租约）；两侧仅执行方式不同（浏览器经 `/v1/bridge/plan` 领单、直连源由 `CapsuleCoordinator` 独立 `PeriodicTimer` 按需出队并互相对在线的另一端让位），均不随岛体显隐暂停，总开关关闭或无直连来源时自动停表保持零功耗。收起态单源轮播支持「按最新更新切换（默认）/ 自定义间隔 / 固定单源」。

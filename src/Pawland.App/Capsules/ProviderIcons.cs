@@ -1,4 +1,3 @@
-using System.Windows.Media;
 using Pawland.Core.Capsules;
 
 namespace Pawland.App.Capsules;
@@ -55,34 +54,11 @@ internal static class ProviderIcons
         "M15.5 12A1.25 1.25 0 1 0 13 12A1.25 1.25 0 1 0 15.5 12Z";
 
     public const string GoogleFlow =
-        "M2.5 7.6C5 3.1 9.5 3.1 12 7.6C14.5 12.1 19 12.1 21.5 7.6L21.5 10.9C19 15.4 14.5 15.4 12 10.9C9.5 6.4 5 6.4 2.5 10.9Z" +
-        "M2.5 13.1C5 8.6 9.5 8.6 12 13.1C14.5 17.6 19 17.6 21.5 13.1L21.5 16.4C19 20.9 14.5 20.9 12 16.4C9.5 11.9 5 11.9 2.5 16.4Z";
+        "M5.4 5.2C3.9 5 2.6 6.2 2.6 7.8v8.4c0 1.6 1.3 2.8 2.8 2.6l13.8-1.9c1.3-.2 2.2-1.3 2.2-2.6V9.7c0-1.3-.9-2.4-2.2-2.6L5.4 5.2z";
 
-    // 圆角徽章顺时针、星形内孔逆时针，两种填充规则都镂空。
     public const string AiStudioBilling =
-        "M7 3H17A4 4 0 0 1 21 7V17A4 4 0 0 1 17 21H7A4 4 0 0 1 3 17V7A4 4 0 0 1 7 3Z" +
-        "M12 6Q11 11 6 12Q11 13 12 18Q13 13 18 12Q13 11 12 6Z";
-
-    private const string GoogleBlue =
-        "M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z";
-
-    private const string GoogleGreen =
-        "M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z";
-
-    private const string GoogleYellow =
-        "M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z";
-
-    private const string GoogleRed =
-        "M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z";
-
-    // 品牌色不随主题变化，给冻结画刷。
-    public static IReadOnlyList<ProviderIconLayer> GoogleBrand { get; } =
-    [
-        new(GoogleBlue, FrozenBrush("#4285F4")),
-        new(GoogleGreen, FrozenBrush("#34A853")),
-        new(GoogleYellow, FrozenBrush("#FBBC05")),
-        new(GoogleRed, FrozenBrush("#EA4335")),
-    ];
+        "M9.921 4.196H6.328A2.705 2.705 0 003.623 6.9v11.362a2.705 2.705 0 002.705 2.705h11.363a2.705 2.705 0 002.705-2.705v-4.756l1.623-1.113v5.87a4.329 4.329 0 01-4.328 4.328H6.328A4.329 4.329 0 012 18.263V6.901a4.328 4.328 0 014.328-4.329h4.545l-.952 1.624z" +
+        "M17.82 0c.145 0 .268.104.299.246a7 7 0 001.9 3.484 7 7 0 003.485 1.901c.142.031.246.154.246.3a.308.308 0 01-.246.298A7 7 0 0020.02 8.13a7 7 0 00-1.912 3.535.297.297 0 01-.288.238.297.297 0 01-.288-.238A7 7 0 0015.62 8.13a7 7 0 00-3.535-1.912.297.297 0 01-.238-.288c0-.14.1-.26.238-.288A7 7 0 0015.62 3.73 7.001 7.001 0 0017.521.246.308.308 0 0117.82 0z";
 
     public static string Of(AiQuotaProviderKind kind) => kind switch
     {
@@ -96,16 +72,4 @@ internal static class ProviderIcons
         AiQuotaProviderKind.AiStudioBillingWeb => AiStudioBilling,
         _ => OpenCodeGo,
     };
-
-    private static SolidColorBrush FrozenBrush(string hex)
-    {
-        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        brush.Freeze();
-        return brush;
-    }
 }
-
-/// <summary>
-/// 彩色图标分层
-/// </summary>
-internal readonly record struct ProviderIconLayer(string Data, Brush Fill);

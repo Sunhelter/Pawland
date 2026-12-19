@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
 using Pawland.App.Capsules;
 using Pawland.App.Shell;
 using Pawland.Core.AiQuota.Providers;
@@ -101,21 +100,7 @@ internal sealed partial class QuotaRingIcon : UserControl
         Geometry geometry = Geometry.Parse(ProviderIcons.Of(provider));
         RingBrandIcon.Data = geometry;
         CircleBrandIcon.Data = geometry;
-
-        string brushKey = ResolveBrandBrushKey(provider);
-        RingBrandIcon.SetResourceReference(Shape.FillProperty, brushKey);
-        CircleBrandIcon.SetResourceReference(Shape.FillProperty, brushKey);
     }
-
-    private static string ResolveBrandBrushKey(AiQuotaProviderKind provider) => provider switch
-    {
-        AiQuotaProviderKind.GeminiWeb
-            or AiQuotaProviderKind.DeepSeekWeb
-            or AiQuotaProviderKind.GoogleFlowWeb
-            or AiQuotaProviderKind.AiStudioBillingWeb => "AccentTextFillColorPrimaryBrush",
-        AiQuotaProviderKind.WorkBuddy => QuotaTonePalette.InfoFillBrushKey,
-        _ => "TextFillColorPrimaryBrush",
-    };
 
     private bool TryApplyCreditBucketRing(
         AiQuotaSnapshot snapshot,

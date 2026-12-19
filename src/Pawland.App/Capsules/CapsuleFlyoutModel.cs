@@ -247,7 +247,8 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             return;
         }
 
-        bool degraded = weather.IsStale || !string.IsNullOrWhiteSpace(weather.ErrorMessage);
+        bool expired = weather.IsExpiredAt(now);
+        bool degraded = expired || !string.IsNullOrWhiteSpace(weather.ErrorMessage);
 
         WeatherIcon = WeatherIcons.For(weather.Condition);
         WeatherTemperature = CapsuleSummary.FormatWeatherTemperature(weather);
@@ -261,7 +262,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         HumidityValue = CapsuleSummary.FormatHumidity(weather);
         WeatherOpacity = degraded ? StaleOpacity : 1.0;
 
-        string status = StatusText(weather.FetchedAt, weather.IsStale, weather.ErrorMessage, now, markExpired: false);
+        string status = StatusText(weather.FetchedAt, expired, weather.ErrorMessage, now, markExpired: false);
         WeatherStatus = status;
         WeatherStatusVisible = status.Length > 0;
     }
@@ -578,7 +579,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         if (weather is not null)
         {
             total++;
-            if (weather.IsStale || !string.IsNullOrWhiteSpace(weather.ErrorMessage))
+            if (weather.IsExpiredAt(now) || !string.IsNullOrWhiteSpace(weather.ErrorMessage))
             {
                 staleCount++;
             }

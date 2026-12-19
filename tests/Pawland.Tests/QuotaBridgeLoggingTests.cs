@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Pawland.Core.AiQuota;
 using Pawland.Core.AiQuota.Bridge;
+using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
@@ -49,8 +50,14 @@ public sealed class QuotaBridgeLoggingTests : IDisposable
             GeminiWebEnabled = true,
             AntigravityWebEnabled = true,
         };
-        var geminiProvider = new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini");
-        var antigravityProvider = new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity");
+        var geminiProvider = new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini")
+        {
+            Transport = AiQuotaProviderTransport.BridgePush,
+        };
+        var antigravityProvider = new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity")
+        {
+            Transport = AiQuotaProviderTransport.BridgePush,
+        };
         var capsules = new AiQuotaCapsuleService(
             settings,
             [geminiProvider, antigravityProvider],

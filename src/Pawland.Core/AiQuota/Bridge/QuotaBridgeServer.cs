@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
@@ -68,7 +69,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
     private const int MaxRequestLineLength = 2048;
 
-    private static readonly TimeSpan ManualDispatchLease = TimeSpan.FromMinutes(3);
+    public static readonly TimeSpan ManualDispatchLease = AiQuotaSyncQueue.ManualDispatchLease;
 
     private readonly QuotaBridgeAuth _auth;
     private readonly UserscriptQuotaIngestor _ingestor;
@@ -78,25 +79,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     private readonly string _appVersion;
     private readonly Func<DateTimeOffset> _clock;
     private readonly Func<IReadOnlyList<QuotaAccountConfig>, QuotaBridgeAccountsSyncSummary> _syncBridgeAccounts;
+    private readonly Func<bool>? _shouldYieldToHttpPull;
 
     private readonly Lock _lifecycleGate = new();
     private readonly SemaphoreSlim _slots = new(MaxConcurrentConnections, MaxConcurrentConnections);
     private readonly ConcurrentDictionary<Task, byte> _connections = new();
-
-    private readonly ConcurrentDictionary<QuotaEntryKey, DateTimeOffset> _syncStamps = new();
-
-    // 「立即刷新」排队的手动条目与入队时刻；派发时消费，正常摄入时同样清除。
-    private readonly ConcurrentDictionary<QuotaEntryKey, DateTimeOffset> _manualQueue = new();
-
-    // 已派发、客户端尚未回传结果的时刻，仅用于界面判断等待状态。
-    private readonly ConcurrentDictionary<QuotaEntryKey, DateTimeOffset> _manualDispatchedAt = new();
-
-    // 队列轮转位：排序键取「上次同步」与「上次派发」中的较晚者。客户端未回传时派发即让位，队列才能继续轮转。
-    private readonly ConcurrentDictionary<QuotaEntryKey, DateTimeOffset> _lastDispatchedAt = new();
-
-    // 全局最近一次常规任务派发时刻（UtcTicks，0 表示尚未派发）：常规任务之间至少间隔一个更新周期，
-    // 否则客户端高频轮询都会额外派发站点刷新；手动队列不受此门控。
-    private long _lastRegularDispatchedTicks;
 
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -117,7 +104,8 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         Log? log = null,
         string? appVersion = null,
         Func<DateTimeOffset>? clock = null,
-        Func<IReadOnlyList<QuotaAccountConfig>, QuotaBridgeAccountsSyncSummary>? syncBridgeAccounts = null)
+        Func<IReadOnlyList<QuotaAccountConfig>, QuotaBridgeAccountsSyncSummary>? syncBridgeAccounts = null,
+        Func<bool>? shouldYieldToHttpPull = null)
     {
         ArgumentNullException.ThrowIfNull(auth);
         ArgumentNullException.ThrowIfNull(ingestor);
@@ -141,6 +129,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         _appVersion = string.IsNullOrWhiteSpace(appVersion) ? DefaultAppVersion() : appVersion.Trim();
         _clock = clock ?? (() => DateTimeOffset.Now);
         _syncBridgeAccounts = syncBridgeAccounts ?? capsules.SyncBridgeAccounts;
+        _shouldYieldToHttpPull = shouldYieldToHttpPull;
     }
 
     public event EventHandler<QuotaBridgeSnapshotEventArgs>? SnapshotIngested;
@@ -194,16 +183,15 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         QuotaEntryKey normalized = QuotaEntryKey.Create(entry.AccountId, entry.Provider);
-        DateTimeOffset now = _clock();
-        _manualQueue[normalized] = now;
+        int queueCount = _capsules.SyncQueue.EnqueueManual(normalized);
 
         if (_log?.IsEnabled(LogLevel.Debug) == true)
         {
             _log.Write(
-                now,
+                _clock(),
                 LogLevel.Debug,
                 LogScope,
-                $"手动刷新入队：{normalized.Provider}:{normalized.AccountId}（当前队列 {_manualQueue.Count} 项）。");
+                $"手动刷新入队：{normalized.Provider}:{normalized.AccountId}（当前队列 {queueCount} 项）。");
         }
     }
 
@@ -218,25 +206,17 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
 
         string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
-        DateTimeOffset now = _clock();
-        int queuedCount = 0;
-
-        foreach (QuotaEntryKey entry in _capsules.GetOrderedWebEntries(enabledOnly: true))
-        {
-            if (string.Equals(entry.AccountId, normalized, StringComparison.Ordinal))
-            {
-                _manualQueue[entry] = now;
-                queuedCount++;
-            }
-        }
+        (int queuedCount, int queueCount) = _capsules.SyncQueue.EnqueueManualAccount(
+            normalized,
+            AiQuotaProviderTransport.BridgePush);
 
         if (_log?.IsEnabled(LogLevel.Debug) == true)
         {
             _log.Write(
-                now,
+                _clock(),
                 LogLevel.Debug,
                 LogScope,
-                $"手动刷新入队（账号 {normalized}）：加入 {queuedCount} 项（当前队列 {_manualQueue.Count} 项）。");
+                $"手动刷新入队（账号 {normalized}）：加入 {queuedCount} 项（当前队列 {queueCount} 项）。");
         }
     }
 
@@ -248,31 +228,23 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             return;
         }
 
-        DateTimeOffset now = _clock();
-        int queuedCount = 0;
-
-        foreach (QuotaEntryKey entry in _capsules.GetOrderedWebEntries(enabledOnly: true))
-        {
-            _manualQueue[entry] = now;
-            queuedCount++;
-        }
+        (int queuedCount, int queueCount) = _capsules.SyncQueue.EnqueueManualForTransport(
+            AiQuotaProviderTransport.BridgePush);
 
         if (_log?.IsEnabled(LogLevel.Debug) == true)
         {
             _log.Write(
-                now,
+                _clock(),
                 LogLevel.Debug,
                 LogScope,
-                $"手动刷新入队（全部已启用网页源）：加入 {queuedCount} 项（当前队列 {_manualQueue.Count} 项）。");
+                $"手动刷新入队（全部已启用网页源）：加入 {queuedCount} 项（当前队列 {queueCount} 项）。");
         }
     }
 
     public void ClearRefreshQueue()
     {
-        int queuedCount = _manualQueue.Count;
-        int dispatchedCount = _manualDispatchedAt.Count;
-        _manualQueue.Clear();
-        _manualDispatchedAt.Clear();
+        (int queuedCount, int dispatchedCount) = _capsules.SyncQueue.ClearManualQueue(
+            AiQuotaProviderTransport.BridgePush);
 
         if (_log?.IsEnabled(LogLevel.Debug) == true)
         {
@@ -285,32 +257,10 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     }
 
     public bool IsRefreshQueued(QuotaEntryKey entry)
-    {
-        if (!IsRunning || !Enum.IsDefined(entry.Provider) || !IsWebProvider(entry.Provider))
-        {
-            return false;
-        }
-
-        QuotaEntryKey normalized = QuotaEntryKey.Create(entry.AccountId, entry.Provider);
-
-        if (_manualQueue.ContainsKey(normalized))
-        {
-            return true;
-        }
-
-        if (!_manualDispatchedAt.TryGetValue(normalized, out DateTimeOffset dispatchedAt))
-        {
-            return false;
-        }
-
-        if (_clock() - dispatchedAt <= ManualDispatchLease)
-        {
-            return true;
-        }
-
-        _manualDispatchedAt.TryRemove(normalized, out _);
-        return false;
-    }
+        => IsRunning
+            && Enum.IsDefined(entry.Provider)
+            && IsWebProvider(entry.Provider)
+            && _capsules.SyncQueue.IsRefreshQueued(entry);
 
     public bool IsRefreshQueued(AiQuotaProviderKind kind)
         => IsRefreshQueued(QuotaEntryKey.Create(QuotaBridgeProtocol.DefaultAccountId, kind));
@@ -319,7 +269,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         => IsRunning
             && Enum.IsDefined(entry.Provider)
             && IsWebProvider(entry.Provider)
-            && _manualQueue.ContainsKey(QuotaEntryKey.Create(entry.AccountId, entry.Provider));
+            && _capsules.SyncQueue.IsRefreshAwaitingDispatch(entry);
 
     public bool IsRefreshAwaitingPlan(AiQuotaProviderKind kind)
         => IsRefreshAwaitingPlan(QuotaEntryKey.Create(QuotaBridgeProtocol.DefaultAccountId, kind));
@@ -1052,12 +1002,9 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         QuotaBridgeAccountsSyncSummary summary = _syncBridgeAccounts(accounts);
 
-        foreach (QuotaEntryKey removedKey in summary.RemovedEntries)
+        if (summary.RemovedEntries.Count > 0)
         {
-            _syncStamps.TryRemove(removedKey, out _);
-            _manualQueue.TryRemove(removedKey, out _);
-            _manualDispatchedAt.TryRemove(removedKey, out _);
-            _lastDispatchedAt.TryRemove(removedKey, out _);
+            _capsules.SyncQueue.ForgetEntries(summary.RemovedEntries);
         }
 
         _log?.Write(
@@ -1093,102 +1040,32 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         TimeSpan updateInterval = _capsules.StaggeredInterval;
         int refreshIntervalSeconds = Math.Max(1, (int)updateInterval.TotalSeconds);
+        bool yieldToHttpPull = _shouldYieldToHttpPull?.Invoke() == true;
 
-        long lastRegularTicks = Interlocked.Read(ref _lastRegularDispatchedTicks);
-        long remainingCooldownTicks = lastRegularTicks == 0
-            ? 0
-            : Math.Max(0, (lastRegularTicks + updateInterval.Ticks) - now.UtcTicks);
-        bool regularAllowed = remainingCooldownTicks == 0;
+        QuotaSyncBatch batch = _capsules.SyncQueue.DequeueBatch(
+            AiQuotaProviderTransport.BridgePush,
+            now,
+            yieldToOtherTransport: yieldToHttpPull);
 
-        IReadOnlyList<QuotaEntryKey> enabledEntries = _capsules.GetOrderedWebEntries(enabledOnly: true);
-
+        var tasks = new List<QuotaBridgePlanTask>((batch.Regular is null ? 0 : 1) + batch.Manual.Count);
         QuotaBridgePlanTask? regular = null;
-        QuotaEntryKey regularEntry = default;
-        DateTimeOffset regularRank = DateTimeOffset.MinValue;
-        bool regularServed = false;
-        int enabledCount = enabledEntries.Count;
-        int dueCount = 0;
 
-        // 常规任务：仅在门控开放且条目已过冷却期时选取；手动队列不参与此处优先级，只在后段追加。
-        foreach (QuotaEntryKey entry in enabledEntries)
+        if (batch.Regular is QuotaSyncDispatchItem regularItem)
         {
-            DateTimeOffset? lastSyncAt = ResolveLastSyncAt(entry);
-
-            if (lastSyncAt is DateTimeOffset synced && now < synced.Add(updateInterval))
-            {
-                continue;
-            }
-
-            dueCount++;
-
-            if (!regularAllowed)
-            {
-                continue;
-            }
-
-            DateTimeOffset rank = QueueRank(entry, lastSyncAt);
-            bool served = _lastDispatchedAt.ContainsKey(entry);
-
-            if (regular is not null
-                && (rank > regularRank || (rank == regularRank && (served || !regularServed))))
-            {
-                continue;
-            }
-
-            regular = BuildPlanTask(entry, lastSyncAt, refreshIntervalSeconds, now, manual: false);
-            regularEntry = entry;
-            regularRank = rank;
-            regularServed = served;
+            regular = BuildPlanTask(regularItem.Entry, regularItem.LastSyncAt, refreshIntervalSeconds, now, manual: false);
+            tasks.Add(regular);
         }
 
-        var tasks = new List<QuotaBridgePlanTask>(1 + enabledEntries.Count);
-        bool regularLostRace = false;
-
-        if (regular is not null)
-        {
-            if (TryClaimRegularSlot(lastRegularTicks, now, updateInterval))
-            {
-                // 派发即记账：无论客户端是否回传，都不影响下一轮轮转与下次门控计算。
-                tasks.Add(regular);
-                _lastDispatchedAt[regularEntry] = now;
-            }
-            else
-            {
-                // 并发请求抢先派发常规任务：本轮让位，避免同一间隔内派发多条。
-                regular = null;
-                regularLostRace = true;
-            }
-        }
-
-        // 手动任务按入队顺序追加。常规任务已覆盖同一条目时跳过下发，但仍消费标记。
-        int manualCount = 0;
+        int manualCount = batch.Manual.Count;
         List<string>? manualDetails = null;
-        foreach (QuotaEntryKey entry in PendingManualEntries(enabledEntries))
+        foreach (QuotaSyncDispatchItem manualItem in batch.Manual)
         {
-            _manualQueue.TryRemove(entry, out _);
-            _manualDispatchedAt.TryRemove(entry, out _);
-
-            if (!_capsules.IsEnabled(entry))
-            {
-                continue;
-            }
-
-            if (regular is not null && entry == regularEntry)
-            {
-                _manualDispatchedAt[entry] = now;
-                continue;
-            }
-
-            DateTimeOffset? lastSyncAt = ResolveLastSyncAt(entry);
-            tasks.Add(BuildPlanTask(entry, lastSyncAt, refreshIntervalSeconds, now, manual: true));
-            _lastDispatchedAt[entry] = now;
-            _manualDispatchedAt[entry] = now;
-            manualCount++;
+            tasks.Add(BuildPlanTask(manualItem.Entry, manualItem.LastSyncAt, refreshIntervalSeconds, now, manual: true));
 
             if (_log?.IsEnabled(LogLevel.Debug) == true)
             {
                 manualDetails ??= [];
-                manualDetails.Add(string.Concat(QuotaBridgeProtocol.ProviderName(entry.Provider), ":", entry.AccountId));
+                manualDetails.Add(string.Concat(QuotaBridgeProtocol.ProviderName(manualItem.Entry.Provider), ":", manualItem.Entry.AccountId));
             }
         }
 
@@ -1211,11 +1088,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                     ? $"{regular.Provider}（{regular.AccountId}，自动轮询）"
                     : $"{regular.Provider}（{regular.AccountId}，自动轮询）+ 手动 {manualCount} 条"
                 : manualCount == 0
-                    ? regularLostRace
-                        ? "自动轮询任务已被并发请求派发"
-                        : regularAllowed
+                    ? batch.YieldedToOtherTransport
+                        ? "自动轮询已让位给直连来源"
+                        : batch.RegularAllowed
                             ? "无可下发来源"
-                            : $"自动轮询间隔未到（约 {Math.Max(1, (int)Math.Ceiling(TimeSpan.FromTicks(remainingCooldownTicks).TotalSeconds))} 秒后可派发）"
+                            : $"自动轮询间隔未到（约 {Math.Max(1, (int)Math.Ceiling(batch.RemainingCooldown.TotalSeconds))} 秒后可派发）"
                     : $"仅手动 {manualCount} 条";
 
             string manualSuffix = manualDetails is { Count: > 0 }
@@ -1232,7 +1109,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 now,
                 LogLevel.Debug,
                 LogScope,
-                $"计划下发：{detail}{manualSuffix}（已启用 {enabledCount} 个，到期 {dueCount} 个，客户端 {clientLabel}）。");
+                $"计划下发：{detail}{manualSuffix}（已启用 {batch.EnabledCount} 个，到期 {batch.DueCount} 个，客户端 {clientLabel}）。");
         }
 
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgePlanResponse);
@@ -1326,11 +1203,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 BridgeJsonContext.Default.QuotaBridgeIngestResponse);
         }
 
-        bool isManual = IsManualRefreshPending(applied.Snapshot.EntryKey, now);
+        bool isManual = _capsules.SyncQueue.IsManualPending(applied.Snapshot.EntryKey, now);
 
         // 仅记录真正生效的摄入（含生效的失败快照）：未生效（来源已关闭）若记账，重新启用后会被误判为未到期；
         // 失败快照同样记账并清除强制刷新标记，避免 401 来源高频重试。
-        RecordSync(applied.Snapshot.EntryKey, now);
+        _capsules.SyncQueue.RecordSync(applied.Snapshot.EntryKey, now);
 
         RecordIngest(
             request.Header(QuotaBridgeProtocol.PollSecondsHeaderName),
@@ -1476,42 +1353,6 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         }
     }
 
-    private bool TryClaimRegularSlot(long observedTicks, DateTimeOffset now, TimeSpan interval)
-    {
-        long claimed = now.UtcTicks;
-
-        if (observedTicks != 0 && claimed - observedTicks < interval.Ticks)
-        {
-            return false;
-        }
-
-        return Interlocked.CompareExchange(ref _lastRegularDispatchedTicks, claimed, observedTicks) == observedTicks;
-    }
-
-    private QuotaEntryKey[] PendingManualEntries(IReadOnlyList<QuotaEntryKey> orderedEntries)
-    {
-        if (_manualQueue.IsEmpty)
-        {
-            return [];
-        }
-
-        var orderLookup = new Dictionary<QuotaEntryKey, int>(orderedEntries.Count);
-        for (int index = 0; index < orderedEntries.Count; index++)
-        {
-            orderLookup.TryAdd(orderedEntries[index], index);
-        }
-
-        return
-        [
-            .. _manualQueue
-                .OrderBy(pair => pair.Value)
-                .ThenBy(pair => orderLookup.GetValueOrDefault(pair.Key, int.MaxValue))
-                .ThenBy(pair => pair.Key.AccountId, StringComparer.Ordinal)
-                .ThenBy(pair => Array.IndexOf(WebProviderKinds, pair.Key.Provider))
-                .Select(pair => pair.Key),
-        ];
-    }
-
     private QuotaBridgePlanTask BuildPlanTask(
         QuotaEntryKey entry,
         DateTimeOffset? lastSyncAt,
@@ -1532,33 +1373,6 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             NextRefreshAt = lastSyncAt is DateTimeOffset last ? last.AddSeconds(refreshIntervalSeconds) : now,
             Due = true,
             Manual = manual,
-        };
-    }
-
-    private DateTimeOffset QueueRank(QuotaEntryKey entry, DateTimeOffset? lastSyncAt)
-    {
-        DateTimeOffset rank = lastSyncAt ?? DateTimeOffset.MinValue;
-
-        if (_lastDispatchedAt.TryGetValue(entry, out DateTimeOffset dispatched) && dispatched > rank)
-        {
-            rank = dispatched;
-        }
-
-        return rank;
-    }
-
-    private DateTimeOffset? ResolveLastSyncAt(QuotaEntryKey entry)
-    {
-        DateTimeOffset? ingested = _syncStamps.TryGetValue(entry, out DateTimeOffset stamped) ? stamped : null;
-        AiQuotaSnapshot? snapshot = _capsules.FindSnapshot(entry);
-        DateTimeOffset? applied = snapshot is { Succeeded: true, IsStale: false } ? snapshot.FetchedAt : null;
-
-        return (ingested, applied) switch
-        {
-            (DateTimeOffset left, DateTimeOffset right) => left > right ? left : right,
-            (DateTimeOffset left, null) => left,
-            (null, DateTimeOffset right) => right,
-            _ => null,
         };
     }
 
@@ -1720,36 +1534,6 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             (null, string version) => version,
             _ => null,
         };
-
-    private bool IsManualRefreshPending(QuotaEntryKey entry, DateTimeOffset now)
-    {
-        if (!Enum.IsDefined(entry.Provider) || !IsWebProvider(entry.Provider))
-        {
-            return false;
-        }
-
-        QuotaEntryKey normalized = QuotaEntryKey.Create(entry.AccountId, entry.Provider);
-        if (_manualQueue.ContainsKey(normalized))
-        {
-            return true;
-        }
-
-        return _manualDispatchedAt.TryGetValue(normalized, out DateTimeOffset dispatchedAt)
-            && now - dispatchedAt <= ManualDispatchLease;
-    }
-
-    private void RecordSync(QuotaEntryKey entry, DateTimeOffset now)
-    {
-        if (!Enum.IsDefined(entry.Provider) || !IsWebProvider(entry.Provider))
-        {
-            return;
-        }
-
-        QuotaEntryKey normalized = QuotaEntryKey.Create(entry.AccountId, entry.Provider);
-        _syncStamps[normalized] = now;
-        _manualQueue.TryRemove(normalized, out _);
-        _manualDispatchedAt.TryRemove(normalized, out _);
-    }
 
     private static bool IsWebProvider(AiQuotaProviderKind kind) => Array.IndexOf(WebProviderKinds, kind) >= 0;
 

@@ -960,14 +960,14 @@ public sealed class QuotaBridgeMultiAccountTests
 
             IAiQuotaProvider[] providers =
             [
-                new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.GoogleFlowWeb, "Google Flow"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.AiStudioBillingWeb, "Gemini API"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go"),
+                new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.GoogleFlowWeb, "Google Flow") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.AiStudioBillingWeb, "Gemini API") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go") { Transport = AiQuotaProviderTransport.HttpPull },
             ];
 
             string cachePath = Path.Combine(directory, "ai-quota-cache.json");
