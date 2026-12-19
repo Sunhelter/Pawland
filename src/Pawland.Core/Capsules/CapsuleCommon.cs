@@ -109,7 +109,10 @@ public static class CapsuleSummary
     }
 
     public static bool IsBalanceProvider(AiQuotaProviderKind kind)
-        => kind is AiQuotaProviderKind.WorkBuddy or AiQuotaProviderKind.DeepSeekWeb;
+        => kind is AiQuotaProviderKind.WorkBuddy
+            or AiQuotaProviderKind.DeepSeekWeb
+            or AiQuotaProviderKind.GoogleFlowWeb
+            or AiQuotaProviderKind.AiStudioBillingWeb;
 
     public static string DisplayNameOf(AiQuotaProviderKind kind)
         => Enum.IsDefined(kind) ? AiQuotaSettingsText.ProviderName(kind) : "模型用量";
@@ -122,6 +125,8 @@ public static class CapsuleSummary
         AiQuotaProviderKind.AntigravityWeb => "AG",
         AiQuotaProviderKind.DeepSeekWeb => "DS",
         AiQuotaProviderKind.StitchWeb => "ST",
+        AiQuotaProviderKind.GoogleFlowWeb => "FL",
+        AiQuotaProviderKind.AiStudioBillingWeb => "GA",
         _ => "AI",
     };
 
@@ -208,6 +213,59 @@ public static class CapsuleSummary
             }
 
             return hasFallback ? new BalanceSummary(fallbackTotal, unit, "可用总积分", expiringSoon) : null;
+        }
+
+        if (snapshot.Provider == AiQuotaProviderKind.AiStudioBillingWeb)
+        {
+            QuotaWindow? available = FindWindowByLabel(snapshot, AiStudioBillingWebQuotaProvider.AvailableBalanceLabel)
+                ?? FirstAmountWindow(
+                    snapshot,
+                    AiStudioBillingWebQuotaProvider.ExpiringSoonLabel,
+                    AiStudioBillingWebQuotaProvider.OtherCreditsLabel);
+            QuotaWindow? expiring = FindWindowByLabel(snapshot, AiStudioBillingWebQuotaProvider.ExpiringSoonLabel);
+
+            double? expiringAmount = expiring?.RemainingAmount is double exp && double.IsFinite(exp) && exp > 0.0
+                ? exp
+                : null;
+
+            if (available?.RemainingAmount is double availableAmount && double.IsFinite(availableAmount))
+            {
+                return new BalanceSummary(
+                    availableAmount,
+                    available.Unit,
+                    AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
+                    expiringAmount);
+            }
+
+            if (FindWindowByLabel(snapshot, AiStudioBillingWebQuotaProvider.OtherCreditsLabel) is QuotaWindow other
+                && other.RemainingAmount is double otherAmount
+                && double.IsFinite(otherAmount))
+            {
+                return new BalanceSummary(
+                    otherAmount,
+                    other.Unit,
+                    AiStudioBillingWebQuotaProvider.OtherCreditsLabel,
+                    expiringAmount);
+            }
+
+            if (FirstAmountWindow(snapshot, AiStudioBillingWebQuotaProvider.ExpiringSoonLabel) is QuotaWindow fallback
+                && fallback.RemainingAmount is double fallbackAmount
+                && double.IsFinite(fallbackAmount))
+            {
+                string fallbackLabel = string.IsNullOrWhiteSpace(fallback.Label)
+                    ? AiStudioBillingWebQuotaProvider.AvailableBalanceLabel
+                    : fallback.Label;
+                return new BalanceSummary(fallbackAmount, fallback.Unit, fallbackLabel, expiringAmount);
+            }
+
+            if (FindWindowByLabel(snapshot, AiStudioBillingWebQuotaProvider.MonthlySpendLabel) is QuotaWindow spend
+                && spend.UsedAmount is double used
+                && double.IsFinite(used))
+            {
+                return new BalanceSummary(used, spend.Unit, AiStudioBillingWebQuotaProvider.MonthlySpendLabel, expiringAmount);
+            }
+
+            return null;
         }
 
         QuotaWindow? primary = FirstAmountWindow(snapshot);
@@ -335,6 +393,16 @@ public static class CapsuleSummary
         }
 
         double rounded = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+        if (rounded == 0.0)
+        {
+            rounded = 0.0;
+        }
+
+        if (unit is "$" or "¥" or "€" or "£")
+        {
+            return string.Concat(unit, rounded.ToString("N2", CultureInfo.InvariantCulture));
+        }
+
         string number = rounded == Math.Truncate(rounded)
             ? rounded.ToString("N0", CultureInfo.InvariantCulture)
             : rounded.ToString("0.##", CultureInfo.InvariantCulture);
@@ -408,11 +476,35 @@ public static class CapsuleSummary
         _ => "5h",
     };
 
-    private static QuotaWindow? FirstAmountWindow(AiQuotaSnapshot snapshot)
+    private static QuotaWindow? FirstAmountWindow(
+        AiQuotaSnapshot snapshot,
+        string? excludedLabel1 = null,
+        string? excludedLabel2 = null)
     {
         foreach (QuotaWindow window in snapshot.VisibleWindows())
         {
-            if (window?.RemainingAmount is double amount && double.IsFinite(amount))
+            if (window?.RemainingAmount is not double amount || !double.IsFinite(amount))
+            {
+                continue;
+            }
+
+            if ((excludedLabel1 is not null && string.Equals(window.Label, excludedLabel1, StringComparison.Ordinal))
+                || (excludedLabel2 is not null && string.Equals(window.Label, excludedLabel2, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            return window;
+        }
+
+        return null;
+    }
+
+    private static QuotaWindow? FindWindowByLabel(AiQuotaSnapshot snapshot, string label)
+    {
+        foreach (QuotaWindow window in snapshot.VisibleWindows())
+        {
+            if (window is not null && string.Equals(window.Label, label, StringComparison.Ordinal))
             {
                 return window;
             }

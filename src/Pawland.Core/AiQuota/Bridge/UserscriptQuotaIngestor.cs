@@ -33,6 +33,10 @@ public sealed class UserscriptQuotaIngestor
 
     private const string AntigravitySite = "antigravity.google.com";
 
+    private const string GoogleFlowSite = "flow.google.com";
+
+    private const string AiStudioSite = "aistudio.google.com";
+
     private const string WorkBuddySite = "workbuddy.cn";
 
     private const string DeepSeekSite = "platform.deepseek.com";
@@ -132,6 +136,10 @@ public sealed class UserscriptQuotaIngestor
                 fetchedAt)),
         AiQuotaProviderKind.DeepSeekWeb => ParseDeepSeek(request, status, fetchedAt),
         AiQuotaProviderKind.StitchWeb => ParseStitch(request, status, fetchedAt),
+        AiQuotaProviderKind.GoogleFlowWeb => ParseWithBody(
+            kind, GoogleFlowSite, request.Body, status, fetchedAt,
+            body => GoogleFlowWebQuotaProvider.ParseBatchExecuteResponse(body, fetchedAt)),
+        AiQuotaProviderKind.AiStudioBillingWeb => ParseAiStudioBilling(request, status, fetchedAt),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "未知的额度来源。"),
     };
 
@@ -214,6 +222,29 @@ public sealed class UserscriptQuotaIngestor
         }
 
         return StitchWebQuotaProvider.ParseBatchExecuteResponse(request.Body, status, fetchedAt);
+    }
+
+    private static AiQuotaSnapshot? ParseAiStudioBilling(
+        QuotaBridgeIngestRequest request,
+        HttpStatusCode status,
+        DateTimeOffset fetchedAt)
+    {
+        AiQuotaSnapshot? failure = MapHttpFailure(AiQuotaProviderKind.AiStudioBillingWeb, AiStudioSite, status, fetchedAt);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        if (!HasText(request.Body) && !HasText(request.CostBody) && !HasText(request.PrepayBody))
+        {
+            return null;
+        }
+
+        return AiStudioBillingWebQuotaProvider.ParseBillingResponse(
+            request.Body,
+            request.CostBody,
+            request.PrepayBody,
+            fetchedAt);
     }
 
     // 2xx 返回 null，表示可以继续解析正文。

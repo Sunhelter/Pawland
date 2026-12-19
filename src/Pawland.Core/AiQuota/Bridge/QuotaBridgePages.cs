@@ -105,20 +105,20 @@ internal static class QuotaBridgePages
         string portText = port.ToString(CultureInfo.InvariantCulture);
         string settingsMatch = string.Concat("http://127.0.0.1:", portText, "/settings*");
         string matchHint = port == DefaultPort
-            ? "脚本默认已匹配以下地址，完成安装与配对后，本页将自动切换为可视化设置页。"
+            ? "脚本默认已匹配以下地址；扩展或脚本完成安装与配对后，本页将自动切换为浏览器账号配置页。"
             : "修改端口后，需在篡改猴脚本的用户匹配规则中添加以下地址，否则本页不会被接管。";
 
         string main = $$"""
             <main id="pawland-settings-root" data-port="{{portText}}">
-              <h1>Pawland 额度同步</h1>
-              <p class="lead">本页由本机 Pawland 服务提供。若使用浏览器同步扩展（推荐），可直接点击浏览器工具栏扩展图标打开控制面板；若使用篡改猴脚本，安装并配对后将由脚本接管本页并渲染为可视化设置页。</p>
-              <p class="state">正在等待篡改猴脚本接管…若已安装浏览器同步扩展，请直接点击工具栏扩展图标管理同步；若使用篡改猴脚本且页面持续停留在此状态，请检查脚本是否已安装、已配对，或是否已匹配当前端口。</p>
+              <h1>Pawland 额度同步 · 浏览器账号配置</h1>
+              <p class="lead">本页由本机 Pawland 服务提供。安装并配对「浏览器同步扩展（推荐）」或「篡改猴脚本」后，将自动接管本页用于添加和管理浏览器账号；两者同时启用时由扩展优先接管。</p>
+              <p class="state">正在等待扩展或脚本接管…若页面持续停留在此状态，请检查是否已安装并启用「Pawland 额度同步」扩展或篡改猴脚本、是否已完成配对，以及当前端口是否已匹配。</p>
               <h2>安装与配对</h2>
               <ol>
-                <li>推荐方式：安装「Pawland 额度同步」浏览器同步扩展，无需保持本页开启即可在工具栏弹窗中管理配对、轮询与多账号同步。</li>
+                <li>推荐方式：安装「Pawland 额度同步」浏览器同步扩展，支持 0 标签页后台常驻同步，并在配对后自动接管本页管理浏览器账号。</li>
                 <li>备选方式：在浏览器中安装 Tampermonkey、Violentmonkey 或 ScriptCat 扩展，再安装 <a href="{{InstallUrl}}" rel="noreferrer noopener" target="_blank">Pawland 额度同步桥接</a>。</li>
                 <li>返回 Pawland 设置页「模型用量」，点击「一键配对」完成配对。</li>
-                <li>使用篡改猴脚本时重新打开本页，即可调整轮询间隔、查看账号状态并手动触发同步。</li>
+                <li>配对完成后刷新或重新打开本页，即可添加和管理浏览器账号、调整轮询间隔并手动触发同步。</li>
               </ol>
               <h2>添加用户匹配规则</h2>
               <p>{{matchHint}}</p>
@@ -128,7 +128,7 @@ internal static class QuotaBridgePages
             </main>
             """;
 
-        return Shell("Pawland 额度同步 · 脚本设置", SettingsCss, main);
+        return Shell("Pawland 额度同步 · 浏览器账号配置", SettingsCss, main);
     }
 
     private static string Shell(string title, string css, string main) => $$"""

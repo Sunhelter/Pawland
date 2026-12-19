@@ -133,6 +133,7 @@ public sealed class AiQuotaSettings
     public const int DefaultCarouselIntervalSeconds = 15;
 
     public const int MaxAccountLabelLength = 24;
+    public const int MaxBridgeAccounts = 20;
     public const string GoogleAccountLabelKey = "Google";
 
     public static int DefaultBridgePort => AppBuildProfile.Current.DefaultBridgePort;
@@ -283,11 +284,24 @@ public sealed class AiQuotaSettings
     /// </summary>
     public static QuotaAccountFamily FamilyOf(AiQuotaProviderKind kind) => kind switch
     {
-        AiQuotaProviderKind.GeminiWeb or AiQuotaProviderKind.AntigravityWeb or AiQuotaProviderKind.StitchWeb => QuotaAccountFamily.Google,
+        AiQuotaProviderKind.GeminiWeb
+            or AiQuotaProviderKind.AntigravityWeb
+            or AiQuotaProviderKind.StitchWeb
+            or AiQuotaProviderKind.GoogleFlowWeb
+            or AiQuotaProviderKind.AiStudioBillingWeb => QuotaAccountFamily.Google,
         AiQuotaProviderKind.OpenCodeGo => QuotaAccountFamily.OpenCodeGo,
         AiQuotaProviderKind.WorkBuddy => QuotaAccountFamily.WorkBuddy,
         AiQuotaProviderKind.DeepSeekWeb => QuotaAccountFamily.DeepSeekWeb,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "未知的模型用量来源。"),
+    };
+
+    /// <summary>
+    /// 判断账号家族是否属于浏览器桥接来源
+    /// </summary>
+    public static bool IsBridgeFamily(QuotaAccountFamily family) => family switch
+    {
+        QuotaAccountFamily.Google or QuotaAccountFamily.WorkBuddy or QuotaAccountFamily.DeepSeekWeb => true,
+        _ => false,
     };
 
     /// <summary>
@@ -476,6 +490,126 @@ public sealed class AiQuotaSettings
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 原子替换全部浏览器桥接账号并保留直连账号与既有展示顺序
+    /// </summary>
+    public IReadOnlyList<QuotaEntryKey> ReplaceBridgeAccounts(IReadOnlyList<QuotaAccountConfig> bridgeAccounts)
+    {
+        ArgumentNullException.ThrowIfNull(bridgeAccounts);
+
+        if (!_hasExplicitAccounts && HasAnyLegacyAccountData())
+        {
+            _accounts = MigrateLegacyAccounts();
+        }
+
+        IReadOnlyList<QuotaEntryKey> previousOrder = ResolveOrderedEntries(enabledOnly: false);
+        var previousBridgeEntries = new List<QuotaEntryKey>();
+        var previousBridgeSet = new HashSet<QuotaEntryKey>();
+        var nonBridgeAccounts = new List<QuotaAccountConfig>();
+
+        foreach (QuotaAccountConfig? existing in _accounts)
+        {
+            if (existing is null || !Enum.IsDefined(existing.Family))
+            {
+                continue;
+            }
+
+            if (!IsBridgeFamily(existing.Family))
+            {
+                nonBridgeAccounts.Add(existing);
+                continue;
+            }
+
+            string accountId = QuotaEntryKey.NormalizeAccountId(existing.Id);
+            if (existing.Providers is null)
+            {
+                continue;
+            }
+
+            foreach (AiQuotaProviderKind kind in ProvidersOf(existing.Family))
+            {
+                if (existing.Providers.Exists(item => item is not null && item.Provider == kind))
+                {
+                    QuotaEntryKey key = QuotaEntryKey.Create(accountId, kind);
+                    if (previousBridgeSet.Add(key))
+                    {
+                        previousBridgeEntries.Add(key);
+                    }
+                }
+            }
+        }
+
+        var cleanedBridge = new List<QuotaAccountConfig>(Math.Min(bridgeAccounts.Count, MaxBridgeAccounts));
+        var seenBridgeKeys = new HashSet<(QuotaAccountFamily Family, string Id)>();
+        var newBridgeSet = new HashSet<QuotaEntryKey>();
+
+        foreach (QuotaAccountConfig? raw in bridgeAccounts)
+        {
+            if (cleanedBridge.Count >= MaxBridgeAccounts)
+            {
+                break;
+            }
+
+            if (raw is null || !IsBridgeFamily(raw.Family))
+            {
+                continue;
+            }
+
+            QuotaAccountConfig? normalized = NormalizeAccount(raw);
+            if (normalized is null || !seenBridgeKeys.Add((normalized.Family, normalized.Id)))
+            {
+                continue;
+            }
+
+            cleanedBridge.Add(normalized);
+            foreach (QuotaProviderBinding binding in normalized.Providers)
+            {
+                newBridgeSet.Add(QuotaEntryKey.Create(normalized.Id, binding.Provider));
+            }
+        }
+
+        var nextAccounts = new List<QuotaAccountConfig>(nonBridgeAccounts.Count + cleanedBridge.Count);
+        nextAccounts.AddRange(nonBridgeAccounts);
+        nextAccounts.AddRange(cleanedBridge);
+
+        _accounts = nextAccounts;
+        _hasExplicitAccounts = true;
+
+        var nextOrder = new List<QuotaEntryKey>(previousOrder.Count + newBridgeSet.Count);
+        var placed = new HashSet<QuotaEntryKey>();
+        foreach (QuotaEntryKey entry in previousOrder)
+        {
+            if (IsEntryAttached(entry) && placed.Add(entry))
+            {
+                nextOrder.Add(entry);
+            }
+        }
+
+        foreach (QuotaEntryKey entry in ResolveOrderedEntries(enabledOnly: false))
+        {
+            if (placed.Add(entry))
+            {
+                nextOrder.Add(entry);
+            }
+        }
+
+        SetDisplayOrder(nextOrder);
+        ClearLegacyFamilies([QuotaAccountFamily.Google, QuotaAccountFamily.WorkBuddy, QuotaAccountFamily.DeepSeekWeb]);
+        SyncLegacyFieldsFromDefaultAccounts();
+        NormalizeFixedCarousel();
+
+        var removed = new List<QuotaEntryKey>();
+        foreach (QuotaEntryKey entry in previousBridgeEntries)
+        {
+            if (!newBridgeSet.Contains(entry))
+            {
+                removed.Add(entry);
+            }
+        }
+
+        return removed;
     }
 
     public QuotaAccountConfig? FindAccountForEntry(QuotaEntryKey key)
@@ -759,6 +893,8 @@ public sealed class AiQuotaSettings
         AiQuotaProviderKind.AntigravityWeb => _antigravityWebEnabled,
         AiQuotaProviderKind.DeepSeekWeb => _deepSeekWebEnabled,
         AiQuotaProviderKind.StitchWeb => _stitchWebEnabled,
+        AiQuotaProviderKind.GoogleFlowWeb or AiQuotaProviderKind.AiStudioBillingWeb =>
+            IsEntryEnabled(QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, kind)),
         _ => false,
     };
 
@@ -795,6 +931,10 @@ public sealed class AiQuotaSettings
             case AiQuotaProviderKind.AntigravityWeb: AntigravityWebEnabled = enabled; break;
             case AiQuotaProviderKind.DeepSeekWeb: DeepSeekWebEnabled = enabled; break;
             case AiQuotaProviderKind.StitchWeb: StitchWebEnabled = enabled; break;
+            case AiQuotaProviderKind.GoogleFlowWeb:
+            case AiQuotaProviderKind.AiStudioBillingWeb:
+                SyncDefaultAccountEnabled(kind, enabled);
+                break;
             default: return false;
         }
 
@@ -998,14 +1138,14 @@ public sealed class AiQuotaSettings
             }
         }
 
-        // 仅在尚未显式配置多账号列表，或列表为空但旧单账号字段存在数据时执行迁移。
-        if ((!_hasExplicitAccounts || _accounts.Count == 0) && HasAnyLegacyAccountData())
+        // 仅在尚未显式配置多账号列表且旧单账号字段存在数据时执行迁移，避免清空账号后被旧字段重新激活。
+        if (!_hasExplicitAccounts && HasAnyLegacyAccountData())
         {
             _accounts = MigrateLegacyAccounts();
         }
 
         _accounts = NormalizeAccountList(_accounts);
-        _hasExplicitAccounts = _accounts.Count > 0;
+        _hasExplicitAccounts |= _accounts.Count > 0;
 
         NormalizeFixedCarousel();
         PruneDisplayOrder();
@@ -1204,8 +1344,7 @@ public sealed class AiQuotaSettings
         }
 
         var result = new List<QuotaAccountConfig>(rawAccounts.Count);
-        var seenDefaultFamilies = new HashSet<QuotaAccountFamily>();
-        var seenCustomIds = new HashSet<string>(StringComparer.Ordinal);
+        var seenKeys = new HashSet<(QuotaAccountFamily Family, string Id)>();
 
         foreach (QuotaAccountConfig? raw in rawAccounts)
         {
@@ -1220,14 +1359,7 @@ public sealed class AiQuotaSettings
                 continue;
             }
 
-            if (string.Equals(normalized.Id, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
-            {
-                if (!seenDefaultFamilies.Add(normalized.Family))
-                {
-                    continue;
-                }
-            }
-            else if (!seenCustomIds.Add(normalized.Id))
+            if (!seenKeys.Add((normalized.Family, normalized.Id)))
             {
                 continue;
             }

@@ -207,45 +207,31 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
         }
 
         var seenPackageIds = new HashSet<string>(StringComparer.Ordinal);
+        var buckets = new List<CreditBucket>();
         bool hasPackageData = false;
-        double expiringRemaining = 0.0;
-        double expiringTotal = 0.0;
-        double activeTotal = 0.0;
-        DateTimeOffset? nearestExpiry = null;
-        DateTimeOffset horizon = fetchedAt.Add(ExpiringHorizon);
 
-        hasPackageData |= CollectPackagesFromJson(
-            freePackagesJson,
-            fetchedAt,
-            horizon,
-            seenPackageIds,
-            ref expiringRemaining,
-            ref expiringTotal,
-            ref activeTotal,
-            ref nearestExpiry);
+        hasPackageData |= CollectPackagesFromJson(freePackagesJson, fetchedAt, seenPackageIds, buckets);
+        hasPackageData |= CollectPackagesFromJson(paidPackagesJson, fetchedAt, seenPackageIds, buckets);
 
-        hasPackageData |= CollectPackagesFromJson(
-            paidPackagesJson,
-            fetchedAt,
-            horizon,
-            seenPackageIds,
-            ref expiringRemaining,
-            ref expiringTotal,
-            ref activeTotal,
-            ref nearestExpiry);
+        if (!hasPackageData)
+        {
+            return default;
+        }
 
-        return new PackageMetrics(hasPackageData, expiringRemaining, expiringTotal, activeTotal, nearestExpiry);
+        CreditBucketMetrics metrics = CreditBucketSummary.Aggregate(buckets, fetchedAt, ExpiringHorizon);
+        return new PackageMetrics(
+            hasPackageData,
+            metrics.ExpiringRemaining,
+            metrics.ExpiringTotal,
+            metrics.TotalCapacity,
+            metrics.ExpiringNearestExpiry);
     }
 
     private static bool CollectPackagesFromJson(
         string? json,
         DateTimeOffset fetchedAt,
-        DateTimeOffset horizon,
         HashSet<string> seenPackageIds,
-        ref double expiringRemaining,
-        ref double expiringTotal,
-        ref double activeTotal,
-        ref DateTimeOffset? nearestExpiry)
+        List<CreditBucket> buckets)
     {
         if (string.IsNullOrWhiteSpace(json))
         {
@@ -314,34 +300,25 @@ public sealed class WorkBuddyQuotaProvider : IAiQuotaProvider
                     continue;
                 }
 
+                double? packageRemaining = ReadPackageRemaining(item);
                 double? packageTotal = ReadPackageTotal(item);
-                if (packageTotal is double totalCapacity && totalCapacity > 0.0)
-                {
-                    activeTotal += totalCapacity;
-                }
-
-                if (expiry > horizon)
+                if (packageRemaining is null && packageTotal is null)
                 {
                     continue;
                 }
 
-                if (ReadPackageRemaining(item) is not double amount
-                    || !double.IsFinite(amount)
-                    || amount <= 0.0)
-                {
-                    continue;
-                }
+                double remaining = packageRemaining ?? 0.0;
+                double total = packageTotal ?? 0.0;
+                double used = total > remaining ? total - remaining : 0.0;
 
-                expiringRemaining += amount;
-                if (packageTotal is double expiringCapacity && expiringCapacity > 0.0)
-                {
-                    expiringTotal += Math.Max(expiringCapacity, amount);
-                }
-
-                if (nearestExpiry is null || expiry < nearestExpiry.Value)
-                {
-                    nearestExpiry = expiry;
-                }
+                // 仅保留仍有剩余积分的过期时刻参与即将过期汇总，避免已耗尽包触发误报。
+                buckets.Add(new CreditBucket(
+                    packageId,
+                    remaining,
+                    used,
+                    total,
+                    CreditUnit,
+                    remaining > 0.0 ? expiry : null));
             }
 
             return true;

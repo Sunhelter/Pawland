@@ -39,13 +39,13 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
     public const string AccountsPath = "/v1/bridge/accounts";
 
-    public const string BrowserAccountsPath = "/v1/bridge/browser-accounts";
-
     private static readonly AiQuotaProviderKind[] WebProviderKinds =
     [
         AiQuotaProviderKind.GeminiWeb,
         AiQuotaProviderKind.AntigravityWeb,
         AiQuotaProviderKind.StitchWeb,
+        AiQuotaProviderKind.GoogleFlowWeb,
+        AiQuotaProviderKind.AiStudioBillingWeb,
         AiQuotaProviderKind.WorkBuddy,
         AiQuotaProviderKind.DeepSeekWeb,
     ];
@@ -59,15 +59,14 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     private const string PageSecurityPolicy =
         "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+    private const string SettingsPageSecurityPolicy =
+        "default-src 'none'; style-src 'unsafe-inline'; img-src https://*.googleusercontent.com https://*.ggpht.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
     private const int MaxPairingCodeDisplayLength = 128;
 
     private const int MaxScriptVersionLength = 32;
 
     private const int MaxRequestLineLength = 2048;
-
-    private const int MaxDiscoveredGoogleAccounts = 20;
-
-    private const int MaxDiscoveredDisplayNameLength = 64;
 
     private static readonly TimeSpan ManualDispatchLease = TimeSpan.FromMinutes(3);
 
@@ -78,6 +77,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     private readonly Log? _log;
     private readonly string _appVersion;
     private readonly Func<DateTimeOffset> _clock;
+    private readonly Func<IReadOnlyList<QuotaAccountConfig>, QuotaBridgeAccountsSyncSummary> _syncBridgeAccounts;
 
     private readonly Lock _lifecycleGate = new();
     private readonly SemaphoreSlim _slots = new(MaxConcurrentConnections, MaxConcurrentConnections);
@@ -98,9 +98,6 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     // 否则客户端高频轮询都会额外派发站点刷新；手动队列不受此门控。
     private long _lastRegularDispatchedTicks;
 
-    // 浏览器已登录 Google 账号缓存，仅驻留内存态，绝不落盘或写入日志。
-    private QuotaBridgeDiscoveredGoogleAccount[] _discoveredGoogleAccounts = [];
-
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptTask;
@@ -119,7 +116,8 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         int? port = null,
         Log? log = null,
         string? appVersion = null,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        Func<IReadOnlyList<QuotaAccountConfig>, QuotaBridgeAccountsSyncSummary>? syncBridgeAccounts = null)
     {
         ArgumentNullException.ThrowIfNull(auth);
         ArgumentNullException.ThrowIfNull(ingestor);
@@ -142,6 +140,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         _log = log;
         _appVersion = string.IsNullOrWhiteSpace(appVersion) ? DefaultAppVersion() : appVersion.Trim();
         _clock = clock ?? (() => DateTimeOffset.Now);
+        _syncBridgeAccounts = syncBridgeAccounts ?? capsules.SyncBridgeAccounts;
     }
 
     public event EventHandler<QuotaBridgeSnapshotEventArgs>? SnapshotIngested;
@@ -150,7 +149,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
     public event EventHandler? PlanChecked;
 
-    public event EventHandler? BrowserAccountsUpdated;
+    public event EventHandler? AccountsSynced;
 
     public bool IsRunning => Volatile.Read(ref _listener) is not null;
 
@@ -171,38 +170,6 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     public string? ClientKind => _state.ClientKind;
 
     public QuotaBridgeRuntimeState SyncState => _state;
-
-    public IReadOnlyList<QuotaBridgeDiscoveredGoogleAccount> DiscoveredGoogleAccounts
-    {
-        get
-        {
-            QuotaBridgeDiscoveredGoogleAccount[] snapshot = Volatile.Read(ref _discoveredGoogleAccounts);
-            if (snapshot.Length == 0)
-            {
-                return [];
-            }
-
-            var copy = new QuotaBridgeDiscoveredGoogleAccount[snapshot.Length];
-            for (int index = 0; index < snapshot.Length; index++)
-            {
-                copy[index] = CloneDiscoveredAccount(snapshot[index]);
-            }
-
-            return copy;
-        }
-    }
-
-    /// <summary>
-    /// 清空内存态的浏览器 Google 账号缓存
-    /// </summary>
-    public void ClearDiscoveredGoogleAccounts()
-    {
-        QuotaBridgeDiscoveredGoogleAccount[] previous = Interlocked.Exchange(ref _discoveredGoogleAccounts, []);
-        if (previous.Length > 0)
-        {
-            Raise(BrowserAccountsUpdated);
-        }
-    }
 
     public Uri? BuildSettingsUri()
     {
@@ -811,6 +778,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
     {
         bool isGet = string.Equals(request.Method, "GET", StringComparison.Ordinal);
         bool isPost = string.Equals(request.Method, "POST", StringComparison.Ordinal);
+        bool isPut = string.Equals(request.Method, "PUT", StringComparison.Ordinal);
 
         return request.Path switch
         {
@@ -820,8 +788,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             IngestPath => isPost ? HandleIngest(request) : MethodNotAllowed("POST"),
             PlanPath => isGet ? HandlePlan(request) : MethodNotAllowed("GET"),
             SettingsPath => isGet ? HandleSettings() : MethodNotAllowed("GET"),
-            AccountsPath => isGet ? HandleAccounts(request) : MethodNotAllowed("GET"),
-            BrowserAccountsPath => isPost ? HandleBrowserAccounts(request) : MethodNotAllowed("POST"),
+            AccountsPath => isGet
+                ? HandleAccounts(request)
+                : isPut
+                    ? HandleSyncAccounts(request)
+                    : MethodNotAllowed("GET, PUT"),
             _ => Error(404, "请求的接口不存在。"),
         };
     }
@@ -887,7 +858,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             200,
             HtmlContentType,
             QuotaBridgePages.BuildSettings(BoundPort),
-            PageSecurityPolicy,
+            SettingsPageSecurityPolicy,
             FrameOptions: "DENY");
 
     private BridgeResponse HandleAccounts(BridgeRequest request)
@@ -947,7 +918,12 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 Label = _capsules.GetAccountLabel(key),
                 AccountHint = account?.GoogleEmail,
                 AuthUser = account?.GoogleAuthUser,
-                AvatarUrl = ResolveAccountAvatarUrl(account),
+                AvatarUrl = account?.Family == QuotaAccountFamily.Google
+                    ? QuotaAccountConfig.NormalizeAvatarUrl(account.AvatarUrl)
+                    : null,
+                PlanName = string.IsNullOrWhiteSpace(snapshot?.PlanName)
+                    ? null
+                    : snapshot.PlanName.Trim(),
                 Enabled = _capsules.IsEnabled(key),
                 LastSyncAt = ResolveSnapshotTime(snapshot),
 
@@ -969,9 +945,9 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         return Json(200, response, BridgeJsonContext.Default.QuotaBridgeAccountsResponse);
     }
 
-    private BridgeResponse HandleBrowserAccounts(BridgeRequest request)
+    private BridgeResponse HandleSyncAccounts(BridgeRequest request)
     {
-        if (RejectUnauthorized(request, "浏览器账号发现") is BridgeResponse unauthorized)
+        if (RejectUnauthorized(request, "账号同步") is BridgeResponse unauthorized)
         {
             return unauthorized;
         }
@@ -984,28 +960,122 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             Raise(PlanChecked);
         }
 
-        QuotaBridgeBrowserAccountsRequest payload = DeserializeOrThrow(
+        QuotaBridgeSyncAccountsRequest payload = DeserializeOrThrow(
             request.Body,
-            BridgeJsonContext.Default.QuotaBridgeBrowserAccountsRequest);
+            BridgeJsonContext.Default.QuotaBridgeSyncAccountsRequest);
 
-        QuotaBridgeDiscoveredGoogleAccount[] sanitized = SanitizeDiscoveredAccounts(payload.Accounts);
-        Volatile.Write(ref _discoveredGoogleAccounts, sanitized);
+        if (payload.Accounts is null)
+        {
+            return Error(400, "请求正文中缺少 accounts 数组。");
+        }
+
+        if (payload.Accounts.Count > AiQuotaSettings.MaxBridgeAccounts)
+        {
+            return Error(400, $"浏览器账号数量不能超过 {AiQuotaSettings.MaxBridgeAccounts} 个。");
+        }
+
+        var accounts = new List<QuotaAccountConfig>(payload.Accounts.Count);
+        var seenAccounts = new HashSet<(QuotaAccountFamily Family, string Id)>();
+
+        foreach (QuotaBridgeSyncAccountItem? item in payload.Accounts)
+        {
+            if (item is null)
+            {
+                return Error(400, "账号列表不能包含空项。");
+            }
+
+            if (!TryParseBridgeFamily(item.Family, out QuotaAccountFamily family))
+            {
+                return Error(400, "账号家族无效或不支持通过浏览器同步。");
+            }
+
+            string accountId = QuotaEntryKey.NormalizeAccountId(item.AccountId);
+            if (!seenAccounts.Add((family, accountId)))
+            {
+                return Error(400, $"存在重复的账号标识「{accountId}」。");
+            }
+
+            if (item.Providers is null || item.Providers.Count == 0)
+            {
+                return Error(400, $"账号「{accountId}」未包含任何有效来源。");
+            }
+
+            var bindings = new List<QuotaProviderBinding>(item.Providers.Count);
+            var seenProviders = new HashSet<AiQuotaProviderKind>();
+
+            foreach (QuotaBridgeSyncProviderItem? providerItem in item.Providers)
+            {
+                if (providerItem is null || !QuotaBridgeProtocol.TryParseProvider(providerItem.Provider, out AiQuotaProviderKind providerKind))
+                {
+                    return Error(400, "存在未知的模型用量来源。");
+                }
+
+                if (AiQuotaSettings.FamilyOf(providerKind) != family)
+                {
+                    return Error(400, $"来源「{providerItem.Provider}」不属于指定账号家族。");
+                }
+
+                if (seenProviders.Add(providerKind))
+                {
+                    bindings.Add(new QuotaProviderBinding
+                    {
+                        Provider = providerKind,
+                        Enabled = providerItem.Enabled,
+                    });
+                }
+            }
+
+            if (bindings.Count == 0)
+            {
+                return Error(400, $"账号「{accountId}」未包含任何有效来源。");
+            }
+
+            string label = SanitizeText(item.Label, AiQuotaSettings.MaxAccountLabelLength) ?? string.Empty;
+            bool isGoogle = family == QuotaAccountFamily.Google;
+            string? email = isGoogle ? SanitizeText(item.AccountHint, QuotaAccountConfig.MaxGoogleEmailLength) : null;
+            int? authUser = isGoogle && item.AuthUser is >= QuotaAccountConfig.MinGoogleAuthUser and <= QuotaAccountConfig.MaxGoogleAuthUser
+                ? item.AuthUser
+                : null;
+            string? avatarUrl = isGoogle ? QuotaAccountConfig.NormalizeAvatarUrl(item.AvatarUrl) : null;
+
+            accounts.Add(new QuotaAccountConfig
+            {
+                Id = accountId,
+                Family = family,
+                Label = label,
+                GoogleEmail = email,
+                GoogleAuthUser = authUser,
+                AvatarUrl = avatarUrl,
+                Providers = bindings,
+            });
+        }
+
+        QuotaBridgeAccountsSyncSummary summary = _syncBridgeAccounts(accounts);
+
+        foreach (QuotaEntryKey removedKey in summary.RemovedEntries)
+        {
+            _syncStamps.TryRemove(removedKey, out _);
+            _manualQueue.TryRemove(removedKey, out _);
+            _manualDispatchedAt.TryRemove(removedKey, out _);
+            _lastDispatchedAt.TryRemove(removedKey, out _);
+        }
 
         _log?.Write(
             _clock(),
-            LogLevel.Debug,
+            LogLevel.Information,
             LogScope,
-            $"浏览器 Google 账号发现已更新：共 {sanitized.Length.ToString(CultureInfo.InvariantCulture)} 个。");
+            $"浏览器账号已同步：保留 {summary.AccountCount.ToString(CultureInfo.InvariantCulture)} 个账号（{summary.EntryCount.ToString(CultureInfo.InvariantCulture)} 个条目），移除 {summary.RemovedEntries.Count.ToString(CultureInfo.InvariantCulture)} 个旧条目。");
 
-        Raise(BrowserAccountsUpdated);
+        Raise(AccountsSynced);
 
-        QuotaBridgeBrowserAccountsResponse response = new()
+        QuotaBridgeSyncAccountsResponse response = new()
         {
             Accepted = true,
-            Count = sanitized.Length,
+            AccountCount = summary.AccountCount,
+            EntryCount = summary.EntryCount,
         };
 
-        return Json(200, response, BridgeJsonContext.Default.QuotaBridgeBrowserAccountsResponse);
+        return Json(200, response, BridgeJsonContext.Default.QuotaBridgeSyncAccountsResponse);
     }
 
     private BridgeResponse HandlePlan(BridgeRequest request)
@@ -1615,6 +1685,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             return ingest.CostBody;
         }
 
+        if (!string.IsNullOrWhiteSpace(ingest.PrepayBody))
+        {
+            return ingest.PrepayBody;
+        }
+
         if (!string.IsNullOrWhiteSpace(ingest.FreePackagesBody))
         {
             return ingest.FreePackagesBody;
@@ -1678,103 +1753,37 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
     private static bool IsWebProvider(AiQuotaProviderKind kind) => Array.IndexOf(WebProviderKinds, kind) >= 0;
 
-    private static QuotaBridgeDiscoveredGoogleAccount[] SanitizeDiscoveredAccounts(
-        List<QuotaBridgeDiscoveredGoogleAccount>? rawAccounts)
+    private static bool TryParseBridgeFamily(string? raw, out QuotaAccountFamily family)
     {
-        if (rawAccounts is null || rawAccounts.Count == 0)
+        family = default;
+
+        if (string.IsNullOrWhiteSpace(raw))
         {
-            return [];
+            return false;
         }
 
-        var cleaned = new List<QuotaBridgeDiscoveredGoogleAccount>(Math.Min(rawAccounts.Count, MaxDiscoveredGoogleAccounts));
-        var seenIndices = new HashSet<int>();
-        var seenEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string value = raw.Trim();
 
-        foreach (QuotaBridgeDiscoveredGoogleAccount? item in rawAccounts)
+        if (string.Equals(value, nameof(QuotaAccountFamily.Google), StringComparison.OrdinalIgnoreCase))
         {
-            if (cleaned.Count >= MaxDiscoveredGoogleAccounts)
-            {
-                break;
-            }
-
-            if (item is null
-                || item.AuthUserIndex is < QuotaAccountConfig.MinGoogleAuthUser or > QuotaAccountConfig.MaxGoogleAuthUser)
-            {
-                continue;
-            }
-
-            string email = SanitizeText(item.Email, QuotaAccountConfig.MaxGoogleEmailLength) ?? string.Empty;
-            string displayName = SanitizeText(item.DisplayName, MaxDiscoveredDisplayNameLength) ?? string.Empty;
-
-            if (email.Length == 0 && displayName.Length == 0)
-            {
-                continue;
-            }
-
-            if (!seenIndices.Add(item.AuthUserIndex))
-            {
-                continue;
-            }
-
-            if (email.Length > 0 && !seenEmails.Add(email))
-            {
-                continue;
-            }
-
-            cleaned.Add(new QuotaBridgeDiscoveredGoogleAccount
-            {
-                AuthUserIndex = item.AuthUserIndex,
-                Email = email,
-                DisplayName = displayName,
-                AvatarUrl = QuotaAccountConfig.NormalizeAvatarUrl(item.AvatarUrl),
-            });
+            family = QuotaAccountFamily.Google;
+            return true;
         }
 
-        return [.. cleaned];
+        if (string.Equals(value, nameof(QuotaAccountFamily.WorkBuddy), StringComparison.OrdinalIgnoreCase))
+        {
+            family = QuotaAccountFamily.WorkBuddy;
+            return true;
+        }
+
+        if (string.Equals(value, nameof(QuotaAccountFamily.DeepSeekWeb), StringComparison.OrdinalIgnoreCase))
+        {
+            family = QuotaAccountFamily.DeepSeekWeb;
+            return true;
+        }
+
+        return false;
     }
-
-    private string? ResolveAccountAvatarUrl(QuotaAccountConfig? account)
-    {
-        if (account is null)
-        {
-            return null;
-        }
-
-        string? configured = QuotaAccountConfig.NormalizeAvatarUrl(account.AvatarUrl);
-        if (configured is not null)
-        {
-            return configured;
-        }
-
-        if (string.IsNullOrWhiteSpace(account.GoogleEmail))
-        {
-            return null;
-        }
-
-        QuotaBridgeDiscoveredGoogleAccount[] discovered = Volatile.Read(ref _discoveredGoogleAccounts);
-        foreach (QuotaBridgeDiscoveredGoogleAccount candidate in discovered)
-        {
-            if (string.Equals(candidate.Email, account.GoogleEmail, StringComparison.OrdinalIgnoreCase))
-            {
-                string? matched = QuotaAccountConfig.NormalizeAvatarUrl(candidate.AvatarUrl);
-                if (matched is not null)
-                {
-                    return matched;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static QuotaBridgeDiscoveredGoogleAccount CloneDiscoveredAccount(QuotaBridgeDiscoveredGoogleAccount source)
-        => new()
-        {
-            AuthUserIndex = source.AuthUserIndex,
-            Email = source.Email,
-            DisplayName = source.DisplayName,
-            AvatarUrl = source.AvatarUrl,
-        };
 
     private static string? SanitizeScriptVersion(string? value)
         => SanitizeText(value, MaxScriptVersionLength);

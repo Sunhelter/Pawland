@@ -300,6 +300,63 @@ public sealed class AiQuotaCapsuleService
     public bool ForgetAccount(QuotaAccountFamily family, string accountId)
         => Enum.IsDefined(family) && ForgetAccountCore(accountId, family);
 
+    /// <summary>
+    /// 原子同步浏览器账号清单并清理已移除条目缓存
+    /// </summary>
+    public QuotaBridgeAccountsSyncSummary SyncBridgeAccounts(IReadOnlyList<QuotaAccountConfig> bridgeAccounts)
+    {
+        ArgumentNullException.ThrowIfNull(bridgeAccounts);
+
+        IReadOnlyList<QuotaEntryKey> removed;
+        int accountCount = 0;
+        int entryCount = 0;
+
+        lock (_cacheGate)
+        {
+            AiQuotaCacheState? updatedCache = null;
+
+            lock (_gate)
+            {
+                removed = _settings.ReplaceBridgeAccounts(bridgeAccounts);
+
+                foreach (QuotaAccountConfig account in _settings.GetAccounts())
+                {
+                    if (!AiQuotaSettings.IsBridgeFamily(account.Family))
+                    {
+                        continue;
+                    }
+
+                    accountCount++;
+                    entryCount += account.Providers?.Count ?? 0;
+                }
+
+                bool cacheChanged = false;
+                foreach (QuotaEntryKey key in removed)
+                {
+                    QuotaEntryKey normalized = QuotaEntryKey.Create(key.AccountId, key.Provider);
+                    cacheChanged |= _snapshots.Remove(normalized);
+                    cacheChanged |= _lastSuccess.Remove(normalized);
+                }
+
+                if (cacheChanged)
+                {
+                    updatedCache = new AiQuotaCacheState
+                    {
+                        SavedAt = _clock(),
+                        Snapshots = CollectLastSuccess(),
+                    };
+                }
+            }
+
+            if (updatedCache is not null)
+            {
+                SaveCache(updatedCache);
+            }
+        }
+
+        return new QuotaBridgeAccountsSyncSummary(accountCount, entryCount, removed);
+    }
+
     public void RestoreFromCache()
     {
         if (_cache.Load() is not AiQuotaCacheState state)
@@ -1126,3 +1183,11 @@ public sealed class AiQuotaSnapshotIngestedEventArgs : EventArgs
 
     public AiQuotaSnapshot Snapshot { get; }
 }
+
+/// <summary>
+/// 浏览器账号同步摘要
+/// </summary>
+public sealed record QuotaBridgeAccountsSyncSummary(
+    int AccountCount,
+    int EntryCount,
+    IReadOnlyList<QuotaEntryKey> RemovedEntries);

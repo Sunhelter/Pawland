@@ -90,6 +90,30 @@ public sealed class GeminiWebQuotaProviderTests
     }
 
     [Theory]
+    [InlineData("TIER2", "AI Ultra")]
+    [InlineData("TIER_2", "AI Ultra")]
+    [InlineData("GOOGLE_ONE_AI_ULTRA", "AI Ultra")]
+    [InlineData("TIER1", "AI Pro")]
+    [InlineData("TIER_1", "AI Pro")]
+    [InlineData("google_ai_pro", "AI Pro")]
+    [InlineData("AI_PLUS", "AI Plus")]
+    [InlineData("FREE", "")]
+    [InlineData("", "")]
+    public void ParseGraphQlResponse_MapsSubscriptionTierToPlanName(string tier, string expected)
+    {
+        string body = """
+            [{"data":{"viewer":{"rpcs":{"getUsageInfo":{"subscriptionTier":"__TIER__","pools":[
+              {"poolId":"GXU_FIVE_HOURLY","gxu":{"percentageUsed":0.1}}
+            ]}}}}}]
+            """.Replace("__TIER__", tier, StringComparison.Ordinal);
+
+        GeminiGraphQlResult result = GeminiWebQuotaProvider.ParseGraphQlResponse(body, HttpStatusCode.OK, null, Now);
+
+        Assert.True(result.Snapshot.Succeeded);
+        Assert.Equal(expected, result.Snapshot.PlanName);
+    }
+
+    [Theory]
     [InlineData("{ broken")]
     [InlineData("[]")]
     [InlineData("{}")]

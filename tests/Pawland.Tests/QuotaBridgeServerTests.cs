@@ -43,7 +43,7 @@ public sealed class QuotaBridgeServerTests
         using JsonDocument document = JsonDocument.Parse(
             await response.Content.ReadAsStringAsync(TestRuntime.Token));
         Assert.Equal("pawland", document.RootElement.GetProperty("app").GetString());
-        Assert.Equal(2, QuotaBridgeProtocol.Version);
+        Assert.Equal(3, QuotaBridgeProtocol.Version);
         Assert.Equal(QuotaBridgeProtocol.Version, document.RootElement.GetProperty("protocol").GetInt32());
         Assert.False(document.RootElement.GetProperty("paired").GetBoolean());
 
@@ -64,7 +64,10 @@ public sealed class QuotaBridgeServerTests
         Assert.Equal("utf-8", response.Content.Headers.ContentType?.CharSet);
         Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.True(response.Headers.TryGetValues("Content-Security-Policy", out IEnumerable<string>? policy));
-        Assert.Contains("default-src 'none'", policy!.Single(), StringComparison.Ordinal);
+        string csp = policy!.Single();
+        Assert.Contains("default-src 'none'", csp, StringComparison.Ordinal);
+        Assert.DoesNotContain("img-src", csp, StringComparison.Ordinal);
+        Assert.DoesNotContain("script-src", csp, StringComparison.Ordinal);
 
         string html = await response.Content.ReadAsStringAsync(TestRuntime.Token);
         Assert.Contains("未收到配对码", html, StringComparison.Ordinal);

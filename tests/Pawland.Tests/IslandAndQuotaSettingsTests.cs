@@ -355,6 +355,8 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
     [InlineData(AiQuotaProviderKind.AntigravityWeb, false)]
     [InlineData(AiQuotaProviderKind.DeepSeekWeb, false)]
     [InlineData(AiQuotaProviderKind.StitchWeb, false)]
+    [InlineData(AiQuotaProviderKind.GoogleFlowWeb, false)]
+    [InlineData(AiQuotaProviderKind.AiStudioBillingWeb, false)]
     [InlineData((AiQuotaProviderKind)99, false)]
     public void IsProviderEnabled_CoversAllSources(AiQuotaProviderKind kind, bool expected)
     {

@@ -434,21 +434,102 @@ public sealed class SettingsPanelTextTests
         Assert.Equal("Stitch", AiQuotaSettingsText.ProviderName(AiQuotaProviderKind.StitchWeb));
         Assert.Equal("Stitch", CapsuleSummary.DisplayNameOf(AiQuotaProviderKind.StitchWeb));
         Assert.Equal("ST", CapsuleSummary.MonogramOf(AiQuotaProviderKind.StitchWeb));
+        Assert.Equal("Google Flow", AiQuotaSettingsText.ProviderName(AiQuotaProviderKind.GoogleFlowWeb));
+        Assert.Equal("Google Flow", CapsuleSummary.DisplayNameOf(AiQuotaProviderKind.GoogleFlowWeb));
+        Assert.Equal("FL", CapsuleSummary.MonogramOf(AiQuotaProviderKind.GoogleFlowWeb));
+        Assert.Equal("Gemini API", AiQuotaSettingsText.ProviderName(AiQuotaProviderKind.AiStudioBillingWeb));
+        Assert.Equal("Gemini API", CapsuleSummary.DisplayNameOf(AiQuotaProviderKind.AiStudioBillingWeb));
+        Assert.Equal("GA", CapsuleSummary.MonogramOf(AiQuotaProviderKind.AiStudioBillingWeb));
 
-        // Stitch 按百分比参与双环与三档色，不做余额类主指标。
+        // Stitch 按百分比参与双环与三档色；Flow 与 Gemini API 归入余额/积分类展示。
         Assert.False(CapsuleSummary.IsBalanceProvider(AiQuotaProviderKind.StitchWeb));
+        Assert.True(CapsuleSummary.IsBalanceProvider(AiQuotaProviderKind.GoogleFlowWeb));
+        Assert.True(CapsuleSummary.IsBalanceProvider(AiQuotaProviderKind.AiStudioBillingWeb));
 
         int stitch = IndexOf(AiQuotaSettingsText.ProviderDisplayOrder, AiQuotaProviderKind.StitchWeb);
         int antigravity = IndexOf(AiQuotaSettingsText.ProviderDisplayOrder, AiQuotaProviderKind.AntigravityWeb);
         Assert.True(stitch > antigravity, "Stitch 应排在 Antigravity 之后");
+        Assert.Equal(8, AiQuotaSettingsText.ProviderDisplayOrder.Count);
 
         Assert.Equal(
-            [AiQuotaProviderKind.GeminiWeb, AiQuotaProviderKind.AntigravityWeb, AiQuotaProviderKind.StitchWeb],
+            [
+                AiQuotaProviderKind.GeminiWeb,
+                AiQuotaProviderKind.AntigravityWeb,
+                AiQuotaProviderKind.StitchWeb,
+                AiQuotaProviderKind.GoogleFlowWeb,
+                AiQuotaProviderKind.AiStudioBillingWeb,
+            ],
             AiQuotaSettingsText.GoogleProviders);
         Assert.All(AiQuotaSettingsText.GoogleProviders, kind => Assert.True(AiQuotaSettingsText.IsGoogleProvider(kind)));
         Assert.False(AiQuotaSettingsText.IsGoogleProvider(AiQuotaProviderKind.WorkBuddy));
         Assert.False(AiQuotaSettingsText.IsGoogleProvider(AiQuotaProviderKind.DeepSeekWeb));
         Assert.False(AiQuotaSettingsText.IsGoogleProvider(AiQuotaProviderKind.OpenCodeGo));
+    }
+
+    [Fact]
+    public void FormatWindowSummaryAndValue_FormatsFlowCreditsAndAiStudioBillingWithoutPercentageLeakage()
+    {
+        var flow = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.GoogleFlowWeb,
+            DisplayName = "Google Flow",
+            PlanName = "AI Ultra",
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = GoogleFlowWebQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 10050.0,
+                    Unit = GoogleFlowWebQuotaProvider.CreditsUnit,
+                },
+            ],
+        };
+        Assert.Equal("剩余点数 10,050 点", AiQuotaSettingsText.FormatWindowSummary(flow));
+        Assert.Null(AiQuotaSettingsText.FormatCardPaceBadge(flow, Now));
+
+        var billing = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            DisplayName = "Gemini API",
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
+                    RemainingAmount = 4.70,
+                    UsedAmount = 5.30,
+                    TotalAmount = 10.00,
+                    RemainingPercent = 47.0,
+                    Unit = "$",
+                    ResetsAt = Now.AddDays(5),
+                    ResetPrecision = ResetTimePrecision.Day,
+                },
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.MonthlySpendLabel,
+                    UsedAmount = 0.0,
+                    Unit = "$",
+                    ResetInText = "账面 $5.30 · 抵扣 $5.30",
+                },
+            ],
+        };
+        Assert.Equal("可用余额 $4.70 / $10.00 · 本月费用 $0.00", AiQuotaSettingsText.FormatWindowSummary(billing));
+        Assert.Equal("$4.70", AiQuotaSettingsText.FormatWindowValue(billing.Windows[0], isBalanceProvider: true));
+        Assert.Equal("$0.00", AiQuotaSettingsText.FormatWindowValue(billing.Windows[1]));
+        Assert.Equal(
+            new QuotaPaceBadge("7 天内过期 $4.70", QuotaPaceLevel.Fast),
+            AiQuotaSettingsText.FormatCardPaceBadge(billing, Now));
+
+        string subtitle = AiQuotaSettingsText.FormatGoogleSubtitle(
+            [AiQuotaProviderKind.GoogleFlowWeb, AiQuotaProviderKind.AiStudioBillingWeb],
+            new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>
+            {
+                [AiQuotaProviderKind.GoogleFlowWeb] = flow,
+                [AiQuotaProviderKind.AiStudioBillingWeb] = billing,
+            });
+        Assert.Equal("Google Flow 10,050 点 · Gemini API $4.70 / $10.00", subtitle);
     }
 
     private static int IndexOf(IReadOnlyList<AiQuotaProviderKind> order, AiQuotaProviderKind kind)
@@ -481,22 +562,26 @@ public sealed class SettingsPanelTextTests
             Succeeded = true,
         };
 
-        // 两条来源只差更新方式：网页源讲篡改猴脚本，OpenCode Go 讲 API Key；未过期显示相对时间。
-        Assert.Equal("经篡改猴脚本同步 · 刚刚更新", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, web, LocalSyncAt));
+        // 网页源按客户端类型区分浏览器扩展、篡改猴脚本或通用浏览器；OpenCode Go 走 API Key。
+        Assert.Equal("经浏览器同步 · 刚刚更新", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, web, LocalSyncAt));
+        Assert.Equal("经浏览器扩展同步 · 刚刚更新", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, web, LocalSyncAt, "extension"));
+        Assert.Equal("经篡改猴脚本同步 · 刚刚更新", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, web, LocalSyncAt, "userscript"));
         Assert.Equal("经 API Key 同步 · 5 分钟前更新", AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.OpenCodeGo, apiKey, LocalSyncAt.AddMinutes(5)));
-        Assert.Equal("篡改猴脚本", AiQuotaSettingsText.SyncMethodOf(AiQuotaProviderKind.StitchWeb));
+        Assert.Equal("浏览器", AiQuotaSettingsText.SyncMethodOf(AiQuotaProviderKind.StitchWeb));
+        Assert.Equal("浏览器扩展", AiQuotaSettingsText.SyncMethodOf(AiQuotaProviderKind.StitchWeb, "extension"));
+        Assert.Equal("篡改猴脚本", AiQuotaSettingsText.SyncMethodOf(AiQuotaProviderKind.StitchWeb, "userscript"));
         Assert.Equal("API Key", AiQuotaSettingsText.SyncMethodOf(AiQuotaProviderKind.OpenCodeGo));
 
         // 过期或跨日缓存须显式标出日期与过期提示。
         DateTimeOffset threeDaysLater = LocalSyncAt.AddDays(3);
         string dateClock = LocalSyncAt.ToLocalTime().ToString("M月d日 HH:mm", CultureInfo.InvariantCulture);
         Assert.Equal(
-            $"经篡改猴脚本同步 · 缓存于 {dateClock} · 数据已过期",
+            $"经浏览器同步 · 缓存于 {dateClock} · 数据已过期",
             AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, web, threeDaysLater));
 
         // 没有快照或时间戳缺失时明确写「尚无同步记录」，不冒充刚同步过。
         Assert.Equal(
-            "经篡改猴脚本同步 · 尚无同步记录",
+            "经浏览器同步 · 尚无同步记录",
             AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.GeminiWeb, null, LocalSyncAt));
         Assert.Equal(
             "经 API Key 同步 · 尚无同步记录",
@@ -747,6 +832,17 @@ public sealed class SettingsPanelTextTests
         };
 
         Assert.Equal("75.5分 · 2 天 5 小时后过期", AiQuotaSettingsText.FormatWindowDetail(expiring, Now));
+
+        var aiStudioExpiring = new QuotaWindow
+        {
+            Label = AiStudioBillingWebQuotaProvider.ExpiringSoonLabel,
+            RemainingAmount = 8.0,
+            Unit = "$",
+            ResetsAt = Now.AddDays(3),
+            ResetPrecision = ResetTimePrecision.Day,
+        };
+        Assert.Equal("$8.00 · 3 天后过期", AiQuotaSettingsText.FormatWindowDetail(aiStudioExpiring, Now));
+        Assert.EndsWith(" 过期", AiQuotaSettingsText.FormatWindowElapsedDetail(aiStudioExpiring, Now), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -971,6 +1067,16 @@ public sealed class SettingsPanelTextTests
         Assert.Equal("https://stitch.google.com/u/3/settings", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb, 3));
         Assert.Equal("https://stitch.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.StitchWeb, -1));
 
+        Assert.Equal("https://flow.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GoogleFlowWeb));
+        Assert.Equal("https://flow.google.com/u/0/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GoogleFlowWeb, 0));
+        Assert.Equal("https://flow.google.com/u/2/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GoogleFlowWeb, 2));
+        Assert.Equal("https://flow.google.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.GoogleFlowWeb, -1));
+
+        Assert.Equal("https://aistudio.google.com/billing", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.AiStudioBillingWeb));
+        Assert.Equal("https://aistudio.google.com/u/0/billing", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.AiStudioBillingWeb, 0));
+        Assert.Equal("https://aistudio.google.com/u/2/billing", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.AiStudioBillingWeb, 2));
+        Assert.Equal("https://aistudio.google.com/billing", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.AiStudioBillingWeb, -1));
+
         Assert.Equal("https://www.workbuddy.cn/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.WorkBuddy));
         Assert.Equal("https://platform.deepseek.com/", AiQuotaSettingsText.GetReauthUrl(AiQuotaProviderKind.DeepSeekWeb));
 
@@ -1038,7 +1144,7 @@ public sealed class SettingsPanelTextTests
             ErrorMessage = "WorkBuddy 网页登录已失效，请在浏览器中重新登录 workbuddy.cn 后重新同步。",
         };
         Assert.Equal(
-            $"经篡改猴脚本同步 · 缓存于 {clock} · 同步失败",
+            $"经浏览器同步 · 缓存于 {clock} · 同步失败",
             AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, cachedWithError, LocalSyncAt));
 
         var firstSyncFailed = new AiQuotaSnapshot
@@ -1048,7 +1154,7 @@ public sealed class SettingsPanelTextTests
             ErrorMessage = "WorkBuddy 网页登录已失效。",
         };
         Assert.Equal(
-            "经篡改猴脚本同步 · 同步失败",
+            "经浏览器同步 · 同步失败",
             AiQuotaSettingsText.FormatSyncFooter(AiQuotaProviderKind.WorkBuddy, firstSyncFailed, LocalSyncAt));
 
         var googleMixed = new Dictionary<AiQuotaProviderKind, AiQuotaSnapshot>

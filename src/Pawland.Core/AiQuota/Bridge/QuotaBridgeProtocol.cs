@@ -12,7 +12,7 @@ public static class QuotaBridgeProtocol
 {
     public const string AppId = "pawland";
 
-    public const int Version = 2;
+    public const int Version = 3;
 
     public const string TokenHeaderName = "X-Pawland-Token";
 
@@ -239,6 +239,8 @@ public sealed class QuotaBridgeIngestRequest
 
     public string? CostBody { get; set; }
 
+    public string? PrepayBody { get; set; }
+
     public string? FreePackagesBody { get; set; }
 
     public string? PaidPackagesBody { get; set; }
@@ -317,6 +319,9 @@ public sealed class QuotaBridgeAccountItem
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AvatarUrl { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlanName { get; init; }
+
     public bool Enabled { get; set; }
 
     public DateTimeOffset? LastSyncAt { get; set; }
@@ -329,36 +334,54 @@ public sealed class QuotaBridgeAccountItem
 }
 
 /// <summary>
-/// 浏览器已登录 Google 账号摘要
+/// 浏览器账号清单同步请求
 /// </summary>
-public sealed class QuotaBridgeDiscoveredGoogleAccount
+public sealed class QuotaBridgeSyncAccountsRequest
 {
-    public int AuthUserIndex { get; set; }
+    public List<QuotaBridgeSyncAccountItem> Accounts { get; set; } = [];
+}
 
-    public string Email { get; set; } = string.Empty;
+/// <summary>
+/// 浏览器同步账号提交项
+/// </summary>
+public sealed class QuotaBridgeSyncAccountItem
+{
+    public string AccountId { get; set; } = string.Empty;
 
-    public string DisplayName { get; set; } = string.Empty;
+    public string Family { get; set; } = string.Empty;
+
+    public string Label { get; set; } = string.Empty;
+
+    public string? AccountHint { get; set; }
+
+    public int? AuthUser { get; set; }
 
     [JsonPropertyName("avatarUrl")]
-    public string? AvatarUrl { get; init; }
+    public string? AvatarUrl { get; set; }
+
+    public List<QuotaBridgeSyncProviderItem> Providers { get; set; } = [];
 }
 
 /// <summary>
-/// 浏览器账号发现上报请求
+/// 浏览器同步账号来源开关项
 /// </summary>
-public sealed class QuotaBridgeBrowserAccountsRequest
+public sealed class QuotaBridgeSyncProviderItem
 {
-    public List<QuotaBridgeDiscoveredGoogleAccount> Accounts { get; set; } = [];
+    public string Provider { get; set; } = string.Empty;
+
+    public bool Enabled { get; set; }
 }
 
 /// <summary>
-/// 浏览器账号发现上报响应
+/// 浏览器账号清单同步响应
 /// </summary>
-public sealed class QuotaBridgeBrowserAccountsResponse
+public sealed class QuotaBridgeSyncAccountsResponse
 {
     public bool Accepted { get; set; }
 
-    public int Count { get; set; }
+    public int AccountCount { get; set; }
+
+    public int EntryCount { get; set; }
 }
 
 /// <summary>
@@ -377,9 +400,10 @@ public sealed class QuotaBridgeBrowserAccountsResponse
 [JsonSerializable(typeof(QuotaBridgePlanTask))]
 [JsonSerializable(typeof(QuotaBridgeAccountsResponse))]
 [JsonSerializable(typeof(QuotaBridgeAccountItem))]
-[JsonSerializable(typeof(QuotaBridgeDiscoveredGoogleAccount))]
-[JsonSerializable(typeof(QuotaBridgeBrowserAccountsRequest))]
-[JsonSerializable(typeof(QuotaBridgeBrowserAccountsResponse))]
+[JsonSerializable(typeof(QuotaBridgeSyncAccountsRequest))]
+[JsonSerializable(typeof(QuotaBridgeSyncAccountItem))]
+[JsonSerializable(typeof(QuotaBridgeSyncProviderItem))]
+[JsonSerializable(typeof(QuotaBridgeSyncAccountsResponse))]
 [JsonSerializable(typeof(QuotaBridgeErrorResponse))]
 public sealed partial class BridgeJsonContext : JsonSerializerContext
 {
