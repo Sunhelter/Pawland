@@ -145,13 +145,12 @@ internal sealed partial class ProviderCard : UserControl
         RingIcon.Update(
             _entryKey.Provider,
             snapshot,
-            quota.DisplayStyle,
             account?.AvatarUrl,
             account?.GoogleEmail,
             _session.Composition?.Avatars,
             now);
 
-        UpdateSummary(snapshot, quota.DisplayStyle, enabled, hasSyncError, expired, now);
+        UpdateSummary(snapshot, enabled, hasSyncError, expired, now);
 
         UpdatedText.Text = BuildSyncFooter(account, snapshot, now);
         UpdatedText.SetResourceReference(
@@ -164,7 +163,6 @@ internal sealed partial class ProviderCard : UserControl
         double baseOpacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity;
         RingIcon.Opacity = baseOpacity;
         RingSummaryText.Opacity = baseOpacity;
-        NumericPillsPanel.Opacity = baseOpacity;
         UpdatedText.Opacity = baseOpacity;
         QuotaPanel.Opacity = !enabled ? QuotaDetailRows.PausedOpacity : expired || hasSyncError ? 0.72 : 1.0;
 
@@ -202,7 +200,6 @@ internal sealed partial class ProviderCard : UserControl
         _countdown.Detach();
         RingIcon.Detach();
         QuotaPanel.Children.Clear();
-        NumericPillsPanel.Children.Clear();
     }
 
     private void ApplyRoleVisibility()
@@ -254,24 +251,12 @@ internal sealed partial class ProviderCard : UserControl
 
     private void UpdateSummary(
         AiQuotaSnapshot? snapshot,
-        AiQuotaDisplayStyle displayStyle,
         bool enabled,
         bool hasSyncError,
         bool expired,
         DateTimeOffset now)
     {
         string? statusTag = ResolveStatusTag(snapshot, enabled, hasSyncError, expired, now);
-
-        if (displayStyle == AiQuotaDisplayStyle.Numeric && TryBuildNumericPills(snapshot, statusTag, enabled, now))
-        {
-            RingSummaryText.Visibility = Visibility.Collapsed;
-            NumericPillsPanel.Visibility = Visibility.Visible;
-            return;
-        }
-
-        NumericPillsPanel.Children.Clear();
-        NumericPillsPanel.Visibility = Visibility.Collapsed;
-        RingSummaryText.Visibility = Visibility.Visible;
         BuildRingSummaryInlines(snapshot, statusTag, enabled, now);
     }
 
@@ -616,373 +601,6 @@ internal sealed partial class ProviderCard : UserControl
             "AccentTextFillColorPrimaryBrush",
             FontWeights.SemiBold);
         return true;
-    }
-
-    private bool TryBuildNumericPills(
-        AiQuotaSnapshot? snapshot,
-        string? statusTag,
-        bool enabled,
-        DateTimeOffset now)
-    {
-        NumericPillsPanel.Children.Clear();
-
-        if (snapshot is null)
-        {
-            return false;
-        }
-
-        IReadOnlyList<QuotaWindow> windows = snapshot.VisibleWindows();
-        if (_entryKey.Provider == AiQuotaProviderKind.WorkBuddy)
-        {
-            foreach (QuotaWindow window in windows)
-            {
-                if (window?.RemainingAmount is double remaining
-                    && double.IsFinite(remaining)
-                    && !string.Equals(window.Label, WorkBuddyQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal))
-                {
-                    NumericPillsPanel.Children.Add(BuildWorkBuddyPill(window, remaining));
-                }
-            }
-        }
-        else if (_entryKey.Provider == AiQuotaProviderKind.StitchWeb)
-        {
-            QuotaWindow? window = windows.FirstOrDefault(item => item is not null && item.RemainingPercent.HasValue);
-            if (window is not null)
-            {
-                NumericPillsPanel.Children.Add(BuildStitchPill(window, now));
-            }
-        }
-        else if (_entryKey.Provider == AiQuotaProviderKind.GoogleFlowWeb)
-        {
-            foreach (QuotaWindow window in windows)
-            {
-                if (window?.RemainingAmount is double remaining && double.IsFinite(remaining))
-                {
-                    NumericPillsPanel.Children.Add(BuildGoogleFlowPill(window, now));
-                    break;
-                }
-            }
-        }
-        else if (_entryKey.Provider == AiQuotaProviderKind.AiStudioBillingWeb)
-        {
-            int count = 0;
-
-            foreach (QuotaWindow window in windows)
-            {
-                if (window is null)
-                {
-                    continue;
-                }
-
-                if (count == 3)
-                {
-                    break;
-                }
-
-                if (string.Equals(window.Label, AiStudioBillingWebQuotaProvider.ExpiringSoonLabel, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (BuildAiStudioBillingPill(window, now) is Border pill)
-                {
-                    NumericPillsPanel.Children.Add(pill);
-                    count++;
-                }
-            }
-        }
-        else if (CapsuleSummary.IsBalanceProvider(_entryKey.Provider))
-        {
-            if (CapsuleSummary.ResolveBalanceSummary(snapshot) is BalanceSummary summary)
-            {
-                NumericPillsPanel.Children.Add(BuildBalancePill(summary));
-            }
-        }
-        else
-        {
-            int count = 0;
-            foreach (QuotaWindow window in windows)
-            {
-                if (window?.RemainingPercent is double remaining && double.IsFinite(remaining) && count < 3)
-                {
-                    NumericPillsPanel.Children.Add(BuildPercentagePill(window, remaining, now));
-                    count++;
-                }
-            }
-        }
-
-        if (NumericPillsPanel.Children.Count == 0)
-        {
-            return false;
-        }
-
-        if (statusTag is not null)
-        {
-            Border statusPill = QuotaDetailRows.CreateBadge(
-                statusTag,
-                enabled ? "QuotaBadgeCautionBackgroundBrush" : QuotaTonePalette.NeutralBadgeBackgroundBrushKey,
-                enabled ? "QuotaBadgeCautionBorderBrush" : QuotaTonePalette.NeutralBadgeBorderBrushKey,
-                enabled ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush",
-                FontWeights.Medium,
-                fontSize: 11,
-                cornerRadius: 5);
-            statusPill.Margin = new Thickness(0, 0, 6, 4);
-            NumericPillsPanel.Children.Add(statusPill);
-        }
-
-        return true;
-    }
-
-    private static Border BuildPercentagePill(QuotaWindow window, double remainingPercent, DateTimeOffset now)
-    {
-        double used = Math.Clamp(QuotaUsage.UsedPercent(remainingPercent) ?? 0.0, 0.0, 100.0);
-        QuotaUsageTone tone = QuotaUsage.FromUsed(used);
-        QuotaCyclePaceInfo? pace = QuotaCyclePace.Evaluate(window, now);
-
-        string trendArrow = pace?.Level switch
-        {
-            QuotaPaceLevel.Fast => " ↑",
-            QuotaPaceLevel.Relaxed => " ↓",
-            _ => string.Empty,
-        };
-
-        string? trailing = pace?.ElapsedPercent is double elapsed && double.IsFinite(elapsed)
-            ? string.Create(CultureInfo.InvariantCulture, $"/ 时间 {(int)Math.Round(Math.Clamp(elapsed, 0.0, 100.0), MidpointRounding.AwayFromZero)}%")
-            : null;
-
-        return CreateNumericPill(
-            CapsuleSummary.CompactLabel(window),
-            string.Concat(CapsuleSummary.FormatPercent(used), trendArrow),
-            trailing,
-            QuotaTonePalette.BadgeBackgroundBrushKey(tone),
-            QuotaTonePalette.BadgeBorderBrushKey(tone),
-            QuotaTonePalette.TextBrushKey(tone));
-    }
-
-    private static Border BuildStitchPill(QuotaWindow window, DateTimeOffset now)
-    {
-        double usedPercent = Math.Clamp(QuotaUsage.UsedPercent(window.RemainingPercent) ?? 0.0, 0.0, 100.0);
-        QuotaUsageTone tone = QuotaUsage.FromUsed(usedPercent);
-
-        string valueText;
-        string? trailing = null;
-
-        if (window.UsedAmount is double usedAmount
-            && double.IsFinite(usedAmount)
-            && window.TotalAmount is double totalAmount
-            && double.IsFinite(totalAmount)
-            && totalAmount > 0.0)
-        {
-            double remainingAmount = window.RemainingAmount is double rem && double.IsFinite(rem)
-                ? Math.Max(0.0, rem)
-                : Math.Max(0.0, totalAmount - usedAmount);
-            valueText = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{QuotaDetailRows.FormatCreditNumber(usedAmount)} / {QuotaDetailRows.FormatCreditNumber(totalAmount)}");
-            trailing = string.Create(
-                CultureInfo.InvariantCulture,
-                $"· 剩余 {QuotaDetailRows.FormatCreditNumber(remainingAmount)}");
-        }
-        else
-        {
-            valueText = CapsuleSummary.FormatPercent(usedPercent);
-        }
-
-        if (QuotaCyclePace.ElapsedPercent(window, now) is double pace && double.IsFinite(pace))
-        {
-            int roundedPace = (int)Math.Round(Math.Clamp(pace, 0.0, 100.0), MidpointRounding.AwayFromZero);
-            string pacePart = string.Create(CultureInfo.InvariantCulture, $"/ 时间 {roundedPace}%");
-            trailing = trailing is null ? pacePart : string.Concat(trailing, " ", pacePart);
-        }
-
-        return CreateNumericPill(
-            "今日积分",
-            valueText,
-            trailing,
-            QuotaTonePalette.BadgeBackgroundBrushKey(tone),
-            QuotaTonePalette.BadgeBorderBrushKey(tone),
-            QuotaTonePalette.TextBrushKey(tone));
-    }
-
-    private static Border BuildWorkBuddyPill(QuotaWindow window, double remainingAmount)
-    {
-        double safeRemaining = Math.Max(0.0, remainingAmount);
-        string valueText;
-        string? trailing = null;
-
-        if (window.TotalAmount is double total
-            && double.IsFinite(total)
-            && total > 0.0
-            && window.RemainingPercent is double remPct
-            && double.IsFinite(remPct))
-        {
-            int roundedUsed = (int)Math.Round(QuotaUsage.FillPercent(remPct), MidpointRounding.AwayFromZero);
-            valueText = QuotaDetailRows.FormatCreditNumber(safeRemaining);
-            trailing = string.Create(
-                CultureInfo.InvariantCulture,
-                $"/ {QuotaDetailRows.FormatCreditNumber(total)} (已用 {roundedUsed}%)");
-        }
-        else
-        {
-            valueText = string.Concat(QuotaDetailRows.FormatCreditNumber(safeRemaining), " 积分");
-        }
-
-        return CreateNumericPill(
-            "剩余积分",
-            valueText,
-            trailing,
-            QuotaTonePalette.InfoBadgeBackgroundBrushKey,
-            QuotaTonePalette.InfoBadgeBorderBrushKey,
-            QuotaTonePalette.InfoTextBrushKey);
-    }
-
-    private static Border BuildGoogleFlowPill(QuotaWindow window, DateTimeOffset now)
-    {
-        string label = string.IsNullOrWhiteSpace(window.Label)
-            ? GoogleFlowWebQuotaProvider.RemainingCreditsLabel
-            : window.Label;
-        string resetText = QuotaDetailRows.FormatResetOrExpiryCompact(window, now);
-
-        return CreateNumericPill(
-            label,
-            AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true),
-            trailing: resetText.Length > 0 ? string.Concat("· ", resetText) : null,
-            QuotaTonePalette.NeutralBadgeBackgroundBrushKey,
-            QuotaTonePalette.NeutralBadgeBorderBrushKey,
-            "AccentTextFillColorPrimaryBrush");
-    }
-
-    private static Border? BuildAiStudioBillingPill(QuotaWindow window, DateTimeOffset now)
-    {
-        bool hasRemaining = window.RemainingAmount is double remaining && double.IsFinite(remaining);
-        bool hasUsed = window.UsedAmount is double used && double.IsFinite(used);
-
-        if (!hasRemaining && !hasUsed)
-        {
-            return null;
-        }
-
-        string label = string.IsNullOrWhiteSpace(window.Label) ? "额度" : window.Label;
-
-        if (hasRemaining)
-        {
-            string valueText;
-            string? trailing = null;
-            if (window.RemainingAmount is double remainingAmount
-                && window.TotalAmount is double total
-                && double.IsFinite(total)
-                && total > 0.0)
-            {
-                double safeRemaining = Math.Max(0.0, remainingAmount);
-                double usedPercent = window.RemainingPercent is double remPct && double.IsFinite(remPct)
-                    ? QuotaUsage.FillPercent(remPct)
-                    : Math.Clamp((total - safeRemaining) / total * 100.0, 0.0, 100.0);
-                int roundedUsed = (int)Math.Round(usedPercent, MidpointRounding.AwayFromZero);
-
-                valueText = CapsuleSummary.FormatAmount(safeRemaining, window.Unit);
-                trailing = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"/ {CapsuleSummary.FormatAmount(total, window.Unit)} (已用 {roundedUsed}%)");
-            }
-            else
-            {
-                valueText = AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true);
-                string expiry = QuotaDetailRows.FormatWindowCountdown(window, now);
-                if (expiry.Length > 0)
-                {
-                    trailing = string.Concat("· ", expiry);
-                }
-            }
-
-            return CreateNumericPill(
-                label,
-                valueText,
-                trailing,
-                QuotaTonePalette.InfoBadgeBackgroundBrushKey,
-                QuotaTonePalette.InfoBadgeBorderBrushKey,
-                QuotaTonePalette.InfoTextBrushKey);
-        }
-
-        return CreateNumericPill(
-            label,
-            AiQuotaSettingsText.FormatWindowValue(window, isBalanceProvider: true),
-            trailing: null,
-            QuotaTonePalette.NeutralBadgeBackgroundBrushKey,
-            QuotaTonePalette.NeutralBadgeBorderBrushKey,
-            "TextFillColorPrimaryBrush");
-    }
-
-    private static Border BuildBalancePill(BalanceSummary summary)
-        => CreateNumericPill(
-            summary.Label,
-            CapsuleSummary.FormatAmount(summary.Amount, summary.Unit),
-            trailing: null,
-            QuotaTonePalette.NeutralBadgeBackgroundBrushKey,
-            QuotaTonePalette.NeutralBadgeBorderBrushKey,
-            "AccentTextFillColorPrimaryBrush");
-
-    private static Border CreateNumericPill(
-        string label,
-        string value,
-        string? trailing,
-        string backgroundKey,
-        string borderKey,
-        string valueBrushKey)
-    {
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-
-        var labelText = new TextBlock
-        {
-            Text = label,
-            FontSize = 11,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        labelText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-        row.Children.Add(labelText);
-
-        var valueText = new TextBlock
-        {
-            Text = value,
-            Margin = new Thickness(5, 0, 0, 0),
-            FontFamily = QuotaDetailRows.MonoFont,
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
-        };
-        valueText.SetResourceReference(TextBlock.ForegroundProperty, valueBrushKey);
-        row.Children.Add(valueText);
-
-        if (!string.IsNullOrWhiteSpace(trailing))
-        {
-            var trailingText = new TextBlock
-            {
-                Text = trailing,
-                Margin = new Thickness(5, 0, 0, 0),
-                FontFamily = QuotaDetailRows.MonoFont,
-                FontSize = 11,
-                VerticalAlignment = VerticalAlignment.Center,
-                Typography = { NumeralAlignment = FontNumeralAlignment.Tabular },
-            };
-            trailingText.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
-            row.Children.Add(trailingText);
-        }
-
-        var border = new Border
-        {
-            Margin = new Thickness(0, 0, 6, 4),
-            Padding = new Thickness(8, 2, 8, 2),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(5),
-            Child = row,
-        };
-        border.SetResourceReference(Border.BackgroundProperty, backgroundKey);
-        border.SetResourceReference(Border.BorderBrushProperty, borderKey);
-        return border;
     }
 
     private static void AddInlineRun(

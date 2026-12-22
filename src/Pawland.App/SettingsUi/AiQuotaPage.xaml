@@ -33,41 +33,6 @@
                                       Unchecked="OnCapsuleEnabledChanged" />
                     </Grid>
                 </Border>
-
-                <Border Margin="16,0" Style="{StaticResource SettingsDividerStyle}" />
-
-                <!-- 额度展示风格：同时控制岛态与展开卡片的额度样式 -->
-                <Border Style="{StaticResource SettingsRowStyle}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Margin="0,0,16,0" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource SettingsRowTitleStyle}" Text="额度展示风格" />
-                            <TextBlock Style="{StaticResource SettingsRowDescriptionStyle}"
-                                       Text="切换岛态与展开卡片的额度样式" />
-                        </StackPanel>
-
-                        <Border Grid.Column="1" Style="{StaticResource SettingsSegmentHostStyle}">
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="DisplayStyleRingsOption"
-                                             Checked="OnDisplayStyleChecked"
-                                             Content="双环"
-                                             GroupName="QuotaDisplayStyle"
-                                             Style="{StaticResource SettingsSegmentStyle}"
-                                             Tag="DualRing" />
-                                <RadioButton x:Name="DisplayStyleNumericOption"
-                                             Checked="OnDisplayStyleChecked"
-                                             Content="数值"
-                                             GroupName="QuotaDisplayStyle"
-                                             Style="{StaticResource SettingsSegmentStyle}"
-                                             Tag="Numeric" />
-                            </StackPanel>
-                        </Border>
-                    </Grid>
-                </Border>
             </StackPanel>
         </Border>
 

@@ -667,6 +667,272 @@ public sealed class CapsuleSummaryTests
     public void IsBalanceProvider_MatchesDisplayKind(AiQuotaProviderKind kind, bool expected)
         => Assert.Equal(expected, CapsuleSummary.IsBalanceProvider(kind));
 
+    [Theory]
+    [InlineData(AiQuotaProviderKind.GeminiWeb, true, false)]
+    [InlineData(AiQuotaProviderKind.OpenCodeGo, true, false)]
+    [InlineData(AiQuotaProviderKind.AntigravityWeb, true, false)]
+    [InlineData(AiQuotaProviderKind.StitchWeb, true, false)]
+    [InlineData(AiQuotaProviderKind.WorkBuddy, true, true)]
+    [InlineData(AiQuotaProviderKind.AiStudioBillingWeb, true, true)]
+    [InlineData(AiQuotaProviderKind.DeepSeekWeb, false, false)]
+    [InlineData(AiQuotaProviderKind.GoogleFlowWeb, false, false)]
+    public void UsesRingDisplay_And_IsCreditBucketRingProvider_MatchExpectedProviders(
+        AiQuotaProviderKind kind,
+        bool expectedUsesRing,
+        bool expectedCreditBucket)
+    {
+        Assert.Equal(expectedUsesRing, CapsuleSummary.UsesRingDisplay(kind));
+        Assert.Equal(expectedCreditBucket, CapsuleSummary.IsCreditBucketRingProvider(kind));
+    }
+
+    [Fact]
+    public void ResolveRingState_WorkBuddy_ResolvesExpiringOuterAndRemainingInnerWithColors()
+    {
+        var both = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 6,
+                    TotalAmount = 6,
+                    RemainingPercent = 100.0,
+                },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 1640.28,
+                    TotalAmount = 2195,
+                    RemainingPercent = 74.73,
+                },
+            ],
+        };
+
+        QuotaRingState bothState = CapsuleSummary.ResolveRingState(AiQuotaProviderKind.WorkBuddy, both, Now);
+        Assert.True(bothState.HasOuter);
+        Assert.True(bothState.HasInner);
+        Assert.Equal(0.0, bothState.OuterPercent);
+        Assert.Equal(QuotaRingColorRole.Caution, bothState.OuterColor);
+        Assert.Null(bothState.OuterPacePercent);
+        Assert.Equal(25.27, bothState.InnerPercent!.Value, precision: 2);
+        Assert.Equal(QuotaRingColorRole.Info, bothState.InnerColor);
+        Assert.Null(bothState.InnerPacePercent);
+        Assert.Equal("外环 7 天内过期已用 0% · 内环 积分已用 25%", bothState.DetailTooltip);
+
+        var remainingOnly = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 500,
+                    TotalAmount = 1000,
+                    RemainingPercent = 50.0,
+                },
+            ],
+        };
+
+        QuotaRingState remainingState = CapsuleSummary.ResolveRingState(AiQuotaProviderKind.WorkBuddy, remainingOnly, Now);
+        Assert.True(remainingState.HasOuter);
+        Assert.False(remainingState.HasInner);
+        Assert.Equal(50.0, remainingState.OuterPercent);
+        Assert.Equal(QuotaRingColorRole.Info, remainingState.OuterColor);
+        Assert.Equal("外环 积分已用 50%", remainingState.DetailTooltip);
+
+        var expiringOnly = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 2,
+                    TotalAmount = 10,
+                    RemainingPercent = 20.0,
+                },
+            ],
+        };
+
+        QuotaRingState expiringState = CapsuleSummary.ResolveRingState(AiQuotaProviderKind.WorkBuddy, expiringOnly, Now);
+        Assert.True(expiringState.HasOuter);
+        Assert.False(expiringState.HasInner);
+        Assert.Equal(80.0, expiringState.OuterPercent);
+        Assert.Equal(QuotaRingColorRole.Caution, expiringState.OuterColor);
+        Assert.Equal("外环 7 天内过期已用 80%", expiringState.DetailTooltip);
+
+        var noPercent = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 300,
+                    Unit = "积分",
+                },
+            ],
+        };
+
+        QuotaRingState emptyState = CapsuleSummary.ResolveRingState(AiQuotaProviderKind.WorkBuddy, noPercent, Now);
+        Assert.False(emptyState.HasAny);
+        Assert.Null(emptyState.DetailTooltip);
+    }
+
+    [Fact]
+    public void ResolveRingState_AiStudioBillingWeb_ResolvesExpiringOuterAndAvailableInnerWithColors()
+    {
+        var snapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 2.0,
+                    TotalAmount = 5.0,
+                    RemainingPercent = 40.0,
+                    Unit = "$",
+                },
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
+                    RemainingAmount = 4.7,
+                    TotalAmount = 10.0,
+                    RemainingPercent = 47.0,
+                    Unit = "$",
+                },
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.OtherCreditsLabel,
+                    RemainingAmount = 1.0,
+                    TotalAmount = 2.0,
+                    RemainingPercent = 50.0,
+                    Unit = "$",
+                },
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.MonthlySpendLabel,
+                    UsedAmount = 1.25,
+                    Unit = "$",
+                },
+            ],
+        };
+
+        QuotaRingState state = CapsuleSummary.ResolveRingState(AiQuotaProviderKind.AiStudioBillingWeb, snapshot, Now);
+        Assert.True(state.HasOuter);
+        Assert.True(state.HasInner);
+        Assert.Equal(60.0, state.OuterPercent!.Value, precision: 2);
+        Assert.Equal(QuotaRingColorRole.Caution, state.OuterColor);
+        Assert.Equal(53.0, state.InnerPercent!.Value, precision: 2);
+        Assert.Equal(QuotaRingColorRole.Info, state.InnerColor);
+        Assert.Equal("外环 7 天内过期已用 60% · 内环 余额已用 53%", state.DetailTooltip);
+    }
+
+    [Fact]
+    public void ResolveRingState_StitchWeb_OnlyExposesOuterRing()
+    {
+        var snapshot = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.StitchWeb,
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows =
+            [
+                new QuotaWindow { Label = "今日积分", RemainingPercent = 70.0, ResetsAt = Now.AddHours(6) },
+                new QuotaWindow { Label = "每周", RemainingPercent = 30.0, ResetsAt = Now.AddDays(3) },
+            ],
+        };
+
+        QuotaRingState state = CapsuleSummary.ResolveRingState(AiQuotaProviderKind.StitchWeb, snapshot, Now);
+        Assert.True(state.HasOuter);
+        Assert.False(state.HasInner);
+        Assert.Equal(30.0, state.OuterPercent!.Value, precision: 2);
+        Assert.Equal(QuotaRingColorRole.Semantic, state.OuterColor);
+    }
+
+    [Fact]
+    public void FormatQuotaRingTooltip_WorkBuddyAndAiStudioBillingWeb_FormatsAmountsAndUsedPercents()
+    {
+        var workBuddy = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            DisplayName = "WorkBuddy",
+            Succeeded = true,
+            FetchedAt = Now.AddMinutes(-5),
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.ExpiringSoonLabel,
+                    RemainingAmount = 6,
+                    TotalAmount = 6,
+                    RemainingPercent = 100.0,
+                    Unit = "积分",
+                },
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 1640.28,
+                    TotalAmount = 2195,
+                    RemainingPercent = 74.73,
+                    Unit = "积分",
+                },
+            ],
+        };
+
+        Assert.Equal(
+            "WorkBuddy · 1640.28分（已用 25%） / 7 天内过期 6分（已用 0%）（5 分钟前更新）",
+            CapsuleSummary.FormatQuotaRingTooltip(workBuddy, Now));
+
+        var monthlySpendOnly = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            DisplayName = "Gemini API",
+            Succeeded = true,
+            FetchedAt = Now.AddMinutes(-3),
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.MonthlySpendLabel,
+                    UsedAmount = 1.25,
+                    Unit = "$",
+                },
+            ],
+        };
+
+        Assert.Equal(
+            "Gemini API · $1.25（3 分钟前更新）",
+            CapsuleSummary.FormatQuotaRingTooltip(monthlySpendOnly, Now));
+
+        var failed = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            DisplayName = "Gemini API",
+            Succeeded = false,
+            ErrorMessage = "登录已失效",
+        };
+
+        Assert.Equal("Gemini API：登录已失效", CapsuleSummary.FormatQuotaRingTooltip(failed, Now));
+    }
+
     [Fact]
     public void FormatAmount_HandlesUnitsAndDecimals()
     {

@@ -114,6 +114,13 @@ public static class CapsuleSummary
             or AiQuotaProviderKind.GoogleFlowWeb
             or AiQuotaProviderKind.AiStudioBillingWeb;
 
+    public static bool IsCreditBucketRingProvider(AiQuotaProviderKind kind)
+        => kind is AiQuotaProviderKind.WorkBuddy
+            or AiQuotaProviderKind.AiStudioBillingWeb;
+
+    public static bool UsesRingDisplay(AiQuotaProviderKind kind)
+        => !IsBalanceProvider(kind) || IsCreditBucketRingProvider(kind);
+
     public static string DisplayNameOf(AiQuotaProviderKind kind)
         => Enum.IsDefined(kind) ? AiQuotaSettingsText.ProviderName(kind) : "模型用量";
 
@@ -308,12 +315,42 @@ public static class CapsuleSummary
             return (null, null);
         }
 
-        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.VisibleWindows());
-        RingWindows windows = QuotaWindowClassifier.SelectRingWindows(scope);
+        QuotaRingState ring = ResolveRingState(snapshot.Provider, snapshot);
+        return (ring.OuterPercent, ring.InnerPercent);
+    }
 
-        return (
-            UsedPercentOrNull(windows.Rolling),
-            UsedPercentOrNull(windows.Weekly));
+    /// <summary>
+    /// 解析来源的双环进度、时间刻度、着色角色与明细提示
+    /// </summary>
+    public static QuotaRingState ResolveRingState(
+        AiQuotaProviderKind provider,
+        AiQuotaSnapshot? snapshot,
+        DateTimeOffset? now = null)
+    {
+        if (snapshot is null || !UsesRingDisplay(provider))
+        {
+            return QuotaRingState.Empty;
+        }
+
+        if (provider == AiQuotaProviderKind.WorkBuddy)
+        {
+            return ResolveCreditBucketRing(
+                snapshot,
+                WorkBuddyQuotaProvider.ExpiringSoonLabel,
+                WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                "积分");
+        }
+
+        if (provider == AiQuotaProviderKind.AiStudioBillingWeb)
+        {
+            return ResolveCreditBucketRing(
+                snapshot,
+                AiStudioBillingWebQuotaProvider.ExpiringSoonLabel,
+                AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
+                "余额");
+        }
+
+        return ResolvePercentageRing(provider, snapshot, now ?? DateTimeOffset.Now);
     }
 
     /// <summary>
@@ -333,6 +370,11 @@ public static class CapsuleSummary
         }
 
         DateTimeOffset current = now ?? DateTimeOffset.Now;
+        if (IsCreditBucketRingProvider(snapshot.Provider))
+        {
+            return FormatCreditBucketTooltip(name, snapshot, current);
+        }
+
         IReadOnlyList<CapsuleQuotaTier> tiers = FormatQuotaTiers(snapshot);
         if (tiers.Count == 0)
         {
@@ -500,6 +542,172 @@ public static class CapsuleSummary
         return null;
     }
 
+    private static QuotaRingState ResolveCreditBucketRing(
+        AiQuotaSnapshot snapshot,
+        string expiringLabel,
+        string remainingLabel,
+        string remainingSubject)
+    {
+        QuotaWindow? expiringWindow = FindWindowByLabel(snapshot, expiringLabel);
+        QuotaWindow? remainingWindow = FindWindowByLabel(snapshot, remainingLabel);
+
+        double? expiringUsed = UsedPercentOrNull(expiringWindow);
+        double? remainingUsed = UsedPercentOrNull(remainingWindow);
+
+        if (!expiringUsed.HasValue && !remainingUsed.HasValue)
+        {
+            return QuotaRingState.Empty;
+        }
+
+        if (expiringUsed.HasValue && remainingUsed.HasValue)
+        {
+            return new QuotaRingState(
+                expiringUsed.Value,
+                OuterPacePercent: null,
+                QuotaRingColorRole.Caution,
+                remainingUsed.Value,
+                InnerPacePercent: null,
+                QuotaRingColorRole.Info,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"外环 7 天内过期已用 {(int)Math.Round(expiringUsed.Value, MidpointRounding.AwayFromZero)}% · 内环 {remainingSubject}已用 {(int)Math.Round(remainingUsed.Value, MidpointRounding.AwayFromZero)}%"));
+        }
+
+        if (remainingUsed.HasValue)
+        {
+            return new QuotaRingState(
+                remainingUsed.Value,
+                OuterPacePercent: null,
+                QuotaRingColorRole.Info,
+                InnerPercent: null,
+                InnerPacePercent: null,
+                QuotaRingColorRole.Semantic,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"外环 {remainingSubject}已用 {(int)Math.Round(remainingUsed.Value, MidpointRounding.AwayFromZero)}%"));
+        }
+
+        return new QuotaRingState(
+            expiringUsed!.Value,
+            OuterPacePercent: null,
+            QuotaRingColorRole.Caution,
+            InnerPercent: null,
+            InnerPacePercent: null,
+            QuotaRingColorRole.Semantic,
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"外环 7 天内过期已用 {(int)Math.Round(expiringUsed.Value, MidpointRounding.AwayFromZero)}%"));
+    }
+
+    private static QuotaRingState ResolvePercentageRing(
+        AiQuotaProviderKind provider,
+        AiQuotaSnapshot snapshot,
+        DateTimeOffset now)
+    {
+        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.VisibleWindows());
+        RingWindows rings = QuotaWindowClassifier.SelectRingWindows(scope);
+
+        double? outerUsed = UsedPercentOrNull(rings.Rolling);
+        double? innerUsed = provider == AiQuotaProviderKind.StitchWeb ? null : UsedPercentOrNull(rings.Weekly);
+
+        if (!outerUsed.HasValue && !innerUsed.HasValue)
+        {
+            return QuotaRingState.Empty;
+        }
+
+        double? outerPace = outerUsed.HasValue ? QuotaCyclePace.ElapsedPercent(rings.Rolling, now) : null;
+        double? innerPace = innerUsed.HasValue ? QuotaCyclePace.ElapsedPercent(rings.Weekly, now) : null;
+
+        var builder = new StringBuilder();
+        if (outerUsed.HasValue && rings.Rolling is not null)
+        {
+            AppendRingTooltipPart(builder, "外环", rings.Rolling, outerUsed.Value, outerPace);
+        }
+
+        if (innerUsed.HasValue && rings.Weekly is not null)
+        {
+            if (builder.Length > 0)
+            {
+                builder.Append(" · ");
+            }
+
+            AppendRingTooltipPart(builder, "内环", rings.Weekly, innerUsed.Value, innerPace);
+        }
+
+        return new QuotaRingState(
+            outerUsed,
+            outerPace,
+            QuotaRingColorRole.Semantic,
+            innerUsed,
+            innerPace,
+            QuotaRingColorRole.Semantic,
+            builder.Length > 0 ? builder.ToString() : null);
+    }
+
+    private static void AppendRingTooltipPart(
+        StringBuilder builder,
+        string ringName,
+        QuotaWindow window,
+        double usedPercent,
+        double? pacePercent)
+    {
+        int usedInt = (int)Math.Round(usedPercent, MidpointRounding.AwayFromZero);
+        builder.Append(CultureInfo.InvariantCulture, $"{ringName} {CompactLabel(window)} {usedInt}%");
+
+        if (pacePercent is double pace && double.IsFinite(pace))
+        {
+            int paceInt = (int)Math.Round(Math.Clamp(pace, 0.0, 100.0), MidpointRounding.AwayFromZero);
+            builder.Append(CultureInfo.InvariantCulture, $"（时间 {paceInt}%）");
+        }
+    }
+
+    private static string FormatCreditBucketTooltip(string name, AiQuotaSnapshot snapshot, DateTimeOffset now)
+    {
+        string expiringLabel = snapshot.Provider == AiQuotaProviderKind.WorkBuddy
+            ? WorkBuddyQuotaProvider.ExpiringSoonLabel
+            : AiStudioBillingWebQuotaProvider.ExpiringSoonLabel;
+        string remainingLabel = snapshot.Provider == AiQuotaProviderKind.WorkBuddy
+            ? WorkBuddyQuotaProvider.RemainingCreditsLabel
+            : AiStudioBillingWebQuotaProvider.AvailableBalanceLabel;
+
+        double? expiringUsed = UsedPercentOrNull(FindWindowByLabel(snapshot, expiringLabel));
+        double? remainingUsed = UsedPercentOrNull(FindWindowByLabel(snapshot, remainingLabel));
+
+        string? body = null;
+        if (ResolveBalanceSummary(snapshot) is BalanceSummary summary)
+        {
+            var builder = new StringBuilder(FormatAmount(summary.Amount, summary.Unit));
+            if (remainingUsed is double remPct)
+            {
+                builder.Append(
+                    CultureInfo.InvariantCulture,
+                    $"（已用 {(int)Math.Round(remPct, MidpointRounding.AwayFromZero)}%）");
+            }
+
+            if (summary.ExpiringSoonAmount is double expiring)
+            {
+                builder.Append(" / 7 天内过期 ").Append(FormatAmount(expiring, summary.Unit));
+                if (expiringUsed is double expPct)
+                {
+                    builder.Append(
+                        CultureInfo.InvariantCulture,
+                        $"（已用 {(int)Math.Round(expPct, MidpointRounding.AwayFromZero)}%）");
+                }
+            }
+
+            body = builder.ToString();
+        }
+        else
+        {
+            body = ResolveRingState(snapshot.Provider, snapshot, now).DetailTooltip;
+        }
+
+        string suffix = FormatStatusSuffix(snapshot, now);
+        return string.IsNullOrEmpty(body)
+            ? string.Concat(name, suffix)
+            : string.Concat(name, " · ", body, suffix);
+    }
+
     private static QuotaWindow? FindWindowByLabel(AiQuotaSnapshot snapshot, string label)
     {
         foreach (QuotaWindow window in snapshot.VisibleWindows())
@@ -512,6 +720,44 @@ public static class CapsuleSummary
 
         return null;
     }
+}
+
+/// <summary>
+/// 双环额度着色角色
+/// </summary>
+public enum QuotaRingColorRole
+{
+    Semantic = 0,
+    Caution = 1,
+    Info = 2,
+}
+
+/// <summary>
+/// 双环展示状态与提示文案
+/// </summary>
+public sealed record QuotaRingState(
+    double? OuterPercent,
+    double? OuterPacePercent,
+    QuotaRingColorRole OuterColor,
+    double? InnerPercent,
+    double? InnerPacePercent,
+    QuotaRingColorRole InnerColor,
+    string? DetailTooltip)
+{
+    public static QuotaRingState Empty { get; } = new(
+        OuterPercent: null,
+        OuterPacePercent: null,
+        QuotaRingColorRole.Semantic,
+        InnerPercent: null,
+        InnerPacePercent: null,
+        QuotaRingColorRole.Semantic,
+        DetailTooltip: null);
+
+    public bool HasOuter => OuterPercent.HasValue;
+
+    public bool HasInner => InnerPercent.HasValue;
+
+    public bool HasAny => HasOuter || HasInner;
 }
 
 /// <summary>

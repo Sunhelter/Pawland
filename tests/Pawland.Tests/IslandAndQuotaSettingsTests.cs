@@ -50,50 +50,30 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
 
         // 收起态默认单源轮播：全部铺开需要用户显式切换。
         Assert.Equal(AiQuotaCapsuleDisplayMode.SingleCarousel, quota.CapsuleDisplayMode);
-        Assert.Equal(AiQuotaDisplayStyle.DualRing, quota.DisplayStyle);
     }
 
     [Fact]
-    public void Save_ThenLoad_RoundTripsDisplayStyle()
+    public void Load_LegacyDisplayStyleField_IsIgnoredWithoutCorruptingSettings()
     {
-        var store = new JsonSettingsStore(_settingsPath);
-        var expected = new PawlandSettings
-        {
-            Island = new IslandSettings
+        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+        File.WriteAllText(
+            _settingsPath,
+            """
             {
-                AiQuota = new AiQuotaSettings { DisplayStyle = AiQuotaDisplayStyle.Numeric },
-            },
-        };
+              "island": {
+                "aiQuota": {
+                  "displayStyle": "Numeric",
+                  "capsuleDisplayMode": "AllSpread"
+                }
+              }
+            }
+            """);
 
-        store.Save(expected);
+        var store = new JsonSettingsStore(_settingsPath);
         PawlandSettings actual = store.Load();
 
-        Assert.Equal(AiQuotaDisplayStyle.Numeric, actual.Island.AiQuota.DisplayStyle);
-    }
-
-    [Fact]
-    public void Normalize_UndefinedDisplayStyle_FallsBackToDualRing()
-    {
-        var quota = new AiQuotaSettings { DisplayStyle = (AiQuotaDisplayStyle)99 };
-
-        InvokeNormalize(quota);
-
-        Assert.Equal(AiQuotaDisplayStyle.DualRing, quota.DisplayStyle);
-    }
-
-    [Fact]
-    public void Normalize_NumericDisplayStyle_ForcesSingleCarousel()
-    {
-        var quota = new AiQuotaSettings
-        {
-            DisplayStyle = AiQuotaDisplayStyle.Numeric,
-            CapsuleDisplayMode = AiQuotaCapsuleDisplayMode.AllSpread,
-        };
-
-        InvokeNormalize(quota);
-
-        Assert.Equal(AiQuotaDisplayStyle.Numeric, quota.DisplayStyle);
-        Assert.Equal(AiQuotaCapsuleDisplayMode.SingleCarousel, quota.CapsuleDisplayMode);
+        Assert.Equal(AiQuotaCapsuleDisplayMode.AllSpread, actual.Island.AiQuota.CapsuleDisplayMode);
+        Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(_settingsPath)!, "*.corrupt"));
     }
 
     [Fact]

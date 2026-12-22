@@ -107,9 +107,6 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
                 AiQuotaSettings.MaxStaggeredPollIntervalMinutes);
         }
 
-        DisplayStyleRingsOption.IsChecked = quota.DisplayStyle == AiQuotaDisplayStyle.DualRing;
-        DisplayStyleNumericOption.IsChecked = quota.DisplayStyle == AiQuotaDisplayStyle.Numeric;
-
         DisplayModeCarouselOption.IsChecked = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
         DisplayModeSpreadOption.IsChecked = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.AllSpread;
 
@@ -173,45 +170,16 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
     {
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
 
-        // 数值风格固定走单源轮播并隐藏展示模式行，直接露出轮播模式配置。
-        bool showDisplayMode = quota.DisplayStyle == AiQuotaDisplayStyle.DualRing;
-        bool carousel = !showDisplayMode || quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
+        bool carousel = quota.CapsuleDisplayMode == AiQuotaCapsuleDisplayMode.SingleCarousel;
         bool timed = carousel && quota.CarouselMode == AiQuotaCarouselMode.Timed;
         bool fixedSource = carousel && quota.CarouselMode == AiQuotaCarouselMode.Fixed;
 
-        DisplayModeRow.Visibility = showDisplayMode ? Visibility.Visible : Visibility.Collapsed;
-        CarouselModeDivider.Visibility = showDisplayMode && carousel ? Visibility.Visible : Visibility.Collapsed;
+        CarouselModeDivider.Visibility = carousel ? Visibility.Visible : Visibility.Collapsed;
         CarouselModeRow.Visibility = carousel ? Visibility.Visible : Visibility.Collapsed;
         CarouselIntervalDivider.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
         CarouselIntervalRow.Visibility = timed ? Visibility.Visible : Visibility.Collapsed;
         FixedProviderDivider.Visibility = fixedSource ? Visibility.Visible : Visibility.Collapsed;
         FixedProviderRow.Visibility = fixedSource ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void OnDisplayStyleChecked(object sender, RoutedEventArgs e)
-    {
-        if (_loading || !SettingsWindow.TryParseTag(sender, out AiQuotaDisplayStyle style))
-        {
-            return;
-        }
-
-        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
-        quota.DisplayStyle = style;
-
-        if (style == AiQuotaDisplayStyle.Numeric)
-        {
-            quota.CapsuleDisplayMode = AiQuotaCapsuleDisplayMode.SingleCarousel;
-
-            bool wasLoading = _loading;
-            _loading = true;
-            DisplayModeCarouselOption.IsChecked = true;
-            DisplayModeSpreadOption.IsChecked = false;
-            _loading = wasLoading;
-        }
-
-        UpdateCarouselDependentState();
-        RefreshAllCards();
-        ShowBridgeAction(_session.SaveAndApply());
     }
 
     private void OnDisplayModeChecked(object sender, RoutedEventArgs e)

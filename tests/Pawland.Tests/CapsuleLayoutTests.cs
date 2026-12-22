@@ -30,8 +30,8 @@ public sealed class CapsuleLayoutTests
     [Theory]
     [InlineData(false, false, 48.0)]
     [InlineData(true, false, 130.0)]
-    [InlineData(false, true, 188.0)]
-    [InlineData(true, true, 282.0)]
+    [InlineData(false, true, 142.0)]
+    [InlineData(true, true, 236.0)]
     public void WidthFor_CarouselUsesPresetTier(bool weather, bool quota, double expected)
         => Assert.Equal(
             expected,
@@ -52,7 +52,7 @@ public sealed class CapsuleLayoutTests
             foreach (int balances in new[] { 0, 1, 3 })
             {
                 Assert.Equal(
-                    282.0,
+                    236.0,
                     CapsuleLayout.WidthFor(
                         IslandAppearance.FloatingIsland,
                         weatherEnabled: true,
@@ -80,25 +80,15 @@ public sealed class CapsuleLayoutTests
 
     [Fact]
     public void AiSlotWidthFor_CarouselKeepsSingleTier()
-        => Assert.Equal(130.0, CapsuleLayout.AiSlotWidthFor(AiQuotaCapsuleDisplayMode.SingleCarousel, 4, 2));
-
-    [Fact]
-    public void AiSlotWidthFor_CarouselDualRingUsesCompactFixedTier()
-    {
-        Assert.Equal(
-            CapsuleLayout.AiCarouselDualRingSlotWidth,
-            CapsuleLayout.AiSlotWidthFor(
-                AiQuotaCapsuleDisplayMode.SingleCarousel,
-                4,
-                2,
-                AiQuotaDisplayStyle.DualRing));
-    }
+        => Assert.Equal(
+            CapsuleLayout.AiCarouselSlotWidth,
+            CapsuleLayout.AiSlotWidthFor(AiQuotaCapsuleDisplayMode.SingleCarousel, 4, 2));
 
     [Theory]
     [InlineData(IslandAppearance.FloatingIsland, false, true, 142.0)]
     [InlineData(IslandAppearance.FloatingIsland, true, true, 236.0)]
     [InlineData(IslandAppearance.NotchAttached, true, true, 252.0)]
-    public void WidthFor_CarouselDualRingIsEvenAndIgnoresSourceCounts(
+    public void WidthFor_CarouselIsEvenAndIgnoresSourceCounts(
         IslandAppearance appearance,
         bool weather,
         bool quota,
@@ -110,8 +100,7 @@ public sealed class CapsuleLayoutTests
             quota,
             AiQuotaCapsuleDisplayMode.SingleCarousel,
             ringCount: 3,
-            balanceCount: 2,
-            AiQuotaDisplayStyle.DualRing);
+            balanceCount: 2);
 
         Assert.Equal(expected, width);
         Assert.Equal(0.0, width % 2.0);

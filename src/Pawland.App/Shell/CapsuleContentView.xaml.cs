@@ -37,7 +37,6 @@ internal sealed partial class CapsuleContentView : UserControl
     private readonly List<SpreadItem> _spreadItems = [];
 
     private AiQuotaCapsuleDisplayMode _displayMode = AiQuotaCapsuleDisplayMode.SingleCarousel;
-    private AiQuotaDisplayStyle _displayStyle = AiQuotaDisplayStyle.DualRing;
     private string _spreadSignature = string.Empty;
     private bool _showsDarkLogo;
 
@@ -58,7 +57,6 @@ internal sealed partial class CapsuleContentView : UserControl
         bool quotaEnabled,
         IslandAppearance appearance,
         AiQuotaCapsuleDisplayMode displayMode,
-        AiQuotaDisplayStyle displayStyle,
         IReadOnlyList<bool> isBalanceItems)
     {
         // 附着态两侧各留 8 px 反向圆角安全内边距，避免内容侵入翼部。
@@ -72,8 +70,7 @@ internal sealed partial class CapsuleContentView : UserControl
         WeatherSlot.Visibility = weatherEnabled ? Visibility.Visible : Visibility.Collapsed;
         AiDivider.Visibility = weatherEnabled && quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
-        _displayStyle = displayStyle;
-        AiSlot.Width = CapsuleLayout.AiSlotWidthFor(displayMode, isBalanceItems, displayStyle);
+        AiSlot.Width = CapsuleLayout.AiSlotWidthFor(displayMode, isBalanceItems);
         AiSlot.Visibility = quotaEnabled ? Visibility.Visible : Visibility.Collapsed;
 
         if (_displayMode != displayMode)
@@ -227,53 +224,23 @@ internal sealed partial class CapsuleContentView : UserControl
             return;
         }
 
-        // 余额类来源只有一个数字，用强调色区分于额度百分比。
-        if (CapsuleSummary.IsBalanceProvider(snapshot.Provider))
+        // 纯余额类来源只有一个数字，用强调色区分于双环形态。
+        if (!CapsuleSummary.UsesRingDisplay(snapshot.Provider))
         {
             CarouselRingHost.Visibility = Visibility.Collapsed;
             AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(snapshot.Provider));
             AiIconPath.Visibility = Visibility.Visible;
-            QuotaTierGroup.Visibility = Visibility.Collapsed;
             BalanceText.Text = CapsuleSummary.FormatAiSlot(snapshot);
             BalanceText.Visibility = Visibility.Visible;
             AiIconPath.SetResourceReference(Shape.FillProperty, AccentBrushKey);
             BalanceText.SetResourceReference(TextBlock.ForegroundProperty, AccentBrushKey);
         }
-        else if (_displayStyle == AiQuotaDisplayStyle.DualRing)
+        else
         {
             AiIconPath.Visibility = Visibility.Collapsed;
-            QuotaTierGroup.Visibility = Visibility.Collapsed;
             BalanceText.Visibility = Visibility.Collapsed;
             CarouselRingHost.Visibility = Visibility.Visible;
             ApplyRingVisual(CarouselRingGauge, CarouselRingIcon, AiSlot, snapshot.Provider, snapshot, now);
-        }
-        else
-        {
-            CarouselRingHost.Visibility = Visibility.Collapsed;
-            AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(snapshot.Provider));
-            AiIconPath.Visibility = Visibility.Visible;
-
-            IReadOnlyList<CapsuleQuotaTier> tiers = CapsuleSummary.FormatQuotaTiers(snapshot);
-            if (tiers.Count == 0)
-            {
-                // 有快照但没有可用百分比时只留占位，图标保持可见以标识来源。
-                QuotaTierGroup.Visibility = Visibility.Collapsed;
-                BalanceText.Text = snapshot.Succeeded ? CapsuleSummary.AiPlaceholder : CapsuleSummary.AiUnavailable;
-                BalanceText.Visibility = Visibility.Visible;
-                BalanceText.SetResourceReference(TextBlock.ForegroundProperty, SecondaryTextBrushKey);
-                AiIconPath.SetResourceReference(Shape.FillProperty, PrimaryTextBrushKey);
-            }
-            else
-            {
-                ApplyTiers(tiers);
-                BalanceText.Visibility = Visibility.Collapsed;
-                QuotaTierGroup.Visibility = Visibility.Visible;
-
-                // 平台图标跟随最紧一档的语义色。
-                AiIconPath.SetResourceReference(
-                    Shape.FillProperty,
-                    QuotaTonePalette.TextBrushKey(TightestTone(tiers)));
-            }
         }
 
         bool expired = snapshot.IsExpiredAt(now);
@@ -285,36 +252,11 @@ internal sealed partial class CapsuleContentView : UserControl
     {
         CarouselRingHost.Visibility = Visibility.Collapsed;
         AiIconPath.Visibility = Visibility.Collapsed;
-        QuotaTierGroup.Visibility = Visibility.Collapsed;
         BalanceText.Text = text;
         BalanceText.Visibility = Visibility.Visible;
         BalanceText.SetResourceReference(TextBlock.ForegroundProperty, SecondaryTextBrushKey);
         AiSlot.Opacity = 1.0;
         AiStaleDot.Visibility = Visibility.Hidden;
-    }
-
-    private void ApplyTiers(IReadOnlyList<CapsuleQuotaTier> tiers)
-    {
-        CapsuleQuotaTier first = tiers[0];
-        TierShortLabel.Text = first.Label;
-        TierShortValue.Text = first.Value;
-        TierShortValue.SetResourceReference(TextBlock.ForegroundProperty, QuotaTonePalette.TextBrushKey(first.Tone));
-
-        // 只有一个窗口时只显示该档。
-        bool hasSecond = tiers.Count > 1;
-        Visibility secondVisibility = hasSecond ? Visibility.Visible : Visibility.Collapsed;
-        TierSeparator.Visibility = secondVisibility;
-        TierWeeklyLabel.Visibility = secondVisibility;
-        TierWeeklyValue.Visibility = secondVisibility;
-
-        if (!hasSecond)
-        {
-            return;
-        }
-
-        TierWeeklyLabel.Text = tiers[1].Label;
-        TierWeeklyValue.Text = tiers[1].Value;
-        TierWeeklyValue.SetResourceReference(TextBlock.ForegroundProperty, QuotaTonePalette.TextBrushKey(tiers[1].Tone));
     }
 
     private void UpdateSpreadSlot(IReadOnlyList<QuotaSlotEntry> entries)
@@ -356,7 +298,7 @@ internal sealed partial class CapsuleContentView : UserControl
         for (int index = 0; index < entries.Count; index++)
         {
             QuotaSlotEntry entry = entries[index];
-            bool isBalance = CapsuleSummary.IsBalanceProvider(entry.Key.Provider);
+            bool isBalance = !CapsuleSummary.UsesRingDisplay(entry.Key.Provider);
             SpreadItem item = isBalance
                 ? CreateBalanceItem(entry.Key, entry.Badge)
                 : CreateRingItem(entry.Key, entry.Badge);
@@ -364,7 +306,7 @@ internal sealed partial class CapsuleContentView : UserControl
             double rightMargin = 0.0;
             if (index + 1 < entries.Count)
             {
-                bool nextIsBalance = CapsuleSummary.IsBalanceProvider(entries[index + 1].Key.Provider);
+                bool nextIsBalance = !CapsuleSummary.UsesRingDisplay(entries[index + 1].Key.Provider);
 
                 // 相邻双环 6 px、相邻余额 8 px、双环与余额相邻 10 px，与 CapsuleLayout 精确对齐。
                 rightMargin = nextIsBalance == isBalance
@@ -554,20 +496,22 @@ internal sealed partial class CapsuleContentView : UserControl
         AiQuotaSnapshot? snapshot,
         DateTimeOffset now)
     {
-        (double? outer, double? inner) = CapsuleSummary.RingUsedPercents(snapshot);
+        QuotaRingState ring = CapsuleSummary.ResolveRingState(kind, snapshot, now);
 
         if (gauge is not null)
         {
-            gauge.HasOuter = outer.HasValue;
-            gauge.HasInner = inner.HasValue;
-            gauge.OuterPercent = outer ?? 0.0;
-            gauge.InnerPercent = inner ?? 0.0;
+            gauge.HasOuter = ring.HasOuter;
+            gauge.HasInner = ring.HasInner;
+            gauge.OuterPercent = ring.OuterPercent ?? 0.0;
+            gauge.InnerPercent = ring.InnerPercent ?? 0.0;
+            gauge.OuterColorRole = ring.OuterColor;
+            gauge.InnerColorRole = ring.InnerColor;
         }
 
         if (icon is not null)
         {
             icon.Data = Geometry.Parse(ProviderIcons.Of(kind));
-            icon.SetResourceReference(Shape.FillProperty, TightestRingBrushKey(outer, inner));
+            icon.SetResourceReference(Shape.FillProperty, RingIconBrushKey(ring));
         }
 
         tooltipTarget.ToolTip = snapshot is null
@@ -615,6 +559,26 @@ internal sealed partial class CapsuleContentView : UserControl
         return builder.ToString();
     }
 
+    private static string RingIconBrushKey(QuotaRingState ring)
+    {
+        if (!ring.HasAny)
+        {
+            return PrimaryTextBrushKey;
+        }
+
+        if (ring.OuterColor == QuotaRingColorRole.Info || ring.InnerColor == QuotaRingColorRole.Info)
+        {
+            return QuotaTonePalette.InfoTextBrushKey;
+        }
+
+        if (ring.OuterColor == QuotaRingColorRole.Caution || ring.InnerColor == QuotaRingColorRole.Caution)
+        {
+            return "QuotaToneCautionTextBrush";
+        }
+
+        return TightestRingBrushKey(ring.OuterPercent, ring.InnerPercent);
+    }
+
     private static string TightestRingBrushKey(double? outer, double? inner)
     {
         if (!outer.HasValue && !inner.HasValue)
@@ -639,21 +603,6 @@ internal sealed partial class CapsuleContentView : UserControl
         }
 
         return QuotaTonePalette.TextBrushKey(tone);
-    }
-
-    private static QuotaUsageTone TightestTone(IReadOnlyList<CapsuleQuotaTier> tiers)
-    {
-        QuotaUsageTone tone = QuotaUsageTone.Success;
-
-        foreach (CapsuleQuotaTier tier in tiers)
-        {
-            if (tier.Tone > tone)
-            {
-                tone = tier.Tone;
-            }
-        }
-
-        return tone;
     }
 
     // 城市取末级地名，过期补缓存时间。

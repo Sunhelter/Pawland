@@ -367,9 +367,7 @@ internal sealed class AppShellController : IDisposable
         bool quota = _settings.Island.IsAiQuotaShownOnIsland;
 
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        AiQuotaCapsuleDisplayMode displayMode = aiQuota.DisplayStyle == AiQuotaDisplayStyle.Numeric
-            ? AiQuotaCapsuleDisplayMode.SingleCarousel
-            : aiQuota.CapsuleDisplayMode;
+        AiQuotaCapsuleDisplayMode displayMode = aiQuota.CapsuleDisplayMode;
 
         IReadOnlyList<QuotaEntryKey> enabledEntries = quota
             ? aiQuota.ResolveOrderedEntries(enabledOnly: true)
@@ -378,14 +376,14 @@ internal sealed class AppShellController : IDisposable
         var isBalanceItems = new bool[enabledEntries.Count];
         for (int index = 0; index < enabledEntries.Count; index++)
         {
-            isBalanceItems[index] = CapsuleSummary.IsBalanceProvider(enabledEntries[index].Provider);
+            isBalanceItems[index] = !CapsuleSummary.UsesRingDisplay(enabledEntries[index].Provider);
         }
 
         // 两块宿主都刷，自动切换形态时不会先闪一帧旧尺寸。
         IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
         foreach (IIslandCapsuleHost host in hosts)
         {
-            host.ApplyLayout(weather, quota, displayMode, aiQuota.DisplayStyle, isBalanceItems);
+            host.ApplyLayout(weather, quota, displayMode, isBalanceItems);
             host.ApplyDockEdge(_dockEdge);
         }
     }
@@ -542,7 +540,6 @@ internal sealed class AppShellController : IDisposable
             _settings.Island.IsAiQuotaShownOnIsland,
             aiConfigured,
             DateTimeOffset.Now,
-            aiQuota.DisplayStyle,
             aiQuota.GetEffectiveEntryLabel);
         model.SetRefreshing(_capsules.IsRefreshing);
 

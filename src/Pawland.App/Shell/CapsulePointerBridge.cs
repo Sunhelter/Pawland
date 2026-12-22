@@ -45,7 +45,6 @@ internal interface IIslandCapsuleHost
         bool weatherEnabled,
         bool quotaEnabled,
         AiQuotaCapsuleDisplayMode displayMode,
-        AiQuotaDisplayStyle displayStyle,
         IReadOnlyList<bool> isBalanceItems);
 
     void ApplyDockEdge(IslandDockEdge edge);
