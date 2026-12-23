@@ -380,14 +380,17 @@ public static class CapsuleSummary
     /// <summary>
     /// 生成迷你双环悬停提示文案
     /// </summary>
-    public static string FormatQuotaRingTooltip(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
+    public static string FormatQuotaRingTooltip(
+        AiQuotaSnapshot? snapshot,
+        DateTimeOffset? now = null,
+        string? accountDisplay = null)
     {
         if (snapshot is null)
         {
             return string.Empty;
         }
 
-        string name = SnapshotDisplayName(snapshot);
+        string name = SnapshotDisplayName(snapshot, accountDisplay);
         if (!snapshot.Succeeded && snapshot.Windows.Count == 0)
         {
             return FormatFailureTooltip(name, snapshot);
@@ -425,14 +428,17 @@ public static class CapsuleSummary
     /// <summary>
     /// 生成槽位悬停提示文案
     /// </summary>
-    public static string FormatAiTooltip(AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
+    public static string FormatAiTooltip(
+        AiQuotaSnapshot? snapshot,
+        DateTimeOffset? now = null,
+        string? accountDisplay = null)
     {
         if (snapshot is null)
         {
             return string.Empty;
         }
 
-        string name = SnapshotDisplayName(snapshot);
+        string name = SnapshotDisplayName(snapshot, accountDisplay);
         if (!snapshot.Succeeded && snapshot.Windows.Count == 0)
         {
             return FormatFailureTooltip(name, snapshot);
@@ -483,12 +489,14 @@ public static class CapsuleSummary
         };
     }
 
-    private static string SnapshotDisplayName(AiQuotaSnapshot snapshot)
+    private static string SnapshotDisplayName(AiQuotaSnapshot snapshot, string? accountDisplay = null)
     {
         string baseName = string.IsNullOrWhiteSpace(snapshot.DisplayName)
             ? DisplayNameOf(snapshot.Provider)
             : snapshot.DisplayName.Trim();
-        string label = snapshot.AccountLabel?.Trim() ?? string.Empty;
+        string label = !string.IsNullOrWhiteSpace(accountDisplay)
+            ? accountDisplay.Trim()
+            : snapshot.AccountLabel?.Trim() ?? string.Empty;
 
         return label.Length == 0 ? baseName : string.Concat(baseName, " · ", label);
     }

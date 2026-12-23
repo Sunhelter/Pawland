@@ -94,7 +94,18 @@
                                       Height="10"
                                       HorizontalAlignment="Center"
                                       VerticalAlignment="Center"
+                                      Fill="{DynamicResource TextFillColorPrimaryBrush}"
                                       Stretch="Uniform" />
+                                <Ellipse x:Name="CarouselRingStaleDot"
+                                         Width="7"
+                                         Height="7"
+                                         HorizontalAlignment="Left"
+                                         VerticalAlignment="Top"
+                                         Fill="{DynamicResource CapsuleStaleDotBrush}"
+                                         IsHitTestVisible="False"
+                                         Stroke="{DynamicResource CapsuleSurfaceTintBrush}"
+                                         StrokeThickness="1"
+                                         Visibility="Collapsed" />
                             </Grid>
                             <Path x:Name="AiIconPath"
                                   Width="14"

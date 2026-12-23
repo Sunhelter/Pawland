@@ -2,9 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
-using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
-using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using WeatherKind = Pawland.Core.Capsules.WeatherCondition;
 
@@ -34,11 +32,9 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     private string _precipitationValue = CapsuleSummary.MetricPlaceholder;
     private string _windValue = CapsuleSummary.MetricPlaceholder;
     private string _humidityValue = CapsuleSummary.MetricPlaceholder;
-    private IReadOnlyList<BentoCardModel> _bentoItems = [];
     private bool _sourcesEmptyVisible;
-    private bool _sourcesLoadingVisible;
     private string _updatedText = string.Empty;
-    private bool _updatedTextVisible;
+    private string _refreshToolTip = "刷新";
     private bool _isRefreshing;
     private string _refreshButtonText = "刷新";
     private bool _refreshEnabled = true;
@@ -141,34 +137,16 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         private set => SetProperty(ref _humidityValue, value);
     }
 
-    public IReadOnlyList<BentoCardModel> BentoItems
-    {
-        get => _bentoItems;
-        private set => SetProperty(ref _bentoItems, value);
-    }
-
     public bool SourcesEmptyVisible
     {
         get => _sourcesEmptyVisible;
         private set => SetProperty(ref _sourcesEmptyVisible, value);
     }
 
-    public bool SourcesLoadingVisible
+    public string RefreshToolTip
     {
-        get => _sourcesLoadingVisible;
-        private set => SetProperty(ref _sourcesLoadingVisible, value);
-    }
-
-    public string UpdatedText
-    {
-        get => _updatedText;
-        private set => SetProperty(ref _updatedText, value);
-    }
-
-    public bool UpdatedTextVisible
-    {
-        get => _updatedTextVisible;
-        private set => SetProperty(ref _updatedTextVisible, value);
+        get => _refreshToolTip;
+        private set => SetProperty(ref _refreshToolTip, value);
     }
 
     public bool IsRefreshing
@@ -195,8 +173,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         bool weatherEnabled,
         bool quotaEnabled,
         bool aiSourcesConfigured,
-        DateTimeOffset now,
-        Func<QuotaEntryKey, string>? resolveAlias = null)
+        DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(snapshots);
 
@@ -207,14 +184,9 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
 
         UpdateWeather(weather, now);
 
-        BentoItems = quotaEnabled ? BuildBento(snapshots, now, resolveAlias) : [];
-
-        // 没配来源引导去设置，配了未回来说明正在采集。
         SourcesEmptyVisible = quotaEnabled && !aiSourcesConfigured;
-        SourcesLoadingVisible = quotaEnabled && aiSourcesConfigured && BentoItems.Count == 0;
-        string updatedText = BuildUpdatedText(weatherEnabled ? weather : null, quotaEnabled ? snapshots : [], now);
-        UpdatedText = updatedText;
-        UpdatedTextVisible = updatedText.Length > 0;
+        _updatedText = BuildUpdatedText(weatherEnabled ? weather : null, quotaEnabled ? snapshots : [], now);
+        UpdateRefreshToolTip();
     }
 
     /// <summary>
@@ -225,6 +197,14 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         IsRefreshing = refreshing;
         RefreshEnabled = !refreshing;
         RefreshButtonText = refreshing ? "刷新中…" : "刷新";
+        UpdateRefreshToolTip();
+    }
+
+    private void UpdateRefreshToolTip()
+    {
+        RefreshToolTip = _isRefreshing
+            ? "刷新中…"
+            : _updatedText.Length > 0 ? $"刷新（{_updatedText}）" : "刷新";
     }
 
     private void UpdateWeather(WeatherSnapshot? weather, DateTimeOffset now)
@@ -285,238 +265,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         }
 
         return hasLow ? $"最低 {CapsuleSummary.FormatTemperature(weather.TodayLowCelsius)}" : string.Empty;
-    }
-
-    // 直接保留服务层已按自定义顺序排列且按条目隔离的快照列表，跨度与卡片内容同源生成。
-    private static List<BentoCardModel> BuildBento(
-        IReadOnlyList<AiQuotaSnapshot> snapshots,
-        DateTimeOffset now,
-        Func<QuotaEntryKey, string>? resolveAlias)
-    {
-        var ordered = new List<AiQuotaSnapshot>(snapshots.Count);
-        var balanceFlags = new List<bool>(snapshots.Count);
-        var seen = new HashSet<QuotaEntryKey>();
-
-        foreach (AiQuotaSnapshot snapshot in snapshots)
-        {
-            if (snapshot is null || !seen.Add(snapshot.EntryKey))
-            {
-                continue;
-            }
-
-            ordered.Add(snapshot);
-            balanceFlags.Add(!CapsuleSummary.UsesRingDisplay(snapshot.Provider));
-        }
-
-        if (ordered.Count == 0)
-        {
-            return [];
-        }
-
-        int[] spans = BentoLayout.ComputeSpans(balanceFlags);
-        var cards = new List<BentoCardModel>(ordered.Count);
-
-        for (int index = 0; index < ordered.Count; index++)
-        {
-            AiQuotaSnapshot snapshot = ordered[index];
-            cards.Add(balanceFlags[index]
-                ? BuildBalanceCard(snapshot, spans[index], now, resolveAlias)
-                : BuildQuotaCard(snapshot, spans[index], now, resolveAlias));
-        }
-
-        return cards;
-    }
-
-    // 百分比来源外环短周期、内环每周（带时间刻度）；积分与余额桶来源外环即将过期、内环剩余总量。
-    private static BentoCardModel BuildQuotaCard(
-        AiQuotaSnapshot snapshot,
-        int span,
-        DateTimeOffset now,
-        Func<QuotaEntryKey, string>? resolveAlias)
-    {
-        QuotaRingState ring = CapsuleSummary.ResolveRingState(snapshot.Provider, snapshot, now);
-        bool expired = snapshot.IsExpiredAt(now);
-
-        string percentText;
-        string detailText = string.Empty;
-        bool detailIsCaution = false;
-
-        if (CapsuleSummary.IsCreditBucketRingProvider(snapshot.Provider))
-        {
-            BalanceSummary? summary = CapsuleSummary.ResolveBalanceSummary(snapshot);
-            percentText = summary is BalanceSummary balance
-                ? CapsuleSummary.FormatAmount(balance.Amount, balance.Unit)
-                : FormatRingPercent(ring);
-            (detailText, detailIsCaution) = ResolveBalanceDetail(snapshot, summary, now);
-        }
-        else
-        {
-            percentText = FormatRingPercent(ring);
-        }
-
-        return new BentoCardModel
-        {
-            Span = span,
-            IsQuota = true,
-            Icon = Geometry.Parse(ProviderIcons.Of(snapshot.Provider)),
-            Title = TitleOf(snapshot),
-            Alias = AliasOf(snapshot, resolveAlias),
-            HasOuter = ring.HasOuter,
-            OuterPercent = ring.OuterPercent ?? 0.0,
-            OuterPacePercent = ring.OuterPacePercent,
-            OuterColorRole = ring.OuterColor,
-            HasInner = ring.HasInner,
-            InnerPercent = ring.InnerPercent ?? 0.0,
-            InnerPacePercent = ring.InnerPacePercent,
-            InnerColorRole = ring.InnerColor,
-            PercentText = percentText,
-            DetailText = detailText,
-            DetailIsCaution = detailIsCaution,
-            Status = BuildSourceStatus(snapshot, now),
-            CardOpacity = expired ? StaleOpacity : 1.0,
-            ToolTip = CapsuleSummary.FormatQuotaRingTooltip(snapshot, now),
-        };
-    }
-
-    // 主指标通过统一摘要提取，避免分项首位为 0 时掩盖总可用积分。
-    private static BentoCardModel BuildBalanceCard(
-        AiQuotaSnapshot snapshot,
-        int span,
-        DateTimeOffset now,
-        Func<QuotaEntryKey, string>? resolveAlias)
-    {
-        BalanceSummary? summary = CapsuleSummary.ResolveBalanceSummary(snapshot);
-        bool expired = snapshot.IsExpiredAt(now);
-        (string detailText, bool detailIsCaution) = ResolveBalanceDetail(snapshot, summary, now);
-
-        return new BentoCardModel
-        {
-            Span = span,
-            IsBalance = true,
-            Icon = Geometry.Parse(ProviderIcons.Of(snapshot.Provider)),
-            Title = TitleOf(snapshot),
-            Alias = AliasOf(snapshot, resolveAlias),
-            ValueText = summary is BalanceSummary value
-                ? CapsuleSummary.FormatAmount(value.Amount, value.Unit)
-                : CapsuleSummary.AiPlaceholder,
-            ValueLabel = summary is BalanceSummary info ? info.Label : "账户余额",
-            DetailText = detailText,
-            DetailIsCaution = detailIsCaution,
-            Status = BuildSourceStatus(snapshot, now),
-            CardOpacity = expired ? StaleOpacity : 1.0,
-            ToolTip = CapsuleSummary.FormatAiTooltip(snapshot, now),
-        };
-    }
-
-    private static (string Text, bool IsCaution) ResolveBalanceDetail(
-        AiQuotaSnapshot snapshot,
-        BalanceSummary? summary,
-        DateTimeOffset now)
-    {
-        if (summary is BalanceSummary detailInfo && detailInfo.ExpiringSoonAmount is double expiring)
-        {
-            return (
-                string.Concat("7 天内过期：", CapsuleSummary.FormatAmount(expiring, detailInfo.Unit)),
-                expiring > 0.0);
-        }
-
-        IReadOnlyList<QuotaWindow> windows = snapshot.VisibleWindows();
-        if (snapshot.Provider == AiQuotaProviderKind.GoogleFlowWeb)
-        {
-            foreach (QuotaWindow window in windows)
-            {
-                if (window?.RemainingAmount is double remaining && double.IsFinite(remaining))
-                {
-                    return (QuotaDetailRows.FormatResetOrExpiryCompact(window, now), false);
-                }
-            }
-
-            return (string.Empty, false);
-        }
-
-        if (snapshot.Provider == AiQuotaProviderKind.AiStudioBillingWeb)
-        {
-            bool showingSpend = summary is BalanceSummary info
-                && string.Equals(info.Label, AiStudioBillingWebQuotaProvider.MonthlySpendLabel, StringComparison.Ordinal);
-
-            if (!showingSpend)
-            {
-                foreach (QuotaWindow window in windows)
-                {
-                    if (window is not null
-                        && string.Equals(window.Label, AiStudioBillingWebQuotaProvider.MonthlySpendLabel, StringComparison.Ordinal)
-                        && window.UsedAmount is double spend
-                        && double.IsFinite(spend))
-                    {
-                        return (
-                            string.Concat(
-                                AiStudioBillingWebQuotaProvider.MonthlySpendLabel,
-                                " ",
-                                CapsuleSummary.FormatAmount(spend, window.Unit)),
-                            false);
-                    }
-                }
-            }
-
-            foreach (QuotaWindow window in windows)
-            {
-                if (window?.RemainingAmount is double remaining && double.IsFinite(remaining))
-                {
-                    string expiry = QuotaDetailRows.FormatWindowCountdown(window, now);
-                    bool caution = window.ResetsAt is DateTimeOffset expiresAt
-                        && expiresAt > now
-                        && expiresAt - now <= TimeSpan.FromDays(7);
-                    return (expiry, caution);
-                }
-            }
-        }
-
-        return (string.Empty, false);
-    }
-
-    // 两档并列展示，缺失的一档不占位。
-    private static string FormatRingPercent(QuotaRingState ring)
-    {
-        if (!ring.HasOuter)
-        {
-            return ring.HasInner ? CapsuleSummary.FormatPercent(ring.InnerPercent) : CapsuleSummary.PercentPlaceholder;
-        }
-
-        if (!ring.HasInner)
-        {
-            return CapsuleSummary.FormatPercent(ring.OuterPercent);
-        }
-
-        return string.Concat(
-            CapsuleSummary.FormatPercent(ring.OuterPercent),
-            " · ",
-            CapsuleSummary.FormatPercent(ring.InnerPercent));
-    }
-
-    // 整体失败优先说明失败；未过期展示相对更新时间，过期则展示具体缓存时刻。
-    private static string BuildSourceStatus(AiQuotaSnapshot snapshot, DateTimeOffset now)
-    {
-        if (snapshot.Succeeded)
-        {
-            bool expired = snapshot.IsExpiredAt(now);
-            if (!expired && string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
-            {
-                return snapshot.FetchedAt == default
-                    ? string.Empty
-                    : AiQuotaSettingsText.FormatFreshUpdateText(snapshot.FetchedAt, now);
-            }
-
-            return StatusText(snapshot.FetchedAt, expired, snapshot.ErrorMessage, now, markExpired: true);
-        }
-
-        if (!string.IsNullOrWhiteSpace(snapshot.ErrorMessage))
-        {
-            return snapshot.ErrorMessage!;
-        }
-
-        return snapshot.FetchedAt != default
-            ? $"同步失败（缓存于 {FormatTime(snapshot.FetchedAt, now)}），请稍后重试。"
-            : "同步失败，请稍后重试。";
     }
 
     // 提示带上次更新时间，避免误认新数据。
@@ -603,27 +351,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             : AiQuotaSettingsText.FormatFreshUpdateText(at, now);
     }
 
-    // 无显示名时回落到标准名称。
-    private static string TitleOf(AiQuotaSnapshot snapshot)
-        => string.IsNullOrWhiteSpace(snapshot.DisplayName)
-            ? CapsuleSummary.DisplayNameOf(snapshot.Provider)
-            : snapshot.DisplayName;
-
-    // 账号备注为空时不占卡片空间；多账号未填备注时回退至配置层生成的区分标识。
-    private static string AliasOf(AiQuotaSnapshot snapshot, Func<QuotaEntryKey, string>? resolveAlias)
-    {
-        if (resolveAlias is not null)
-        {
-            string resolved = resolveAlias(snapshot.EntryKey);
-            if (!string.IsNullOrWhiteSpace(resolved))
-            {
-                return resolved.Trim();
-            }
-        }
-
-        return string.IsNullOrWhiteSpace(snapshot.AccountLabel) ? string.Empty : snapshot.AccountLabel.Trim();
-    }
-
     private static string FormatTime(DateTimeOffset at, DateTimeOffset now)
         => at == default ? "--:--" : AiQuotaSettingsText.FormatTimestamp(at, now);
 
@@ -640,60 +367,4 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         field = value;
         OnPropertyChanged(propertyName);
     }
-}
-
-/// <summary>
-/// Bento 积木卡片数据
-/// </summary>
-internal sealed class BentoCardModel
-{
-    public int Span { get; init; } = BentoLayout.DefaultSpan;
-
-    public bool IsQuota { get; init; }
-
-    public bool IsBalance { get; init; }
-
-    public Geometry? Icon { get; init; }
-
-    public string Title { get; init; } = string.Empty;
-
-    public string Alias { get; init; } = string.Empty;
-
-    public bool HasAlias => Alias.Length > 0;
-
-    public bool HasOuter { get; init; }
-
-    public double OuterPercent { get; init; }
-
-    public double? OuterPacePercent { get; init; }
-
-    public QuotaRingColorRole OuterColorRole { get; init; } = QuotaRingColorRole.Semantic;
-
-    public bool HasInner { get; init; }
-
-    public double InnerPercent { get; init; }
-
-    public double? InnerPacePercent { get; init; }
-
-    public QuotaRingColorRole InnerColorRole { get; init; } = QuotaRingColorRole.Semantic;
-
-    public string PercentText { get; init; } = CapsuleSummary.PercentPlaceholder;
-
-    public string ValueText { get; init; } = CapsuleSummary.AiPlaceholder;
-
-    public string ValueLabel { get; init; } = string.Empty;
-
-    public string DetailText { get; init; } = string.Empty;
-
-    public bool HasDetailText => DetailText.Length > 0;
-
-    public bool DetailIsCaution { get; init; }
-
-    public string Status { get; init; } = string.Empty;
-
-    public bool HasStatus => Status.Length > 0;
-
-    public double CardOpacity { get; init; } = 1.0;
-
-    public string ToolTip { get; init; } = string.Empty;
 }

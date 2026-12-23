@@ -93,7 +93,7 @@ public sealed class UserscriptQuotaIngestorTests
         AiQuotaSnapshot snapshot = Assert.IsType<AiQuotaSnapshot>(result.Snapshot);
         Assert.Equal(AiQuotaProviderKind.GeminiWeb, snapshot.Provider);
         Assert.Equal("AI Pro", snapshot.PlanName);
-        Assert.Equal("de***@gmail.com", snapshot.AccountLabel);
+        Assert.Equal("demo.user@gmail.com", snapshot.AccountLabel);
         Assert.Equal(2, snapshot.Windows.Count);
         Assert.Equal(93.0, snapshot.Windows[0].RemainingPercent!.Value, 6);
         Assert.Equal(Now, snapshot.FetchedAt);

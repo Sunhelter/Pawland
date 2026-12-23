@@ -96,7 +96,7 @@ public sealed class AiQuotaCarouselState
             }
 
             QuotaEntryKey key = snapshot.EntryKey;
-            if (_settings.IsEntryEnabled(key) && !eligible.Contains(key))
+            if (_settings.IsEntryVisibleOnIsland(key) && !eligible.Contains(key))
             {
                 eligible.Add(key);
             }

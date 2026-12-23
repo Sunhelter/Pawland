@@ -173,7 +173,7 @@
 
 ## 5. 提交前自查清单
 
-- [ ] **构建与测试全绿**：`dotnet build Pawland.sln -c Release` 与 `dotnet test` 全部通过且 **0 Warning(s)**；修改用户脚本时已递增 `@version` 并通过 `node --check`；涉及 UI 展示或交互的改动已完成签名 MSIX 打包并实机验证。
+- [ ] **构建与测试全绿**：`dotnet build Pawland.sln -c Release` 与 `dotnet test` 0 警告通过；改脚本过 `node --check`；改 UI 已打签名 MSIX 并经真机验证。
 - [ ] **工程红线无违例**：未覆盖 Fluent 2 隐式样式、未每帧修改窗口尺寸、非激活与穿透标志齐全、动画与定时器静止时完全停摆、`Pawland.Core` 无平台依赖、`Pawland.Native` 无中文 UI 文案。
 - [ ] **XML 注释规范统一**：仅用于类型与非显而易见的公开成员，全部采用标准三行无句号短标签；无单行或超三行 `<summary>`、无 `<remarks>` / `<para>` / `<param>` / `<returns>` / `<value>` / `<inheritdoc />`、无私有成员 XML 注释、无 `/// </summary>` 与声明间夹插 `//`，且未留死代码或未用 `using`。
 - [ ] **注释干净客观**：源码注释中无 `ADR-XXXX` 锚点，无 `Phase` / `PR` / `去 CDP` / `旧版` 等历史过程叙事，无口语词，全仓注释均使用 `「」` 引号（0 处弯引号 `“”` / `‘’`）。

@@ -24,6 +24,32 @@ internal sealed partial class QuotaRingIcon : UserControl
     }
 
     /// <summary>
+    /// 切换为灵动岛精简尺寸
+    /// </summary>
+    public void SetCompact(bool compact)
+    {
+        double size = compact ? 36.0 : 44.0;
+        Width = size;
+        Height = size;
+        RingGauge.Width = size;
+        RingGauge.Height = size;
+        RingGauge.RingThickness = compact ? 3.0 : 3.4;
+        RingBrandIcon.Width = compact ? 13.0 : 16.0;
+        RingBrandIcon.Height = compact ? 13.0 : 16.0;
+
+        CircleHost.Width = size;
+        CircleHost.Height = size;
+        CircleHost.CornerRadius = new CornerRadius(size / 2.0);
+        CircleBrandIcon.Width = compact ? 16.0 : 20.0;
+        CircleBrandIcon.Height = compact ? 16.0 : 20.0;
+
+        AvatarBadge.Width = compact ? 15.0 : 20.0;
+        AvatarBadge.Height = compact ? 15.0 : 20.0;
+        AvatarBadge.Margin = compact ? new Thickness(0, 0, -1, -1) : new Thickness(0, 0, -2, -2);
+        AvatarBadge.StrokeThickness = compact ? 1.5 : 2.0;
+    }
+
+    /// <summary>
     /// 按当前来源快照与头像信息刷新图标状态
     /// </summary>
     public void Update(

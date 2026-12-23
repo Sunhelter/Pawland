@@ -4,6 +4,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
 using Pawland.App.Capsules;
 using Pawland.App.Diagnostics;
 using Pawland.App.Shell;
@@ -19,7 +21,14 @@ namespace Pawland.App.SettingsUi;
 /// </summary>
 internal sealed partial class ProviderCard : UserControl
 {
-    private readonly SettingsSession _session;
+    private static readonly Geometry EyeVisibleGeometry = CreateFrozenGeometry(
+        "M2,12 C4.8,7.2 8.2,5 12,5 C15.8,5 19.2,7.2 22,12 C19.2,16.8 15.8,19 12,19 C8.2,19 4.8,16.8 2,12 Z M12,9 A3,3 0 1 1 12,15 A3,3 0 1 1 12,9 Z");
+
+    private static readonly Geometry EyeHiddenGeometry = CreateFrozenGeometry(
+        "M3,3 L21,21 M10.6,5.2 C11.1,5.07 11.5,5 12,5 C15.8,5 19.2,7.2 22,12 C21.1,13.6 20,14.9 18.8,16 M14.1,14.1 A3,3 0 0 1 9.9,9.9 M16.6,17.4 C15.2,18.4 13.7,19 12,19 C8.2,19 4.8,16.8 2,12 C3.4,9.6 5.2,7.7 7.2,6.5");
+
+    private readonly IProviderCardHost _host;
+    private readonly bool _compactFlyout;
     private readonly QuotaEntryKey _entryKey;
     private readonly BridgeCountdownTimer _countdown;
 
@@ -31,29 +40,43 @@ internal sealed partial class ProviderCard : UserControl
     private bool _expanded;
 
     public ProviderCard(QuotaEntryKey entryKey, SettingsSession session)
+        : this(entryKey, new SettingsSessionCardHost(session ?? throw new ArgumentNullException(nameof(session))), compactFlyout: false)
     {
-        ArgumentNullException.ThrowIfNull(session);
+    }
+
+    public ProviderCard(QuotaEntryKey entryKey, IProviderCardHost host, bool compactFlyout = false)
+    {
+        ArgumentNullException.ThrowIfNull(host);
 
         InitializeComponent();
 
         _entryKey = QuotaEntryKey.Create(entryKey.AccountId, entryKey.Provider);
-        _session = session;
+        _host = host;
+        _compactFlyout = compactFlyout;
         _countdown = new BridgeCountdownTimer(
             RefreshButton,
-            () => _session.IsClosed,
+            () => _host.IsClosed,
             () => IsPending,
             BuildQueueButtonText,
             UpdateActionState);
 
         NameText.Text = AiQuotaSettingsText.ProviderName(_entryKey.Provider);
-        ApplyRoleVisibility();
-        QuotaDetailRows.ApplyExpanded(DetailPanel, ExpandGlyph, ExpandButton, _expanded);
+
+        if (_compactFlyout)
+        {
+            ApplyCompactFlyoutLayout();
+        }
+        else
+        {
+            ApplyRoleVisibility();
+            QuotaDetailRows.ApplyExpanded(DetailPanel, ExpandGlyph, ExpandButton, _expanded);
+        }
 
         Refresh();
         _loading = false;
     }
 
-    internal event EventHandler? EnabledChanged;
+    internal event EventHandler? IslandVisibilityChanged;
 
     internal event EventHandler? AccountRemoved;
 
@@ -71,7 +94,7 @@ internal sealed partial class ProviderCard : UserControl
     {
         get
         {
-            if (_pendingRevision is not long baseline || _session.Coordinator is not { } coordinator)
+            if (_pendingRevision is not long baseline || _host.Coordinator is not { } coordinator)
             {
                 return false;
             }
@@ -125,16 +148,20 @@ internal sealed partial class ProviderCard : UserControl
         bool wasLoading = _loading;
         _loading = true;
 
-        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        AiQuotaSettings quota = _host.Quota;
         QuotaAccountConfig? account = quota.FindAccountForEntry(_entryKey);
         bool enabled = quota.IsEntryEnabled(_entryKey);
 
-        ApplyRoleVisibility();
-        EnableCheck.IsChecked = enabled;
+        if (!_compactFlyout)
+        {
+            ApplyRoleVisibility();
+        }
+
+        UpdateIslandVisibilityButton(quota, enabled);
         NameText.Text = AiQuotaSettingsText.ProviderName(_entryKey.Provider);
 
         // 不按开关过滤快照，关闭后仍保留上次数据供过期样式展示。
-        AiQuotaSnapshot? snapshot = _session.Coordinator?.FindSnapshot(_entryKey);
+        AiQuotaSnapshot? snapshot = _host.Coordinator?.FindSnapshot(_entryKey);
         DateTimeOffset now = DateTimeOffset.Now;
         bool hasSyncError = AiQuotaSettingsText.HasSyncError(snapshot);
         bool expired = snapshot is not null && (!snapshot.Succeeded || snapshot.IsExpiredAt(now));
@@ -147,12 +174,22 @@ internal sealed partial class ProviderCard : UserControl
             snapshot,
             account?.AvatarUrl,
             account?.GoogleEmail,
-            _session.Composition?.Avatars,
+            _host.Avatars,
             now);
 
         UpdateSummary(snapshot, enabled, hasSyncError, expired, now);
 
-        UpdatedText.Text = BuildSyncFooter(account, snapshot, now);
+        double baseOpacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity;
+        RingIcon.Opacity = baseOpacity;
+        RingSummaryText.Opacity = baseOpacity;
+
+        if (_compactFlyout)
+        {
+            _loading = wasLoading;
+            return;
+        }
+
+        UpdatedText.Text = BuildSyncFooter(snapshot, now);
         UpdatedText.SetResourceReference(
             TextBlock.ForegroundProperty,
             enabled && (expired || hasSyncError) ? "QuotaToneCautionTextBrush" : "TextFillColorSecondaryBrush");
@@ -160,9 +197,6 @@ internal sealed partial class ProviderCard : UserControl
         UpdateErrorBanner(snapshot, enabled, hasSyncError);
         PublishNotice(enabled ? BuildNotice(snapshot, now) : string.Empty);
 
-        double baseOpacity = enabled ? 1.0 : QuotaDetailRows.PausedOpacity;
-        RingIcon.Opacity = baseOpacity;
-        RingSummaryText.Opacity = baseOpacity;
         UpdatedText.Opacity = baseOpacity;
         QuotaPanel.Opacity = !enabled ? QuotaDetailRows.PausedOpacity : expired || hasSyncError ? 0.72 : 1.0;
 
@@ -202,15 +236,86 @@ internal sealed partial class ProviderCard : UserControl
         QuotaPanel.Children.Clear();
     }
 
+    private void ApplyCompactFlyoutLayout()
+    {
+        CardBorder.Margin = new Thickness(0, 0, 0, 5);
+        HeaderRow.Padding = new Thickness(6, 6, 4, 6);
+        HeaderRow.MinHeight = 0;
+
+        DragHandle.Width = 12;
+        DragHandle.Height = 28;
+        DragHandle.Margin = new Thickness(-2, 0, 3, 0);
+
+        RingIcon.SetCompact(true);
+
+        SummaryColumn.Margin = new Thickness(7, 0, 2, 0);
+        NameText.FontSize = 12;
+        NameText.Margin = new Thickness(0, 0, 4, 0);
+
+        AccountBadge.Margin = new Thickness(0, 0, 4, 0);
+        AccountBadge.Padding = new Thickness(4, 0.5, 4, 0.5);
+        AccountBadgeText.FontSize = 10;
+        AccountBadgeText.MaxWidth = 112;
+        AccountBadgeText.TextTrimming = TextTrimming.CharacterEllipsis;
+
+        PaceBadge.Margin = new Thickness(0);
+        PaceBadge.Padding = new Thickness(4, 0.5, 4, 0.5);
+        PaceBadgeText.FontSize = 9.5;
+
+        RingSummaryText.FontSize = 11;
+        RingSummaryText.Margin = new Thickness(0, 2, 0, 0);
+
+        IslandVisibilityButton.Width = 26;
+        IslandVisibilityButton.Height = 26;
+        IslandVisibilityGlyph.Width = 14;
+        IslandVisibilityGlyph.Height = 14;
+
+        ExpandButton.Visibility = Visibility.Collapsed;
+        ErrorBanner.Visibility = Visibility.Collapsed;
+        DetailPanel.Visibility = Visibility.Collapsed;
+    }
+
     private void ApplyRoleVisibility()
     {
         bool isApiProvider = IsApiProvider;
 
-        EnableCheck.Visibility = isApiProvider ? Visibility.Visible : Visibility.Collapsed;
         EditButton.Visibility = isApiProvider ? Visibility.Visible : Visibility.Collapsed;
         RefreshButton.Visibility = isApiProvider ? Visibility.Visible : Visibility.Collapsed;
         CredentialButton.Visibility = isApiProvider ? Visibility.Visible : Visibility.Collapsed;
         ManageInWebButton.Visibility = isApiProvider ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateIslandVisibilityButton(AiQuotaSettings quota, bool enabled)
+    {
+        if (!IsApiProvider && !enabled)
+        {
+            IslandVisibilityButton.IsEnabled = false;
+            IslandVisibilityGlyph.Data = EyeHiddenGeometry;
+            IslandVisibilityGlyph.SetResourceReference(Shape.StrokeProperty, "TextFillColorTertiaryBrush");
+            IslandVisibilityButton.ToolTip = "已在配置网页暂停同步，暂不在灵动岛显示";
+            return;
+        }
+
+        IslandVisibilityButton.IsEnabled = true;
+        bool visibleOnIsland = enabled && !quota.IsEntryHiddenOnIsland(_entryKey);
+        IslandVisibilityGlyph.Data = visibleOnIsland ? EyeVisibleGeometry : EyeHiddenGeometry;
+        IslandVisibilityGlyph.SetResourceReference(
+            Shape.StrokeProperty,
+            visibleOnIsland ? "TextFillColorPrimaryBrush" : "TextFillColorTertiaryBrush");
+        IslandVisibilityButton.ToolTip = visibleOnIsland
+            ? "正在灵动岛显示，点击隐藏"
+            : "已从灵动岛隐藏，点击在灵动岛显示";
+    }
+
+    private static Geometry CreateFrozenGeometry(string pathData)
+    {
+        Geometry geometry = Geometry.Parse(pathData);
+        if (geometry.CanFreeze)
+        {
+            geometry.Freeze();
+        }
+
+        return geometry;
     }
 
     private void UpdateAccountBadge(AiQuotaSettings quota)
@@ -344,17 +449,26 @@ internal sealed partial class ProviderCard : UserControl
 
             double used = Math.Clamp(QuotaUsage.UsedPercent(remaining) ?? 0.0, 0.0, 100.0);
             QuotaUsageTone tone = QuotaUsage.FromUsed(used);
+            string label = CapsuleSummary.CompactLabel(window);
 
-            AddInlineRun(RingSummaryText.Inlines, string.Concat(CapsuleSummary.CompactLabel(window), " "), "TextFillColorSecondaryBrush");
-            AddInlineRun(RingSummaryText.Inlines, CapsuleSummary.FormatPercent(used), QuotaTonePalette.TextBrushKey(tone), FontWeights.SemiBold);
+            AddInlineRun(
+                RingSummaryText.Inlines,
+                CapsuleSummary.FormatPercent(used),
+                QuotaTonePalette.TextBrushKey(tone),
+                FontWeights.SemiBold);
+            AddInlineRun(RingSummaryText.Inlines, " / ", "TextFillColorTertiaryBrush");
 
             if (QuotaCyclePace.ElapsedPercent(window, now) is double pace && double.IsFinite(pace))
             {
                 int roundedPace = (int)Math.Round(Math.Clamp(pace, 0.0, 100.0), MidpointRounding.AwayFromZero);
                 AddInlineRun(
                     RingSummaryText.Inlines,
-                    string.Create(CultureInfo.InvariantCulture, $"（时间 {roundedPace}%）"),
-                    "TextFillColorTertiaryBrush");
+                    string.Create(CultureInfo.InvariantCulture, $"{label} {roundedPace}%"),
+                    "TextFillColorSecondaryBrush");
+            }
+            else
+            {
+                AddInlineRun(RingSummaryText.Inlines, label, "TextFillColorSecondaryBrush");
             }
 
             count++;
@@ -655,37 +769,16 @@ internal sealed partial class ProviderCard : UserControl
         return null;
     }
 
-    private string BuildSyncFooter(QuotaAccountConfig? account, AiQuotaSnapshot? snapshot, DateTimeOffset now)
-    {
-        string baseFooter = AiQuotaSettingsText.FormatSyncFooter(
+    private string BuildSyncFooter(AiQuotaSnapshot? snapshot, DateTimeOffset now)
+        => AiQuotaSettingsText.FormatSyncFooter(
             _entryKey.Provider,
             snapshot,
             now,
-            _session.Coordinator?.BridgeServer?.SyncState.ClientKind);
-        if (!AiQuotaSettingsText.IsGoogleProvider(_entryKey.Provider) || account is null)
-        {
-            return baseFooter;
-        }
-
-        string email = account.GoogleEmail?.Trim() ?? string.Empty;
-        string label = account.Label?.Trim() ?? string.Empty;
-
-        if (email.Length > 0 && label.Length > 0)
-        {
-            return string.Concat(baseFooter, " · ", email, "（", label, "）");
-        }
-
-        if (email.Length > 0)
-        {
-            return string.Concat(baseFooter, " · ", email);
-        }
-
-        return label.Length > 0 ? string.Concat(baseFooter, " · ", label) : baseFooter;
-    }
+            _host.Coordinator?.BridgeServer?.SyncState.ClientKind);
 
     private void QueueBridgeRefresh()
     {
-        if (_session.Coordinator is not { } coordinator)
+        if (_host.Coordinator is not { } coordinator)
         {
             return;
         }
@@ -703,7 +796,7 @@ internal sealed partial class ProviderCard : UserControl
 
     private async Task RefreshCoreAsync()
     {
-        if (_session.Coordinator is not { } coordinator)
+        if (_host.Coordinator is not { } coordinator)
         {
             return;
         }
@@ -715,7 +808,7 @@ internal sealed partial class ProviderCard : UserControl
 
         try
         {
-            await coordinator.RefreshEntryAsync(_entryKey, _session.Token);
+            await coordinator.RefreshEntryAsync(_entryKey, _host.Token);
         }
         catch (OperationCanceledException)
         {
@@ -723,7 +816,7 @@ internal sealed partial class ProviderCard : UserControl
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_session.IsClosed)
+            if (!_host.IsClosed)
             {
                 PublishNotice($"刷新失败：{ex.Message}", force: true);
             }
@@ -733,7 +826,7 @@ internal sealed partial class ProviderCard : UserControl
             _refreshing = false;
             _pendingRevision = null;
 
-            if (!_session.IsClosed)
+            if (!_host.IsClosed)
             {
                 Refresh();
             }
@@ -772,6 +865,11 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnExpandClick(object sender, RoutedEventArgs e)
     {
+        if (_compactFlyout)
+        {
+            return;
+        }
+
         _expanded = !_expanded;
         QuotaDetailRows.ApplyExpanded(DetailPanel, ExpandGlyph, ExpandButton, _expanded);
     }
@@ -781,6 +879,11 @@ internal sealed partial class ProviderCard : UserControl
         if (SuppressNextClick)
         {
             SuppressNextClick = false;
+            return;
+        }
+
+        if (_compactFlyout)
+        {
             return;
         }
 
@@ -818,43 +921,61 @@ internal sealed partial class ProviderCard : UserControl
     {
         if (!IsApiProvider)
         {
-            ManageInWebButton.IsEnabled = _session.Coordinator?.BridgeSettingsUri is not null;
+            ManageInWebButton.IsEnabled = _host.Coordinator?.BridgeSettingsUri is not null;
             return;
         }
 
-        bool enabled = _session.Settings.Island.AiQuota.IsEntryEnabled(_entryKey);
+        bool enabled = _host.Quota.IsEntryEnabled(_entryKey);
         bool pending = IsPending;
 
         EditButton.IsEnabled = !_refreshing;
-        RefreshButton.IsEnabled = enabled && !_refreshing && !pending && _session.Coordinator is not null;
+        RefreshButton.IsEnabled = enabled && !_refreshing && !pending && _host.Coordinator is not null;
         RefreshButton.Content = _refreshing ? "刷新中…" : "立即刷新";
-        CredentialButton.IsEnabled = !_refreshing && _session.Composition is not null;
+        CredentialButton.IsEnabled = !_refreshing && _host.Session?.Composition is not null;
     }
 
     private string BuildQueueButtonText()
         => QuotaDetailRows.FormatQueueButtonText(
-            _session.Coordinator,
-            _session.Coordinator?.IsBridgeRefreshAwaitingPlan(_entryKey) == true);
+            _host.Coordinator,
+            _host.Coordinator?.IsBridgeRefreshAwaitingPlan(_entryKey) == true);
 
-    private void OnEnableChanged(object sender, RoutedEventArgs e)
+    private void OnIslandVisibilityClick(object sender, RoutedEventArgs e)
     {
         if (_loading)
         {
             return;
         }
 
-        bool enabled = EnableCheck.IsChecked == true;
+        AiQuotaSettings quota = _host.Quota;
+        bool enabled = quota.IsEntryEnabled(_entryKey);
+        bool triggerRefresh = false;
 
-        if (!_session.Settings.Island.AiQuota.SetEntryEnabled(_entryKey, enabled))
+        if (!IsApiProvider && !enabled)
         {
             return;
         }
 
-        _session.SaveAndApply();
-        Refresh();
-        EnabledChanged?.Invoke(this, EventArgs.Empty);
+        if (IsApiProvider && !enabled)
+        {
+            // 兼容旧版配置中已停用的 OpenCode Go 账号，点击眼睛恢复同步并显示。
+            quota.SetEntryEnabled(_entryKey, true);
+            quota.SetEntryHiddenOnIsland(_entryKey, false);
+            triggerRefresh = true;
+        }
+        else
+        {
+            bool nextHidden = !quota.IsEntryHiddenOnIsland(_entryKey);
+            if (!quota.SetEntryHiddenOnIsland(_entryKey, nextHidden))
+            {
+                return;
+            }
+        }
 
-        if (enabled)
+        _host.SaveAndApply();
+        Refresh();
+        IslandVisibilityChanged?.Invoke(this, EventArgs.Empty);
+
+        if (triggerRefresh)
         {
             _ = RefreshAsync();
         }
@@ -864,12 +985,12 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnEditClick(object sender, RoutedEventArgs e)
     {
-        if (!IsApiProvider || _refreshing)
+        if (!IsApiProvider || _refreshing || _host.Session is not { } session)
         {
             return;
         }
 
-        var dialog = new EditApiAccountDialog(_session, _entryKey);
+        var dialog = new EditApiAccountDialog(session, _entryKey);
         if (Window.GetWindow(this) is Window owner)
         {
             dialog.Owner = owner;
@@ -890,7 +1011,7 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnManageInWebClick(object sender, RoutedEventArgs e)
     {
-        Uri? uri = _session.Coordinator?.BridgeSettingsUri;
+        Uri? uri = _host.Coordinator?.BridgeSettingsUri;
         if (uri is null)
         {
             SettingsWindow.TryShowHint(this, "本地桥接服务未运行，无法打开浏览器配置页；请检查端口是否被占用后重试");
@@ -907,7 +1028,7 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnCredentialClick(object sender, RoutedEventArgs e)
     {
-        if (!IsApiProvider || _session.Composition is not { } composition)
+        if (!IsApiProvider || _host.Session?.Composition is not { } composition)
         {
             return;
         }
@@ -922,12 +1043,12 @@ internal sealed partial class ProviderCard : UserControl
             return;
         }
 
-        AiQuotaSettings quota = _session.Settings.Island.AiQuota;
+        AiQuotaSettings quota = _host.Quota;
         quota.RemoveAccount(QuotaAccountFamily.OpenCodeGo, _entryKey.AccountId);
 
-        _session.SaveAndApply();
+        _host.SaveAndApply();
 
-        _session.Coordinator?.ForgetEntry(_entryKey);
+        _host.Coordinator?.ForgetEntry(_entryKey);
         AccountRemoved?.Invoke(this, EventArgs.Empty);
     }
 }

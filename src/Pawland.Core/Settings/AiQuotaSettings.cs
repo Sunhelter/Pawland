@@ -156,6 +156,7 @@ public sealed class AiQuotaSettings
     private AiQuotaProviderKind _fixedCarouselProvider = AiQuotaProviderKind.GeminiWeb;
     private List<QuotaAccountConfig> _accounts = [];
     private List<string> _displayOrder = [];
+    private List<string> _hiddenOnIslandEntries = [];
     private bool _hasExplicitAccounts;
 
     public bool Enabled { get; set; } = true;
@@ -244,6 +245,12 @@ public sealed class AiQuotaSettings
     {
         get => _displayOrder;
         set => _displayOrder = value ?? [];
+    }
+
+    public List<string> HiddenOnIslandEntries
+    {
+        get => _hiddenOnIslandEntries;
+        set => _hiddenOnIslandEntries = value ?? [];
     }
 
     public int RefreshIntervalMinutes { get; set; } = DefaultRefreshIntervalMinutes;
@@ -595,6 +602,7 @@ public sealed class AiQuotaSettings
         }
 
         SetDisplayOrder(nextOrder);
+        PruneHiddenOnIslandEntries();
         ClearLegacyFamilies([QuotaAccountFamily.Google, QuotaAccountFamily.WorkBuddy, QuotaAccountFamily.DeepSeekWeb]);
         SyncLegacyFieldsFromDefaultAccounts();
         NormalizeFixedCarousel();
@@ -727,6 +735,127 @@ public sealed class AiQuotaSettings
         }
 
         return string.Create(CultureInfo.InvariantCulture, $"账号 {index + 1}");
+    }
+
+    /// <summary>
+    /// 解析悬浮提示用的完整账号标识
+    /// </summary>
+    public string GetTooltipAccountLabel(QuotaEntryKey key)
+    {
+        if (!Enum.IsDefined(key.Provider))
+        {
+            return string.Empty;
+        }
+
+        QuotaAccountConfig? account = FindAccountForEntry(key);
+        string label = GetAccountLabel(key);
+        string email = account?.GoogleEmail?.Trim() ?? string.Empty;
+
+        if (label.Length > 0 && email.Length > 0)
+        {
+            return string.Equals(label, email, StringComparison.OrdinalIgnoreCase)
+                ? email
+                : string.Concat(label, "（", email, "）");
+        }
+
+        if (email.Length > 0)
+        {
+            return email;
+        }
+
+        if (label.Length > 0)
+        {
+            return label;
+        }
+
+        QuotaAccountFamily family = FamilyOf(key.Provider);
+        List<QuotaAccountConfig> peers = [.. _accounts.Where(item => item is not null && item.Family == family)];
+        if (peers.Count <= 1)
+        {
+            return string.Empty;
+        }
+
+        string normalizedId = QuotaEntryKey.NormalizeAccountId(key.AccountId);
+        int index = peers.FindIndex(item =>
+            string.Equals(QuotaEntryKey.NormalizeAccountId(item.Id), normalizedId, StringComparison.Ordinal));
+        if (index < 0)
+        {
+            return string.Empty;
+        }
+
+        return family == QuotaAccountFamily.Google && peers[index].GoogleAuthUser is int authUser
+            ? string.Create(CultureInfo.InvariantCulture, $"登录顺序 {authUser + 1}")
+            : string.Create(CultureInfo.InvariantCulture, $"账号 {index + 1}");
+    }
+
+    /// <summary>
+    /// 检查条目是否在灵动岛隐藏
+    /// </summary>
+    public bool IsEntryHiddenOnIsland(QuotaEntryKey key)
+    {
+        if (!Enum.IsDefined(key.Provider) || _hiddenOnIslandEntries.Count == 0)
+        {
+            return false;
+        }
+
+        string storageKey = key.ToStorageKey();
+        return _hiddenOnIslandEntries.Exists(item => string.Equals(item, storageKey, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// 检查条目是否已启用且在灵动岛显示
+    /// </summary>
+    public bool IsEntryVisibleOnIsland(QuotaEntryKey key)
+        => IsEntryEnabled(key) && !IsEntryHiddenOnIsland(key);
+
+    /// <summary>
+    /// 设置条目在灵动岛的隐藏状态
+    /// </summary>
+    public bool SetEntryHiddenOnIsland(QuotaEntryKey key, bool hidden)
+    {
+        if (!Enum.IsDefined(key.Provider))
+        {
+            return false;
+        }
+
+        string storageKey = key.ToStorageKey();
+        if (hidden)
+        {
+            if (!IsEntryAttached(key) || IsEntryHiddenOnIsland(key))
+            {
+                return false;
+            }
+
+            _hiddenOnIslandEntries.Add(storageKey);
+            return true;
+        }
+
+        int removed = _hiddenOnIslandEntries.RemoveAll(
+            item => string.Equals(item, storageKey, StringComparison.OrdinalIgnoreCase));
+        return removed > 0;
+    }
+
+    /// <summary>
+    /// 解析已启用且未在灵动岛隐藏的有序条目列表
+    /// </summary>
+    public IReadOnlyList<QuotaEntryKey> ResolveIslandVisibleEntries()
+    {
+        IReadOnlyList<QuotaEntryKey> enabled = ResolveOrderedEntries(enabledOnly: true);
+        if (_hiddenOnIslandEntries.Count == 0 || enabled.Count == 0)
+        {
+            return enabled;
+        }
+
+        var visible = new List<QuotaEntryKey>(enabled.Count);
+        foreach (QuotaEntryKey key in enabled)
+        {
+            if (!IsEntryHiddenOnIsland(key))
+            {
+                visible.Add(key);
+            }
+        }
+
+        return visible;
     }
 
     /// <summary>
@@ -1430,15 +1559,40 @@ public sealed class AiQuotaSettings
 
     private void PruneDisplayOrder()
     {
-        if (_displayOrder.Count == 0)
+        if (_displayOrder.Count > 0)
+        {
+            var next = new List<string>(_displayOrder.Count);
+            var seen = new HashSet<QuotaEntryKey>();
+
+            foreach (string raw in _displayOrder)
+            {
+                if (!QuotaEntryKey.TryParseStorageKey(raw, out QuotaEntryKey parsed)
+                    || !IsEntryAttached(parsed)
+                    || !seen.Add(parsed))
+                {
+                    continue;
+                }
+
+                next.Add(parsed.ToStorageKey());
+            }
+
+            _displayOrder = next;
+        }
+
+        PruneHiddenOnIslandEntries();
+    }
+
+    private void PruneHiddenOnIslandEntries()
+    {
+        if (_hiddenOnIslandEntries.Count == 0)
         {
             return;
         }
 
-        var next = new List<string>(_displayOrder.Count);
+        var next = new List<string>(_hiddenOnIslandEntries.Count);
         var seen = new HashSet<QuotaEntryKey>();
 
-        foreach (string raw in _displayOrder)
+        foreach (string raw in _hiddenOnIslandEntries)
         {
             if (!QuotaEntryKey.TryParseStorageKey(raw, out QuotaEntryKey parsed)
                 || !IsEntryAttached(parsed)
@@ -1450,7 +1604,7 @@ public sealed class AiQuotaSettings
             next.Add(parsed.ToStorageKey());
         }
 
-        _displayOrder = next;
+        _hiddenOnIslandEntries = next;
     }
 
     private void SyncLegacyFieldsFromDefaultAccounts()

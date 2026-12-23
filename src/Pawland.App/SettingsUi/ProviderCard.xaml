@@ -99,18 +99,32 @@
                                    Typography.NumeralAlignment="Tabular" />
                     </StackPanel>
 
-                    <ToggleButton x:Name="EnableCheck"
-                                  Grid.Column="3"
-                                  Checked="OnEnableChanged"
-                                  Style="{StaticResource SettingsSwitchStyle}"
-                                  ToolTip="关闭后停止更新，卡片保留上次数据"
-                                  Unchecked="OnEnableChanged" />
+                    <Button x:Name="IslandVisibilityButton"
+                            Grid.Column="3"
+                            Width="34"
+                            Height="34"
+                            Padding="0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Click="OnIslandVisibilityClick">
+                        <Path x:Name="IslandVisibilityGlyph"
+                              Width="16"
+                              Height="16"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Center"
+                              Stretch="Uniform"
+                              StrokeEndLineCap="Round"
+                              StrokeLineJoin="Round"
+                              StrokeStartLineCap="Round"
+                              StrokeThickness="1.4" />
+                    </Button>
 
                     <Button x:Name="ExpandButton"
                             Grid.Column="4"
                             Width="34"
                             Height="34"
                             Margin="8,0,0,0"
+                            Padding="0"
                             Background="Transparent"
                             BorderThickness="0"
                             Click="OnExpandClick">

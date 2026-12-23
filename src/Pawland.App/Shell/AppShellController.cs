@@ -119,6 +119,11 @@ internal sealed class AppShellController : IDisposable
         AttachCapsule(_notchCapsule);
 
         _flyout = new IslandFlyoutWindow();
+        _flyout.ConfigureQuotaHost(new FlyoutProviderCardHost(
+            _settings.Island.AiQuota,
+            _capsules,
+            ApplyFlyoutQuotaSettings,
+            () => _disposed));
         _flyout.PointerEntered += OnFlyoutEntered;
         _flyout.PointerLeft += OnFlyoutLeft;
         _flyout.RefreshRequested += OnRefreshRequested;
@@ -384,7 +389,7 @@ internal sealed class AppShellController : IDisposable
     private bool[] BuildSpreadBalanceFlags(AiQuotaSettings aiQuota, bool quota)
     {
         IReadOnlyList<QuotaEntryKey> enabledEntries = quota
-            ? aiQuota.ResolveOrderedEntries(enabledOnly: true)
+            ? aiQuota.ResolveIslandVisibleEntries()
             : [];
 
         var isBalanceItems = new bool[enabledEntries.Count];
@@ -465,7 +470,7 @@ internal sealed class AppShellController : IDisposable
         }
 
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        IReadOnlyList<QuotaEntryKey> ordered = aiQuota.ResolveOrderedEntries(enabledOnly: true);
+        IReadOnlyList<QuotaEntryKey> ordered = aiQuota.ResolveIslandVisibleEntries();
         if (ordered.Count == 0)
         {
             return [];
@@ -490,7 +495,11 @@ internal sealed class AppShellController : IDisposable
                 badge = AiQuotaSettingsText.FormatCompactBadge(aiQuota.GetAccountLabel(key), duplicateIndex);
             }
 
-            entries.Add(new QuotaSlotEntry(key, _capsules.FindSnapshot(key), badge));
+            entries.Add(new QuotaSlotEntry(
+                key,
+                _capsules.FindSnapshot(key),
+                badge,
+                aiQuota.GetTooltipAccountLabel(key)));
         }
 
         return entries;
@@ -585,11 +594,57 @@ internal sealed class AppShellController : IDisposable
     private void OnCapsuleRefreshStateChanged(object? sender, EventArgs e)
         => _flyoutModel?.SetRefreshing(_capsules.IsRefreshing);
 
+    private void ApplyFlyoutQuotaSettings()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _store?.Save(_settings);
+
+        _suppressDpiReanchor = true;
+        try
+        {
+            if (_positionMode == IslandPositionMode.Docked)
+            {
+                ApplyCapsuleLayout();
+                _islandPosition = ComputeDockedPosition(_dockEdge);
+                _capsule.MoveTo(_islandPosition);
+                _lastCapsuleSize = _capsule.PhysicalSize;
+            }
+            else
+            {
+                PixelSize previousSize = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+                ApplyCapsuleLayout();
+                (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, previousSize));
+                PixelSize targetSize = HostSizeOn(_capsule, monitor);
+
+                _islandPosition = _appearance == IslandAppearance.NotchAttached
+                    ? IslandPlacement.FlushAlongHorizontalEdge(_islandPosition, previousSize, targetSize, workArea, _dockEdge)
+                    : IslandPlacement.SwitchSizeCentered(_islandPosition, previousSize, targetSize, workArea);
+                _lastWorkArea = workArea;
+                _lastCapsuleSize = targetSize;
+                _capsule.MoveTo(_islandPosition);
+            }
+        }
+        finally
+        {
+            _suppressDpiReanchor = false;
+        }
+
+        _capsules.ApplySettings();
+        UpdateCapsuleContent();
+        SyncFlyoutIfVisible(rebuildModel: true, syncDpiBounds: false);
+        MarkPositionDirty();
+        Save();
+    }
+
     private CapsuleFlyoutModel BuildFlyoutModel()
     {
         var model = new CapsuleFlyoutModel();
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        bool aiConfigured = aiQuota.ResolveOrderedEntries(enabledOnly: true).Count > 0;
+        bool aiConfigured = aiQuota.ResolveOrderedEntries(enabledOnly: false).Count > 0;
 
         model.Update(
             _capsules.CurrentWeather,
@@ -597,8 +652,7 @@ internal sealed class AppShellController : IDisposable
             _settings.Island.IsWeatherShownOnIsland,
             _settings.Island.IsAiQuotaShownOnIsland,
             aiConfigured,
-            DateTimeOffset.Now,
-            aiQuota.GetEffectiveEntryLabel);
+            DateTimeOffset.Now);
         model.SetRefreshing(_capsules.IsRefreshing);
 
         return model;
@@ -1042,6 +1096,12 @@ internal sealed class AppShellController : IDisposable
 
     private void OnHoverTick(object? sender, EventArgs e)
     {
+        if (_flyout.IsInteracting)
+        {
+            _hover.NotifyPointerInside();
+            return;
+        }
+
         if (_pointerOverCapsule && !_isDragging && _flyout.IsVisible && !_flyoutClosing)
         {
             if (ResolveHoveredFlyoutPage() is FlyoutPage hoveredPage)

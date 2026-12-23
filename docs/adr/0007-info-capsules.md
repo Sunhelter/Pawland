@@ -49,7 +49,7 @@
 - **多账号与自定义排序**：
   - Core 层统一以 `QuotaEntryKey(AccountId, Provider)` 为快照、缓存、轮播与调度主键；`AiQuotaSettings.Accounts` 持久化多账号配置（`Google` 与 `OpenCodeGo` 均支持多账号，既有单账号配置在 `Normalize()` 时平滑迁移为 `AccountId = "default"`）。
   - **控制面与配置所有权分工**：API 直连来源（`OpenCodeGo`）由桌面端独立管理，新增弹窗每次均以空白表单创建独立 `accountId` 与加密密钥槽，编辑通过独立弹窗完成；浏览器同步来源（Google 系、`WorkBuddy`、`DeepSeekWeb`）的配置主权归浏览器侧统一管理，桌面端仅接收并持久化回抛的账号清单与额度快照，在设置页提供只读展示、拖拽排序（`DisplayOrder`）与跳转配置网页入口。
-  - `AiQuotaSettings.DisplayOrder` 按 `QuotaEntryKey` 粒度保存用户自定义展示顺序，由 `ResolveOrderedEntries()` 统一驱动灵动岛收起态（全部铺开与定时轮播）、固定来源选择以及展开卡片 Bento 网格顺序。
+  - `AiQuotaSettings.DisplayOrder` 按 `QuotaEntryKey` 粒度保存用户自定义展示顺序，由 `ResolveOrderedEntries()` 统一驱动灵动岛收起态（全部铺开与定时轮播）、固定来源选择以及展开面板卡片列表顺序。
 - **采集分工**：`OpenCodeGo` 使用个人 API Key（按账号加密槽位）+ HTTP 直连 `GET https://opencode.ai/inference/go/v1/usage`；其余 7 个网页源由浏览器同步扩展或篡改猴脚本原位采集并经本机回环桥接推送（详见 ADR-0008）。默认全部来源关闭，首次安装零外部请求。
 - **快照与调度**：
   - `AiQuotaSnapshot`（含 `AccountId`）/ `QuotaWindow` 内部以剩余比例存储，展示时统一换算为已用百分比并按三档语义色（`< 80%` 绿、`80%–99%` 黄、`≥ 100%` 红）着色，附带 `ResetCountdown` / `ResetPrecision` 与可选 `UsedAmount` / `TotalAmount`。

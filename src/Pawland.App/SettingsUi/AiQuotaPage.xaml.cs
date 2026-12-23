@@ -3,7 +3,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Pawland.App.Diagnostics;
@@ -18,27 +17,13 @@ namespace Pawland.App.SettingsUi;
 /// </summary>
 internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 {
-    private const double DragClampMargin = 8.0;
-    private const double DragAutoScrollThreshold = 36.0;
-    private const double DragAutoScrollStep = 12.0;
-    private static readonly Duration SiblingShiftDuration = new(TimeSpan.FromMilliseconds(150));
-
     private readonly SettingsSession _session;
     private readonly Dictionary<QuotaEntryKey, ProviderCard> _cards = [];
+    private readonly ProviderCardDragController _dragController;
     private readonly DispatcherTimer _updateIntervalTimer;
     private readonly DispatcherTimer _carouselIntervalTimer;
     private readonly DispatcherTimer _bridgeHeartbeatTimer;
 
-    private ProviderCard? _dragCandidateCard;
-    private Point _dragStartPanelPoint;
-    private bool _isDragging;
-    private int _dragSourceIndex = -1;
-    private int _dragTargetIndex = -1;
-    private List<ProviderCard>? _dragSnapshotCards;
-    private double[]? _dragCardTops;
-    private double[]? _dragCardHeights;
-    private double _draggedSlotHeight;
-    private ScrollViewer? _dragScrollViewer;
     private bool _deferredSessionUpdate;
     private bool _loading = true;
 
@@ -50,6 +35,12 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         _session = session;
         _session.Updated += OnSessionUpdated;
+        _dragController = new ProviderCardDragController(
+            ProviderPanel,
+            () => ProviderCardDragController.FindParentScrollViewer(ProviderPanel),
+            ReorderCardByIndex,
+            OnCardDragStateChanged,
+            () => _cards.Count > 1);
 
         BridgePortBox.Minimum = AiQuotaSettings.MinBridgePort;
         BridgePortBox.Maximum = AiQuotaSettings.MaxBridgePort;
@@ -148,7 +139,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         _bridgeHeartbeatTimer.Tick -= OnBridgeHeartbeatTick;
 
         _deferredSessionUpdate = false;
-        EndCardDrag();
+        _dragController.CancelDrag();
 
         foreach (ProviderCard card in _cards.Values)
         {
@@ -339,357 +330,13 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         FixedProviderBox.SelectedIndex = 0;
     }
 
-    private void OnCardPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    private void OnCardDragStateChanged(bool dragging)
     {
-        if (sender is not ProviderCard card)
-        {
-            return;
-        }
-
-        if (!_isDragging)
-        {
-            card.SuppressNextClick = false;
-        }
-
-        if (_cards.Count <= 1 || _isDragging || !card.IsDragInitiationArea(e.OriginalSource as DependencyObject))
-        {
-            _dragCandidateCard = null;
-            return;
-        }
-
-        _dragCandidateCard = card;
-        _dragStartPanelPoint = e.GetPosition(ProviderPanel);
-    }
-
-    private void OnCardPreviewMouseMove(object sender, MouseEventArgs e)
-    {
-        if (e.LeftButton != MouseButtonState.Pressed)
-        {
-            if (!_isDragging)
-            {
-                _dragCandidateCard = null;
-            }
-
-            return;
-        }
-
-        if (!_isDragging)
-        {
-            if (_dragCandidateCard is not ProviderCard candidate || !ReferenceEquals(sender, candidate))
-            {
-                return;
-            }
-
-            Point current = e.GetPosition(ProviderPanel);
-            if (Math.Abs(current.Y - _dragStartPanelPoint.Y) < SystemParameters.MinimumVerticalDragDistance
-                && Math.Abs(current.X - _dragStartPanelPoint.X) < SystemParameters.MinimumHorizontalDragDistance)
-            {
-                return;
-            }
-
-            if (!BeginCardDrag(candidate))
-            {
-                _dragCandidateCard = null;
-                return;
-            }
-        }
-
-        if (_dragSnapshotCards is not { Count: > 1 }
-            || _dragCardTops is null
-            || _dragCardHeights is null
-            || _dragSourceIndex < 0
-            || _dragSourceIndex >= _dragSnapshotCards.Count)
-        {
-            return;
-        }
-
-        ProviderCard draggedCard = _dragSnapshotCards[_dragSourceIndex];
-        double deltaY = e.GetPosition(ProviderPanel).Y - _dragStartPanelPoint.Y;
-
-        double totalHeight = _dragCardTops[^1] + _dragCardHeights[^1];
-        double minDelta = -_dragCardTops[_dragSourceIndex] - DragClampMargin;
-        double maxDelta = Math.Max(minDelta, totalHeight - (_dragCardTops[_dragSourceIndex] + _draggedSlotHeight) + DragClampMargin);
-        double clampedDeltaY = Math.Clamp(deltaY, minDelta, maxDelta);
-
-        if (draggedCard.RenderTransform is TranslateTransform draggedTransform)
-        {
-            draggedTransform.Y = clampedDeltaY;
-        }
-
-        double draggedTop = _dragCardTops[_dragSourceIndex] + clampedDeltaY;
-        double draggedBottom = draggedTop + _draggedSlotHeight;
-
-        int count = _dragSnapshotCards.Count;
-        int newTarget = _dragSourceIndex;
-
-        if (clampedDeltaY < 0.0)
-        {
-            while (newTarget > 0
-                   && draggedTop < _dragCardTops[newTarget - 1] + (_dragCardHeights[newTarget - 1] * 0.5))
-            {
-                newTarget--;
-            }
-        }
-        else if (clampedDeltaY > 0.0)
-        {
-            while (newTarget < count - 1
-                   && draggedBottom > _dragCardTops[newTarget + 1] + (_dragCardHeights[newTarget + 1] * 0.5))
-            {
-                newTarget++;
-            }
-        }
-
-        if (newTarget != _dragTargetIndex)
-        {
-            _dragTargetIndex = newTarget;
-            AnimateSiblingOffsets();
-        }
-
-        AutoScrollDuringDrag(e);
-    }
-
-    private void OnCardPreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        _dragCandidateCard = null;
-
-        if (!_isDragging
-            || _dragSnapshotCards is null
-            || _dragSourceIndex < 0
-            || _dragSourceIndex >= _dragSnapshotCards.Count)
-        {
-            return;
-        }
-
-        e.Handled = true;
-
-        ProviderCard draggedCard = _dragSnapshotCards[_dragSourceIndex];
-        draggedCard.SuppressNextClick = true;
-
-        QuotaEntryKey sourceKey = draggedCard.EntryKey;
-        int sourceIndex = _dragSourceIndex;
-        int targetIndex = _dragTargetIndex;
-
-        EndCardDrag();
-
-        if (targetIndex != sourceIndex)
-        {
-            _deferredSessionUpdate = false;
-            ReorderCardByIndex(sourceKey, targetIndex);
-            return;
-        }
-
-        if (_deferredSessionUpdate)
+        if (!dragging && _deferredSessionUpdate && !_session.IsClosed)
         {
             _deferredSessionUpdate = false;
             ApplySessionCardUpdate();
         }
-    }
-
-    private bool BeginCardDrag(ProviderCard card)
-    {
-        var snapshot = new List<ProviderCard>(ProviderPanel.Children.Count);
-        foreach (UIElement child in ProviderPanel.Children)
-        {
-            if (child is ProviderCard item)
-            {
-                snapshot.Add(item);
-            }
-        }
-
-        int sourceIndex = snapshot.IndexOf(card);
-        if (snapshot.Count <= 1 || sourceIndex < 0)
-        {
-            return false;
-        }
-
-        var tops = new double[snapshot.Count];
-        var heights = new double[snapshot.Count];
-        for (int i = 0; i < snapshot.Count; i++)
-        {
-            ProviderCard item = snapshot[i];
-            tops[i] = item.TranslatePoint(new Point(0, 0), ProviderPanel).Y;
-            heights[i] = item.ActualHeight;
-            item.RenderTransform = new TranslateTransform();
-        }
-
-        double slotHeight = sourceIndex + 1 < snapshot.Count
-            ? tops[sourceIndex + 1] - tops[sourceIndex]
-            : heights[sourceIndex];
-        if (!double.IsFinite(slotHeight) || slotHeight <= 0.0)
-        {
-            slotHeight = heights[sourceIndex];
-        }
-
-        _dragCandidateCard = null;
-        _isDragging = true;
-        _dragSourceIndex = sourceIndex;
-        _dragTargetIndex = sourceIndex;
-        _dragSnapshotCards = snapshot;
-        _dragCardTops = tops;
-        _dragCardHeights = heights;
-        _draggedSlotHeight = slotHeight;
-        _dragScrollViewer = FindParentScrollViewer(ProviderPanel);
-
-        Panel.SetZIndex(card, 100);
-        card.SetDragging(true);
-
-        if (!card.CaptureMouse())
-        {
-            EndCardDrag();
-            return false;
-        }
-
-        card.LostMouseCapture += OnDraggedCardLostMouseCapture;
-        card.PreviewKeyDown += OnDraggedCardPreviewKeyDown;
-        return true;
-    }
-
-    private void AnimateSiblingOffsets()
-    {
-        if (_dragSnapshotCards is null)
-        {
-            return;
-        }
-
-        for (int i = 0; i < _dragSnapshotCards.Count; i++)
-        {
-            if (i == _dragSourceIndex)
-            {
-                continue;
-            }
-
-            double targetY = 0.0;
-            if (_dragSourceIndex < _dragTargetIndex && i > _dragSourceIndex && i <= _dragTargetIndex)
-            {
-                targetY = -_draggedSlotHeight;
-            }
-            else if (_dragSourceIndex > _dragTargetIndex && i >= _dragTargetIndex && i < _dragSourceIndex)
-            {
-                targetY = _draggedSlotHeight;
-            }
-
-            if (_dragSnapshotCards[i].RenderTransform is TranslateTransform transform)
-            {
-                var animation = new DoubleAnimation(targetY, SiblingShiftDuration)
-                {
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                };
-                transform.BeginAnimation(TranslateTransform.YProperty, animation);
-            }
-        }
-    }
-
-    private void AutoScrollDuringDrag(MouseEventArgs e)
-    {
-        if (_dragScrollViewer is null || _dragScrollViewer.ScrollableHeight <= 0.0)
-        {
-            return;
-        }
-
-        double y = e.GetPosition(_dragScrollViewer).Y;
-        double viewportHeight = _dragScrollViewer.ViewportHeight;
-
-        if (y < DragAutoScrollThreshold && _dragScrollViewer.VerticalOffset > 0.0)
-        {
-            _dragScrollViewer.ScrollToVerticalOffset(Math.Max(0.0, _dragScrollViewer.VerticalOffset - DragAutoScrollStep));
-        }
-        else if (y > viewportHeight - DragAutoScrollThreshold
-                 && _dragScrollViewer.VerticalOffset < _dragScrollViewer.ScrollableHeight)
-        {
-            _dragScrollViewer.ScrollToVerticalOffset(
-                Math.Min(_dragScrollViewer.ScrollableHeight, _dragScrollViewer.VerticalOffset + DragAutoScrollStep));
-        }
-    }
-
-    private void OnDraggedCardLostMouseCapture(object sender, MouseEventArgs e)
-    {
-        if (_isDragging)
-        {
-            CancelCardDrag();
-        }
-    }
-
-    private void OnDraggedCardPreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Escape && _isDragging)
-        {
-            e.Handled = true;
-            CancelCardDrag();
-        }
-    }
-
-    private void CancelCardDrag()
-    {
-        EndCardDrag();
-
-        if (_deferredSessionUpdate && !_session.IsClosed)
-        {
-            _deferredSessionUpdate = false;
-            ApplySessionCardUpdate();
-        }
-    }
-
-    private void EndCardDrag()
-    {
-        _dragCandidateCard = null;
-
-        ProviderCard? draggedCard = _dragSnapshotCards is not null
-            && _dragSourceIndex >= 0
-            && _dragSourceIndex < _dragSnapshotCards.Count
-            ? _dragSnapshotCards[_dragSourceIndex]
-            : null;
-
-        _isDragging = false;
-
-        if (draggedCard is not null)
-        {
-            draggedCard.LostMouseCapture -= OnDraggedCardLostMouseCapture;
-            draggedCard.PreviewKeyDown -= OnDraggedCardPreviewKeyDown;
-            if (draggedCard.IsMouseCaptured)
-            {
-                draggedCard.ReleaseMouseCapture();
-            }
-
-            Panel.SetZIndex(draggedCard, 0);
-            draggedCard.SetDragging(false);
-        }
-
-        if (_dragSnapshotCards is not null)
-        {
-            foreach (ProviderCard card in _dragSnapshotCards)
-            {
-                if (card.RenderTransform is TranslateTransform transform)
-                {
-                    transform.BeginAnimation(TranslateTransform.YProperty, null);
-                }
-
-                card.RenderTransform = null;
-            }
-        }
-
-        _dragSourceIndex = -1;
-        _dragTargetIndex = -1;
-        _dragSnapshotCards = null;
-        _dragCardTops = null;
-        _dragCardHeights = null;
-        _draggedSlotHeight = 0.0;
-        _dragScrollViewer = null;
-    }
-
-    private static ScrollViewer? FindParentScrollViewer(DependencyObject? node)
-    {
-        DependencyObject? current = node;
-        while (current is not null)
-        {
-            if (current is ScrollViewer viewer)
-            {
-                return viewer;
-            }
-
-            current = VisualTreeHelper.GetParent(current);
-        }
-
-        return null;
     }
 
     private void ReorderCardByIndex(QuotaEntryKey sourceKey, int targetIndex)
@@ -917,7 +564,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
     private void RebuildProviderCards()
     {
-        EndCardDrag();
+        _dragController.CancelDrag();
         ProviderPanel.Children.Clear();
 
         AiQuotaSettings quota = _session.Settings.Island.AiQuota;
@@ -956,11 +603,9 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
         }
 
         var card = new ProviderCard(entryKey, _session);
-        card.EnabledChanged += OnCardEnabledChanged;
+        card.IslandVisibilityChanged += OnCardIslandVisibilityChanged;
         card.AccountRemoved += OnCardAccountRemoved;
-        card.PreviewMouseLeftButtonDown += OnCardPreviewMouseLeftButtonDown;
-        card.PreviewMouseMove += OnCardPreviewMouseMove;
-        card.PreviewMouseLeftButtonUp += OnCardPreviewMouseLeftButtonUp;
+        _dragController.AttachCard(card);
         _cards.Add(entryKey, card);
         return card;
     }
@@ -975,15 +620,13 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
     private void DetachCard(ProviderCard card)
     {
-        card.EnabledChanged -= OnCardEnabledChanged;
+        card.IslandVisibilityChanged -= OnCardIslandVisibilityChanged;
         card.AccountRemoved -= OnCardAccountRemoved;
-        card.PreviewMouseLeftButtonDown -= OnCardPreviewMouseLeftButtonDown;
-        card.PreviewMouseMove -= OnCardPreviewMouseMove;
-        card.PreviewMouseLeftButtonUp -= OnCardPreviewMouseLeftButtonUp;
+        _dragController.DetachCard(card);
         card.Detach();
     }
 
-    private void OnCardEnabledChanged(object? sender, EventArgs e)
+    private void OnCardIslandVisibilityChanged(object? sender, EventArgs e)
     {
         if (!_session.IsClosed)
         {
@@ -1095,7 +738,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
         UpdateBridgeStatus();
 
-        if (_isDragging)
+        if (_dragController.IsDragging)
         {
             _deferredSessionUpdate = true;
             return;
