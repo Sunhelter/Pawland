@@ -146,10 +146,12 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     public AiQuotaSnapshot? CurrentAiSnapshot
         => CurrentEntryKey is QuotaEntryKey entry
-            ? _quota.CurrentSnapshots.FirstOrDefault(snapshot => snapshot.EntryKey == entry)
+            ? _quota.IslandVisibleSnapshots.FirstOrDefault(snapshot => snapshot.EntryKey == entry)
             : null;
 
     public WeatherSnapshot? CurrentWeather => _weather.Current;
+
+    public AvatarCacheService Avatars => _composition.Avatars;
 
     public IReadOnlyList<AiQuotaSnapshot> CurrentSnapshots => _quota.CurrentSnapshots;
 
@@ -825,7 +827,7 @@ internal sealed class CapsuleCoordinator : IDisposable
 
             lock (_carouselGate)
             {
-                _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
+                _carousel.TickEntry(_quota.IslandVisibleSnapshots, DateTimeOffset.Now);
             }
 
             _composition.PersistSettings?.Invoke();
@@ -927,7 +929,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         lock (_carouselGate)
         {
             before = _carousel.CurrentEntry;
-            _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
+            _carousel.TickEntry(_quota.IslandVisibleSnapshots, DateTimeOffset.Now);
             after = _carousel.CurrentEntry;
         }
 
@@ -942,7 +944,7 @@ internal sealed class CapsuleCoordinator : IDisposable
     {
         lock (_carouselGate)
         {
-            _carousel.OnEntryRefreshed(_quota.CurrentSnapshots, entry, DateTimeOffset.Now);
+            _carousel.OnEntryRefreshed(_quota.IslandVisibleSnapshots, entry, DateTimeOffset.Now);
         }
     }
 
@@ -985,7 +987,7 @@ internal sealed class CapsuleCoordinator : IDisposable
         // 轮播尚未定源时做一次无推进对齐。
         lock (_carouselGate)
         {
-            _carousel.TickEntry(_quota.CurrentSnapshots, DateTimeOffset.Now);
+            _carousel.TickEntry(_quota.IslandVisibleSnapshots, DateTimeOffset.Now);
         }
 
         Updated?.Invoke(this, EventArgs.Empty);

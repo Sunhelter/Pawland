@@ -52,8 +52,6 @@ internal static class QuotaTonePalette
 
     internal const string InfoFillBrushKey = "QuotaToneInfoBrush";
     internal const string InfoTextBrushKey = "QuotaToneInfoTextBrush";
-    internal const string InfoBadgeBackgroundBrushKey = "QuotaBadgeInfoBackgroundBrush";
-    internal const string InfoBadgeBorderBrushKey = "QuotaBadgeInfoBorderBrush";
     internal const string NeutralBadgeBackgroundBrushKey = "QuotaBadgeNeutralBackgroundBrush";
     internal const string NeutralBadgeBorderBrushKey = "QuotaBadgeNeutralBorderBrush";
     internal const string NeutralBadgeTextBrushKey = "TextFillColorSecondaryBrush";
@@ -71,20 +69,6 @@ internal static class QuotaTonePalette
         QuotaUsageTone.Caution => "QuotaToneCautionBrush",
         QuotaUsageTone.Critical => "QuotaToneCriticalBrush",
         _ => "QuotaToneSuccessBrush",
-    };
-
-    internal static string BadgeBackgroundBrushKey(QuotaUsageTone tone) => tone switch
-    {
-        QuotaUsageTone.Caution => "QuotaBadgeCautionBackgroundBrush",
-        QuotaUsageTone.Critical => "QuotaBadgeCriticalBackgroundBrush",
-        _ => "QuotaBadgeSuccessBackgroundBrush",
-    };
-
-    internal static string BadgeBorderBrushKey(QuotaUsageTone tone) => tone switch
-    {
-        QuotaUsageTone.Caution => "QuotaBadgeCautionBorderBrush",
-        QuotaUsageTone.Critical => "QuotaBadgeCriticalBorderBrush",
-        _ => "QuotaBadgeSuccessBorderBrush",
     };
 
     internal static string PaceBadgeTextBrushKey(QuotaPaceLevel level) => level switch

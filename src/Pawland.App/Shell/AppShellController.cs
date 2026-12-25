@@ -68,6 +68,7 @@ internal sealed class AppShellController : IDisposable
     private PixelPoint _islandDragOrigin;
     private PixelRect _lastWorkArea;
     private PixelSize _lastCapsuleSize;
+    private bool[] _lastSpreadBalanceItems = [];
     private IslandAppearance _dragOriginAppearance;
     private IslandPositionMode _dragOriginPositionMode;
     private IslandDockEdge _dragOriginDockEdge;
@@ -118,6 +119,11 @@ internal sealed class AppShellController : IDisposable
         AttachCapsule(_notchCapsule);
 
         _flyout = new IslandFlyoutWindow();
+        _flyout.ConfigureQuotaHost(new FlyoutProviderCardHost(
+            _settings.Island.AiQuota,
+            _capsules,
+            ApplyFlyoutQuotaSettings,
+            () => _disposed));
         _flyout.PointerEntered += OnFlyoutEntered;
         _flyout.PointerLeft += OnFlyoutLeft;
         _flyout.RefreshRequested += OnRefreshRequested;
@@ -367,26 +373,80 @@ internal sealed class AppShellController : IDisposable
         bool quota = _settings.Island.IsAiQuotaShownOnIsland;
 
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        AiQuotaCapsuleDisplayMode displayMode = aiQuota.DisplayStyle == AiQuotaDisplayStyle.Numeric
-            ? AiQuotaCapsuleDisplayMode.SingleCarousel
-            : aiQuota.CapsuleDisplayMode;
-
-        IReadOnlyList<QuotaEntryKey> enabledEntries = quota
-            ? aiQuota.ResolveOrderedEntries(enabledOnly: true)
-            : [];
-
-        var isBalanceItems = new bool[enabledEntries.Count];
-        for (int index = 0; index < enabledEntries.Count; index++)
-        {
-            isBalanceItems[index] = CapsuleSummary.IsBalanceProvider(enabledEntries[index].Provider);
-        }
+        AiQuotaCapsuleDisplayMode displayMode = aiQuota.CapsuleDisplayMode;
+        bool[] isBalanceItems = BuildSpreadBalanceFlags(aiQuota, quota);
+        _lastSpreadBalanceItems = isBalanceItems;
 
         // 两块宿主都刷，自动切换形态时不会先闪一帧旧尺寸。
         IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
         foreach (IIslandCapsuleHost host in hosts)
         {
-            host.ApplyLayout(weather, quota, displayMode, aiQuota.DisplayStyle, isBalanceItems);
+            host.ApplyLayout(weather, quota, displayMode, isBalanceItems);
             host.ApplyDockEdge(_dockEdge);
+        }
+    }
+
+    private bool[] BuildSpreadBalanceFlags(AiQuotaSettings aiQuota, bool quota)
+    {
+        IReadOnlyList<QuotaEntryKey> enabledEntries = quota
+            ? aiQuota.ResolveIslandVisibleEntries()
+            : [];
+
+        var isBalanceItems = new bool[enabledEntries.Count];
+        for (int index = 0; index < enabledEntries.Count; index++)
+        {
+            QuotaEntryKey key = enabledEntries[index];
+            isBalanceItems[index] = !CapsuleSummary.UsesRingDisplay(key.Provider, _capsules.FindSnapshot(key));
+        }
+
+        return isBalanceItems;
+    }
+
+    private void SyncSpreadLayoutIfNeeded()
+    {
+        if (_disposed
+            || _isDragging
+            || _isSpringing
+            || !_settings.Island.IsAiQuotaShownOnIsland
+            || _settings.Island.AiQuota.CapsuleDisplayMode != AiQuotaCapsuleDisplayMode.AllSpread)
+        {
+            return;
+        }
+
+        bool[] current = BuildSpreadBalanceFlags(_settings.Island.AiQuota, quota: true);
+        if (current.AsSpan().SequenceEqual(_lastSpreadBalanceItems))
+        {
+            return;
+        }
+
+        _suppressDpiReanchor = true;
+        try
+        {
+            if (_positionMode == IslandPositionMode.Docked)
+            {
+                ApplyCapsuleLayout();
+                _islandPosition = ComputeDockedPosition(_dockEdge);
+                _capsule.MoveTo(_islandPosition);
+                _lastCapsuleSize = _capsule.PhysicalSize;
+            }
+            else
+            {
+                PixelSize previousSize = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+                ApplyCapsuleLayout();
+                (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, previousSize));
+                PixelSize targetSize = HostSizeOn(_capsule, monitor);
+
+                _islandPosition = _appearance == IslandAppearance.NotchAttached
+                    ? IslandPlacement.FlushAlongHorizontalEdge(_islandPosition, previousSize, targetSize, workArea, _dockEdge)
+                    : IslandPlacement.SwitchSizeCentered(_islandPosition, previousSize, targetSize, workArea);
+                _lastWorkArea = workArea;
+                _lastCapsuleSize = targetSize;
+                _capsule.MoveTo(_islandPosition);
+            }
+        }
+        finally
+        {
+            _suppressDpiReanchor = false;
         }
     }
 
@@ -410,7 +470,7 @@ internal sealed class AppShellController : IDisposable
         }
 
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        IReadOnlyList<QuotaEntryKey> ordered = aiQuota.ResolveOrderedEntries(enabledOnly: true);
+        IReadOnlyList<QuotaEntryKey> ordered = aiQuota.ResolveIslandVisibleEntries();
         if (ordered.Count == 0)
         {
             return [];
@@ -435,7 +495,11 @@ internal sealed class AppShellController : IDisposable
                 badge = AiQuotaSettingsText.FormatCompactBadge(aiQuota.GetAccountLabel(key), duplicateIndex);
             }
 
-            entries.Add(new QuotaSlotEntry(key, _capsules.FindSnapshot(key), badge));
+            entries.Add(new QuotaSlotEntry(
+                key,
+                _capsules.FindSnapshot(key),
+                badge,
+                aiQuota.GetTooltipAccountLabel(key)));
         }
 
         return entries;
@@ -443,6 +507,7 @@ internal sealed class AppShellController : IDisposable
 
     private void OnCapsulesUpdated(object? sender, EventArgs e)
     {
+        SyncSpreadLayoutIfNeeded();
         UpdateCapsuleContent();
         SyncFlyoutIfVisible(rebuildModel: true, syncDpiBounds: false);
     }
@@ -529,11 +594,55 @@ internal sealed class AppShellController : IDisposable
     private void OnCapsuleRefreshStateChanged(object? sender, EventArgs e)
         => _flyoutModel?.SetRefreshing(_capsules.IsRefreshing);
 
+    private void ApplyFlyoutQuotaSettings()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _suppressDpiReanchor = true;
+        try
+        {
+            if (_positionMode == IslandPositionMode.Docked)
+            {
+                ApplyCapsuleLayout();
+                _islandPosition = ComputeDockedPosition(_dockEdge);
+                _capsule.MoveTo(_islandPosition);
+                _lastCapsuleSize = _capsule.PhysicalSize;
+            }
+            else
+            {
+                PixelSize previousSize = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+                ApplyCapsuleLayout();
+                (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, previousSize));
+                PixelSize targetSize = HostSizeOn(_capsule, monitor);
+
+                _islandPosition = _appearance == IslandAppearance.NotchAttached
+                    ? IslandPlacement.FlushAlongHorizontalEdge(_islandPosition, previousSize, targetSize, workArea, _dockEdge)
+                    : IslandPlacement.SwitchSizeCentered(_islandPosition, previousSize, targetSize, workArea);
+                _lastWorkArea = workArea;
+                _lastCapsuleSize = targetSize;
+                _capsule.MoveTo(_islandPosition);
+            }
+        }
+        finally
+        {
+            _suppressDpiReanchor = false;
+        }
+
+        _capsules.ApplySettings();
+        UpdateCapsuleContent();
+        SyncFlyoutIfVisible(rebuildModel: true, syncDpiBounds: false);
+        MarkPositionDirty();
+        Save();
+    }
+
     private CapsuleFlyoutModel BuildFlyoutModel()
     {
         var model = new CapsuleFlyoutModel();
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
-        bool aiConfigured = aiQuota.ResolveOrderedEntries(enabledOnly: true).Count > 0;
+        bool aiConfigured = aiQuota.ResolveOrderedEntries(enabledOnly: false).Count > 0;
 
         model.Update(
             _capsules.CurrentWeather,
@@ -541,9 +650,7 @@ internal sealed class AppShellController : IDisposable
             _settings.Island.IsWeatherShownOnIsland,
             _settings.Island.IsAiQuotaShownOnIsland,
             aiConfigured,
-            DateTimeOffset.Now,
-            aiQuota.DisplayStyle,
-            aiQuota.GetEffectiveEntryLabel);
+            DateTimeOffset.Now);
         model.SetRefreshing(_capsules.IsRefreshing);
 
         return model;
@@ -759,6 +866,7 @@ internal sealed class AppShellController : IDisposable
 
                 _lastCapsuleSize = floatingSize;
                 ShowIsland(freePosition);
+                SyncSpreadLayoutIfNeeded();
             }
         }
         finally
@@ -804,6 +912,7 @@ internal sealed class AppShellController : IDisposable
             _isSpringing = false;
             _islandPosition = target;
             _capsule.MoveTo(target);
+            SyncSpreadLayoutIfNeeded();
             return;
         }
 
@@ -837,6 +946,7 @@ internal sealed class AppShellController : IDisposable
         {
             // 收敛当帧退订，静止后无帧回调。
             StopSpringAnimation();
+            SyncSpreadLayoutIfNeeded();
         }
     }
 
@@ -942,7 +1052,7 @@ internal sealed class AppShellController : IDisposable
         return IslandPlacement.MaxFlyoutHeightDip(capsuleBounds, workArea, gapPixels, monitor.Scale, dockEdge);
     }
 
-    // 卡片高度随页面内容变化，落点必须按当前高度重算。
+    // 落点按展开卡片当前高度计算。
     private FlyoutPlacement ResolveFlyoutPlacement(
         MonitorInfo monitor,
         PixelRect workArea,
@@ -987,6 +1097,12 @@ internal sealed class AppShellController : IDisposable
 
     private void OnHoverTick(object? sender, EventArgs e)
     {
+        if (_flyout.IsInteracting)
+        {
+            _hover.NotifyPointerInside();
+            return;
+        }
+
         if (_pointerOverCapsule && !_isDragging && _flyout.IsVisible && !_flyoutClosing)
         {
             if (ResolveHoveredFlyoutPage() is FlyoutPage hoveredPage)

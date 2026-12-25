@@ -73,7 +73,7 @@
                 <StackPanel HorizontalAlignment="Center"
                             VerticalAlignment="Center"
                             Orientation="Horizontal">
-                    <!-- 单源轮播：双环风格展示 24 px 迷你双环或余额数字，数值风格展示 5h/周两档百分比。 -->
+                    <!-- 单源轮播：展示 24 px 迷你双环或余额数字。 -->
                     <Viewbox x:Name="CarouselSlotHost"
                              VerticalAlignment="Center"
                              Stretch="Uniform"
@@ -94,7 +94,18 @@
                                       Height="10"
                                       HorizontalAlignment="Center"
                                       VerticalAlignment="Center"
+                                      Fill="{DynamicResource TextFillColorPrimaryBrush}"
                                       Stretch="Uniform" />
+                                <Ellipse x:Name="CarouselRingStaleDot"
+                                         Width="7"
+                                         Height="7"
+                                         HorizontalAlignment="Left"
+                                         VerticalAlignment="Top"
+                                         Fill="{DynamicResource CapsuleStaleDotBrush}"
+                                         IsHitTestVisible="False"
+                                         Stroke="{DynamicResource CapsuleSurfaceTintBrush}"
+                                         StrokeThickness="1"
+                                         Visibility="Collapsed" />
                             </Grid>
                             <Path x:Name="AiIconPath"
                                   Width="14"
@@ -102,43 +113,6 @@
                                   VerticalAlignment="Center"
                                   Fill="{DynamicResource TextFillColorPrimaryBrush}"
                                   Stretch="Uniform" />
-                            <StackPanel x:Name="QuotaTierGroup"
-                                        Margin="6,0,0,0"
-                                        VerticalAlignment="Center"
-                                        Orientation="Horizontal">
-                                <TextBlock x:Name="TierShortLabel"
-                                           VerticalAlignment="Bottom"
-                                           FontFamily="{StaticResource AppMonoFontFamily}"
-                                           FontSize="10"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                           Typography.NumeralAlignment="Tabular" />
-                                <TextBlock x:Name="TierShortValue"
-                                           Margin="2,0,0,0"
-                                           VerticalAlignment="Center"
-                                           FontFamily="{StaticResource AppMonoFontFamily}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           Typography.NumeralAlignment="Tabular" />
-                                <TextBlock x:Name="TierSeparator"
-                                           Margin="3,0"
-                                           VerticalAlignment="Center"
-                                           FontFamily="{StaticResource AppMonoFontFamily}"
-                                           FontSize="12"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                           Text="·" />
-                                <TextBlock x:Name="TierWeeklyLabel"
-                                           VerticalAlignment="Bottom"
-                                           FontFamily="{StaticResource AppMonoFontFamily}"
-                                           FontSize="10"
-                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                <TextBlock x:Name="TierWeeklyValue"
-                                           Margin="2,0,0,0"
-                                           VerticalAlignment="Center"
-                                           FontFamily="{StaticResource AppMonoFontFamily}"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           Typography.NumeralAlignment="Tabular" />
-                            </StackPanel>
                             <TextBlock x:Name="BalanceText"
                                        Margin="6,0,0,0"
                                        VerticalAlignment="Center"

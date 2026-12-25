@@ -73,8 +73,8 @@ Pawland/
   - Git 提交信息及 Squash Merge 合并提交均遵循 Conventional Commits，使用简体中文单行标题且不写 body（如 `feat(island): 新增亚克力展开卡片`、`fix(native): 修复悬停时误抢焦点`）；PR 标题同口径，PR 正文简明说明改动要点与验证结果。
   - 合并 PR 时统一使用 **Squash Merge**，并在合并后删除远程与本地对应的功能/修复分支。
   - 每次提交前至少通过 `dotnet build` 与 `dotnet test`；CI 同样会跑这两步（`.github/workflows/build.yml`）。
-  - **UI 改动必须打包实机测试**：凡涉及界面布局、文案、主题样式、图标或交互流程的改动，在单元测试通过后，必须使用 `packaging/msix/build-msix.ps1` 打包并签名 MSIX 测试包，在真机侧载安装验证显示与交互效果无误后再提交；连续多轮本地测试时通过 `-Version Major.Minor.Patch.Revision` 递增第 4 段修订号（如 `1.0.1.0` → `1.0.1.1`），`Directory.Build.props` 仍保持三段语义版本。
-  - **版本号规则**：`Major` 与 `Minor` 在正式发版前不调整；每次合并 PR 时递增 `Patch`（`+1`）。桌面端（`Directory.Build.props`）、浏览器同步扩展（`extension/manifest.json`、`extension/README.md`）与篡改猴脚本（`script/pawland-quota-bridge.user.js` 的 `@version` / `SCRIPT_VERSION`、`script/README.md`）版本号须保持一致。
+  - **UI 改动直接打包**：过单测后直接运行 `packaging/msix/build-msix.ps1` 打签名包并给出路径，不用询问；连续本地测试递增第 4 段修订号。
+  - **版本号同步**：三段版本号在 `Directory.Build.props`、`extension/manifest.json`、`extension/README.md`、`script/pawland-quota-bridge.user.js`、`script/README.md` 保持一致。
 
 ## 6. 常用命令（仓库初始化后）
 

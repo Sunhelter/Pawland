@@ -85,6 +85,17 @@ public sealed class AiQuotaCapsuleService
         }
     }
 
+    public IReadOnlyList<AiQuotaSnapshot> IslandVisibleSnapshots
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return BuildCurrentSnapshotList(_settings.ResolveIslandVisibleEntries());
+            }
+        }
+    }
+
     public AiQuotaAggregate CurrentAggregate => AiQuotaAggregate.Create(CurrentSnapshots);
 
     public TimeSpan RefreshInterval => TimeSpan.FromMinutes(Math.Clamp(

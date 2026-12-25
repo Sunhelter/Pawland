@@ -179,8 +179,6 @@ public sealed class MultiAccountQuotaTests : IDisposable
 
         Assert.Equal(2, reloaded.GetAccounts(QuotaAccountFamily.Google).Count);
         Assert.Equal(2, reloaded.GetAccounts(QuotaAccountFamily.OpenCodeGo).Count);
-        Assert.Equal(5, reloaded.CountEnabledProviders(balanceProviders: false));
-        Assert.Equal(0, reloaded.CountEnabledProviders(balanceProviders: true));
 
         // 独立开关互不干扰。
         QuotaEntryKey workGemini = QuotaEntryKey.Create(googleWorkId, AiQuotaProviderKind.GeminiWeb);
@@ -1004,14 +1002,383 @@ public sealed class MultiAccountQuotaTests : IDisposable
             ],
         });
 
-        Assert.Equal(1, settings.CountEnabledProviders(balanceProviders: false));
-        Assert.Equal(2, settings.CountEnabledProviders(balanceProviders: true));
-
         QuotaEntryKey flowKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GoogleFlowWeb);
         QuotaEntryKey billingKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.AiStudioBillingWeb);
         Assert.True(QuotaEntryKey.TryParseStorageKey("acc_google:GoogleFlowWeb", out QuotaEntryKey parsedFlow));
         Assert.True(QuotaEntryKey.TryParseStorageKey("acc_google:AiStudioBillingWeb", out QuotaEntryKey parsedBilling));
         Assert.Equal(flowKey, parsedFlow);
         Assert.Equal(billingKey, parsedBilling);
+    }
+
+    [Fact]
+    public void HiddenOnIslandEntries_RoundTripsAndFiltersVisibleEntries()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        PawlandSettings settings = PawlandSettings.CreateDefault();
+        AiQuotaSettings quota = settings.Island.AiQuota;
+
+        QuotaEntryKey openCodeKey = QuotaEntryKey.Create("acc_oc", AiQuotaProviderKind.OpenCodeGo);
+        QuotaEntryKey geminiKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GeminiWeb);
+
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_oc",
+            Family = QuotaAccountFamily.OpenCodeGo,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.OpenCodeGo, Enabled = true }],
+        });
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_google",
+            Family = QuotaAccountFamily.Google,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+
+        Assert.True(quota.SetEntryHiddenOnIsland(geminiKey, true));
+        Assert.False(quota.SetEntryHiddenOnIsland(geminiKey, true));
+        Assert.False(quota.SetEntryHiddenOnIsland(QuotaEntryKey.Create("acc_missing", AiQuotaProviderKind.WorkBuddy), true));
+
+        Assert.True(quota.IsEntryEnabled(geminiKey));
+        Assert.True(quota.IsEntryHiddenOnIsland(geminiKey));
+        Assert.False(quota.IsEntryVisibleOnIsland(geminiKey));
+        Assert.True(quota.IsEntryVisibleOnIsland(openCodeKey));
+        Assert.Equal([openCodeKey], quota.ResolveIslandVisibleEntries());
+
+        store.Save(settings);
+        PawlandSettings reloaded = store.Load();
+        Assert.True(reloaded.Island.AiQuota.IsEntryEnabled(geminiKey));
+        Assert.True(reloaded.Island.AiQuota.IsEntryHiddenOnIsland(geminiKey));
+        Assert.Equal([openCodeKey], reloaded.Island.AiQuota.ResolveIslandVisibleEntries());
+
+        Assert.True(reloaded.Island.AiQuota.SetEntryHiddenOnIsland(geminiKey, false));
+        Assert.False(reloaded.Island.AiQuota.IsEntryHiddenOnIsland(geminiKey));
+        Assert.Equal(2, reloaded.Island.AiQuota.ResolveIslandVisibleEntries().Count);
+    }
+
+    [Fact]
+    public void ReplaceBridgeAccounts_PreservesExistingHiddenEntriesAndPrunesRemoved()
+    {
+        var quota = new AiQuotaSettings();
+        QuotaEntryKey openCodeKey = QuotaEntryKey.Create("acc_oc", AiQuotaProviderKind.OpenCodeGo);
+        QuotaEntryKey keepGemini = QuotaEntryKey.Create("acc_keep", AiQuotaProviderKind.GeminiWeb);
+        QuotaEntryKey removeWorkBuddy = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.WorkBuddy);
+
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_oc",
+            Family = QuotaAccountFamily.OpenCodeGo,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.OpenCodeGo, Enabled = true }],
+        });
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_keep",
+            Family = QuotaAccountFamily.Google,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        quota.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.WorkBuddy,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.WorkBuddy, Enabled = true }],
+        });
+
+        quota.SetEntryHiddenOnIsland(openCodeKey, true);
+        quota.SetEntryHiddenOnIsland(keepGemini, true);
+        quota.SetEntryHiddenOnIsland(removeWorkBuddy, true);
+
+        quota.ReplaceBridgeAccounts(
+        [
+            new QuotaAccountConfig
+            {
+                Id = "acc_keep",
+                Family = QuotaAccountFamily.Google,
+                Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+            },
+            new QuotaAccountConfig
+            {
+                Id = QuotaEntryKey.DefaultAccountId,
+                Family = QuotaAccountFamily.DeepSeekWeb,
+                Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.DeepSeekWeb, Enabled = true }],
+            },
+        ]);
+
+        Assert.True(quota.IsEntryHiddenOnIsland(openCodeKey));
+        Assert.True(quota.IsEntryHiddenOnIsland(keepGemini));
+        Assert.True(quota.IsEntryEnabled(keepGemini));
+        Assert.False(quota.IsEntryHiddenOnIsland(removeWorkBuddy));
+        Assert.Equal(
+            [QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.DeepSeekWeb)],
+            quota.ResolveIslandVisibleEntries());
+    }
+
+    [Fact]
+    public void IslandVisibleSnapshots_ExcludesHiddenWhileCurrentSnapshotsKeepsThem()
+    {
+        var settings = new AiQuotaSettings();
+        QuotaEntryKey openCodeKey = QuotaEntryKey.Create("acc_oc", AiQuotaProviderKind.OpenCodeGo);
+        QuotaEntryKey geminiKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GeminiWeb);
+
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_oc",
+            Family = QuotaAccountFamily.OpenCodeGo,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.OpenCodeGo, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_google",
+            Family = QuotaAccountFamily.Google,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+
+        IAiQuotaProvider[] providers =
+        [
+            new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go"),
+            new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini") { Transport = AiQuotaProviderTransport.BridgePush },
+        ];
+        var cache = new JsonFileCache<AiQuotaCacheState>(_cachePath, CapsulesJsonContext.Default.AiQuotaCacheState);
+        var service = new AiQuotaCapsuleService(settings, providers, cache, () => Now);
+
+        service.IngestSnapshot(new AiQuotaSnapshot
+        {
+            AccountId = openCodeKey.AccountId,
+            Provider = AiQuotaProviderKind.OpenCodeGo,
+            DisplayName = "OpenCode Go",
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 80.0 }],
+        });
+        service.IngestSnapshot(new AiQuotaSnapshot
+        {
+            AccountId = geminiKey.AccountId,
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            DisplayName = "Gemini",
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 60.0 }],
+        });
+
+        settings.SetEntryHiddenOnIsland(geminiKey, true);
+
+        Assert.Equal(2, service.CurrentSnapshots.Count);
+        AiQuotaSnapshot visible = Assert.Single(service.IslandVisibleSnapshots);
+        Assert.Equal(openCodeKey, visible.EntryKey);
+    }
+
+    [Fact]
+    public void AiQuotaCarouselState_SkipsHiddenEntriesIncludingFixedTarget()
+    {
+        var settings = new AiQuotaSettings
+        {
+            CarouselMode = AiQuotaCarouselMode.Fixed,
+        };
+        QuotaEntryKey geminiKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GeminiWeb);
+        QuotaEntryKey workBuddyKey = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.WorkBuddy);
+
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_google",
+            Family = QuotaAccountFamily.Google,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.WorkBuddy,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.WorkBuddy, Enabled = true }],
+        });
+        settings.SetFixedCarouselEntry(geminiKey);
+        settings.SetEntryHiddenOnIsland(geminiKey, true);
+
+        var carousel = new AiQuotaCarouselState(settings);
+        AiQuotaSnapshot[] snapshots =
+        [
+            new AiQuotaSnapshot
+            {
+                AccountId = geminiKey.AccountId,
+                Provider = AiQuotaProviderKind.GeminiWeb,
+                DisplayName = "Gemini",
+                FetchedAt = Now,
+                Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 50.0 }],
+            },
+            new AiQuotaSnapshot
+            {
+                AccountId = workBuddyKey.AccountId,
+                Provider = AiQuotaProviderKind.WorkBuddy,
+                DisplayName = "WorkBuddy",
+                FetchedAt = Now,
+                Windows = [new QuotaWindow { Label = "剩余积分", RemainingAmount = 100.0 }],
+            },
+        ];
+
+        QuotaEntryKey? selected = carousel.TickEntry(snapshots, Now);
+        Assert.Equal(workBuddyKey, selected);
+    }
+
+    [Fact]
+    public void GetTooltipAccountLabel_And_Tooltips_UseFullUnmaskedAccount()
+    {
+        var settings = new AiQuotaSettings();
+        QuotaEntryKey googleEmailOnly = QuotaEntryKey.Create("acc_g1", AiQuotaProviderKind.AntigravityWeb);
+        QuotaEntryKey googleLabeled = QuotaEntryKey.Create("acc_g2", AiQuotaProviderKind.GeminiWeb);
+        QuotaEntryKey googleNoEmail = QuotaEntryKey.Create("acc_g3", AiQuotaProviderKind.StitchWeb);
+        QuotaEntryKey workBuddyLabeled = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.WorkBuddy);
+
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_g1",
+            Family = QuotaAccountFamily.Google,
+            GoogleEmail = "alpha.user@example.com",
+            GoogleAuthUser = 0,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.AntigravityWeb, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_g2",
+            Family = QuotaAccountFamily.Google,
+            Label = "工作号",
+            GoogleEmail = "work.user@example.com",
+            GoogleAuthUser = 1,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_g3",
+            Family = QuotaAccountFamily.Google,
+            GoogleAuthUser = 2,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.StitchWeb, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.WorkBuddy,
+            Label = "主账号",
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.WorkBuddy, Enabled = true }],
+        });
+
+        Assert.Equal("alpha.user@example.com", settings.GetTooltipAccountLabel(googleEmailOnly));
+        Assert.Equal("工作号（work.user@example.com）", settings.GetTooltipAccountLabel(googleLabeled));
+        Assert.Equal("登录顺序 3", settings.GetTooltipAccountLabel(googleNoEmail));
+        Assert.Equal("主账号", settings.GetTooltipAccountLabel(workBuddyLabeled));
+
+        var snapshot = new AiQuotaSnapshot
+        {
+            AccountId = googleEmailOnly.AccountId,
+            Provider = AiQuotaProviderKind.AntigravityWeb,
+            DisplayName = "Antigravity",
+            AccountLabel = "al***@example.com",
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 80.0 }],
+        };
+
+        string ringTooltip = CapsuleSummary.FormatQuotaRingTooltip(
+            snapshot,
+            Now,
+            settings.GetTooltipAccountLabel(googleEmailOnly));
+        string textTooltip = CapsuleSummary.FormatAiTooltip(
+            snapshot,
+            Now,
+            settings.GetTooltipAccountLabel(googleEmailOnly));
+
+        Assert.StartsWith("Antigravity · alpha.user@example.com · ", ringTooltip, StringComparison.Ordinal);
+        Assert.StartsWith("Antigravity · alpha.user@example.com：", textTooltip, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HiddenOnIslandEntries_NormalizeAndKeyMatching_RespectsProviderCaseAndAccountCase()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        PawlandSettings root = PawlandSettings.CreateDefault();
+        AiQuotaSettings settings = root.Island.AiQuota;
+        QuotaEntryKey googleKey = QuotaEntryKey.Create("Acc_Google", AiQuotaProviderKind.GeminiWeb);
+        QuotaEntryKey workBuddyKey = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.WorkBuddy);
+
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "Acc_Google",
+            Family = QuotaAccountFamily.Google,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.WorkBuddy,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.WorkBuddy, Enabled = true }],
+        });
+
+        settings.HiddenOnIslandEntries =
+        [
+            "Acc_Google:geminiweb",
+            "Acc_Google:GeminiWeb",
+            "acc_google:GeminiWeb",
+            "invalid-key",
+            "orphan_account:WorkBuddy",
+        ];
+
+        store.Save(root);
+        AiQuotaSettings normalized = store.Load().Island.AiQuota;
+
+        Assert.Equal(["Acc_Google:GeminiWeb"], normalized.HiddenOnIslandEntries);
+        Assert.True(normalized.IsEntryHiddenOnIsland(googleKey));
+        Assert.False(normalized.IsEntryHiddenOnIsland(QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GeminiWeb)));
+
+        Assert.True(normalized.SetEntryHiddenOnIsland(workBuddyKey, true));
+        Assert.True(normalized.RemoveAccount(QuotaAccountFamily.Google, "Acc_Google"));
+        Assert.False(normalized.IsEntryHiddenOnIsland(googleKey));
+        Assert.True(normalized.IsEntryHiddenOnIsland(workBuddyKey));
+
+        Assert.True(normalized.DetachProvider(AiQuotaProviderKind.WorkBuddy));
+        Assert.Empty(normalized.HiddenOnIslandEntries);
+    }
+
+    [Fact]
+    public void AiQuotaCarouselState_WhenAllEnabledEntriesHidden_ReturnsNull()
+    {
+        var settings = new AiQuotaSettings
+        {
+            CarouselMode = AiQuotaCarouselMode.OnLatestRefresh,
+        };
+        QuotaEntryKey geminiKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GeminiWeb);
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_google",
+            Family = QuotaAccountFamily.Google,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        settings.SetEntryHiddenOnIsland(geminiKey, true);
+
+        var carousel = new AiQuotaCarouselState(settings);
+        var snapshot = new AiQuotaSnapshot
+        {
+            AccountId = geminiKey.AccountId,
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            DisplayName = "Gemini",
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 50.0 }],
+        };
+
+        Assert.Null(carousel.TickEntry([snapshot], Now));
+    }
+
+    [Fact]
+    public void GetTooltipAccountLabel_NegativeGoogleAuthUser_FallsBackToAccountOrdinal()
+    {
+        var settings = new AiQuotaSettings();
+        QuotaEntryKey googleKey = QuotaEntryKey.Create("acc_neg", AiQuotaProviderKind.GeminiWeb);
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_neg",
+            Family = QuotaAccountFamily.Google,
+            GoogleAuthUser = -1,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_second",
+            Family = QuotaAccountFamily.Google,
+            GoogleAuthUser = 1,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+
+        Assert.Equal("账号 1", settings.GetTooltipAccountLabel(googleKey));
     }
 }

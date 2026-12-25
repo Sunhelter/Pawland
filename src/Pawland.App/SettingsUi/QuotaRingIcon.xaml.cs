@@ -1,12 +1,8 @@
-using System.Globalization;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Pawland.App.Capsules;
-using Pawland.App.Shell;
-using Pawland.Core.AiQuota.Providers;
 using Pawland.Core.Capsules;
 using Pawland.Core.Settings;
 
@@ -28,12 +24,37 @@ internal sealed partial class QuotaRingIcon : UserControl
     }
 
     /// <summary>
-    /// 按当前来源快照、展示风格与头像信息刷新图标状态
+    /// 切换为灵动岛精简尺寸
+    /// </summary>
+    public void SetCompact(bool compact)
+    {
+        double size = compact ? 36.0 : 44.0;
+        Width = size;
+        Height = size;
+        RingGauge.Width = size;
+        RingGauge.Height = size;
+        RingGauge.RingThickness = compact ? 3.0 : 3.4;
+        RingBrandIcon.Width = compact ? 13.0 : 16.0;
+        RingBrandIcon.Height = compact ? 13.0 : 16.0;
+
+        CircleHost.Width = size;
+        CircleHost.Height = size;
+        CircleHost.CornerRadius = new CornerRadius(size / 2.0);
+        CircleBrandIcon.Width = compact ? 16.0 : 20.0;
+        CircleBrandIcon.Height = compact ? 16.0 : 20.0;
+
+        AvatarBadge.Width = compact ? 15.0 : 20.0;
+        AvatarBadge.Height = compact ? 15.0 : 20.0;
+        AvatarBadge.Margin = compact ? new Thickness(0, 0, -1, -1) : new Thickness(0, 0, -2, -2);
+        AvatarBadge.StrokeThickness = compact ? 1.5 : 2.0;
+    }
+
+    /// <summary>
+    /// 按当前来源快照与头像信息刷新图标状态
     /// </summary>
     public void Update(
         AiQuotaProviderKind provider,
         AiQuotaSnapshot? snapshot,
-        AiQuotaDisplayStyle displayStyle,
         string? avatarUrl,
         string? avatarTooltip,
         AvatarCacheService? avatarCache,
@@ -41,38 +62,25 @@ internal sealed partial class QuotaRingIcon : UserControl
     {
         ApplyProviderIcon(provider);
 
-        bool showDualRing = false;
-        string? ringTooltip = null;
+        QuotaRingState ring = CapsuleSummary.ResolveRingState(provider, snapshot, now);
+        bool showDualRing = ring.HasAny;
 
-        if (displayStyle == AiQuotaDisplayStyle.DualRing && snapshot is not null)
+        if (showDualRing)
         {
-            if (provider == AiQuotaProviderKind.WorkBuddy)
-            {
-                showDualRing = TryApplyCreditBucketRing(
-                    snapshot,
-                    WorkBuddyQuotaProvider.ExpiringSoonLabel,
-                    WorkBuddyQuotaProvider.RemainingCreditsLabel,
-                    "积分",
-                    out ringTooltip);
-            }
-            else if (provider == AiQuotaProviderKind.AiStudioBillingWeb)
-            {
-                showDualRing = TryApplyCreditBucketRing(
-                    snapshot,
-                    AiStudioBillingWebQuotaProvider.ExpiringSoonLabel,
-                    AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
-                    "余额",
-                    out ringTooltip);
-            }
-            else if (!CapsuleSummary.IsBalanceProvider(provider))
-            {
-                showDualRing = TryApplyPercentageRing(provider, snapshot, now, out ringTooltip);
-            }
+            RingGauge.HasOuter = ring.HasOuter;
+            RingGauge.OuterPercent = ring.OuterPercent ?? 0.0;
+            RingGauge.OuterPacePercent = ring.OuterPacePercent;
+            RingGauge.OuterColorRole = ring.OuterColor;
+
+            RingGauge.HasInner = ring.HasInner;
+            RingGauge.InnerPercent = ring.InnerPercent ?? 0.0;
+            RingGauge.InnerPacePercent = ring.InnerPacePercent;
+            RingGauge.InnerColorRole = ring.InnerColor;
         }
 
         RingHost.Visibility = showDualRing ? Visibility.Visible : Visibility.Collapsed;
         CircleHost.Visibility = showDualRing ? Visibility.Collapsed : Visibility.Visible;
-        RingHost.ToolTip = showDualRing && !string.IsNullOrEmpty(ringTooltip) ? ringTooltip : null;
+        RingHost.ToolTip = showDualRing && !string.IsNullOrEmpty(ring.DetailTooltip) ? ring.DetailTooltip : null;
 
         UpdateAvatar(provider, avatarUrl, avatarTooltip, avatarCache);
     }
@@ -98,162 +106,13 @@ internal sealed partial class QuotaRingIcon : UserControl
 
         _boundProvider = provider;
         Geometry geometry = Geometry.Parse(ProviderIcons.Of(provider));
+        if (geometry.CanFreeze)
+        {
+            geometry.Freeze();
+        }
+
         RingBrandIcon.Data = geometry;
         CircleBrandIcon.Data = geometry;
-    }
-
-    private bool TryApplyCreditBucketRing(
-        AiQuotaSnapshot snapshot,
-        string expiringLabel,
-        string remainingLabel,
-        string remainingSubject,
-        out string? tooltip)
-    {
-        QuotaWindow? expiringWindow = null;
-        QuotaWindow? remainingWindow = null;
-
-        foreach (QuotaWindow window in snapshot.VisibleWindows())
-        {
-            if (window is null)
-            {
-                continue;
-            }
-
-            if (string.Equals(window.Label, expiringLabel, StringComparison.Ordinal))
-            {
-                expiringWindow ??= window;
-            }
-            else if (string.Equals(window.Label, remainingLabel, StringComparison.Ordinal))
-            {
-                remainingWindow ??= window;
-            }
-        }
-
-        double? expiringUsed = UsedPercentOrNull(expiringWindow);
-        double? remainingUsed = UsedPercentOrNull(remainingWindow);
-
-        if (!expiringUsed.HasValue && !remainingUsed.HasValue)
-        {
-            tooltip = null;
-            return false;
-        }
-
-        RingGauge.OuterPacePercent = null;
-        RingGauge.InnerPacePercent = null;
-
-        if (expiringUsed.HasValue && remainingUsed.HasValue)
-        {
-            RingGauge.HasOuter = true;
-            RingGauge.OuterPercent = expiringUsed.Value;
-            RingGauge.SetResourceReference(DualRingGauge.OuterBrushOverrideProperty, "QuotaToneCautionBrush");
-
-            RingGauge.HasInner = true;
-            RingGauge.InnerPercent = remainingUsed.Value;
-            RingGauge.SetResourceReference(DualRingGauge.InnerBrushOverrideProperty, QuotaTonePalette.InfoFillBrushKey);
-
-            tooltip = string.Create(
-                CultureInfo.InvariantCulture,
-                $"外环 7 天内过期已用 {(int)Math.Round(expiringUsed.Value, MidpointRounding.AwayFromZero)}% · 内环 {remainingSubject}已用 {(int)Math.Round(remainingUsed.Value, MidpointRounding.AwayFromZero)}%");
-            return true;
-        }
-
-        if (remainingUsed.HasValue)
-        {
-            RingGauge.HasOuter = true;
-            RingGauge.OuterPercent = remainingUsed.Value;
-            RingGauge.SetResourceReference(DualRingGauge.OuterBrushOverrideProperty, QuotaTonePalette.InfoFillBrushKey);
-
-            RingGauge.HasInner = false;
-            RingGauge.InnerPercent = 0.0;
-            RingGauge.ClearValue(DualRingGauge.InnerBrushOverrideProperty);
-
-            tooltip = string.Create(
-                CultureInfo.InvariantCulture,
-                $"外环 {remainingSubject}已用 {(int)Math.Round(remainingUsed.Value, MidpointRounding.AwayFromZero)}%");
-            return true;
-        }
-
-        RingGauge.HasOuter = true;
-        RingGauge.OuterPercent = expiringUsed!.Value;
-        RingGauge.SetResourceReference(DualRingGauge.OuterBrushOverrideProperty, "QuotaToneCautionBrush");
-
-        RingGauge.HasInner = false;
-        RingGauge.InnerPercent = 0.0;
-        RingGauge.ClearValue(DualRingGauge.InnerBrushOverrideProperty);
-
-        tooltip = string.Create(
-            CultureInfo.InvariantCulture,
-            $"外环 7 天内过期已用 {(int)Math.Round(expiringUsed.Value, MidpointRounding.AwayFromZero)}%");
-        return true;
-    }
-
-    private bool TryApplyPercentageRing(
-        AiQuotaProviderKind provider,
-        AiQuotaSnapshot snapshot,
-        DateTimeOffset now,
-        out string? tooltip)
-    {
-        IReadOnlyList<QuotaWindow> scope = QuotaWindowClassifier.SelectTightestGroup(snapshot.VisibleWindows());
-        RingWindows rings = QuotaWindowClassifier.SelectRingWindows(scope);
-
-        double? outerUsed = UsedPercentOrNull(rings.Rolling);
-        double? innerUsed = provider == AiQuotaProviderKind.StitchWeb ? null : UsedPercentOrNull(rings.Weekly);
-
-        if (!outerUsed.HasValue && !innerUsed.HasValue)
-        {
-            tooltip = null;
-            return false;
-        }
-
-        double? outerPace = outerUsed.HasValue ? QuotaCyclePace.ElapsedPercent(rings.Rolling, now) : null;
-        double? innerPace = innerUsed.HasValue ? QuotaCyclePace.ElapsedPercent(rings.Weekly, now) : null;
-
-        RingGauge.ClearValue(DualRingGauge.OuterBrushOverrideProperty);
-        RingGauge.ClearValue(DualRingGauge.InnerBrushOverrideProperty);
-
-        RingGauge.HasOuter = outerUsed.HasValue;
-        RingGauge.OuterPercent = outerUsed ?? 0.0;
-        RingGauge.OuterPacePercent = outerPace;
-
-        RingGauge.HasInner = innerUsed.HasValue;
-        RingGauge.InnerPercent = innerUsed ?? 0.0;
-        RingGauge.InnerPacePercent = innerPace;
-
-        var builder = new StringBuilder();
-        if (outerUsed.HasValue && rings.Rolling is not null)
-        {
-            AppendRingTooltipPart(builder, "外环", rings.Rolling, outerUsed.Value, outerPace);
-        }
-
-        if (innerUsed.HasValue && rings.Weekly is not null)
-        {
-            if (builder.Length > 0)
-            {
-                builder.Append(" · ");
-            }
-
-            AppendRingTooltipPart(builder, "内环", rings.Weekly, innerUsed.Value, innerPace);
-        }
-
-        tooltip = builder.Length > 0 ? builder.ToString() : null;
-        return true;
-    }
-
-    private static void AppendRingTooltipPart(
-        StringBuilder builder,
-        string ringName,
-        QuotaWindow window,
-        double usedPercent,
-        double? pacePercent)
-    {
-        int usedInt = (int)Math.Round(usedPercent, MidpointRounding.AwayFromZero);
-        builder.Append(CultureInfo.InvariantCulture, $"{ringName} {CapsuleSummary.CompactLabel(window)} {usedInt}%");
-
-        if (pacePercent is double pace && double.IsFinite(pace))
-        {
-            int paceInt = (int)Math.Round(Math.Clamp(pace, 0.0, 100.0), MidpointRounding.AwayFromZero);
-            builder.Append(CultureInfo.InvariantCulture, $"（时间 {paceInt}%）");
-        }
     }
 
     private void UpdateAvatar(
@@ -320,9 +179,4 @@ internal sealed partial class QuotaRingIcon : UserControl
         AvatarBadge.Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill };
         AvatarBadge.Visibility = Visibility.Visible;
     }
-
-    private static double? UsedPercentOrNull(QuotaWindow? window)
-        => window?.RemainingPercent is double percent && double.IsFinite(percent)
-            ? Math.Clamp(QuotaUsage.UsedPercent(percent) ?? 0.0, 0.0, 100.0)
-            : null;
 }

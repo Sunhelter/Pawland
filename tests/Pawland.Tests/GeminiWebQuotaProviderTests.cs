@@ -35,7 +35,7 @@ public sealed class GeminiWebQuotaProviderTests
         Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
         Assert.Equal(GeminiSessionState.Valid, result.State);
         Assert.Equal("AI Pro", snapshot.PlanName);
-        Assert.Equal("de***@gmail.com", snapshot.AccountLabel);
+        Assert.Equal("demo.user@gmail.com", snapshot.AccountLabel);
         Assert.Equal(2, snapshot.Windows.Count);
 
         // 0–1 的已用比例换算成剩余百分比：1 - 0.07 = 93%。

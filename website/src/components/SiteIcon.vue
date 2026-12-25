@@ -49,10 +49,6 @@ withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 })
       <path d="M20 16H4" />
       <path d="M8 12l-4 4 4 4" />
     </template>
-    <template v-else-if="name === 'ring'">
-      <circle cx="12" cy="12" r="7.5" />
-      <circle cx="12" cy="12" r="2.5" />
-    </template>
     <template v-else-if="name === 'contrast'">
       <circle cx="12" cy="12" r="9" />
       <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none" />

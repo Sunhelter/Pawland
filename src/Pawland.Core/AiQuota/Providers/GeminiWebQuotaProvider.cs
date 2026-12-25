@@ -74,7 +74,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         DateTimeOffset fetchedAt)
     {
         AiQuotaSnapshot snapshot = AiQuotaText.CreateSnapshot(AiQuotaProviderKind.GeminiWeb, "Gemini", fetchedAt);
-        snapshot.AccountLabel = AiQuotaText.MaskEmail(email);
+        snapshot.AccountLabel = string.IsNullOrWhiteSpace(email) ? string.Empty : email.Trim();
 
         if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {

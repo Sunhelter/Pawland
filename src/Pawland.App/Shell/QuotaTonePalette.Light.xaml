@@ -21,8 +21,6 @@
     <SolidColorBrush x:Key="QuotaBadgeCautionBorderBrush" Color="#40BC4B09" />
     <SolidColorBrush x:Key="QuotaBadgeCriticalBackgroundBrush" Color="#FDE7E9" />
     <SolidColorBrush x:Key="QuotaBadgeCriticalBorderBrush" Color="#38BA1A1A" />
-    <SolidColorBrush x:Key="QuotaBadgeInfoBackgroundBrush" Color="#EFF6FC" />
-    <SolidColorBrush x:Key="QuotaBadgeInfoBorderBrush" Color="#330067C0" />
     <SolidColorBrush x:Key="QuotaBadgeNeutralBackgroundBrush" Color="#0E000000" />
     <SolidColorBrush x:Key="QuotaBadgeNeutralBorderBrush" Color="#1A000000" />
 
