@@ -159,6 +159,17 @@ public sealed class DpapiSecretStoreTests : IDisposable
     }
 
     [Fact]
+    public void Delete_LockedFile_ThrowsIOException()
+    {
+        var store = new DpapiSecretStore(_directory);
+        store.WriteString(Slot, "待删除");
+        string filePath = Assert.Single(Directory.GetFiles(_directory));
+
+        using var holder = new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.Throws<IOException>(() => store.Delete(Slot));
+    }
+
+    [Fact]
     public void Read_MissingSlot_ReturnsNull()
     {
         var store = new DpapiSecretStore(_directory);

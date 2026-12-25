@@ -188,6 +188,18 @@ public sealed class LogRedactorTests
     }
 
     [Fact]
+    public void RedactSensitiveText_HandlesSpacedWindowsUsernameAndMaxIntLength()
+    {
+        const string input = @"Failed to open C:\Users\John Doe\AppData\Local\Pawland\settings.json";
+
+        string result = LogRedactor.RedactSensitiveText(input, maxLength: int.MaxValue);
+
+        Assert.Contains(@"C:\Users\[user-dir]\AppData\Local\Pawland\settings.json", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("John", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("Doe", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void LogWriteException_RedactsSensitiveMessage()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));

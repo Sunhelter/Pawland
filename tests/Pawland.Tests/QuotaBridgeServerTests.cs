@@ -422,6 +422,18 @@ public sealed class QuotaBridgeServerTests
     }
 
     [Fact]
+    public async Task DuplicateHostHeader_Returns400()
+    {
+        await using Host host = await Host.StartAsync();
+
+        string response = await SendRawAsync(
+            host.Server.BoundPort,
+            "GET /v1/bridge/health HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: evil.example\r\n\r\n");
+
+        Assert.StartsWith("HTTP/1.1 400", response, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Preflight_IsNotAllowedAndNeverGetsCorsHeaders()
     {
         await using Host host = await Host.StartAsync();

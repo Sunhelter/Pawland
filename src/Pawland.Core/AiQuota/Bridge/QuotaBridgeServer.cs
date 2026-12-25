@@ -692,6 +692,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
             }
 
             string value = line[(colon + 1)..].Trim();
+            if (string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase) && headers.ContainsKey("Host"))
+            {
+                throw new BridgeRequestException(400, "请求包含重复的 Host 请求头。");
+            }
+
             if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase)
                 && headers.TryGetValue(name, out string? existing)
                 && !string.Equals(existing, value, StringComparison.Ordinal))

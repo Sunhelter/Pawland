@@ -125,7 +125,7 @@ public static partial class LogRedactor
             return string.Empty;
         }
 
-        int scanLimit = Math.Max(maxLength * 4, 2048);
+        int scanLimit = (int)Math.Min(Math.Max((long)maxLength * 4, 2048L), int.MaxValue);
         string candidate = text.Length > scanLimit ? text[..scanLimit] : text;
 
         string redacted = AuthSchemeRegex().Replace(candidate, "$1 " + RedactedPlaceholder);
@@ -610,7 +610,7 @@ public static partial class LogRedactor
     private static partial Regex BillingAccountPathRegex();
 
     [GeneratedRegex(
-        @"([A-Za-z]:[\\/]Users[\\/])[^\\/\s""'<>|]+",
+        @"([A-Za-z]:[\\/]Users[\\/])(?:[^\\/:*?""'<>|\r\n=,&;]+(?=[\\/])|[^\\/\s""'<>|]+)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WindowsUserPathRegex();
 

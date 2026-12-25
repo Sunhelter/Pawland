@@ -133,20 +133,13 @@ public sealed class DpapiSecretStore : ISecretStore
 
         lock (_gate)
         {
-            try
-            {
-                if (!File.Exists(path))
-                {
-                    return false;
-                }
-
-                File.Delete(path);
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            if (!File.Exists(path))
             {
                 return false;
             }
+
+            File.Delete(path);
+            return true;
         }
     }
 

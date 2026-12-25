@@ -261,7 +261,15 @@ internal sealed partial class AddAccountDialog : Window
         if (!string.IsNullOrEmpty(error))
         {
             quota.RemoveAccount(QuotaAccountFamily.OpenCodeGo, accountId);
-            composition.Secrets.Delete(secretSlot);
+            try
+            {
+                composition.Secrets.Delete(secretSlot);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                // 回滚失败时不覆盖原配置保存错误。
+            }
+
             ShowStatus(error);
             return;
         }
