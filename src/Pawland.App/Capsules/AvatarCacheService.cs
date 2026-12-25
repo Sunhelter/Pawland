@@ -157,6 +157,12 @@ internal sealed class AvatarCacheService
                 return null;
             }
 
+            string? finalUrl = response.RequestMessage?.RequestUri?.AbsoluteUri;
+            if (QuotaAccountConfig.NormalizeAvatarUrl(finalUrl) is null)
+            {
+                return null;
+            }
+
             long? declaredLength = response.Content.Headers.ContentLength;
             if (declaredLength is > MaxAvatarBytes)
             {

@@ -1011,6 +1011,21 @@ public static class AiQuotaSettingsText
         DateTimeOffset local = resetsAt.ToLocalTime();
         int days = (local.Date - now.ToLocalTime().Date).Days;
 
+        if (window.ResetPrecision == ResetTimePrecision.Day)
+        {
+            if (days == 0)
+            {
+                return "今日 重置";
+            }
+
+            if (days is > 0 and < 7)
+            {
+                return string.Concat(WeekdayText(local.DayOfWeek), " 重置");
+            }
+
+            return string.Create(CultureInfo.InvariantCulture, $"{local:M月d日} 重置");
+        }
+
         if (days == 0)
         {
             return string.Create(CultureInfo.InvariantCulture, $"{local:HH:mm} 重置");

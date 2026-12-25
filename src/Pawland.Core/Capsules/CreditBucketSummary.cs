@@ -76,16 +76,25 @@ public static class CreditBucketSummary
             }
 
             hasBuckets = true;
-            totalRemaining += bucket.Remaining;
-            totalUsed += bucket.Used;
+            double nextRemaining = totalRemaining + bucket.Remaining;
+            double nextUsed = totalUsed + bucket.Used;
+            if (!double.IsFinite(nextRemaining) || !double.IsFinite(nextUsed))
+            {
+                continue;
+            }
 
             double bucketCapacity = bucket.Total > 0.0
                 ? Math.Max(bucket.Total, bucket.Remaining)
                 : 0.0;
-            if (bucketCapacity > 0.0)
+            double nextCapacity = bucketCapacity > 0.0 ? totalCapacity + bucketCapacity : totalCapacity;
+            if (!double.IsFinite(nextCapacity))
             {
-                totalCapacity += bucketCapacity;
+                continue;
             }
+
+            totalRemaining = nextRemaining;
+            totalUsed = nextUsed;
+            totalCapacity = nextCapacity;
 
             if (bucket.ExpiresAt is DateTimeOffset validExpiry)
             {
@@ -96,10 +105,12 @@ public static class CreditBucketSummary
 
                 if (trackExpiring && validExpiry <= expiringHorizon)
                 {
-                    expiringRemaining += bucket.Remaining;
-                    if (bucketCapacity > 0.0)
+                    double nextExpiringRemaining = expiringRemaining + bucket.Remaining;
+                    double nextExpiringTotal = bucketCapacity > 0.0 ? expiringTotal + bucketCapacity : expiringTotal;
+                    if (double.IsFinite(nextExpiringRemaining) && double.IsFinite(nextExpiringTotal))
                     {
-                        expiringTotal += bucketCapacity;
+                        expiringRemaining = nextExpiringRemaining;
+                        expiringTotal = nextExpiringTotal;
                     }
 
                     if (expiringNearestExpiry is null || validExpiry < expiringNearestExpiry.Value)
@@ -110,8 +121,9 @@ public static class CreditBucketSummary
             }
         }
 
-        double? remainingPercent = totalCapacity > 0.0
-            ? Math.Clamp(totalRemaining / totalCapacity * 100.0, 0.0, 100.0)
+        double rawPercent = totalCapacity > 0.0 ? totalRemaining / totalCapacity * 100.0 : double.NaN;
+        double? remainingPercent = double.IsFinite(rawPercent)
+            ? Math.Clamp(rawPercent, 0.0, 100.0)
             : null;
 
         return new CreditBucketMetrics(

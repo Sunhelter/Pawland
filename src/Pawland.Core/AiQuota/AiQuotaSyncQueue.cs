@@ -205,7 +205,7 @@ public sealed class AiQuotaSyncQueue
                 return false;
             }
 
-            if (now - dispatchedAt <= ManualDispatchLease)
+            if (now >= dispatchedAt && now - dispatchedAt <= ManualDispatchLease)
             {
                 return true;
             }
@@ -247,6 +247,7 @@ public sealed class AiQuotaSyncQueue
             }
 
             return _manualDispatchedAt.TryGetValue(normalized, out DateTimeOffset dispatchedAt)
+                && now >= dispatchedAt
                 && now - dispatchedAt <= ManualDispatchLease;
         }
     }

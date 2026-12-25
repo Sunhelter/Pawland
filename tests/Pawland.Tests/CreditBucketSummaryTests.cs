@@ -117,4 +117,20 @@ public sealed class CreditBucketSummaryTests
         Assert.Equal(10.0, metrics.TotalCapacity, 6);
         Assert.Equal(100.0, metrics.RemainingPercent!.Value, 6);
     }
+
+    [Fact]
+    public void Aggregate_HugeOverflowingBuckets_DoesNotProduceInfinityOrNaN()
+    {
+        CreditBucket[] buckets =
+        [
+            new("huge-1", double.MaxValue * 0.8, 0.0, double.MaxValue * 0.8, "$", null),
+            new("huge-2", double.MaxValue * 0.8, 0.0, double.MaxValue * 0.8, "$", null),
+        ];
+
+        CreditBucketMetrics metrics = CreditBucketSummary.Aggregate(buckets, Now);
+
+        Assert.True(double.IsFinite(metrics.TotalRemaining));
+        Assert.True(double.IsFinite(metrics.TotalCapacity));
+        Assert.True(metrics.RemainingPercent is null || double.IsFinite(metrics.RemainingPercent.Value));
+    }
 }

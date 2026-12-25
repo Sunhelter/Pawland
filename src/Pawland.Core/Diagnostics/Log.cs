@@ -189,7 +189,8 @@ public sealed class Log
 
         // 外层消息多为框架通用包装，内层通常指向实际失败原因。
         Exception root = exception.GetBaseException();
-        Write(timestamp, level, scope, string.Concat(exception.GetType().FullName, ": ", root.Message));
+        string redactedMessage = LogRedactor.RedactSensitiveText(root.Message, 400);
+        Write(timestamp, level, scope, string.Concat(exception.GetType().FullName, ": ", redactedMessage));
     }
 
     public void Write(LogLevel level, string scope, string message)

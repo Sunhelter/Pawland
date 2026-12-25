@@ -691,7 +691,20 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                 throw new BridgeRequestException(400, "请求头格式不正确。");
             }
 
-            headers.TryAdd(name, line[(colon + 1)..].Trim());
+            string value = line[(colon + 1)..].Trim();
+            if (string.Equals(name, "Host", StringComparison.OrdinalIgnoreCase) && headers.ContainsKey("Host"))
+            {
+                throw new BridgeRequestException(400, "请求包含重复的 Host 请求头。");
+            }
+
+            if (string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase)
+                && headers.TryGetValue(name, out string? existing)
+                && !string.Equals(existing, value, StringComparison.Ordinal))
+            {
+                throw new BridgeRequestException(400, "重复且冲突的 Content-Length 请求头。");
+            }
+
+            headers.TryAdd(name, value);
         }
 
         return headers;
@@ -726,6 +739,11 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
     private BridgeResponse Route(BridgeRequest request)
     {
+        if (!IsAllowedLoopbackHost(request.Header("Host")))
+        {
+            return Error(403, "禁止访问：Host 头仅允许本机回环地址。");
+        }
+
         bool isGet = string.Equals(request.Method, "GET", StringComparison.Ordinal);
         bool isPost = string.Equals(request.Method, "POST", StringComparison.Ordinal);
         bool isPut = string.Equals(request.Method, "PUT", StringComparison.Ordinal);
@@ -734,7 +752,7 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
         {
             HealthPath => isGet ? HandleHealth() : MethodNotAllowed("GET"),
             PairPagePath => isGet ? HandlePairPage(request.Query) : MethodNotAllowed("GET"),
-            PairApiPath => isPost ? HandlePair(request.Body) : MethodNotAllowed("POST"),
+            PairApiPath => isPost ? HandlePair(request) : MethodNotAllowed("POST"),
             IngestPath => isPost ? HandleIngest(request) : MethodNotAllowed("POST"),
             PlanPath => isGet ? HandlePlan(request) : MethodNotAllowed("GET"),
             SettingsPath => isGet ? HandleSettings() : MethodNotAllowed("GET"),
@@ -745,6 +763,33 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
                     : MethodNotAllowed("GET, PUT"),
             _ => Error(404, "请求的接口不存在。"),
         };
+    }
+
+    private bool IsAllowedLoopbackHost(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return false;
+        }
+
+        string trimmed = host.Trim();
+        return string.Equals(trimmed, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(
+                trimmed,
+                string.Create(CultureInfo.InvariantCulture, $"127.0.0.1:{BoundPort}"),
+                StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsJsonContentType(string? contentType)
+    {
+        if (string.IsNullOrWhiteSpace(contentType))
+        {
+            return false;
+        }
+
+        int separator = contentType.IndexOf(';', StringComparison.Ordinal);
+        string mediaType = (separator < 0 ? contentType : contentType[..separator]).Trim();
+        return string.Equals(mediaType, "application/json", StringComparison.OrdinalIgnoreCase);
     }
 
     private BridgeResponse HandleHealth()
@@ -771,12 +816,17 @@ public sealed class QuotaBridgeServer : IAsyncDisposable, IDisposable
 
         bool hasCode = code.Length > 0;
         string html = QuotaBridgePages.BuildPair(code, hasCode, hasCode && _auth.IsActivePairingCode(code));
-        return new BridgeResponse(200, HtmlContentType, html, PageSecurityPolicy);
+        return new BridgeResponse(200, HtmlContentType, html, PageSecurityPolicy, FrameOptions: "DENY");
     }
 
-    private BridgeResponse HandlePair(byte[] body)
+    private BridgeResponse HandlePair(BridgeRequest request)
     {
-        QuotaBridgePairRequest pair = DeserializeOrThrow(body, BridgeJsonContext.Default.QuotaBridgePairRequest);
+        if (!IsJsonContentType(request.Header("Content-Type")))
+        {
+            return Error(415, "请求头 Content-Type 必须为 application/json。");
+        }
+
+        QuotaBridgePairRequest pair = DeserializeOrThrow(request.Body, BridgeJsonContext.Default.QuotaBridgePairRequest);
 
         if (!_auth.TryExchangePairingCode(pair.Code, out string token))
         {
