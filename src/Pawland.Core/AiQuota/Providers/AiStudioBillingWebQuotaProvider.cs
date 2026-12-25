@@ -528,7 +528,7 @@ public sealed class AiStudioBillingWebQuotaProvider : IAiQuotaProvider
             }
 
             string rawExpires = AiQuotaText.ReadString(lotEl, "expires");
-            DateTimeOffset? expiresAt = TryParsePrepayExpiry(rawExpires, out DateTimeOffset parsedExpiry)
+            DateTimeOffset? expiresAt = TryParsePrepayExpiry(rawExpires, fetchedAt.Offset, out DateTimeOffset parsedExpiry)
                 ? parsedExpiry
                 : null;
 
@@ -616,7 +616,7 @@ public sealed class AiStudioBillingWebQuotaProvider : IAiQuotaProvider
         return buckets;
     }
 
-    private static bool TryParsePrepayExpiry(string? raw, out DateTimeOffset expiresAt)
+    private static bool TryParsePrepayExpiry(string? raw, TimeSpan offset, out DateTimeOffset expiresAt)
     {
         expiresAt = default;
         if (string.IsNullOrWhiteSpace(raw))
@@ -635,7 +635,7 @@ public sealed class AiStudioBillingWebQuotaProvider : IAiQuotaProvider
             return false;
         }
 
-        expiresAt = new DateTimeOffset(date.Year, date.Month, date.Day, 23, 59, 59, TimeSpan.Zero);
+        expiresAt = new DateTimeOffset(date.Year, date.Month, date.Day, 23, 59, 59, offset);
         return true;
     }
 
@@ -902,7 +902,7 @@ public sealed class AiStudioBillingWebQuotaProvider : IAiQuotaProvider
 
         if (!double.TryParse(
                 numberSpan,
-                NumberStyles.Float | NumberStyles.AllowThousands,
+                NumberStyles.AllowDecimalPoint | NumberStyles.AllowThousands | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite,
                 CultureInfo.InvariantCulture,
                 out double parsed)
             || !double.IsFinite(parsed))

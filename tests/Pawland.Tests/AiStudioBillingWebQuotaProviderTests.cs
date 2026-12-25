@@ -409,7 +409,7 @@ public sealed class AiStudioBillingWebQuotaProviderTests
         Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
         Assert.Equal(2, snapshot.Windows.Count);
 
-        var expectedPrepayExpiry = new DateTimeOffset(2026, 12, 22, 23, 59, 59, TimeSpan.Zero);
+        var expectedPrepayExpiry = new DateTimeOffset(2026, 12, 22, 23, 59, 59, Now.Offset);
 
         QuotaWindow expiring = snapshot.Windows[0];
         Assert.Equal(AiStudioBillingWebQuotaProvider.ExpiringSoonLabel, expiring.Label);
@@ -498,7 +498,7 @@ public sealed class AiStudioBillingWebQuotaProviderTests
         Assert.Equal(8.0, available.RemainingAmount!.Value, 6);
         Assert.Equal(0.0, available.UsedAmount!.Value, 6);
         Assert.Equal(8.0, available.TotalAmount!.Value, 6);
-        Assert.Equal(new DateTimeOffset(2028, 1, 1, 23, 59, 59, TimeSpan.Zero), available.ResetsAt);
+        Assert.Equal(new DateTimeOffset(2028, 1, 1, 23, 59, 59, Now.Offset), available.ResetsAt);
     }
 
     [Theory]
@@ -523,6 +523,35 @@ public sealed class AiStudioBillingWebQuotaProviderTests
         Assert.Equal(AiStudioBillingWebQuotaProvider.AvailableBalanceLabel, available.Label);
         Assert.Equal(5.0, available.RemainingAmount!.Value, 6);
         Assert.Equal(5.0, available.TotalAmount!.Value, 6);
-        Assert.Equal(new DateTimeOffset(2028, 1, 1, 23, 59, 59, TimeSpan.Zero), available.ResetsAt);
+        Assert.Equal(new DateTimeOffset(2028, 1, 1, 23, 59, 59, Now.Offset), available.ResetsAt);
+    }
+
+    [Fact]
+    public void ParseBillingResponse_UsesFetchedAtOffsetForPrepayExpiry()
+    {
+        var fetchedAt = new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.FromHours(8));
+        const string prepayJson = """
+            {"lots":[{"amount":"$5.00","expires":"2026-12-22"}]}
+            """;
+
+        AiQuotaSnapshot snapshot = AiStudioBillingWebQuotaProvider.ParseBillingResponse("[]", null, prepayJson, fetchedAt);
+
+        Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
+        Assert.Equal(2, snapshot.Windows.Count);
+        var expectedExpiry = new DateTimeOffset(2026, 12, 22, 23, 59, 59, TimeSpan.FromHours(8));
+        Assert.Equal(expectedExpiry, snapshot.Windows[0].ResetsAt);
+        Assert.Equal(expectedExpiry, snapshot.Windows[1].ResetsAt);
+    }
+
+    [Fact]
+    public void ParseBillingResponse_RejectsScientificNotationPrepayAmount()
+    {
+        const string prepayJson = """
+            {"headline":"$1e309","lots":[{"amount":"$1e100","expires":"2028-01-01"}]}
+            """;
+
+        AiQuotaSnapshot snapshot = AiStudioBillingWebQuotaProvider.ParseBillingResponse("[]", null, prepayJson, Now);
+
+        Assert.Empty(snapshot.Windows);
     }
 }

@@ -165,4 +165,53 @@ public sealed class LogRedactorTests
         Assert.Equal(string.Empty, LogRedactor.SummarizeErrorBody(null));
         Assert.Equal(string.Empty, LogRedactor.SummarizeErrorBody("   )]}'   "));
     }
+
+    [Fact]
+    public void RedactSensitiveText_RedactsBillingPathsEbpWindowsUserDirAndNonLoopbackIPv6()
+    {
+        const string input =
+            @"ebp=secret_ebp billingAccountId=1234-ABCD billingAccounts/9876-WXYZ path=C:\Users\alice\AppData\Local\Pawland ipv6=2001:db8::1 loop=::1";
+
+        string result = LogRedactor.RedactSensitiveText(input, maxLength: 400);
+
+        Assert.Contains("ebp=[redacted]", result, StringComparison.Ordinal);
+        Assert.Contains("billingAccountId=[redacted]", result, StringComparison.Ordinal);
+        Assert.Contains("billingAccounts/[redacted]", result, StringComparison.Ordinal);
+        Assert.Contains(@"C:\Users\[user-dir]", result, StringComparison.Ordinal);
+        Assert.Contains("ipv6=[redacted-ip]", result, StringComparison.Ordinal);
+        Assert.Contains("loop=::1", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret_ebp", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("1234-ABCD", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("9876-WXYZ", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("alice", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("2001:db8::1", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LogWriteException_RedactsSensitiveMessage()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "PawlandTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var log = new Log(tempDir, LogLevel.Warning);
+            var now = new DateTimeOffset(2026, 12, 26, 10, 0, 0, TimeSpan.FromHours(8));
+            var ex = new InvalidOperationException(@"Failed reading C:\Users\alice\secret.txt with token=tok_abc");
+
+            log.Write(now, LogLevel.Warning, "test", ex);
+
+            string logFile = Directory.GetFiles(tempDir, "*.log").Single();
+            string content = File.ReadAllText(logFile);
+            Assert.Contains("[user-dir]", content, StringComparison.Ordinal);
+            Assert.Contains("token=[redacted]", content, StringComparison.Ordinal);
+            Assert.DoesNotContain("alice", content, StringComparison.Ordinal);
+            Assert.DoesNotContain("tok_abc", content, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }

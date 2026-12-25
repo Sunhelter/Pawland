@@ -260,6 +260,8 @@ internal sealed partial class AddAccountDialog : Window
         string? error = _session.SaveAndApply();
         if (!string.IsNullOrEmpty(error))
         {
+            quota.RemoveAccount(QuotaAccountFamily.OpenCodeGo, accountId);
+            composition.Secrets.Delete(secretSlot);
             ShowStatus(error);
             return;
         }

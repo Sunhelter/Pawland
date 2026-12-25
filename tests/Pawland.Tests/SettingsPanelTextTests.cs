@@ -842,7 +842,9 @@ public sealed class SettingsPanelTextTests
             ResetPrecision = ResetTimePrecision.Day,
         };
         Assert.Equal("$8.00 · 3 天后过期", AiQuotaSettingsText.FormatWindowDetail(aiStudioExpiring, Now));
-        Assert.EndsWith(" 过期", AiQuotaSettingsText.FormatWindowElapsedDetail(aiStudioExpiring, Now), StringComparison.Ordinal);
+        string elapsedDetail = AiQuotaSettingsText.FormatWindowElapsedDetail(aiStudioExpiring, Now);
+        Assert.EndsWith(" 过期", elapsedDetail, StringComparison.Ordinal);
+        Assert.DoesNotContain(":", elapsedDetail, StringComparison.Ordinal);
     }
 
     [Fact]

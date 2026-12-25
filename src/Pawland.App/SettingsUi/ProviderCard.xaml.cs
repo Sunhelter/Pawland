@@ -1064,7 +1064,11 @@ internal sealed partial class ProviderCard : UserControl
 
         try
         {
-            composition.Secrets.Delete(SecretSlots.OpenCodeGoApiKeyFor(_entryKey.AccountId));
+            if (!composition.Secrets.Delete(SecretSlots.OpenCodeGoApiKeyFor(_entryKey.AccountId)))
+            {
+                PublishNotice("清除失败：无法删除已保存的 API Key 文件", force: true);
+                return;
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

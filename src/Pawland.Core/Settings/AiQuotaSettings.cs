@@ -348,7 +348,8 @@ public sealed class AiQuotaSettings
         }
 
         string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
-        return _accounts.Find(account =>
+        List<QuotaAccountConfig> accounts = _accounts;
+        return accounts.Find(account =>
             account is not null
             && string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalized, StringComparison.Ordinal));
     }
@@ -361,16 +362,20 @@ public sealed class AiQuotaSettings
         }
 
         string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
-        return _accounts.Find(account =>
+        List<QuotaAccountConfig> accounts = _accounts;
+        return accounts.Find(account =>
             account is not null
             && account.Family == family
             && string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalized, StringComparison.Ordinal));
     }
 
     public IReadOnlyList<QuotaAccountConfig> GetAccounts(QuotaAccountFamily? family = null)
-        => family is QuotaAccountFamily target
-            ? [.. _accounts.Where(account => account is not null && account.Family == target)]
-            : [.. _accounts.Where(account => account is not null)];
+    {
+        List<QuotaAccountConfig> accounts = _accounts;
+        return family is QuotaAccountFamily target
+            ? [.. accounts.Where(account => account is not null && account.Family == target)]
+            : [.. accounts.Where(account => account is not null)];
+    }
 
     /// <summary>
     /// 新增或更新账号配置
@@ -391,7 +396,8 @@ public sealed class AiQuotaSettings
         }
 
         _hasExplicitAccounts = true;
-        int index = _accounts.FindIndex(existing =>
+        List<QuotaAccountConfig> next = [.. _accounts];
+        int index = next.FindIndex(existing =>
             existing is not null
             && existing.Family == normalized.Family
             && string.Equals(QuotaEntryKey.NormalizeAccountId(existing.Id), normalized.Id, StringComparison.Ordinal));
@@ -401,18 +407,19 @@ public sealed class AiQuotaSettings
             // 更新 Google 账号时未传入头像字段则保留既有有效头像。
             if (normalized.Family == QuotaAccountFamily.Google
                 && account.AvatarUrl is null
-                && _accounts[index] is { AvatarUrl: string existingAvatar })
+                && next[index] is { AvatarUrl: string existingAvatar })
             {
                 normalized.AvatarUrl = QuotaAccountConfig.NormalizeAvatarUrl(existingAvatar);
             }
 
-            _accounts[index] = normalized;
+            next[index] = normalized;
         }
         else
         {
-            _accounts.Add(normalized);
+            next.Add(normalized);
         }
 
+        _accounts = next;
         PruneDisplayOrder();
 
         if (string.Equals(normalized.Id, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
@@ -432,21 +439,25 @@ public sealed class AiQuotaSettings
         }
 
         string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
+        List<QuotaAccountConfig> current = _accounts;
+        var next = new List<QuotaAccountConfig>(current.Count);
         var removedFamilies = new HashSet<QuotaAccountFamily>();
         bool removed = false;
 
-        for (int index = _accounts.Count - 1; index >= 0; index--)
+        foreach (QuotaAccountConfig? account in current)
         {
-            QuotaAccountConfig? account = _accounts[index];
-            if (account is null
-                || !string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalized, StringComparison.Ordinal))
+            if (account is not null
+                && string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalized, StringComparison.Ordinal))
             {
+                removedFamilies.Add(account.Family);
+                removed = true;
                 continue;
             }
 
-            removedFamilies.Add(account.Family);
-            _accounts.RemoveAt(index);
-            removed = true;
+            if (account is not null)
+            {
+                next.Add(account);
+            }
         }
 
         if (!removed)
@@ -454,6 +465,7 @@ public sealed class AiQuotaSettings
             return false;
         }
 
+        _accounts = next;
         PruneDisplayOrder();
 
         if (string.Equals(normalized, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
@@ -476,7 +488,8 @@ public sealed class AiQuotaSettings
         }
 
         string normalized = QuotaEntryKey.NormalizeAccountId(accountId);
-        int index = _accounts.FindIndex(account =>
+        List<QuotaAccountConfig> next = [.. _accounts];
+        int index = next.FindIndex(account =>
             account is not null
             && account.Family == family
             && string.Equals(QuotaEntryKey.NormalizeAccountId(account.Id), normalized, StringComparison.Ordinal));
@@ -486,7 +499,8 @@ public sealed class AiQuotaSettings
             return false;
         }
 
-        _accounts.RemoveAt(index);
+        next.RemoveAt(index);
+        _accounts = next;
         PruneDisplayOrder();
 
         if (string.Equals(normalized, QuotaEntryKey.DefaultAccountId, StringComparison.Ordinal))
@@ -514,8 +528,9 @@ public sealed class AiQuotaSettings
         var previousBridgeEntries = new List<QuotaEntryKey>();
         var previousBridgeSet = new HashSet<QuotaEntryKey>();
         var nonBridgeAccounts = new List<QuotaAccountConfig>();
+        List<QuotaAccountConfig> currentAccounts = _accounts;
 
-        foreach (QuotaAccountConfig? existing in _accounts)
+        foreach (QuotaAccountConfig? existing in currentAccounts)
         {
             if (existing is null || !Enum.IsDefined(existing.Family))
             {
@@ -710,7 +725,8 @@ public sealed class AiQuotaSettings
 
         QuotaAccountFamily family = FamilyOf(key.Provider);
         string normalizedId = QuotaEntryKey.NormalizeAccountId(key.AccountId);
-        List<QuotaAccountConfig> peers = [.. _accounts.Where(account => account is not null && account.Family == family)];
+        List<QuotaAccountConfig> currentAccounts = _accounts;
+        List<QuotaAccountConfig> peers = [.. currentAccounts.Where(account => account is not null && account.Family == family)];
 
         if (peers.Count <= 1)
         {
@@ -769,7 +785,8 @@ public sealed class AiQuotaSettings
         }
 
         QuotaAccountFamily family = FamilyOf(key.Provider);
-        List<QuotaAccountConfig> peers = [.. _accounts.Where(item => item is not null && item.Family == family)];
+        List<QuotaAccountConfig> currentAccounts = _accounts;
+        List<QuotaAccountConfig> peers = [.. currentAccounts.Where(item => item is not null && item.Family == family)];
         if (peers.Count <= 1)
         {
             return string.Empty;
@@ -924,8 +941,9 @@ public sealed class AiQuotaSettings
 
         var ordered = new List<QuotaEntryKey>(allEntries.Count);
         var placed = new HashSet<QuotaEntryKey>();
+        List<string> displayOrder = _displayOrder;
 
-        foreach (string raw in _displayOrder)
+        foreach (string raw in displayOrder)
         {
             if (!QuotaEntryKey.TryParseStorageKey(raw, out QuotaEntryKey parsed)
                 || !entrySet.Contains(parsed)
@@ -1330,7 +1348,7 @@ public sealed class AiQuotaSettings
                 Label = family == QuotaAccountFamily.Google ? ReadGoogleLegacyLabel() : ReadLabel(kind.ToString()),
                 Providers = [new QuotaProviderBinding { Provider = kind, Enabled = true }],
             };
-            _accounts.Add(account);
+            _accounts = [.. _accounts, account];
             return;
         }
 
@@ -1362,7 +1380,7 @@ public sealed class AiQuotaSettings
                 Label = family == QuotaAccountFamily.Google ? ReadGoogleLegacyLabel() : ReadLabel(kind.ToString()),
                 Providers = [new QuotaProviderBinding { Provider = kind, Enabled = enabled }],
             };
-            _accounts.Add(account);
+            _accounts = [.. _accounts, account];
             return;
         }
 
@@ -1391,7 +1409,9 @@ public sealed class AiQuotaSettings
 
         if (account.Providers.Count == 0)
         {
-            _accounts.Remove(account);
+            List<QuotaAccountConfig> next = [.. _accounts];
+            next.Remove(account);
+            _accounts = next;
         }
 
         return true;
@@ -1573,12 +1593,13 @@ public sealed class AiQuotaSettings
 
     private void PruneDisplayOrder()
     {
-        if (_displayOrder.Count > 0)
+        List<string> currentOrder = _displayOrder;
+        if (currentOrder.Count > 0)
         {
-            var next = new List<string>(_displayOrder.Count);
+            var next = new List<string>(currentOrder.Count);
             var seen = new HashSet<QuotaEntryKey>();
 
-            foreach (string raw in _displayOrder)
+            foreach (string raw in currentOrder)
             {
                 if (!QuotaEntryKey.TryParseStorageKey(raw, out QuotaEntryKey parsed)
                     || !IsEntryAttached(parsed)
