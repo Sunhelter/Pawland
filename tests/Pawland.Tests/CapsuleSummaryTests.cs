@@ -934,6 +934,127 @@ public sealed class CapsuleSummaryTests
     }
 
     [Fact]
+    public void UsesRingDisplay_WithSnapshot_FallsBackToTextSlotWhenRingHasNoData()
+    {
+        var monthlySpendOnly = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            DisplayName = "Gemini API",
+            Succeeded = true,
+            FetchedAt = Now.AddMinutes(-3),
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.MonthlySpendLabel,
+                    UsedAmount = 1.25,
+                    Unit = "$",
+                },
+            ],
+        };
+
+        Assert.False(CapsuleSummary.UsesRingDisplay(AiQuotaProviderKind.AiStudioBillingWeb, monthlySpendOnly, Now));
+        Assert.Equal("$1.25", CapsuleSummary.FormatAiSlot(monthlySpendOnly));
+
+        var noPercent = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            DisplayName = "WorkBuddy",
+            Succeeded = true,
+            FetchedAt = Now.AddMinutes(-2),
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 1200,
+                    Unit = "积分",
+                },
+            ],
+        };
+
+        Assert.False(CapsuleSummary.UsesRingDisplay(AiQuotaProviderKind.WorkBuddy, noPercent, Now));
+        Assert.Equal("1,200分", CapsuleSummary.FormatAiSlot(noPercent));
+
+        AiQuotaProviderKind[] ringProviders =
+        [
+            AiQuotaProviderKind.AiStudioBillingWeb,
+            AiQuotaProviderKind.WorkBuddy,
+            AiQuotaProviderKind.AntigravityWeb,
+        ];
+
+        foreach (AiQuotaProviderKind provider in ringProviders)
+        {
+            var failed = new AiQuotaSnapshot
+            {
+                Provider = provider,
+                Succeeded = false,
+                ErrorMessage = "登录已失效",
+            };
+
+            Assert.False(CapsuleSummary.UsesRingDisplay(provider, failed, Now));
+            Assert.Equal(CapsuleSummary.AiUnavailable, CapsuleSummary.FormatAiSlot(failed));
+        }
+
+        var validWorkBuddy = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.WorkBuddy,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = WorkBuddyQuotaProvider.RemainingCreditsLabel,
+                    RemainingAmount = 1200,
+                    TotalAmount = 2000,
+                    RemainingPercent = 60.0,
+                    Unit = "积分",
+                },
+            ],
+        };
+
+        var validGeminiApi = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AiStudioBillingWeb,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = AiStudioBillingWebQuotaProvider.AvailableBalanceLabel,
+                    RemainingAmount = 80,
+                    TotalAmount = 100,
+                    RemainingPercent = 80.0,
+                    Unit = "$",
+                },
+            ],
+        };
+
+        var validAntigravity = new AiQuotaSnapshot
+        {
+            Provider = AiQuotaProviderKind.AntigravityWeb,
+            Succeeded = true,
+            Windows =
+            [
+                new QuotaWindow
+                {
+                    Label = "5 小时",
+                    RemainingPercent = 70.0,
+                },
+            ],
+        };
+
+        Assert.True(CapsuleSummary.UsesRingDisplay(AiQuotaProviderKind.WorkBuddy, validWorkBuddy, Now));
+        Assert.True(CapsuleSummary.UsesRingDisplay(AiQuotaProviderKind.AiStudioBillingWeb, validGeminiApi, Now));
+        Assert.True(CapsuleSummary.UsesRingDisplay(AiQuotaProviderKind.AntigravityWeb, validAntigravity, Now));
+
+        Assert.True(CapsuleSummary.UsesRingDisplay(AiQuotaProviderKind.WorkBuddy, null, Now));
+        Assert.True(CapsuleSummary.UsesRingDisplay(AiQuotaProviderKind.AiStudioBillingWeb, null, Now));
+        Assert.False(CapsuleSummary.UsesRingDisplay(AiQuotaProviderKind.DeepSeekWeb, null, Now));
+        Assert.False(CapsuleSummary.UsesRingDisplay(AiQuotaProviderKind.GoogleFlowWeb, null, Now));
+    }
+
+    [Fact]
     public void FormatAmount_HandlesUnitsAndDecimals()
     {
         Assert.Equal("¥24.5", CapsuleSummary.FormatAmount(24.5, "CNY"));

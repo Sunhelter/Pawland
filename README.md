@@ -55,7 +55,7 @@ Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它�
 
 ### 多账号模型用量，一眼掌握
 
-聚合监控 **Gemini、Antigravity、Stitch、WorkBuddy、DeepSeek、OpenCode Go** 六个来源，统一呈现额度占比、周期进度、积分与充值余额。收起态支持单源轮播或全部铺开，展开卡片统一以双环（含时间刻度）与余额卡片呈现。
+聚合监控 **Gemini、Antigravity、Stitch、WorkBuddy、DeepSeek、OpenCode Go** 六个来源，统一呈现额度占比、周期进度、积分与充值余额。收起态支持单源轮播或全部铺开，展开卡片以双环（周期来源含时间刻度，积分 / 余额桶来源区分即将过期与剩余额度）与余额卡片呈现。
 
 <img src="assets/showcase/02-ai-quota.jpg" alt="多账号模型用量，一眼掌握" width="100%" />
 

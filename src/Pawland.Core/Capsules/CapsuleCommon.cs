@@ -114,12 +114,36 @@ public static class CapsuleSummary
             or AiQuotaProviderKind.GoogleFlowWeb
             or AiQuotaProviderKind.AiStudioBillingWeb;
 
+    /// <summary>
+    /// 判断是否为积分或余额桶双环来源
+    /// </summary>
     public static bool IsCreditBucketRingProvider(AiQuotaProviderKind kind)
         => kind is AiQuotaProviderKind.WorkBuddy
             or AiQuotaProviderKind.AiStudioBillingWeb;
 
+    /// <summary>
+    /// 判断来源类型是否采用双环形态展示
+    /// </summary>
     public static bool UsesRingDisplay(AiQuotaProviderKind kind)
         => !IsBalanceProvider(kind) || IsCreditBucketRingProvider(kind);
+
+    /// <summary>
+    /// 判断当前快照是否具备可绘制的圆环数据
+    /// </summary>
+    public static bool UsesRingDisplay(AiQuotaProviderKind kind, AiQuotaSnapshot? snapshot, DateTimeOffset? now = null)
+    {
+        if (!UsesRingDisplay(kind))
+        {
+            return false;
+        }
+
+        if (snapshot is null)
+        {
+            return true;
+        }
+
+        return ResolveRingState(kind, snapshot, now).HasAny;
+    }
 
     public static string DisplayNameOf(AiQuotaProviderKind kind)
         => Enum.IsDefined(kind) ? AiQuotaSettingsText.ProviderName(kind) : "模型用量";

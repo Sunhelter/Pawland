@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      1.0.3
+// @version      1.0.2
 // @description  在浏览器内按需采集已登录站点的 AI 额度并推送至 Pawland 灵动岛，支持后台标签页轮询、Google 多账号识别与本机浏览器账号配置页。Cookie 与会话令牌仅保留在浏览器中。
 // @author       Sunhelter
 // @license      MIT
@@ -62,9 +62,9 @@
     try {
       const info = typeof GM_info !== 'undefined' ? GM_info : null;
       const version = info && info.script ? info.script.version : '';
-      return String(version || '1.0.3');
+      return String(version || '1.0.2');
     } catch (error) {
-      return '1.0.3';
+      return '1.0.2';
     }
   })();
   const DEFAULT_PORT = 19820;

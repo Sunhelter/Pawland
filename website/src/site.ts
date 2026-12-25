@@ -68,7 +68,7 @@ export const features: FeatureItem[] = [
     eyebrow: 'MODEL QUOTA MONITOR',
     title: '6 源模型用量监控',
     description:
-      '聚合 Gemini、Antigravity、Stitch、WorkBuddy、DeepSeek 与 OpenCode Go；支持双环时间刻度与数值风格、单源轮播与全部铺开。5 个网页源由篡改猴脚本经本机 127.0.0.1 回环推送，Cookie 不离开浏览器，API Key 经 Windows 本地加密保存。',
+      '聚合 Gemini、Antigravity、Stitch、WorkBuddy、DeepSeek 与 OpenCode Go；统一采用双环形态（周期来源带时间刻度），支持单源轮播与全部铺开。5 个网页源由篡改猴脚本经本机 127.0.0.1 回环推送，Cookie 不离开浏览器，API Key 经 Windows 本地加密保存。',
     span: 5,
     surface: 'low',
     footnote: '127.0.0.1 本地回环 · Windows 本地加密',

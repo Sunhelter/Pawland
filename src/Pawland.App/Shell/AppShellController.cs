@@ -68,6 +68,7 @@ internal sealed class AppShellController : IDisposable
     private PixelPoint _islandDragOrigin;
     private PixelRect _lastWorkArea;
     private PixelSize _lastCapsuleSize;
+    private bool[] _lastSpreadBalanceItems = [];
     private IslandAppearance _dragOriginAppearance;
     private IslandPositionMode _dragOriginPositionMode;
     private IslandDockEdge _dragOriginDockEdge;
@@ -368,16 +369,8 @@ internal sealed class AppShellController : IDisposable
 
         AiQuotaSettings aiQuota = _settings.Island.AiQuota;
         AiQuotaCapsuleDisplayMode displayMode = aiQuota.CapsuleDisplayMode;
-
-        IReadOnlyList<QuotaEntryKey> enabledEntries = quota
-            ? aiQuota.ResolveOrderedEntries(enabledOnly: true)
-            : [];
-
-        var isBalanceItems = new bool[enabledEntries.Count];
-        for (int index = 0; index < enabledEntries.Count; index++)
-        {
-            isBalanceItems[index] = !CapsuleSummary.UsesRingDisplay(enabledEntries[index].Provider);
-        }
+        bool[] isBalanceItems = BuildSpreadBalanceFlags(aiQuota, quota);
+        _lastSpreadBalanceItems = isBalanceItems;
 
         // 两块宿主都刷，自动切换形态时不会先闪一帧旧尺寸。
         IIslandCapsuleHost[] hosts = [_floatingCapsule, _notchCapsule];
@@ -385,6 +378,70 @@ internal sealed class AppShellController : IDisposable
         {
             host.ApplyLayout(weather, quota, displayMode, isBalanceItems);
             host.ApplyDockEdge(_dockEdge);
+        }
+    }
+
+    private bool[] BuildSpreadBalanceFlags(AiQuotaSettings aiQuota, bool quota)
+    {
+        IReadOnlyList<QuotaEntryKey> enabledEntries = quota
+            ? aiQuota.ResolveOrderedEntries(enabledOnly: true)
+            : [];
+
+        var isBalanceItems = new bool[enabledEntries.Count];
+        for (int index = 0; index < enabledEntries.Count; index++)
+        {
+            QuotaEntryKey key = enabledEntries[index];
+            isBalanceItems[index] = !CapsuleSummary.UsesRingDisplay(key.Provider, _capsules.FindSnapshot(key));
+        }
+
+        return isBalanceItems;
+    }
+
+    private void SyncSpreadLayoutIfNeeded()
+    {
+        if (_disposed
+            || _isDragging
+            || _isSpringing
+            || !_settings.Island.IsAiQuotaShownOnIsland
+            || _settings.Island.AiQuota.CapsuleDisplayMode != AiQuotaCapsuleDisplayMode.AllSpread)
+        {
+            return;
+        }
+
+        bool[] current = BuildSpreadBalanceFlags(_settings.Island.AiQuota, quota: true);
+        if (current.AsSpan().SequenceEqual(_lastSpreadBalanceItems))
+        {
+            return;
+        }
+
+        _suppressDpiReanchor = true;
+        try
+        {
+            if (_positionMode == IslandPositionMode.Docked)
+            {
+                ApplyCapsuleLayout();
+                _islandPosition = ComputeDockedPosition(_dockEdge);
+                _capsule.MoveTo(_islandPosition);
+                _lastCapsuleSize = _capsule.PhysicalSize;
+            }
+            else
+            {
+                PixelSize previousSize = _lastCapsuleSize.IsEmpty ? _capsule.PhysicalSize : _lastCapsuleSize;
+                ApplyCapsuleLayout();
+                (MonitorInfo monitor, PixelRect workArea) = MonitorAt(CenterOf(_islandPosition, previousSize));
+                PixelSize targetSize = HostSizeOn(_capsule, monitor);
+
+                _islandPosition = _appearance == IslandAppearance.NotchAttached
+                    ? IslandPlacement.FlushAlongHorizontalEdge(_islandPosition, previousSize, targetSize, workArea, _dockEdge)
+                    : IslandPlacement.SwitchSizeCentered(_islandPosition, previousSize, targetSize, workArea);
+                _lastWorkArea = workArea;
+                _lastCapsuleSize = targetSize;
+                _capsule.MoveTo(_islandPosition);
+            }
+        }
+        finally
+        {
+            _suppressDpiReanchor = false;
         }
     }
 
@@ -441,6 +498,7 @@ internal sealed class AppShellController : IDisposable
 
     private void OnCapsulesUpdated(object? sender, EventArgs e)
     {
+        SyncSpreadLayoutIfNeeded();
         UpdateCapsuleContent();
         SyncFlyoutIfVisible(rebuildModel: true, syncDpiBounds: false);
     }

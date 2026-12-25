@@ -224,16 +224,17 @@ internal sealed partial class CapsuleContentView : UserControl
             return;
         }
 
-        // 纯余额类来源只有一个数字，用强调色区分于双环形态。
-        if (!CapsuleSummary.UsesRingDisplay(snapshot.Provider))
+        // 纯余额类或缺少圆环数据的快照回落到文本槽位，失败态使用次要前景色。
+        if (!CapsuleSummary.UsesRingDisplay(snapshot.Provider, snapshot, now))
         {
+            string textBrushKey = snapshot.Succeeded ? AccentBrushKey : SecondaryTextBrushKey;
             CarouselRingHost.Visibility = Visibility.Collapsed;
             AiIconPath.Data = Geometry.Parse(ProviderIcons.Of(snapshot.Provider));
             AiIconPath.Visibility = Visibility.Visible;
             BalanceText.Text = CapsuleSummary.FormatAiSlot(snapshot);
             BalanceText.Visibility = Visibility.Visible;
-            AiIconPath.SetResourceReference(Shape.FillProperty, AccentBrushKey);
-            BalanceText.SetResourceReference(TextBlock.ForegroundProperty, AccentBrushKey);
+            AiIconPath.SetResourceReference(Shape.FillProperty, textBrushKey);
+            BalanceText.SetResourceReference(TextBlock.ForegroundProperty, textBrushKey);
         }
         else
         {
@@ -243,7 +244,7 @@ internal sealed partial class CapsuleContentView : UserControl
             ApplyRingVisual(CarouselRingGauge, CarouselRingIcon, AiSlot, snapshot.Provider, snapshot, now);
         }
 
-        bool expired = snapshot.IsExpiredAt(now);
+        bool expired = !snapshot.Succeeded || snapshot.IsExpiredAt(now);
         AiSlot.Opacity = expired ? StaleOpacity : 1.0;
         AiStaleDot.Visibility = expired ? Visibility.Visible : Visibility.Hidden;
     }
@@ -298,7 +299,7 @@ internal sealed partial class CapsuleContentView : UserControl
         for (int index = 0; index < entries.Count; index++)
         {
             QuotaSlotEntry entry = entries[index];
-            bool isBalance = !CapsuleSummary.UsesRingDisplay(entry.Key.Provider);
+            bool isBalance = !CapsuleSummary.UsesRingDisplay(entry.Key.Provider, entry.Snapshot);
             SpreadItem item = isBalance
                 ? CreateBalanceItem(entry.Key, entry.Badge)
                 : CreateRingItem(entry.Key, entry.Badge);
@@ -306,7 +307,7 @@ internal sealed partial class CapsuleContentView : UserControl
             double rightMargin = 0.0;
             if (index + 1 < entries.Count)
             {
-                bool nextIsBalance = !CapsuleSummary.UsesRingDisplay(entries[index + 1].Key.Provider);
+                bool nextIsBalance = !CapsuleSummary.UsesRingDisplay(entries[index + 1].Key.Provider, entries[index + 1].Snapshot);
 
                 // 相邻双环 6 px、相邻余额 8 px、双环与余额相邻 10 px，与 CapsuleLayout 精确对齐。
                 rightMargin = nextIsBalance == isBalance
@@ -474,9 +475,11 @@ internal sealed partial class CapsuleContentView : UserControl
 
         if (item.Value is TextBlock value)
         {
+            string textBrushKey = snapshot is { Succeeded: true } ? AccentBrushKey : SecondaryTextBrushKey;
             value.Text = snapshot is null
                 ? CapsuleSummary.AiPlaceholder
                 : CapsuleSummary.FormatAiSlot(snapshot);
+            value.SetResourceReference(TextBlock.ForegroundProperty, textBrushKey);
 
             item.Root.ToolTip = snapshot is null
                 ? CapsuleSummary.DisplayNameOf(item.Key.Provider)
@@ -543,7 +546,7 @@ internal sealed partial class CapsuleContentView : UserControl
         return null;
     }
 
-    // 条目顺序或微标变化才重建子元素，数值刷新只改内容。
+    // 条目顺序、微标或展示形态变化才重建子元素，普通数值刷新只改内容。
     private static string BuildSpreadSignature(IReadOnlyList<QuotaSlotEntry> entries)
     {
         var builder = new StringBuilder(entries.Count * 16);
@@ -553,6 +556,8 @@ internal sealed partial class CapsuleContentView : UserControl
             builder.Append(entry.Key.ToStorageKey())
                 .Append('|')
                 .Append(entry.Badge)
+                .Append('|')
+                .Append(CapsuleSummary.UsesRingDisplay(entry.Key.Provider, entry.Snapshot) ? 'R' : 'B')
                 .Append(',');
         }
 
