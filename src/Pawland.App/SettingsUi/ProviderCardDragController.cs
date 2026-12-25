@@ -4,7 +4,6 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Pawland.Core.Capsules;
-using Pawland.Core.Settings;
 
 namespace Pawland.App.SettingsUi;
 
@@ -34,6 +33,7 @@ internal sealed class ProviderCardDragController
     private double[]? _dragCardHeights;
     private double _draggedSlotHeight;
     private ScrollViewer? _dragScrollViewer;
+    private Window? _dragHostWindow;
 
     public ProviderCardDragController(
         Panel container,
@@ -67,6 +67,16 @@ internal sealed class ProviderCardDragController
     public void DetachCard(ProviderCard card)
     {
         ArgumentNullException.ThrowIfNull(card);
+
+        if (ReferenceEquals(_dragCandidateCard, card))
+        {
+            _dragCandidateCard = null;
+        }
+
+        if (_isDragging && _dragSnapshotCards is not null && _dragSnapshotCards.Contains(card))
+        {
+            CancelDrag();
+        }
 
         card.PreviewMouseLeftButtonDown -= OnCardPreviewMouseLeftButtonDown;
         card.PreviewMouseMove -= OnCardPreviewMouseMove;
@@ -115,7 +125,11 @@ internal sealed class ProviderCardDragController
     {
         if (e.LeftButton != MouseButtonState.Pressed)
         {
-            if (!_isDragging)
+            if (_isDragging)
+            {
+                CancelDrag();
+            }
+            else
             {
                 _dragCandidateCard = null;
             }
@@ -155,6 +169,10 @@ internal sealed class ProviderCardDragController
 
         ProviderCard draggedCard = _dragSnapshotCards[_dragSourceIndex];
         double deltaY = e.GetPosition(_container).Y - _dragStartPanelPoint.Y;
+        if (!double.IsFinite(deltaY))
+        {
+            return;
+        }
 
         double totalHeight = _dragCardTops[^1] + _dragCardHeights[^1];
         double minDelta = -_dragCardTops[_dragSourceIndex] - DragClampMargin;
@@ -253,12 +271,32 @@ internal sealed class ProviderCardDragController
             ProviderCard item = snapshot[i];
             tops[i] = item.TranslatePoint(new Point(0, 0), _container).Y;
             heights[i] = item.ActualHeight;
-            item.RenderTransform = new TranslateTransform();
+            if (!double.IsFinite(tops[i]) || !double.IsFinite(heights[i]) || heights[i] <= 0.0)
+            {
+                return false;
+            }
         }
 
-        double slotHeight = sourceIndex + 1 < snapshot.Count
-            ? tops[sourceIndex + 1] - tops[sourceIndex]
-            : heights[sourceIndex];
+        for (int i = 0; i < snapshot.Count; i++)
+        {
+            snapshot[i].RenderTransform = new TranslateTransform();
+        }
+
+        double slotHeight;
+        if (sourceIndex + 1 < snapshot.Count)
+        {
+            slotHeight = tops[sourceIndex + 1] - tops[sourceIndex];
+        }
+        else if (sourceIndex > 0 && tops[sourceIndex] - tops[sourceIndex - 1] > heights[sourceIndex - 1])
+        {
+            double gap = (tops[sourceIndex] - tops[sourceIndex - 1]) - heights[sourceIndex - 1];
+            slotHeight = heights[sourceIndex] + gap;
+        }
+        else
+        {
+            slotHeight = heights[sourceIndex] + card.Margin.Top + card.Margin.Bottom;
+        }
+
         if (!double.IsFinite(slotHeight) || slotHeight <= 0.0)
         {
             slotHeight = heights[sourceIndex];
@@ -273,6 +311,7 @@ internal sealed class ProviderCardDragController
         _dragCardHeights = heights;
         _draggedSlotHeight = slotHeight;
         _dragScrollViewer = _resolveScrollViewer();
+        _dragHostWindow = Window.GetWindow(card);
 
         Panel.SetZIndex(card, 100);
         card.SetDragging(true);
@@ -284,7 +323,12 @@ internal sealed class ProviderCardDragController
         }
 
         card.LostMouseCapture += OnDraggedCardLostMouseCapture;
-        card.PreviewKeyDown += OnDraggedCardPreviewKeyDown;
+        card.Unloaded += OnDraggedCardUnloaded;
+        if (_dragHostWindow is not null)
+        {
+            _dragHostWindow.PreviewKeyDown += OnDraggedCardPreviewKeyDown;
+        }
+
         _onDragStateChanged?.Invoke(true);
         return true;
     }
@@ -363,6 +407,14 @@ internal sealed class ProviderCardDragController
         }
     }
 
+    private void OnDraggedCardUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_isDragging)
+        {
+            CancelDrag();
+        }
+    }
+
     private void EndCardDrag()
     {
         _dragCandidateCard = null;
@@ -373,12 +425,19 @@ internal sealed class ProviderCardDragController
             ? _dragSnapshotCards[_dragSourceIndex]
             : null;
 
+        Window? hostWindow = _dragHostWindow;
+        _dragHostWindow = null;
         _isDragging = false;
+
+        if (hostWindow is not null)
+        {
+            hostWindow.PreviewKeyDown -= OnDraggedCardPreviewKeyDown;
+        }
 
         if (draggedCard is not null)
         {
             draggedCard.LostMouseCapture -= OnDraggedCardLostMouseCapture;
-            draggedCard.PreviewKeyDown -= OnDraggedCardPreviewKeyDown;
+            draggedCard.Unloaded -= OnDraggedCardUnloaded;
             if (draggedCard.IsMouseCaptured)
             {
                 draggedCard.ReleaseMouseCapture();

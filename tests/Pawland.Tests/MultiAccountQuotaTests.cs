@@ -179,8 +179,6 @@ public sealed class MultiAccountQuotaTests : IDisposable
 
         Assert.Equal(2, reloaded.GetAccounts(QuotaAccountFamily.Google).Count);
         Assert.Equal(2, reloaded.GetAccounts(QuotaAccountFamily.OpenCodeGo).Count);
-        Assert.Equal(5, reloaded.CountEnabledProviders(balanceProviders: false));
-        Assert.Equal(0, reloaded.CountEnabledProviders(balanceProviders: true));
 
         // 独立开关互不干扰。
         QuotaEntryKey workGemini = QuotaEntryKey.Create(googleWorkId, AiQuotaProviderKind.GeminiWeb);
@@ -1004,9 +1002,6 @@ public sealed class MultiAccountQuotaTests : IDisposable
             ],
         });
 
-        Assert.Equal(1, settings.CountEnabledProviders(balanceProviders: false));
-        Assert.Equal(2, settings.CountEnabledProviders(balanceProviders: true));
-
         QuotaEntryKey flowKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GoogleFlowWeb);
         QuotaEntryKey billingKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.AiStudioBillingWeb);
         Assert.True(QuotaEntryKey.TryParseStorageKey("acc_google:GoogleFlowWeb", out QuotaEntryKey parsedFlow));
@@ -1019,7 +1014,7 @@ public sealed class MultiAccountQuotaTests : IDisposable
     public void HiddenOnIslandEntries_RoundTripsAndFiltersVisibleEntries()
     {
         var store = new JsonSettingsStore(_settingsPath);
-        var settings = PawlandSettings.CreateDefault();
+        PawlandSettings settings = PawlandSettings.CreateDefault();
         AiQuotaSettings quota = settings.Island.AiQuota;
 
         QuotaEntryKey openCodeKey = QuotaEntryKey.Create("acc_oc", AiQuotaProviderKind.OpenCodeGo);
@@ -1285,5 +1280,105 @@ public sealed class MultiAccountQuotaTests : IDisposable
 
         Assert.StartsWith("Antigravity · alpha.user@example.com · ", ringTooltip, StringComparison.Ordinal);
         Assert.StartsWith("Antigravity · alpha.user@example.com：", textTooltip, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HiddenOnIslandEntries_NormalizeAndKeyMatching_RespectsProviderCaseAndAccountCase()
+    {
+        var store = new JsonSettingsStore(_settingsPath);
+        PawlandSettings root = PawlandSettings.CreateDefault();
+        AiQuotaSettings settings = root.Island.AiQuota;
+        QuotaEntryKey googleKey = QuotaEntryKey.Create("Acc_Google", AiQuotaProviderKind.GeminiWeb);
+        QuotaEntryKey workBuddyKey = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.WorkBuddy);
+
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "Acc_Google",
+            Family = QuotaAccountFamily.Google,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = QuotaEntryKey.DefaultAccountId,
+            Family = QuotaAccountFamily.WorkBuddy,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.WorkBuddy, Enabled = true }],
+        });
+
+        settings.HiddenOnIslandEntries =
+        [
+            "Acc_Google:geminiweb",
+            "Acc_Google:GeminiWeb",
+            "acc_google:GeminiWeb",
+            "invalid-key",
+            "orphan_account:WorkBuddy",
+        ];
+
+        store.Save(root);
+        AiQuotaSettings normalized = store.Load().Island.AiQuota;
+
+        Assert.Equal(["Acc_Google:GeminiWeb"], normalized.HiddenOnIslandEntries);
+        Assert.True(normalized.IsEntryHiddenOnIsland(googleKey));
+        Assert.False(normalized.IsEntryHiddenOnIsland(QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GeminiWeb)));
+
+        Assert.True(normalized.SetEntryHiddenOnIsland(workBuddyKey, true));
+        Assert.True(normalized.RemoveAccount(QuotaAccountFamily.Google, "Acc_Google"));
+        Assert.False(normalized.IsEntryHiddenOnIsland(googleKey));
+        Assert.True(normalized.IsEntryHiddenOnIsland(workBuddyKey));
+
+        Assert.True(normalized.DetachProvider(AiQuotaProviderKind.WorkBuddy));
+        Assert.Empty(normalized.HiddenOnIslandEntries);
+    }
+
+    [Fact]
+    public void AiQuotaCarouselState_WhenAllEnabledEntriesHidden_ReturnsNull()
+    {
+        var settings = new AiQuotaSettings
+        {
+            CarouselMode = AiQuotaCarouselMode.OnLatestRefresh,
+        };
+        QuotaEntryKey geminiKey = QuotaEntryKey.Create("acc_google", AiQuotaProviderKind.GeminiWeb);
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_google",
+            Family = QuotaAccountFamily.Google,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        settings.SetEntryHiddenOnIsland(geminiKey, true);
+
+        var carousel = new AiQuotaCarouselState(settings);
+        var snapshot = new AiQuotaSnapshot
+        {
+            AccountId = geminiKey.AccountId,
+            Provider = AiQuotaProviderKind.GeminiWeb,
+            DisplayName = "Gemini",
+            Succeeded = true,
+            FetchedAt = Now,
+            Windows = [new QuotaWindow { Label = "5 小时", RemainingPercent = 50.0 }],
+        };
+
+        Assert.Null(carousel.TickEntry([snapshot], Now));
+    }
+
+    [Fact]
+    public void GetTooltipAccountLabel_NegativeGoogleAuthUser_FallsBackToAccountOrdinal()
+    {
+        var settings = new AiQuotaSettings();
+        QuotaEntryKey googleKey = QuotaEntryKey.Create("acc_neg", AiQuotaProviderKind.GeminiWeb);
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_neg",
+            Family = QuotaAccountFamily.Google,
+            GoogleAuthUser = -1,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+        settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "acc_second",
+            Family = QuotaAccountFamily.Google,
+            GoogleAuthUser = 1,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+
+        Assert.Equal("账号 1", settings.GetTooltipAccountLabel(googleKey));
     }
 }

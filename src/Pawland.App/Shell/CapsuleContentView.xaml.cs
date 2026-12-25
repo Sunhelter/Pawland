@@ -287,7 +287,7 @@ internal sealed partial class CapsuleContentView : UserControl
             ApplySpreadItem(item, entry?.Snapshot, entry?.AccountDisplay ?? string.Empty, now);
         }
 
-        // 全部铺开由每个条目自行显示过期橙点，不再使用尾部共享圆点。
+        // 全部铺开由每个条目自行显示过期橙点，尾部共享圆点保持隐藏。
         AiSlot.Opacity = 1.0;
         AiStaleDot.Visibility = Visibility.Collapsed;
         AiSlot.ToolTip = entries.Count == 0 ? "尚未启用模型用量来源" : null;

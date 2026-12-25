@@ -146,7 +146,13 @@ internal sealed class DualRingGauge : FrameworkElement
         base.OnRender(drawingContext);
 
         double size = Math.Min(ActualWidth, ActualHeight);
-        double thickness = Math.Clamp(RingThickness, 1.0, size / 6.0);
+        if (!double.IsFinite(size) || size < 6.0)
+        {
+            return;
+        }
+
+        double requestedThickness = double.IsFinite(RingThickness) ? RingThickness : 2.6;
+        double thickness = Math.Clamp(requestedThickness, 1.0, size / 6.0);
         double outerRadius = (size - thickness) / 2.0;
 
         if (outerRadius <= 0.0)
@@ -180,7 +186,7 @@ internal sealed class DualRingGauge : FrameworkElement
     // 按着色角色动态查资源，保证深浅色切换时即时重绘。
     private Brush ResolveRoleBrush(QuotaRingColorRole role, double percent) => role switch
     {
-        QuotaRingColorRole.Caution => TryFindResource("QuotaToneCautionBrush") is Brush caution
+        QuotaRingColorRole.Caution => TryFindResource(QuotaTonePalette.FillBrushKey(QuotaUsageTone.Caution)) is Brush caution
             ? caution
             : CautionFallback,
         QuotaRingColorRole.Info => TryFindResource(QuotaTonePalette.InfoFillBrushKey) is Brush info

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
@@ -289,22 +290,37 @@ internal sealed partial class ProviderCard : UserControl
     {
         if (!IsApiProvider && !enabled)
         {
+            const string pausedTip = "已在浏览器配置页暂停同步，暂不在灵动岛显示";
             IslandVisibilityButton.IsEnabled = false;
             IslandVisibilityGlyph.Data = EyeHiddenGeometry;
             IslandVisibilityGlyph.SetResourceReference(Shape.StrokeProperty, "TextFillColorTertiaryBrush");
-            IslandVisibilityButton.ToolTip = "已在配置网页暂停同步，暂不在灵动岛显示";
+            IslandVisibilityButton.ToolTip = pausedTip;
+            AutomationProperties.SetName(IslandVisibilityButton, pausedTip);
             return;
         }
 
         IslandVisibilityButton.IsEnabled = true;
-        bool visibleOnIsland = enabled && !quota.IsEntryHiddenOnIsland(_entryKey);
+
+        if (IsApiProvider && !enabled)
+        {
+            const string resumeTip = "已暂停同步，点击恢复同步并在灵动岛显示";
+            IslandVisibilityGlyph.Data = EyeHiddenGeometry;
+            IslandVisibilityGlyph.SetResourceReference(Shape.StrokeProperty, "TextFillColorTertiaryBrush");
+            IslandVisibilityButton.ToolTip = resumeTip;
+            AutomationProperties.SetName(IslandVisibilityButton, resumeTip);
+            return;
+        }
+
+        bool visibleOnIsland = !quota.IsEntryHiddenOnIsland(_entryKey);
+        string tip = visibleOnIsland
+            ? "正在灵动岛显示，点击隐藏"
+            : "已从灵动岛隐藏，点击在灵动岛显示";
         IslandVisibilityGlyph.Data = visibleOnIsland ? EyeVisibleGeometry : EyeHiddenGeometry;
         IslandVisibilityGlyph.SetResourceReference(
             Shape.StrokeProperty,
             visibleOnIsland ? "TextFillColorPrimaryBrush" : "TextFillColorTertiaryBrush");
-        IslandVisibilityButton.ToolTip = visibleOnIsland
-            ? "正在灵动岛显示，点击隐藏"
-            : "已从灵动岛隐藏，点击在灵动岛显示";
+        IslandVisibilityButton.ToolTip = tip;
+        AutomationProperties.SetName(IslandVisibilityButton, tip);
     }
 
     private static Geometry CreateFrozenGeometry(string pathData)
@@ -742,7 +758,7 @@ internal sealed partial class ProviderCard : UserControl
     {
         if (!enabled)
         {
-            return IsApiProvider ? null : AiQuotaSettingsText.BridgePaused;
+            return IsApiProvider ? "已暂停同步" : AiQuotaSettingsText.BridgePaused;
         }
 
         if (snapshot is null)
@@ -803,8 +819,11 @@ internal sealed partial class ProviderCard : UserControl
 
         _refreshing = true;
         _pendingRevision = coordinator.GetSyncRevision(_entryKey);
-        UpdateActionState();
-        PublishNotice("正在使用已保存的 API Key 查询额度…", force: true);
+        if (!_compactFlyout)
+        {
+            UpdateActionState();
+            PublishNotice("正在使用已保存的 API Key 查询额度…", force: true);
+        }
 
         try
         {
@@ -816,7 +835,7 @@ internal sealed partial class ProviderCard : UserControl
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (!_host.IsClosed)
+            if (!_host.IsClosed && !_compactFlyout)
             {
                 PublishNotice($"刷新失败：{ex.Message}", force: true);
             }
@@ -957,7 +976,7 @@ internal sealed partial class ProviderCard : UserControl
 
         if (IsApiProvider && !enabled)
         {
-            // 兼容旧版配置中已停用的 OpenCode Go 账号，点击眼睛恢复同步并显示。
+            // 已停用的 OpenCode Go 账号点击眼睛时恢复同步并在灵动岛显示。
             quota.SetEntryEnabled(_entryKey, true);
             quota.SetEntryHiddenOnIsland(_entryKey, false);
             triggerRefresh = true;
@@ -971,7 +990,12 @@ internal sealed partial class ProviderCard : UserControl
             }
         }
 
-        _host.SaveAndApply();
+        string? saveError = _host.SaveAndApply();
+        if (!string.IsNullOrWhiteSpace(saveError) && !_compactFlyout)
+        {
+            SettingsWindow.TryShowHint(this, saveError.TrimEnd('。'));
+        }
+
         Refresh();
         IslandVisibilityChanged?.Invoke(this, EventArgs.Empty);
 
@@ -985,7 +1009,7 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnEditClick(object sender, RoutedEventArgs e)
     {
-        if (!IsApiProvider || _refreshing || _host.Session is not { } session)
+        if (_compactFlyout || !IsApiProvider || _refreshing || _host.Session is not { } session)
         {
             return;
         }
@@ -1011,6 +1035,11 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnManageInWebClick(object sender, RoutedEventArgs e)
     {
+        if (_compactFlyout)
+        {
+            return;
+        }
+
         Uri? uri = _host.Coordinator?.BridgeSettingsUri;
         if (uri is null)
         {
@@ -1028,7 +1057,7 @@ internal sealed partial class ProviderCard : UserControl
 
     private void OnCredentialClick(object sender, RoutedEventArgs e)
     {
-        if (!IsApiProvider || _host.Session?.Composition is not { } composition)
+        if (_compactFlyout || !IsApiProvider || _host.Session?.Composition is not { } composition)
         {
             return;
         }
@@ -1046,7 +1075,11 @@ internal sealed partial class ProviderCard : UserControl
         AiQuotaSettings quota = _host.Quota;
         quota.RemoveAccount(QuotaAccountFamily.OpenCodeGo, _entryKey.AccountId);
 
-        _host.SaveAndApply();
+        string? saveError = _host.SaveAndApply();
+        if (!string.IsNullOrWhiteSpace(saveError))
+        {
+            SettingsWindow.TryShowHint(this, saveError.TrimEnd('。'));
+        }
 
         _host.Coordinator?.ForgetEntry(_entryKey);
         AccountRemoved?.Invoke(this, EventArgs.Empty);

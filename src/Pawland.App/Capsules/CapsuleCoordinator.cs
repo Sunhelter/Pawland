@@ -155,8 +155,6 @@ internal sealed class CapsuleCoordinator : IDisposable
 
     public IReadOnlyList<AiQuotaSnapshot> CurrentSnapshots => _quota.CurrentSnapshots;
 
-    public IReadOnlyList<AiQuotaSnapshot> IslandVisibleSnapshots => _quota.IslandVisibleSnapshots;
-
     public Log Diagnostics => _composition.Diagnostics;
 
     public bool IsRefreshing => Volatile.Read(ref _inFlight) > 0;

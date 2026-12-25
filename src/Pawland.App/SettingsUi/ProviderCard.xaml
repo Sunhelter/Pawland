@@ -106,7 +106,8 @@
                             Padding="0"
                             Background="Transparent"
                             BorderThickness="0"
-                            Click="OnIslandVisibilityClick">
+                            Click="OnIslandVisibilityClick"
+                            ToolTipService.ShowOnDisabled="True">
                         <Path x:Name="IslandVisibilityGlyph"
                               Width="16"
                               Height="16"

@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using Pawland.App.Diagnostics;
@@ -628,10 +626,7 @@ internal sealed partial class AiQuotaPage : UserControl, ISettingsPage
 
     private void OnCardIslandVisibilityChanged(object? sender, EventArgs e)
     {
-        if (!_session.IsClosed)
-        {
-            RefreshAllCards();
-        }
+        // 卡片自身已即时刷新，保存通知会异步刷新其余卡片与状态。
     }
 
     private void OnCardAccountRemoved(object? sender, EventArgs e)

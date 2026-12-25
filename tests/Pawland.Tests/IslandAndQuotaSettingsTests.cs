@@ -125,28 +125,6 @@ public sealed class IslandAndQuotaSettingsTests : IDisposable
     }
 
     [Fact]
-    public void CountEnabledProviders_SplitsQuotaAndBalanceSources()
-    {
-        var quota = new AiQuotaSettings
-        {
-            GeminiWebEnabled = true,
-            AntigravityWebEnabled = true,
-            WorkBuddyEnabled = true,
-        };
-
-        Assert.Equal(2, quota.CountEnabledProviders(balanceProviders: false));
-        Assert.Equal(1, quota.CountEnabledProviders(balanceProviders: true));
-
-        quota.DeepSeekWebEnabled = true;
-        quota.GeminiWebEnabled = false;
-
-        Assert.Equal(1, quota.CountEnabledProviders(balanceProviders: false));
-        Assert.Equal(2, quota.CountEnabledProviders(balanceProviders: true));
-
-        Assert.Equal(0, new AiQuotaSettings().CountEnabledProviders(balanceProviders: false));
-    }
-
-    [Fact]
     public void CreateDefault_DefaultsToNotchDockedOnTopEdge()
     {
         IslandSettings island = PawlandSettings.CreateDefault().Island;

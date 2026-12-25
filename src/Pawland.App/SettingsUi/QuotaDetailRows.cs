@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -153,7 +154,9 @@ internal static class QuotaDetailRows
     {
         detailPanel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
         expandGlyph.Data = expanded ? CollapseGlyphGeometry : ExpandGlyphGeometry;
-        expandButton.ToolTip = expanded ? "收起明细" : "展开明细";
+        string label = expanded ? "收起明细" : "展开明细";
+        expandButton.ToolTip = label;
+        AutomationProperties.SetName(expandButton, label);
     }
 
     /// <summary>

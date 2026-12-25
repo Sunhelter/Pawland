@@ -601,8 +601,6 @@ internal sealed class AppShellController : IDisposable
             return;
         }
 
-        _store?.Save(_settings);
-
         _suppressDpiReanchor = true;
         try
         {
@@ -868,6 +866,7 @@ internal sealed class AppShellController : IDisposable
 
                 _lastCapsuleSize = floatingSize;
                 ShowIsland(freePosition);
+                SyncSpreadLayoutIfNeeded();
             }
         }
         finally
@@ -913,6 +912,7 @@ internal sealed class AppShellController : IDisposable
             _isSpringing = false;
             _islandPosition = target;
             _capsule.MoveTo(target);
+            SyncSpreadLayoutIfNeeded();
             return;
         }
 
@@ -946,6 +946,7 @@ internal sealed class AppShellController : IDisposable
         {
             // 收敛当帧退订，静止后无帧回调。
             StopSpringAnimation();
+            SyncSpreadLayoutIfNeeded();
         }
     }
 
@@ -1051,7 +1052,7 @@ internal sealed class AppShellController : IDisposable
         return IslandPlacement.MaxFlyoutHeightDip(capsuleBounds, workArea, gapPixels, monitor.Scale, dockEdge);
     }
 
-    // 卡片高度随页面内容变化，落点必须按当前高度重算。
+    // 落点按展开卡片当前高度计算。
     private FlyoutPlacement ResolveFlyoutPlacement(
         MonitorInfo monitor,
         PixelRect workArea,

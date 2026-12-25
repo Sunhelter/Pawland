@@ -56,6 +56,7 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     private IProviderCardHost? _cardHost;
     private bool _deferredQuotaRefresh;
+    private int _quotaSyncVersion;
 
     // 代次未变才隐藏，避免迟到的 Completed 误关闭。
     private int _transitionId;
@@ -514,6 +515,11 @@ internal sealed partial class IslandFlyoutWindow : Window
     {
         if (_cardHost is null || _model?.HasQuotaPage != true)
         {
+            if (!_dragController.IsDragging && _quotaCards.Count > 0)
+            {
+                ClearQuotaCards();
+            }
+
             return;
         }
 
@@ -522,6 +528,8 @@ internal sealed partial class IslandFlyoutWindow : Window
             _deferredQuotaRefresh = true;
             return;
         }
+
+        _quotaSyncVersion++;
 
         IReadOnlyList<QuotaEntryKey> entries = _cardHost.Quota.ResolveOrderedEntries(enabledOnly: false);
         bool sortable = entries.Count >= 2;
@@ -637,8 +645,13 @@ internal sealed partial class IslandFlyoutWindow : Window
         ordered.Insert(targetIndex, sourceKey);
         quota.SetDisplayOrder(ordered);
         _deferredQuotaRefresh = false;
+        int syncVersionBeforeSave = _quotaSyncVersion;
         _cardHost.SaveAndApply();
-        SyncQuotaCards();
+        if (_quotaSyncVersion == syncVersionBeforeSave)
+        {
+            SyncQuotaCards();
+        }
+
         PageInteraction?.Invoke(this, EventArgs.Empty);
     }
 
@@ -722,6 +735,12 @@ internal sealed partial class IslandFlyoutWindow : Window
     // 内容可滚动时滚轮留给内容并重置门控，避免残留刻度误触切页。
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if (_dragController.IsDragging)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (_model?.ShowPager != true || e.Delta == 0)
         {
             return;

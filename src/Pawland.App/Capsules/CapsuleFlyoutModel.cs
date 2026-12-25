@@ -38,6 +38,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     private bool _isRefreshing;
     private string _refreshButtonText = "刷新";
     private bool _refreshEnabled = true;
+    private double _refreshIconOpacity = 1.0;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -149,12 +150,6 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         private set => SetProperty(ref _refreshToolTip, value);
     }
 
-    public bool IsRefreshing
-    {
-        get => _isRefreshing;
-        private set => SetProperty(ref _isRefreshing, value);
-    }
-
     public string RefreshButtonText
     {
         get => _refreshButtonText;
@@ -165,6 +160,12 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     {
         get => _refreshEnabled;
         private set => SetProperty(ref _refreshEnabled, value);
+    }
+
+    public double RefreshIconOpacity
+    {
+        get => _refreshIconOpacity;
+        private set => SetProperty(ref _refreshIconOpacity, value);
     }
 
     public void Update(
@@ -194,8 +195,9 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
     /// </summary>
     public void SetRefreshing(bool refreshing)
     {
-        IsRefreshing = refreshing;
+        _isRefreshing = refreshing;
         RefreshEnabled = !refreshing;
+        RefreshIconOpacity = refreshing ? 0.45 : 1.0;
         RefreshButtonText = refreshing ? "刷新中…" : "刷新";
         UpdateRefreshToolTip();
     }
@@ -241,7 +243,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         HumidityValue = CapsuleSummary.FormatHumidity(weather);
         WeatherOpacity = degraded ? StaleOpacity : 1.0;
 
-        string status = StatusText(weather.FetchedAt, expired, weather.ErrorMessage, now, markExpired: false);
+        string status = StatusText(weather.FetchedAt, expired, weather.ErrorMessage, now);
         WeatherStatus = status;
         WeatherStatusVisible = status.Length > 0;
     }
@@ -272,8 +274,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
         DateTimeOffset fetchedAt,
         bool isStale,
         string? errorMessage,
-        DateTimeOffset now,
-        bool markExpired)
+        DateTimeOffset now)
     {
         bool hasTime = fetchedAt != default;
         string time = hasTime ? FormatTime(fetchedAt, now) : string.Empty;
@@ -290,12 +291,7 @@ internal sealed class CapsuleFlyoutModel : INotifyPropertyChanged
             return string.Empty;
         }
 
-        if (!hasTime)
-        {
-            return "数据已过期";
-        }
-
-        return markExpired ? $"缓存于 {time} · 数据已过期" : $"缓存于 {time}";
+        return hasTime ? $"缓存于 {time}" : "数据已过期";
     }
 
     // 返回空串表示没有数据。

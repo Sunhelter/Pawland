@@ -106,6 +106,11 @@ internal sealed partial class QuotaRingIcon : UserControl
 
         _boundProvider = provider;
         Geometry geometry = Geometry.Parse(ProviderIcons.Of(provider));
+        if (geometry.CanFreeze)
+        {
+            geometry.Freeze();
+        }
+
         RingBrandIcon.Data = geometry;
         CircleBrandIcon.Data = geometry;
     }

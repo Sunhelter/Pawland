@@ -46,7 +46,7 @@
 
 ## 4. 多账号 Google Multi-Login 路由与各源解析口径
 
-- **多账号配置与展示**：浏览器侧主存 `managedAccounts` 清单并通过 `PUT /v1/bridge/accounts` 同步至桌面端；`GeminiWeb`、`AntigravityWeb`、`StitchWeb` 在 Core 与灵动岛以 `QuotaEntryKey(accountId, provider)` 独立存储与展示；桌面端设置页统一以平铺 `ProviderCard` 渲染全部条目：API 账号（`OpenCodeGo`）提供新增空白弹窗、独立编辑弹窗、启停、刷新与移除；浏览器同步账号保留展示、拖拽排序与「在网页中管理」跳转入口。
+- **多账号配置与展示**：浏览器侧主存 `managedAccounts` 清单并通过 `PUT /v1/bridge/accounts` 同步至桌面端；`GeminiWeb`、`AntigravityWeb`、`StitchWeb` 在 Core 与灵动岛以 `QuotaEntryKey(accountId, provider)` 独立存储与展示；桌面端设置页统一以平铺 `ProviderCard` 渲染全部条目：API 账号（`OpenCodeGo`）提供新增空白弹窗、独立编辑弹窗、灵动岛显隐切换、刷新与移除；浏览器同步账号保留展示、灵动岛显隐切换、拖拽排序与「在网页中管理」跳转入口。
 - **Google Multi-Login 动态映射（同浏览器多账号登录）**：
   - 浏览器客户端仅在用户主动点击配置页「扫描当前浏览器已登录账号」或执行采集路由时调用 `POST https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&mo=1&origin=https://gemini.google.com` 获取当前浏览器登录账号数组，建立实时 `email ↔ authuser 索引 (0, 1, 2…)` 映射；优先按任务 `accountHint`（邮箱）匹配最新索引，未命中时回退至 `authUser`（缺省 `0`），防止切换默认主账号时串号。扫描结果仅作配置页点选辅助，不自动加入账号清单，也不向桌面端推送未添加的浏览器账号。
 - **各网页源只读接口口径**：

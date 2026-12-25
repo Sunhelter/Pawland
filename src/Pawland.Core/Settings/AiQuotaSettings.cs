@@ -783,7 +783,7 @@ public sealed class AiQuotaSettings
             return string.Empty;
         }
 
-        return family == QuotaAccountFamily.Google && peers[index].GoogleAuthUser is int authUser
+        return family == QuotaAccountFamily.Google && peers[index].GoogleAuthUser is int authUser and >= 0
             ? string.Create(CultureInfo.InvariantCulture, $"登录顺序 {authUser + 1}")
             : string.Create(CultureInfo.InvariantCulture, $"账号 {index + 1}");
     }
@@ -792,15 +792,7 @@ public sealed class AiQuotaSettings
     /// 检查条目是否在灵动岛隐藏
     /// </summary>
     public bool IsEntryHiddenOnIsland(QuotaEntryKey key)
-    {
-        if (!Enum.IsDefined(key.Provider) || _hiddenOnIslandEntries.Count == 0)
-        {
-            return false;
-        }
-
-        string storageKey = key.ToStorageKey();
-        return _hiddenOnIslandEntries.Exists(item => string.Equals(item, storageKey, StringComparison.OrdinalIgnoreCase));
-    }
+        => Enum.IsDefined(key.Provider) && ContainsHiddenEntry(_hiddenOnIslandEntries, key);
 
     /// <summary>
     /// 检查条目是否已启用且在灵动岛显示
@@ -818,21 +810,48 @@ public sealed class AiQuotaSettings
             return false;
         }
 
-        string storageKey = key.ToStorageKey();
+        QuotaEntryKey normalized = QuotaEntryKey.Create(key.AccountId, key.Provider);
+        List<string> current = _hiddenOnIslandEntries;
+
         if (hidden)
         {
-            if (!IsEntryAttached(key) || IsEntryHiddenOnIsland(key))
+            if (!IsEntryAttached(normalized) || ContainsHiddenEntry(current, normalized))
             {
                 return false;
             }
 
-            _hiddenOnIslandEntries.Add(storageKey);
+            var next = new List<string>(current.Count + 1);
+            next.AddRange(current);
+            next.Add(normalized.ToStorageKey());
+            _hiddenOnIslandEntries = next;
             return true;
         }
 
-        int removed = _hiddenOnIslandEntries.RemoveAll(
-            item => string.Equals(item, storageKey, StringComparison.OrdinalIgnoreCase));
-        return removed > 0;
+        if (current.Count == 0)
+        {
+            return false;
+        }
+
+        var remaining = new List<string>(current.Count);
+        bool removed = false;
+        foreach (string item in current)
+        {
+            if (QuotaEntryKey.TryParseStorageKey(item, out QuotaEntryKey parsed) && parsed == normalized)
+            {
+                removed = true;
+                continue;
+            }
+
+            remaining.Add(item);
+        }
+
+        if (!removed)
+        {
+            return false;
+        }
+
+        _hiddenOnIslandEntries = remaining;
+        return true;
     }
 
     /// <summary>
@@ -841,7 +860,8 @@ public sealed class AiQuotaSettings
     public IReadOnlyList<QuotaEntryKey> ResolveIslandVisibleEntries()
     {
         IReadOnlyList<QuotaEntryKey> enabled = ResolveOrderedEntries(enabledOnly: true);
-        if (_hiddenOnIslandEntries.Count == 0 || enabled.Count == 0)
+        List<string> hidden = _hiddenOnIslandEntries;
+        if (hidden.Count == 0 || enabled.Count == 0)
         {
             return enabled;
         }
@@ -849,13 +869,25 @@ public sealed class AiQuotaSettings
         var visible = new List<QuotaEntryKey>(enabled.Count);
         foreach (QuotaEntryKey key in enabled)
         {
-            if (!IsEntryHiddenOnIsland(key))
+            if (!ContainsHiddenEntry(hidden, key))
             {
                 visible.Add(key);
             }
         }
 
         return visible;
+    }
+
+    private static bool ContainsHiddenEntry(List<string> hidden, QuotaEntryKey key)
+    {
+        if (hidden.Count == 0)
+        {
+            return false;
+        }
+
+        QuotaEntryKey normalized = QuotaEntryKey.Create(key.AccountId, key.Provider);
+        return hidden.Exists(item =>
+            QuotaEntryKey.TryParseStorageKey(item, out QuotaEntryKey parsed) && parsed == normalized);
     }
 
     /// <summary>
@@ -1025,24 +1057,6 @@ public sealed class AiQuotaSettings
             IsEntryEnabled(QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, kind)),
         _ => false,
     };
-
-    /// <summary>
-    /// 统计全部账号下已启用的同类来源条目数量
-    /// </summary>
-    public int CountEnabledProviders(bool balanceProviders)
-    {
-        int count = 0;
-
-        foreach (QuotaEntryKey key in ResolveOrderedEntries(enabledOnly: true))
-        {
-            if (CapsuleSummary.IsBalanceProvider(key.Provider) == balanceProviders)
-            {
-                count++;
-            }
-        }
-
-        return count;
-    }
 
     public bool SetProviderEnabled(AiQuotaProviderKind kind, bool enabled)
     {

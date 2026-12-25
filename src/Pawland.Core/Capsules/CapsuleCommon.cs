@@ -125,7 +125,7 @@ public static class CapsuleSummary
     /// 判断来源类型是否采用双环形态展示
     /// </summary>
     public static bool UsesRingDisplay(AiQuotaProviderKind kind)
-        => !IsBalanceProvider(kind) || IsCreditBucketRingProvider(kind);
+        => Enum.IsDefined(kind) && (!IsBalanceProvider(kind) || IsCreditBucketRingProvider(kind));
 
     /// <summary>
     /// 判断当前快照是否具备可绘制的圆环数据
@@ -324,7 +324,10 @@ public static class CapsuleSummary
         var tiers = new List<CapsuleQuotaTier>(2);
 
         AppendTier(tiers, windows.Rolling);
-        AppendTier(tiers, windows.Weekly);
+        if (snapshot.Provider != AiQuotaProviderKind.StitchWeb)
+        {
+            AppendTier(tiers, windows.Weekly);
+        }
 
         return tiers;
     }
@@ -602,7 +605,7 @@ public static class CapsuleSummary
                 QuotaRingColorRole.Info,
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"外环 7 天内过期已用 {(int)Math.Round(expiringUsed.Value, MidpointRounding.AwayFromZero)}% · 内环 {remainingSubject}已用 {(int)Math.Round(remainingUsed.Value, MidpointRounding.AwayFromZero)}%"));
+                    $"外环：7 天内过期已用 {(int)Math.Round(expiringUsed.Value, MidpointRounding.AwayFromZero)}% · 内环：{remainingSubject}已用 {(int)Math.Round(remainingUsed.Value, MidpointRounding.AwayFromZero)}%"));
         }
 
         if (remainingUsed.HasValue)
@@ -616,7 +619,7 @@ public static class CapsuleSummary
                 QuotaRingColorRole.Semantic,
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"外环 {remainingSubject}已用 {(int)Math.Round(remainingUsed.Value, MidpointRounding.AwayFromZero)}%"));
+                    $"外环：{remainingSubject}已用 {(int)Math.Round(remainingUsed.Value, MidpointRounding.AwayFromZero)}%"));
         }
 
         return new QuotaRingState(
@@ -628,7 +631,7 @@ public static class CapsuleSummary
             QuotaRingColorRole.Semantic,
             string.Create(
                 CultureInfo.InvariantCulture,
-                $"外环 7 天内过期已用 {(int)Math.Round(expiringUsed.Value, MidpointRounding.AwayFromZero)}%"));
+                $"外环：7 天内过期已用 {(int)Math.Round(expiringUsed.Value, MidpointRounding.AwayFromZero)}%"));
     }
 
     private static QuotaRingState ResolvePercentageRing(
@@ -684,7 +687,7 @@ public static class CapsuleSummary
         double? pacePercent)
     {
         int usedInt = (int)Math.Round(usedPercent, MidpointRounding.AwayFromZero);
-        builder.Append(CultureInfo.InvariantCulture, $"{ringName} {CompactLabel(window)} {usedInt}%");
+        builder.Append(CultureInfo.InvariantCulture, $"{ringName}：{CompactLabel(window)} {usedInt}%");
 
         if (pacePercent is double pace && double.IsFinite(pace))
         {
@@ -709,7 +712,9 @@ public static class CapsuleSummary
         if (ResolveBalanceSummary(snapshot) is BalanceSummary summary)
         {
             var builder = new StringBuilder(FormatAmount(summary.Amount, summary.Unit));
-            if (remainingUsed is double remPct)
+            bool matchesPrimaryRemaining = snapshot.Provider == AiQuotaProviderKind.WorkBuddy
+                || string.Equals(summary.Label, remainingLabel, StringComparison.Ordinal);
+            if (matchesPrimaryRemaining && remainingUsed is double remPct)
             {
                 builder.Append(
                     CultureInfo.InvariantCulture,

@@ -20,7 +20,7 @@ internal interface IProviderCardHost
 
     SettingsSession? Session { get; }
 
-    void SaveAndApply();
+    string? SaveAndApply();
 }
 
 /// <summary>
@@ -40,7 +40,7 @@ internal sealed class SettingsSessionCardHost(SettingsSession session) : IProvid
 
     public SettingsSession? Session => session;
 
-    public void SaveAndApply() => session.SaveAndApply();
+    public string? SaveAndApply() => session.SaveAndApply();
 }
 
 /// <summary>
@@ -65,5 +65,9 @@ internal sealed class FlyoutProviderCardHost(
 
     public SettingsSession? Session => null;
 
-    public void SaveAndApply() => saveAndApply();
+    public string? SaveAndApply()
+    {
+        saveAndApply();
+        return null;
+    }
 }

@@ -43,12 +43,13 @@
 ## 4. 模型用量胶囊（`Pawland.Core/AiQuota/`）
 
 - **来源与展示分类（共 8 源）**：
-  - **额度百分比类（4 源）**：`GeminiWeb`、`OpenCodeGo`、`AntigravityWeb`、`StitchWeb`；灵动岛使用双层圆环（外环 5 小时/滚动、内环每周；Stitch 单窗口落外环），设置页使用横向进度条。
-  - **余额/积分/赠金类（4 源）**：`WorkBuddy`（积分包与 7 天内过期汇总）、`DeepSeekWeb`（账户余额与当日用量）、`GoogleFlowWeb`（Flow 剩余点数与重置时间，并产出账号优先套餐等级）、`AiStudioBillingWeb`（Gemini API 可用赠金、其他赠金与本月费用）；灵动岛以紧凑余额/点数卡片展示。
+  - **额度百分比类（4 源）**：`GeminiWeb`、`OpenCodeGo`、`AntigravityWeb`、`StitchWeb`；灵动岛使用双层圆环（外环 5 小时 / 滚动、内环每周；Stitch 单窗口落外环），设置页使用横向进度条。
+  - **积分 / 余额桶双环类（2 源）**：`WorkBuddy`（积分包与 7 天内过期汇总）与 `AiStudioBillingWeb`（Gemini API 可用赠金、其他赠金与本月费用）；灵动岛与设置页均采用无时间刻度的双层圆环（外环 7 天内过期已用比例、内环剩余额度已用比例；缺少可用比例时收起态回退至文本槽位）。
+  - **纯余额 / 点数类（2 源）**：`DeepSeekWeb`（账户余额与当日用量）与 `GoogleFlowWeb`（Flow 剩余点数与重置时间，并产出账号优先套餐等级）；灵动岛收起态以余额 / 点数文本展示，展开卡片统一复用精简 `ProviderCard` 列表。
 - **公共积分/赠金汇总抽象（`CreditBucketSummary`）**：`WorkBuddy` 积分包与 `AiStudioBillingWeb` 赠金包统一由 `Pawland.Core/Capsules/CreditBucketSummary.cs` 以 `CreditBucket`（可用 / 已用 / 总额 / 单位 / 过期时刻 / 资格标记）纯函数聚合计算总剩余、总已用、总容量、剩余比例、最早过期时刻及可选即将过期窗口。
 - **多账号与自定义排序**：
   - Core 层统一以 `QuotaEntryKey(AccountId, Provider)` 为快照、缓存、轮播与调度主键；`AiQuotaSettings.Accounts` 持久化多账号配置（`Google` 与 `OpenCodeGo` 均支持多账号，既有单账号配置在 `Normalize()` 时平滑迁移为 `AccountId = "default"`）。
-  - **控制面与配置所有权分工**：API 直连来源（`OpenCodeGo`）由桌面端独立管理，新增弹窗每次均以空白表单创建独立 `accountId` 与加密密钥槽，编辑通过独立弹窗完成；浏览器同步来源（Google 系、`WorkBuddy`、`DeepSeekWeb`）的配置主权归浏览器侧统一管理，桌面端仅接收并持久化回抛的账号清单与额度快照，在设置页提供只读展示、拖拽排序（`DisplayOrder`）与跳转配置网页入口。
+  - **控制面与配置所有权分工**：API 直连来源（`OpenCodeGo`）由桌面端独立管理，新增弹窗每次均以空白表单创建独立 `accountId` 与加密密钥槽，编辑通过独立弹窗完成；浏览器同步来源（Google 系、`WorkBuddy`、`DeepSeekWeb`）的配置主权归浏览器侧统一管理，桌面端仅接收并持久化回抛的账号清单与额度快照，在设置页与灵动岛展开卡片均提供拖拽排序（`DisplayOrder`）及仅影响灵动岛显示的显隐控制（`HiddenOnIslandEntries` / 眼睛图标，不影响浏览器端配置主权），设置页另保留跳转浏览器配置页入口。
   - `AiQuotaSettings.DisplayOrder` 按 `QuotaEntryKey` 粒度保存用户自定义展示顺序，由 `ResolveOrderedEntries()` 统一驱动灵动岛收起态（全部铺开与定时轮播）、固定来源选择以及展开面板卡片列表顺序。
 - **采集分工**：`OpenCodeGo` 使用个人 API Key（按账号加密槽位）+ HTTP 直连 `GET https://opencode.ai/inference/go/v1/usage`；其余 7 个网页源由浏览器同步扩展或篡改猴脚本原位采集并经本机回环桥接推送（详见 ADR-0008）。默认全部来源关闭，首次安装零外部请求。
 - **快照与调度**：

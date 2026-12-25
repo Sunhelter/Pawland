@@ -5,7 +5,7 @@
         xmlns:shell="clr-namespace:Pawland.App.Shell"
         Title="Pawland 灵动岛展开卡片"
         Width="400"
-        Height="380"
+        Height="260"
         AllowsTransparency="False"
         Background="Transparent"
         FontFamily="{StaticResource AppFontFamily}"
@@ -17,11 +17,11 @@
         UseLayoutRounding="True"
         WindowStyle="None">
     <!--
-        展开态 Flyout：原生 Acrylic 卡片，宽度固定 400 px、高度按当前页内容一次性取 260–440 px，
-        来源增多时由页内滚动承接，不在动画帧内修改窗口尺寸。
+        展开态 Flyout：原生 Acrylic 卡片，宽度固定 400 px、高度按天气页基准固定（默认 260 px，受工作区高度夹紧），
+        模型用量页超出时由页内滚动承接，切页与动画帧内均不修改窗口尺寸。
         窗口自身全透明让 DWM 材质与 8 px 系统圆角透出来，外层 Border 叠一层与悬浮岛一致的
         主题色调底与 1 px 内描边，压住深浅壁纸透出后边缘发灰的问题。
-        两页幻灯片只切换内容层的淡入与位移，窗口尺寸在切页或数据源变更时按页贴合一次。
+        两页幻灯片只切换内容层的淡入与位移。
     -->
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
@@ -191,6 +191,7 @@
                 <!-- 第 2 页：复用设置页精简模型用量卡片（支持显隐与拖动排序） -->
                 <Grid x:Name="QuotaPage" Visibility="Collapsed">
                     <ScrollViewer x:Name="QuotaScrollViewer"
+                                  Background="Transparent"
                                   HorizontalScrollBarVisibility="Disabled"
                                   PanningMode="VerticalOnly"
                                   VerticalScrollBarVisibility="Hidden">
@@ -309,9 +310,11 @@
                             BorderThickness="0"
                             Click="OnRefreshClick"
                             IsEnabled="{Binding RefreshEnabled}"
-                            ToolTip="{Binding RefreshToolTip}">
+                            ToolTip="{Binding RefreshToolTip}"
+                            ToolTipService.ShowOnDisabled="True">
                         <Viewbox Width="12"
                                  Height="12"
+                                 Opacity="{Binding RefreshIconOpacity}"
                                  Stretch="Uniform">
                             <Canvas Width="24" Height="24">
                                 <Path Data="M 19.5 12 A 7.5 7.5 0 1 1 17.3 6.7 L 19.5 8.9 M 19.5 4.4 V 8.9 H 15.0"
