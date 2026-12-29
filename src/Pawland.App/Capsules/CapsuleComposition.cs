@@ -30,6 +30,7 @@ internal sealed class CapsuleComposition : IDisposable
 
     private readonly PawlandSettings _settings;
     private readonly HttpClient _httpClient;
+    private readonly HttpClient _avatarHttpClient;
     private readonly ISystemLocaleProvider _locale;
     private readonly IMainlandRegionCatalog _regionCatalog;
     private readonly ILocationSearchService _locationSearch;
@@ -87,10 +88,21 @@ internal sealed class CapsuleComposition : IDisposable
             new IpWhoisLocationLookup(_httpClient, _locale),
             new GeoJsLocationLookup(_httpClient));
 
+        // 头像请求禁用自动重定向与 Cookie，防止 3xx 跳转绕过官方域名白名单。
+        _avatarHttpClient = new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = DecompressionMethods.All,
+        })
+        {
+            Timeout = NetworkTimeout,
+        };
+
         // 与胶囊服务共用同一份加密存储。
         BridgeAuth = new QuotaBridgeAuth(Secrets);
         BridgeIngestor = new UserscriptQuotaIngestor();
-        Avatars = new AvatarCacheService(_httpClient, Path.Combine(PawlandPaths.CacheDirectory, "avatars"));
+        Avatars = new AvatarCacheService(_avatarHttpClient, Path.Combine(PawlandPaths.CacheDirectory, "avatars"));
     }
 
     public Action? PersistSettings { get; }
@@ -202,7 +214,11 @@ internal sealed class CapsuleComposition : IDisposable
         new AiStudioBillingWebQuotaProvider(),
     ];
 
-    public void Dispose() => _httpClient.Dispose();
+    public void Dispose()
+    {
+        _avatarHttpClient.Dispose();
+        _httpClient.Dispose();
+    }
 }
 
 /// <summary>

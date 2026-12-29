@@ -52,6 +52,7 @@
                             <TextBox x:Name="AliasBox"
                                      Height="34"
                                      Margin="0,8,0,0"
+                                     MaxLength="24"
                                      VerticalContentAlignment="Center" />
 
                             <TextBlock Margin="0,14,0,0"

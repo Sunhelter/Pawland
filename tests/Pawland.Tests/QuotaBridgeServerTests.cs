@@ -376,6 +376,64 @@ public sealed class QuotaBridgeServerTests
     }
 
     [Fact]
+    public async Task InvalidHostHeader_Returns403()
+    {
+        await using Host host = await Host.StartAsync();
+
+        string response = await SendRawAsync(
+            host.Server.BoundPort,
+            "GET /v1/bridge/health HTTP/1.1\r\nHost: evil.example\r\n\r\n");
+
+        Assert.StartsWith("HTTP/1.1 403", response, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PairEndpoint_NonJsonContentType_Returns415()
+    {
+        await using Host host = await Host.StartAsync();
+        string code = host.Auth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+        using var content = new StringContent($"{{\"code\":\"{code}\"}}", Encoding.UTF8, "text/plain");
+
+        using HttpResponseMessage response = await host.Client.PostAsync("/v1/bridge/pair", content, TestRuntime.Token);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PairPage_SetsFrameOptionsDeny()
+    {
+        await using Host host = await Host.StartAsync();
+
+        using HttpResponseMessage response = await host.Client.GetAsync("/pair", TestRuntime.Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
+    }
+
+    [Fact]
+    public async Task ConflictingContentLengthHeaders_Returns400()
+    {
+        await using Host host = await Host.StartAsync();
+
+        string response = await SendRawAsync(
+            host.Server.BoundPort,
+            "POST /v1/bridge/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
+            "Content-Length: 2\r\nContent-Length: 5\r\n\r\n{}");
+
+        Assert.StartsWith("HTTP/1.1 400", response, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DuplicateHostHeader_Returns400()
+    {
+        await using Host host = await Host.StartAsync();
+
+        string response = await SendRawAsync(
+            host.Server.BoundPort,
+            "GET /v1/bridge/health HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: evil.example\r\n\r\n");
+
+        Assert.StartsWith("HTTP/1.1 400", response, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Preflight_IsNotAllowedAndNeverGetsCorsHeaders()
     {
         await using Host host = await Host.StartAsync();

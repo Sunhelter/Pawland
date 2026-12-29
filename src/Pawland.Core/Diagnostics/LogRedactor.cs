@@ -125,13 +125,19 @@ public static partial class LogRedactor
             return string.Empty;
         }
 
-        string redacted = AuthSchemeRegex().Replace(text, "$1 " + RedactedPlaceholder);
+        int scanLimit = (int)Math.Min(Math.Max((long)maxLength * 4, 2048L), int.MaxValue);
+        string candidate = text.Length > scanLimit ? text[..scanLimit] : text;
+
+        string redacted = AuthSchemeRegex().Replace(candidate, "$1 " + RedactedPlaceholder);
 
         redacted = QuotedCookieHeaderRegex().Replace(redacted, "$1\"" + RedactedPlaceholder + "\"");
         redacted = UnquotedCookieHeaderRegex().Replace(redacted, "$1" + RedactedPlaceholder);
 
         redacted = QuotedSensitiveKeyValueRegex().Replace(redacted, "$1\"" + RedactedPlaceholder + "\"");
         redacted = UnquotedSensitiveKeyValueRegex().Replace(redacted, "$1" + RedactedPlaceholder);
+
+        redacted = BillingAccountPathRegex().Replace(redacted, "$1" + RedactedPlaceholder);
+        redacted = WindowsUserPathRegex().Replace(redacted, "$1[user-dir]");
 
         redacted = EmailRegex().Replace(
             redacted,
@@ -147,9 +153,19 @@ public static partial class LogRedactor
                 ? match.Value
                 : RedactedIpPlaceholder);
 
+        redacted = IPv6Regex().Replace(
+            redacted,
+            static match => IsLoopbackIPv6(match.Value)
+                ? match.Value
+                : RedactedIpPlaceholder);
+
         string collapsed = CollapseWhitespace(redacted);
         return Truncate(collapsed, maxLength);
     }
+
+    private static bool IsLoopbackIPv6(string value)
+        => string.Equals(value, "::1", StringComparison.Ordinal)
+            || string.Equals(value, "0:0:0:0:0:0:0:1", StringComparison.Ordinal);
 
     /// <summary>
     /// 提取并脱敏上游错误响应体摘要
@@ -579,14 +595,24 @@ public static partial class LogRedactor
     private static partial Regex UnquotedCookieHeaderRegex();
 
     [GeneratedRegex(
-        @"(?<![A-Za-z0-9_-])([""']?(?:authorization|x-pawland-token|x-qw-api-key|api[-_]?key|user[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|client[-_]?secret|token|secret|password|code|sapisid|snlm0e)[""']?\s*[:=]\s*)(?:""[^""\r\n]*""|'[^'\r\n]*')",
+        @"(?<![A-Za-z0-9_-])([""']?(?:authorization|x-pawland-token|x-qw-api-key|api[-_]?key|user[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|client[-_]?secret|billing[-_]?account[-_]?id|ebp|token|secret|password|code|sapisid|snlm0e)[""']?\s*[:=]\s*)(?:""[^""\r\n]*""|'[^'\r\n]*')",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex QuotedSensitiveKeyValueRegex();
 
     [GeneratedRegex(
-        @"(?<![A-Za-z0-9_-])([""']?(?:authorization|x-pawland-token|x-qw-api-key|api[-_]?key|user[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|client[-_]?secret|token|secret|password|code|sapisid|snlm0e)[""']?\s*[:=]\s*)(?!(?:Bearer|Basic|SAPISID(?:1P|3P)?HASH)\s+\[redacted\])(?!""?\[redacted\]""?)[^\s&;,\}\]\""'\r\n]+",
+        @"(?<![A-Za-z0-9_-])([""']?(?:authorization|x-pawland-token|x-qw-api-key|api[-_]?key|user[-_]?token|access[-_]?token|refresh[-_]?token|id[-_]?token|client[-_]?secret|billing[-_]?account[-_]?id|ebp|token|secret|password|code|sapisid|snlm0e)[""']?\s*[:=]\s*)(?!(?:Bearer|Basic|SAPISID(?:1P|3P)?HASH)\s+\[redacted\])(?!""?\[redacted\]""?)[^\s&;,\}\]\""'\r\n]+",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UnquotedSensitiveKeyValueRegex();
+
+    [GeneratedRegex(
+        @"(billingAccounts/)[^/\s""'&;,\}\]]+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BillingAccountPathRegex();
+
+    [GeneratedRegex(
+        @"([A-Za-z]:[\\/]Users[\\/])(?:[^\\/:*?""'<>|\r\n=,&;]+(?=[\\/])|[^\\/\s""'<>|]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WindowsUserPathRegex();
 
     [GeneratedRegex(
         @"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![A-Za-z0-9.-])",
@@ -597,4 +623,9 @@ public static partial class LogRedactor
         @"(?<![0-9.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![0-9.])",
         RegexOptions.CultureInvariant)]
     private static partial Regex IPv4Regex();
+
+    [GeneratedRegex(
+        @"(?<![0-9A-Fa-f:])(?:(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,6}:[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){1,5}(?::[0-9A-Fa-f]{1,4}){1,2}|(?:[0-9A-Fa-f]{1,4}:){1,4}(?::[0-9A-Fa-f]{1,4}){1,3}|(?:[0-9A-Fa-f]{1,4}:){1,3}(?::[0-9A-Fa-f]{1,4}){1,4}|(?:[0-9A-Fa-f]{1,4}:){1,2}(?::[0-9A-Fa-f]{1,4}){1,5}|[0-9A-Fa-f]{1,4}:(?::[0-9A-Fa-f]{1,4}){1,6}|:(?::[0-9A-Fa-f]{1,4}){1,7}|(?:[0-9A-Fa-f]{1,4}:){1,7}:)(?![0-9A-Fa-f:])",
+        RegexOptions.CultureInvariant)]
+    private static partial Regex IPv6Regex();
 }

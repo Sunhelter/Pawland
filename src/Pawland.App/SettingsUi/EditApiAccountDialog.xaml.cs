@@ -66,10 +66,16 @@ internal sealed partial class EditApiAccountDialog : Window
             return;
         }
 
+        string previousLabel = account.Label;
+        string secretSlot = SecretSlots.OpenCodeGoApiKeyFor(_entryKey.AccountId);
+        string? previousKey = null;
+        bool secretUpdated = false;
+        ISecretStore? secrets = _session.Composition?.Secrets;
+
         string newKey = ApiKeyBox.Password.Trim();
         if (newKey.Length > 0)
         {
-            if (_session.Composition is not { } composition)
+            if (secrets is null)
             {
                 ShowStatus("当前无法访问安全存储，无法保存 API Key。");
                 return;
@@ -77,7 +83,9 @@ internal sealed partial class EditApiAccountDialog : Window
 
             try
             {
-                composition.Secrets.WriteString(SecretSlots.OpenCodeGoApiKeyFor(_entryKey.AccountId), newKey);
+                previousKey = secrets.ReadString(secretSlot);
+                secrets.WriteString(secretSlot, newKey);
+                secretUpdated = true;
                 KeyUpdated = true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -109,6 +117,35 @@ internal sealed partial class EditApiAccountDialog : Window
         string? error = _session.SaveAndApply();
         if (!string.IsNullOrEmpty(error))
         {
+            quota.AddOrUpdateAccount(new QuotaAccountConfig
+            {
+                Id = account.Id,
+                Family = account.Family,
+                Label = previousLabel,
+                Providers = providers,
+            });
+
+            if (secretUpdated && secrets is not null)
+            {
+                try
+                {
+                    if (previousKey is null)
+                    {
+                        secrets.Delete(secretSlot);
+                    }
+                    else
+                    {
+                        secrets.WriteString(secretSlot, previousKey);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    // 回滚失败时不覆盖原保存配置错误。
+                }
+
+                KeyUpdated = false;
+            }
+
             ShowStatus(error);
             return;
         }

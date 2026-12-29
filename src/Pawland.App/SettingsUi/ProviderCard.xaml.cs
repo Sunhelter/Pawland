@@ -1064,6 +1064,7 @@ internal sealed partial class ProviderCard : UserControl
 
         try
         {
+            // 文件已不存在时返回 false，仍继续移除账号配置；真实删除失败会抛出异常。
             composition.Secrets.Delete(SecretSlots.OpenCodeGoApiKeyFor(_entryKey.AccountId));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)

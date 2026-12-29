@@ -209,6 +209,23 @@ public sealed class AiQuotaSyncQueueTests : IDisposable
         Assert.Empty(queue.DequeueBatch(AiQuotaProviderTransport.HttpPull, _clock.Now, yieldToOtherTransport: false).Manual);
     }
 
+    [Fact]
+    public void ManualDispatchLease_ClockRollback_ExpiresImmediately()
+    {
+        AiQuotaCapsuleService service = CreateService();
+        AiQuotaSyncQueue queue = service.SyncQueue;
+        var geminiKey = QuotaEntryKey.Create(QuotaEntryKey.DefaultAccountId, AiQuotaProviderKind.GeminiWeb);
+
+        queue.EnqueueManual(geminiKey);
+        _ = queue.DequeueBatch(AiQuotaProviderTransport.BridgePush, _clock.Now, yieldToOtherTransport: false);
+        Assert.True(queue.IsRefreshQueued(geminiKey));
+
+        _clock.Now = _clock.Now.AddMinutes(-1);
+
+        Assert.False(queue.IsManualPending(geminiKey, _clock.Now));
+        Assert.False(queue.IsRefreshQueued(geminiKey));
+    }
+
     private AiQuotaCapsuleService CreateService()
         => new(
             _settings,
