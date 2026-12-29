@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using Pawland.App.Diagnostics;
 using Pawland.App.SettingsUi;
 using Pawland.App.Shell;
 using Pawland.Core.Settings;
@@ -261,10 +262,17 @@ internal sealed partial class SettingsWindow : Window
             return;
         }
 
+        bool isNavigationChange = ContentHost.Content is not null;
+
         // 先挂载到宿主再刷新，确保页面和卡片可通过 Window.GetWindow 找到设置窗口。
         ContentHost.Content = entry.Page;
         entry.Page.Refresh();
         ContentScroll.ScrollToTop();
+
+        if (isNavigationChange)
+        {
+            UiInteractionLogger.LogInput("SettingsWindow", "NavList", $"section={entry.Section}");
+        }
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)

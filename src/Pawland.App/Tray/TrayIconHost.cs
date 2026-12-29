@@ -1,4 +1,5 @@
 using System.Windows.Interop;
+using Pawland.App.Diagnostics;
 using Pawland.Core.Settings;
 using Pawland.Native.Menu;
 using Pawland.Native.Tray;
@@ -85,6 +86,7 @@ internal sealed class TrayIconHost : IDisposable
 
         if (e.Kind == TrayIconClickKind.Left)
         {
+            UiInteractionLogger.LogClick("TrayIconHost", "left-click", "action=open-settings");
             Dispatch(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
             return;
         }
@@ -129,11 +131,17 @@ internal sealed class TrayIconHost : IDisposable
 
         if (selected == settingsCommand)
         {
+            UiInteractionLogger.LogClick("TrayIconHost", "context-menu", "result=settings");
             Dispatch(() => OpenSettingsRequested?.Invoke(this, EventArgs.Empty));
         }
         else if (selected == exitCommand)
         {
+            UiInteractionLogger.LogClick("TrayIconHost", "context-menu", "result=exit");
             Dispatch(() => ExitRequested?.Invoke(this, EventArgs.Empty));
+        }
+        else
+        {
+            UiInteractionLogger.LogClick("TrayIconHost", "context-menu", "result=cancel");
         }
     }
 

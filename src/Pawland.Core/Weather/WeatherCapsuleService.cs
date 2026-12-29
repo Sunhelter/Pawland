@@ -107,7 +107,8 @@ public sealed class WeatherCapsuleService
             return;
         }
 
-        cached.IsStale = true;
+        cached.IsStale = false;
+        cached.ErrorMessage = null;
 
         lock (_gate)
         {

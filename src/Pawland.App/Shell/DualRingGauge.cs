@@ -46,6 +46,18 @@ internal sealed class DualRingGauge : FrameworkElement
         typeof(DualRingGauge),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty OuterColorRoleProperty = DependencyProperty.Register(
+        nameof(OuterColorRole),
+        typeof(QuotaRingColorRole),
+        typeof(DualRingGauge),
+        new FrameworkPropertyMetadata(QuotaRingColorRole.Semantic, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty InnerColorRoleProperty = DependencyProperty.Register(
+        nameof(InnerColorRole),
+        typeof(QuotaRingColorRole),
+        typeof(DualRingGauge),
+        new FrameworkPropertyMetadata(QuotaRingColorRole.Semantic, FrameworkPropertyMetadataOptions.AffectsRender));
+
     // OnRender 只读动画中的数值。
     private static readonly DependencyProperty OuterDisplayProperty = RegisterDouble(nameof(OuterDisplay));
 
@@ -57,6 +69,8 @@ internal sealed class DualRingGauge : FrameworkElement
     private static readonly Brush CautionFallback = Freeze(new SolidColorBrush(Color.FromRgb(0xEA, 0xB3, 0x08)));
 
     private static readonly Brush CriticalFallback = Freeze(new SolidColorBrush(Color.FromRgb(0xBA, 0x1A, 0x1A)));
+
+    private static readonly Brush InfoFallback = Freeze(new SolidColorBrush(Color.FromRgb(0x00, 0x67, 0xC0)));
 
     private static readonly Brush PaceTickFallback = Freeze(new SolidColorBrush(Color.FromArgb(0x8C, 0x80, 0x80, 0x80)));
 
@@ -102,6 +116,18 @@ internal sealed class DualRingGauge : FrameworkElement
         set => SetValue(InnerPacePercentProperty, value);
     }
 
+    public QuotaRingColorRole OuterColorRole
+    {
+        get => (QuotaRingColorRole)GetValue(OuterColorRoleProperty);
+        set => SetValue(OuterColorRoleProperty, value);
+    }
+
+    public QuotaRingColorRole InnerColorRole
+    {
+        get => (QuotaRingColorRole)GetValue(InnerColorRoleProperty);
+        set => SetValue(InnerColorRoleProperty, value);
+    }
+
     private double OuterDisplay
     {
         get => (double)GetValue(OuterDisplayProperty);
@@ -120,7 +146,13 @@ internal sealed class DualRingGauge : FrameworkElement
         base.OnRender(drawingContext);
 
         double size = Math.Min(ActualWidth, ActualHeight);
-        double thickness = Math.Clamp(RingThickness, 1.0, size / 6.0);
+        if (!double.IsFinite(size) || size < 6.0)
+        {
+            return;
+        }
+
+        double requestedThickness = double.IsFinite(RingThickness) ? RingThickness : 2.6;
+        double thickness = Math.Clamp(requestedThickness, 1.0, size / 6.0);
         double outerRadius = (size - thickness) / 2.0;
 
         if (outerRadius <= 0.0)
@@ -132,7 +164,7 @@ internal sealed class DualRingGauge : FrameworkElement
 
         if (HasOuter)
         {
-            Brush outerBrush = ResolveFill(QuotaUsage.FromUsed(OuterPercent));
+            Brush outerBrush = ResolveRoleBrush(OuterColorRole, OuterPercent);
             drawingContext.DrawEllipse(null, RoundPen(ResolveTrack(outerBrush), thickness), center, outerRadius, outerRadius);
             DrawArc(drawingContext, center, outerRadius, OuterDisplay, outerBrush, thickness);
             DrawPaceTick(drawingContext, center, outerRadius, OuterPacePercent, thickness);
@@ -145,11 +177,23 @@ internal sealed class DualRingGauge : FrameworkElement
         }
 
         double innerThickness = thickness * 0.85;
-        Brush innerBrush = ResolveFill(QuotaUsage.FromUsed(InnerPercent));
+        Brush innerBrush = ResolveRoleBrush(InnerColorRole, InnerPercent);
         drawingContext.DrawEllipse(null, RoundPen(ResolveTrack(innerBrush), innerThickness), center, innerRadius, innerRadius);
         DrawArc(drawingContext, center, innerRadius, InnerDisplay, innerBrush, innerThickness);
         DrawPaceTick(drawingContext, center, innerRadius, InnerPacePercent, innerThickness);
     }
+
+    // 按着色角色动态查资源，保证深浅色切换时即时重绘。
+    private Brush ResolveRoleBrush(QuotaRingColorRole role, double percent) => role switch
+    {
+        QuotaRingColorRole.Caution => TryFindResource(QuotaTonePalette.FillBrushKey(QuotaUsageTone.Caution)) is Brush caution
+            ? caution
+            : CautionFallback,
+        QuotaRingColorRole.Info => TryFindResource(QuotaTonePalette.InfoFillBrushKey) is Brush info
+            ? info
+            : InfoFallback,
+        _ => ResolveFill(QuotaUsage.FromUsed(percent)),
+    };
 
     // 优先取语义色，缺失回退。
     private Brush ResolveFill(QuotaUsageTone tone)

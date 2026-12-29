@@ -7,9 +7,11 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Pawland.App.Capsules;
+using Pawland.App.Diagnostics;
 using Pawland.App.SettingsUi;
 using Pawland.Core.Capsules;
 using Pawland.Core.Forms;
+using Pawland.Core.Settings;
 using Pawland.Native.Windowing;
 
 namespace Pawland.App.Shell;
@@ -31,14 +33,13 @@ internal sealed partial class IslandFlyoutWindow : Window
     private const double PageSlideOffset = 14.0;
 
     // 窗口内边距与描边，配合内容高度一次性定高。
-    private const double WindowPadding = 16.0;
+    private const double WindowHorizontalPadding = 10.0;
+
+    private const double WindowTopPadding = 10.0;
+
+    private const double WindowBottomPadding = 8.0;
 
     private const double WindowBorder = 1.0;
-
-    // SlideHost 左右边距各 6 px；双页时两侧各再占一个 28 px 切页按钮。
-    private const double SlideHostHorizontalMargin = 12.0;
-
-    private const double PagerButtonsWidth = 56.0;
 
     private const double MinWindowHeight = 260.0;
 
@@ -50,6 +51,12 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     private readonly FlyoutWheelGate _wheelGate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly Dictionary<QuotaEntryKey, ProviderCard> _quotaCards = [];
+    private readonly ProviderCardDragController _dragController;
+
+    private IProviderCardHost? _cardHost;
+    private bool _deferredQuotaRefresh;
+    private int _quotaSyncVersion;
 
     // 代次未变才隐藏，避免迟到的 Completed 误关闭。
     private int _transitionId;
@@ -70,6 +77,13 @@ internal sealed partial class IslandFlyoutWindow : Window
     public IslandFlyoutWindow()
     {
         InitializeComponent();
+
+        _dragController = new ProviderCardDragController(
+            QuotaCardPanel,
+            () => QuotaScrollViewer,
+            ReorderQuotaCard,
+            OnQuotaDragStateChanged,
+            () => _quotaCards.Count > 1);
 
         SourceInitialized += OnSourceInitialized;
         MouseEnter += OnMouseEnter;
@@ -98,7 +112,18 @@ internal sealed partial class IslandFlyoutWindow : Window
 
     public double Scale { get; private set; } = 1.0;
 
+    public bool IsInteracting => _dragController.IsDragging;
+
     public PixelSize PhysicalSize => new(Width * Scale, Height * Scale);
+
+    /// <summary>
+    /// 配置模型用量卡片列表宿主
+    /// </summary>
+    public void ConfigureQuotaHost(IProviderCardHost host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        _cardHost = host;
+    }
 
     // 提前建句柄，反复显隐不重建。
     public void EnsureHandleCreated() => _ = new WindowInteropHelper(this).EnsureHandle();
@@ -139,6 +164,7 @@ internal sealed partial class IslandFlyoutWindow : Window
         // 数据刷新可能落在切页动画中途，先归位再加新状态。
         ResetPageAnimation();
         ApplyPageState();
+        SyncQuotaCards();
         UpdatePreferredHeight();
     }
 
@@ -217,6 +243,7 @@ internal sealed partial class IslandFlyoutWindow : Window
     public void FadeOutAndHide()
     {
         _wheelGate.Reset();
+        _dragController.CancelDrag();
 
         if (!IsVisible)
         {
@@ -253,6 +280,7 @@ internal sealed partial class IslandFlyoutWindow : Window
     {
         _transitionId++;
         _blankPointerDown = false;
+        _dragController.CancelDrag();
         RootPanel.BeginAnimation(UIElement.OpacityProperty, null);
         RootPanel.Opacity = 0.0;
         ResetPageAnimation();
@@ -278,6 +306,13 @@ internal sealed partial class IslandFlyoutWindow : Window
         {
             WindowHost.TrySetTopMost(Handle, topMost: true);
         }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _dragController.CancelDrag();
+        ClearQuotaCards();
+        base.OnClosed(e);
     }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -402,7 +437,7 @@ internal sealed partial class IslandFlyoutWindow : Window
         QuotaDot.SetResourceReference(Border.BackgroundProperty, weatherActive ? DotIdleBrushKey : AccentBrushKey);
     }
 
-    // 高度按当前页内容一次性贴合，减少卡片空白，且不在动画帧内改尺寸。
+    // 高度固定与天气页保持一致；双页切换不产生高度跳动。
     private void UpdatePreferredHeight()
     {
         if (_model is null)
@@ -410,38 +445,63 @@ internal sealed partial class IslandFlyoutWindow : Window
             return;
         }
 
-        double chromeWidth = Math.Max(Width - (WindowBorder * 2.0) - (WindowPadding * 2.0), 1.0);
-        double contentWidth = Math.Max(
-            chromeWidth - SlideHostHorizontalMargin - (_model.ShowPager ? PagerButtonsWidth : 0.0),
-            1.0);
-
-        HeaderPanel.Measure(new Size(chromeWidth, double.PositiveInfinity));
-        FooterPanel.Measure(new Size(chromeWidth, double.PositiveInfinity));
-
-        FrameworkElement content = _currentPage switch
-        {
-            FlyoutPage.Weather when _model.HasWeatherPage => WeatherPage,
-            FlyoutPage.Quota when _model.HasQuotaPage => QuotaContent,
-            _ => EmptyStateText,
-        };
-
-        content.Measure(new Size(contentWidth, double.PositiveInfinity));
-
-        // 手动 Measure 后显式失效排列，避免父容器尺寸未变时子列沿用旧宽度裁切文本。
-        HeaderPanel.InvalidateArrange();
-        FooterPanel.InvalidateArrange();
-        content.InvalidateArrange();
-
-        // FooterPanel.DesiredSize.Height 已含其 Margin.Top = 10，不再重复相加。
-        double height = (WindowBorder * 2.0) + (WindowPadding * 2.0)
-            + HeaderPanel.DesiredSize.Height
-            + 12.0 + 1.0 + 10.0
-            + content.DesiredSize.Height
-            + FooterPanel.DesiredSize.Height;
-
         double effectiveMax = _maxHeightLimitDip;
         double effectiveMin = Math.Min(MinWindowHeight, effectiveMax);
-        double target = Math.Clamp(Math.Ceiling(height), effectiveMin, effectiveMax);
+
+        double target;
+        if (_model.HasWeatherPage)
+        {
+            double chromeWidth = Math.Max(Width - (WindowBorder * 2.0) - (WindowHorizontalPadding * 2.0), 1.0);
+
+            FooterPanel.Measure(new Size(chromeWidth, double.PositiveInfinity));
+
+            Visibility previousVisibility = WeatherPage.Visibility;
+            bool temporarilyShown = previousVisibility == Visibility.Collapsed;
+            if (temporarilyShown)
+            {
+                WeatherPage.Visibility = Visibility.Hidden;
+            }
+
+            try
+            {
+                WeatherPage.Measure(new Size(chromeWidth, double.PositiveInfinity));
+            }
+            finally
+            {
+                if (temporarilyShown)
+                {
+                    WeatherPage.Visibility = previousVisibility;
+                }
+            }
+
+            FooterPanel.InvalidateArrange();
+            WeatherPage.InvalidateArrange();
+
+            double height = (WindowBorder * 2.0) + WindowTopPadding + WindowBottomPadding
+                + WeatherPage.DesiredSize.Height
+                + FooterPanel.DesiredSize.Height;
+            target = Math.Clamp(Math.Ceiling(height), effectiveMin, effectiveMax);
+        }
+        else if (_model.HasQuotaPage)
+        {
+            target = effectiveMin;
+        }
+        else
+        {
+            double chromeWidth = Math.Max(Width - (WindowBorder * 2.0) - (WindowHorizontalPadding * 2.0), 1.0);
+
+            FooterPanel.Measure(new Size(chromeWidth, double.PositiveInfinity));
+            EmptyStateText.Measure(new Size(chromeWidth, double.PositiveInfinity));
+
+            FooterPanel.InvalidateArrange();
+            EmptyStateText.InvalidateArrange();
+
+            double height = (WindowBorder * 2.0) + WindowTopPadding + WindowBottomPadding
+                + EmptyStateText.DesiredSize.Height
+                + FooterPanel.DesiredSize.Height;
+            target = Math.Clamp(Math.Ceiling(height), effectiveMin, effectiveMax);
+        }
+
         if (Math.Abs(target - Height) < 0.5)
         {
             return;
@@ -449,6 +509,150 @@ internal sealed partial class IslandFlyoutWindow : Window
 
         Height = target;
         PreferredSizeChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void SyncQuotaCards()
+    {
+        if (_cardHost is null || _model?.HasQuotaPage != true)
+        {
+            if (!_dragController.IsDragging && _quotaCards.Count > 0)
+            {
+                ClearQuotaCards();
+            }
+
+            return;
+        }
+
+        if (_dragController.IsDragging)
+        {
+            _deferredQuotaRefresh = true;
+            return;
+        }
+
+        _quotaSyncVersion++;
+
+        IReadOnlyList<QuotaEntryKey> entries = _cardHost.Quota.ResolveOrderedEntries(enabledOnly: false);
+        bool sortable = entries.Count >= 2;
+        bool orderChanged = QuotaCardPanel.Children.Count != entries.Count;
+
+        if (!orderChanged)
+        {
+            for (int index = 0; index < entries.Count; index++)
+            {
+                if (QuotaCardPanel.Children[index] is not ProviderCard existing || existing.EntryKey != entries[index])
+                {
+                    orderChanged = true;
+                    break;
+                }
+            }
+        }
+
+        if (!orderChanged)
+        {
+            foreach (ProviderCard card in _quotaCards.Values)
+            {
+                card.SetSortable(sortable);
+                card.Refresh();
+            }
+
+            return;
+        }
+
+        QuotaCardPanel.Children.Clear();
+        var activeKeys = new HashSet<QuotaEntryKey>(entries);
+
+        foreach (QuotaEntryKey entryKey in entries)
+        {
+            ProviderCard card = GetOrCreateQuotaCard(entryKey);
+            card.SetSortable(sortable);
+            QuotaCardPanel.Children.Add(card);
+            card.Refresh();
+        }
+
+        QuotaEntryKey[] staleKeys = [.. _quotaCards.Keys.Where(key => !activeKeys.Contains(key))];
+        foreach (QuotaEntryKey staleKey in staleKeys)
+        {
+            if (_quotaCards.Remove(staleKey, out ProviderCard? staleCard))
+            {
+                DetachQuotaCard(staleCard);
+            }
+        }
+    }
+
+    private ProviderCard GetOrCreateQuotaCard(QuotaEntryKey entryKey)
+    {
+        if (_quotaCards.TryGetValue(entryKey, out ProviderCard? existing))
+        {
+            return existing;
+        }
+
+        var card = new ProviderCard(entryKey, _cardHost!, compactFlyout: true);
+        card.IslandVisibilityChanged += OnQuotaCardVisibilityChanged;
+        _dragController.AttachCard(card);
+        _quotaCards.Add(entryKey, card);
+        return card;
+    }
+
+    private void DetachQuotaCard(ProviderCard card)
+    {
+        card.IslandVisibilityChanged -= OnQuotaCardVisibilityChanged;
+        _dragController.DetachCard(card);
+        card.Detach();
+    }
+
+    private void ClearQuotaCards()
+    {
+        foreach (ProviderCard card in _quotaCards.Values)
+        {
+            DetachQuotaCard(card);
+        }
+
+        _quotaCards.Clear();
+        QuotaCardPanel.Children.Clear();
+    }
+
+    private void OnQuotaCardVisibilityChanged(object? sender, EventArgs e)
+        => PageInteraction?.Invoke(this, EventArgs.Empty);
+
+    private void OnQuotaDragStateChanged(bool dragging)
+    {
+        PageInteraction?.Invoke(this, EventArgs.Empty);
+
+        if (!dragging && _deferredQuotaRefresh)
+        {
+            _deferredQuotaRefresh = false;
+            SyncQuotaCards();
+        }
+    }
+
+    private void ReorderQuotaCard(QuotaEntryKey sourceKey, int targetIndex)
+    {
+        if (_cardHost is null)
+        {
+            return;
+        }
+
+        AiQuotaSettings quota = _cardHost.Quota;
+        List<QuotaEntryKey> ordered = [.. quota.ResolveOrderedEntries(enabledOnly: false)];
+        int sourceIndex = ordered.IndexOf(sourceKey);
+
+        if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= ordered.Count || sourceIndex == targetIndex)
+        {
+            return;
+        }
+
+        ordered.RemoveAt(sourceIndex);
+        ordered.Insert(targetIndex, sourceKey);
+        quota.SetDisplayOrder(ordered);
+        _deferredQuotaRefresh = false;
+        int syncVersionBeforeSave = _quotaSyncVersion;
+        _cardHost.SaveAndApply();
+        if (_quotaSyncVersion == syncVersionBeforeSave)
+        {
+            SyncQuotaCards();
+        }
+
+        PageInteraction?.Invoke(this, EventArgs.Empty);
     }
 
     private void GoToPage(FlyoutPage target, int stepDelta, bool animate)
@@ -515,21 +719,28 @@ internal sealed partial class IslandFlyoutWindow : Window
         SlideHost.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 
-    private void StepPage(int stepDelta)
+    private FlyoutPage? StepPage(int stepDelta)
     {
         if (_model is not CapsuleFlyoutModel model
             || stepDelta == 0
             || FlyoutPager.Step(_targetPage, stepDelta, model.HasWeatherPage, model.HasQuotaPage) is not FlyoutPage target)
         {
-            return;
+            return null;
         }
 
         GoToPage(target, stepDelta, animate: true);
+        return target;
     }
 
     // 内容可滚动时滚轮留给内容并重置门控，避免残留刻度误触切页。
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
+        if (_dragController.IsDragging)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (_model?.ShowPager != true || e.Delta == 0)
         {
             return;
@@ -542,9 +753,9 @@ internal sealed partial class IslandFlyoutWindow : Window
         }
 
         int direction = _wheelGate.Consume(e.Delta, _clock.Elapsed);
-        if (direction != 0)
+        if (direction != 0 && StepPage(direction) is FlyoutPage target)
         {
-            StepPage(direction);
+            UiInteractionLogger.LogInput("IslandFlyoutWindow", "mouse-wheel", $"target={target}");
         }
 
         e.Handled = true;
@@ -579,27 +790,31 @@ internal sealed partial class IslandFlyoutWindow : Window
     private void OnWeatherDotClick(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        UiInteractionLogger.LogClick("IslandFlyoutWindow", "dot-click", "target=Weather");
         GoToDotPage(FlyoutPage.Weather);
     }
 
     private void OnQuotaDotClick(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        UiInteractionLogger.LogClick("IslandFlyoutWindow", "dot-click", "target=Quota");
         GoToDotPage(FlyoutPage.Quota);
     }
 
     private void OnRootMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
-        => _blankPointerDown = IsBlankClickTarget(e.OriginalSource);
+        => _blankPointerDown = !_dragController.IsDragging && IsBlankClickTarget(e.OriginalSource);
 
     private void OnRootMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        bool shouldOpen = _blankPointerDown && IsBlankClickTarget(e.OriginalSource);
+        bool shouldOpen = !_dragController.IsDragging && _blankPointerDown && IsBlankClickTarget(e.OriginalSource);
         _blankPointerDown = false;
 
         if (shouldOpen)
         {
             e.Handled = true;
-            OpenSettingsRequested?.Invoke(this, ResolveCurrentSettingsSection());
+            SettingsSection section = ResolveCurrentSettingsSection();
+            UiInteractionLogger.LogClick("IslandFlyoutWindow", "blank-open-settings", $"section={section}");
+            OpenSettingsRequested?.Invoke(this, section);
         }
     }
 
@@ -637,6 +852,7 @@ internal sealed partial class IslandFlyoutWindow : Window
             if (node is ButtonBase or ScrollBar
                 || ReferenceEquals(node, WeatherDot)
                 || ReferenceEquals(node, QuotaDot)
+                || ReferenceEquals(node, QuotaCardPanel)
                 || (node is Border border && border.TemplatedParent is not ScrollViewer))
             {
                 return false;

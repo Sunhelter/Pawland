@@ -2,12 +2,14 @@ name: release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+*'
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号（如 1.0.0 或 1.0.0-rc.1；留空时读取 Directory.Build.props）'
+        description: '发布版本号（如 1.1.0 或 1.1.0-rc.1；留空时读取 Directory.Build.props）'
         required: false
         default: ''
         type: string
@@ -50,6 +52,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_MSIX_REVISION: ${{ inputs.msix_revision }}
           INPUT_CREATE_DRAFT: ${{ inputs.create_draft_release }}
@@ -60,11 +63,19 @@ jobs:
           [xml]$propsXml = Get-Content -LiteralPath 'Directory.Build.props' -Encoding UTF8
           $propsVersion = ($propsXml.Project.PropertyGroup.Version | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1).Trim()
 
-          $isTag = $env:EVENT_NAME -eq 'push' -and $env:REF_NAME.StartsWith('v')
+          $isTag = $env:EVENT_NAME -eq 'push' -and $env:REF_TYPE -eq 'tag'
+          $isManualOverride = $env:EVENT_NAME -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)
+
           if ($isTag) {
             $rawVersion = $env:REF_NAME.Substring(1).Trim()
             $msixRevision = '0'
             $shouldPublishRelease = 'true'
+            $isDraft = 'false'
+          } elseif ($env:EVENT_NAME -eq 'push') {
+            # 合入 main 分支时自动按 Directory.Build.props 产出全部四类构建产物，不覆盖已有正式 Release。
+            $rawVersion = $propsVersion
+            $msixRevision = '0'
+            $shouldPublishRelease = 'false'
             $isDraft = 'false'
           } else {
             $rawVersion = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_VERSION)) {
@@ -101,6 +112,7 @@ jobs:
 
           $releaseTag = "v$rawVersion"
           $msixVersion = "$coreVersion.$msixRevision"
+          $checkVersionSync = if ($isManualOverride) { 'false' } else { 'true' }
 
           @(
             "version=$rawVersion"
@@ -110,13 +122,39 @@ jobs:
             "is_prerelease=$isPrerelease"
             "should_publish_release=$shouldPublishRelease"
             "is_draft=$isDraft"
+            "check_version_sync=$checkVersionSync"
           ) | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+          Write-Host "Event        : $env:EVENT_NAME ($env:REF_TYPE: $env:REF_NAME)"
           Write-Host "Release Tag  : $releaseTag"
           Write-Host "App Version  : $rawVersion (Assembly $coreVersion)"
           Write-Host "MSIX Version : $msixVersion"
           Write-Host "Prerelease   : $isPrerelease"
           Write-Host "Publish Rel  : $shouldPublishRelease (Draft: $isDraft)"
+
+      - name: Verify synced versions and JS syntax
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          if ('${{ steps.meta.outputs.check_version_sync }}' -eq 'true') {
+            .\tools\sync-version.ps1 -Check
+          }
+
+          $jsFiles = @(
+            'extension/background/service-worker.js',
+            'extension/content/settings.js',
+            'extension/content/pair.js',
+            'extension/content/deepseek-token.js',
+            'extension/popup/popup.js',
+            'script/pawland-quota-bridge.user.js'
+          )
+          foreach ($file in $jsFiles) {
+            node --check $file
+            if ($LASTEXITCODE -ne 0) {
+              throw "node --check failed for $file."
+            }
+          }
 
       - name: Restore
         run: dotnet restore Pawland.sln
@@ -142,6 +180,38 @@ jobs:
             -Version "${{ steps.meta.outputs.version }}" `
             -OutputDir "artifacts/portable"
 
+      - name: Build browser extension ZIP
+        run: |
+          & .\packaging\extension\build-extension.ps1 `
+            -Version "${{ steps.meta.outputs.version }}" `
+            -OutputDir "artifacts/extension"
+
+      - name: Stage userscript
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          $coreVersion = '${{ steps.meta.outputs.core_version }}'
+          $outDir = 'artifacts/userscript'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
+          $targetPath = Join-Path $outDir 'pawland-quota-bridge.user.js'
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          $scriptText = [System.IO.File]::ReadAllText('script/pawland-quota-bridge.user.js', [System.Text.Encoding]::UTF8)
+          $scriptText = [regex]::Replace(
+            $scriptText,
+            '(?m)^(// @version\s+)[^\r\n]+$',
+            "`${1}$coreVersion",
+            1
+          )
+          $scriptText = $scriptText.Replace("`r`n", "`n")
+          [System.IO.File]::WriteAllText($targetPath, $scriptText, $utf8NoBom)
+
+          node --check $targetPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "node --check failed for staged userscript $targetPath."
+          }
+
       - name: Stage release artifacts and generate SHA-256 checksums
         run: |
           Set-StrictMode -Version Latest
@@ -155,8 +225,12 @@ jobs:
           $portableZip = "artifacts/portable/Pawland-$version-win-x64-portable.zip"
           $msixFile = "artifacts/msix/Pawland_${msixVersion}_x64.msix"
           $uploadFile = "artifacts/msix/Pawland_${msixVersion}_x64.msixupload"
+          $extensionZip = "artifacts/extension/Pawland-Extension-$version.zip"
+          $userscriptFile = "artifacts/userscript/pawland-quota-bridge.user.js"
 
           Copy-Item -LiteralPath $portableZip -Destination 'artifacts/release/' -Force
+          Copy-Item -LiteralPath $extensionZip -Destination 'artifacts/release/' -Force
+          Copy-Item -LiteralPath $userscriptFile -Destination 'artifacts/release/' -Force
           Copy-Item -LiteralPath $msixFile -Destination 'artifacts/store/' -Force
           Copy-Item -LiteralPath $uploadFile -Destination 'artifacts/store/' -Force
 
@@ -177,22 +251,43 @@ jobs:
           $portableName = Split-Path -Leaf $portableZip
           $msixName = Split-Path -Leaf $msixFile
           $uploadName = Split-Path -Leaf $uploadFile
+          $extensionName = Split-Path -Leaf $extensionZip
+          $userscriptName = Split-Path -Leaf $userscriptFile
 
-          Write-ChecksumFile -Directory 'artifacts/release' -FileNames @($portableName)
+          Write-ChecksumFile -Directory 'artifacts/release' -FileNames @($portableName, $extensionName, $userscriptName)
+          Write-ChecksumFile -Directory 'artifacts/portable' -FileNames @($portableName)
           Write-ChecksumFile -Directory 'artifacts/store' -FileNames @($uploadName, $msixName)
+          Write-ChecksumFile -Directory 'artifacts/extension' -FileNames @($extensionName)
+          Write-ChecksumFile -Directory 'artifacts/userscript' -FileNames @($userscriptName)
 
-          $portableSize = [Math]::Round((Get-Item -LiteralPath "artifacts/release/$portableName").Length / 1MB, 2)
-          $uploadSize = [Math]::Round((Get-Item -LiteralPath "artifacts/store/$uploadName").Length / 1MB, 2)
+          function Get-SizeText {
+            param([string]$Path)
+            $bytes = (Get-Item -LiteralPath $Path).Length
+            if ($bytes -ge 1MB) {
+              return "$([Math]::Round($bytes / 1MB, 2)) MB"
+            }
+            return "$([Math]::Round($bytes / 1KB, 1)) KB"
+          }
+
+          $portableSize = Get-SizeText "artifacts/release/$portableName"
+          $uploadSize = Get-SizeText "artifacts/store/$uploadName"
+          $extensionSize = Get-SizeText "artifacts/extension/$extensionName"
+          $userscriptSize = Get-SizeText "artifacts/userscript/$userscriptName"
+
           $portableHash = (Get-FileHash -LiteralPath "artifacts/release/$portableName" -Algorithm SHA256).Hash.ToLowerInvariant()
           $uploadHash = (Get-FileHash -LiteralPath "artifacts/store/$uploadName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $extensionHash = (Get-FileHash -LiteralPath "artifacts/extension/$extensionName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $userscriptHash = (Get-FileHash -LiteralPath "artifacts/userscript/$userscriptName" -Algorithm SHA256).Hash.ToLowerInvariant()
 
           @"
           ## Pawland v$version 构建产物汇总
 
           | 渠道 | 文件名 | 大小 | SHA-256 |
           | --- | --- | --- | --- |
-          | 免安装便携版 | ``$portableName`` | $portableSize MB | ``$portableHash`` |
-          | Microsoft Store 上传包 | ``$uploadName`` | $uploadSize MB | ``$uploadHash`` |
+          | 免安装便携版 | ``$portableName`` | $portableSize | ``$portableHash`` |
+          | Microsoft Store 未签名上传包 | ``$uploadName`` | $uploadSize | ``$uploadHash`` |
+          | 浏览器同步扩展包 | ``$extensionName`` | $extensionSize | ``$extensionHash`` |
+          | 篡改猴同步脚本 | ``$userscriptName`` | $userscriptSize | ``$userscriptHash`` |
           "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Upload Microsoft Store package artifact
@@ -211,8 +306,28 @@ jobs:
         with:
           name: pawland-portable-v${{ steps.meta.outputs.version }}-win-x64
           path: |
-            artifacts/release/Pawland-*-win-x64-portable.zip
-            artifacts/release/SHA256SUMS.txt
+            artifacts/portable/Pawland-*-win-x64-portable.zip
+            artifacts/portable/SHA256SUMS.txt
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload browser extension ZIP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pawland-extension-v${{ steps.meta.outputs.version }}
+          path: |
+            artifacts/extension/Pawland-Extension-*.zip
+            artifacts/extension/SHA256SUMS.txt
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload userscript artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pawland-userscript-v${{ steps.meta.outputs.version }}
+          path: |
+            artifacts/userscript/pawland-quota-bridge.user.js
+            artifacts/userscript/SHA256SUMS.txt
           retention-days: 90
           if-no-files-found: error
 
@@ -229,8 +344,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           $portableName = "Pawland-$env:VERSION-win-x64-portable.zip"
+          $extensionName = "Pawland-Extension-$env:VERSION.zip"
+          $userscriptName = 'pawland-quota-bridge.user.js'
+
           $portablePath = "artifacts/release/$portableName"
-          $checksumPath = "artifacts/release/SHA256SUMS.txt"
+          $extensionPath = "artifacts/release/$extensionName"
+          $userscriptPath = "artifacts/release/$userscriptName"
+          $checksumPath = 'artifacts/release/SHA256SUMS.txt'
 
           $autoNotes = ''
           try {
@@ -255,8 +375,9 @@ jobs:
 
           - **Microsoft Store 商店版（推荐）**：前往 [Microsoft Store](https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK) 一键安装，支持自动更新与系统托管开机自启动。
           - **免安装便携版**：下载下方 ``$portableName``，解压后运行 ``Pawland.exe`` 即可使用（适用于 Windows 10 1903 及以上 / Windows 11 64 位，已内置 .NET 10 运行时，无需额外安装）。
-          - **校验文件**：下载 ``SHA256SUMS.txt`` 可核对压缩包完整性。
-          - **网页端模型用量同步**：如需同步网页端模型用量，请配合安装「篡改猴」扩展与 [Pawland 额度同步桥接](https://github.com/$env:GITHUB_REPOSITORY/blob/main/script/README.md)。
+          - **浏览器同步扩展（推荐）**：下载下方 ``$extensionName``，解压后按 [扩展安装说明](https://github.com/$env:GITHUB_REPOSITORY/blob/main/extension/README.md) 在 Chrome / Edge 开发者模式加载，支持 0 标签页后台常驻同步。
+          - **篡改猴同步脚本（备选）**：下载下方 ``$userscriptName`` 或前往 [GreasyFork 安装](https://greasyfork.org/zh-CN/scripts/608986)（说明见 [脚本安装说明](https://github.com/$env:GITHUB_REPOSITORY/blob/main/script/README.md)）。
+          - **校验文件**：下载 ``SHA256SUMS.txt`` 可核对各产物完整性。
           "@
 
           $fullNotes = if (-not [string]::IsNullOrWhiteSpace($autoNotes)) {
@@ -275,15 +396,16 @@ jobs:
             $releaseExists = $true
           }
 
+          $releaseFiles = @($portablePath, $extensionPath, $userscriptPath, $checksumPath)
           if ($releaseExists) {
-            gh release upload $env:RELEASE_TAG $portablePath $checksumPath --clobber
+            & gh release upload $env:RELEASE_TAG @releaseFiles --clobber
             if ($LASTEXITCODE -ne 0) {
               throw "gh release upload failed with exit code $LASTEXITCODE."
             }
           } else {
             $createArgs = @(
-              'release', 'create', $env:RELEASE_TAG,
-              $portablePath, $checksumPath,
+              'release', 'create', $env:RELEASE_TAG
+            ) + $releaseFiles + @(
               '--title', "Pawland $env:RELEASE_TAG",
               '--notes-file', $notesPath
             )

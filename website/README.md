@@ -40,7 +40,7 @@ website/
     │   ├── UsageRing.vue       # 双环时间刻度与迷你进度环
     │   ├── SiteIcon.vue        # 内联 SVG 图标
     │   ├── FeaturesSection.vue # 核心特性不对称网格
-    │   ├── DownloadSection.vue # 下载安装与 v1.1.0 预告
+    │   ├── DownloadSection.vue # 下载安装与桌面小猫预告
     │   └── SpecsStrip.vue      # 技术参数条
     └── pages/
         ├── HomePage.vue        # 首页

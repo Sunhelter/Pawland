@@ -35,7 +35,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     public const string FiveHourPool = "GXU_FIVE_HOURLY";
     public const string WeeklyPool = "GXU_WEEKLY";
     public const string FiveHourLabel = "5 小时";
-    public const string WeeklyLabel = "本周";
+    public const string WeeklyLabel = "每周";
 
     public const string ExpiredHint = "请在浏览器中重新登录 gemini.google.com 后重新同步。";
 
@@ -44,6 +44,10 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
     private const int StatusCodePermissionDenied = 7;
 
     private const string TierOnePlanName = "AI Pro";
+
+    private const string TierTwoPlanName = "AI Ultra";
+
+    private const string PlusPlanName = "AI Plus";
 
     public AiQuotaProviderKind Kind => AiQuotaProviderKind.GeminiWeb;
 
@@ -70,7 +74,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
         DateTimeOffset fetchedAt)
     {
         AiQuotaSnapshot snapshot = AiQuotaText.CreateSnapshot(AiQuotaProviderKind.GeminiWeb, "Gemini", fetchedAt);
-        snapshot.AccountLabel = AiQuotaText.MaskEmail(email);
+        snapshot.AccountLabel = string.IsNullOrWhiteSpace(email) ? string.Empty : email.Trim();
 
         if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
@@ -166,7 +170,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
                     : string.Empty;
 
                 return new(
-                    snapshot.AsFailure($"Gemini 额度接口未返回 5 小时或本周额度{hint}，接口结构可能已变更。"),
+                    snapshot.AsFailure($"Gemini 额度接口未返回 5 小时或每周额度{hint}，接口结构可能已变更。"),
                     GeminiSessionState.Unknown);
             }
 
@@ -217,7 +221,7 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             }
         }
 
-        // 固定顺序：5 小时在前、本周在后，与界面上的短窗优先展示一致。
+        // 固定顺序：5 小时在前、每周在后，与界面上的短窗优先展示一致。
         if (fiveHour is not null)
         {
             windows.Add(fiveHour);
@@ -375,7 +379,28 @@ public sealed class GeminiWebQuotaProvider : IAiQuotaProvider
             return string.Empty;
         }
 
-        return string.Equals(tier.GetString(), "TIER1", StringComparison.Ordinal) ? TierOnePlanName : string.Empty;
+        string normalized = (tier.GetString() ?? string.Empty).Trim().ToUpperInvariant();
+        if (normalized.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        if (normalized is "TIER2" or "TIER_2" || normalized.Contains("ULTRA", StringComparison.Ordinal))
+        {
+            return TierTwoPlanName;
+        }
+
+        if (normalized is "TIER1" or "TIER_1" || normalized.Contains("PRO", StringComparison.Ordinal))
+        {
+            return TierOnePlanName;
+        }
+
+        if (normalized.Contains("PLUS", StringComparison.Ordinal))
+        {
+            return PlusPlanName;
+        }
+
+        return string.Empty;
     }
 
     private static IEnumerable<JsonElement> EnumerateItems(JsonElement root)

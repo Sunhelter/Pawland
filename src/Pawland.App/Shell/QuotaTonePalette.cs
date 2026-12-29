@@ -50,6 +50,12 @@ internal static class QuotaTonePalette
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
+    internal const string InfoFillBrushKey = "QuotaToneInfoBrush";
+    internal const string InfoTextBrushKey = "QuotaToneInfoTextBrush";
+    internal const string NeutralBadgeBackgroundBrushKey = "QuotaBadgeNeutralBackgroundBrush";
+    internal const string NeutralBadgeBorderBrushKey = "QuotaBadgeNeutralBorderBrush";
+    internal const string NeutralBadgeTextBrushKey = "TextFillColorSecondaryBrush";
+
     // 浅底黄色需更深色值，文本与填充各一份键表。
     internal static string TextBrushKey(QuotaUsageTone tone) => tone switch
     {
@@ -63,6 +69,30 @@ internal static class QuotaTonePalette
         QuotaUsageTone.Caution => "QuotaToneCautionBrush",
         QuotaUsageTone.Critical => "QuotaToneCriticalBrush",
         _ => "QuotaToneSuccessBrush",
+    };
+
+    internal static string PaceBadgeTextBrushKey(QuotaPaceLevel level) => level switch
+    {
+        QuotaPaceLevel.Exhausted => "QuotaToneCriticalBrush",
+        QuotaPaceLevel.Fast => "QuotaToneCautionTextBrush",
+        QuotaPaceLevel.Relaxed => "QuotaToneSuccessBrush",
+        _ => NeutralBadgeTextBrushKey,
+    };
+
+    internal static string PaceBadgeBackgroundBrushKey(QuotaPaceLevel level) => level switch
+    {
+        QuotaPaceLevel.Exhausted => "QuotaBadgeCriticalBackgroundBrush",
+        QuotaPaceLevel.Fast => "QuotaBadgeCautionBackgroundBrush",
+        QuotaPaceLevel.Relaxed => "QuotaBadgeSuccessBackgroundBrush",
+        _ => NeutralBadgeBackgroundBrushKey,
+    };
+
+    internal static string PaceBadgeBorderBrushKey(QuotaPaceLevel level) => level switch
+    {
+        QuotaPaceLevel.Exhausted => "QuotaBadgeCriticalBorderBrush",
+        QuotaPaceLevel.Fast => "QuotaBadgeCautionBorderBrush",
+        QuotaPaceLevel.Relaxed => "QuotaBadgeSuccessBorderBrush",
+        _ => NeutralBadgeBorderBrushKey,
     };
 
     private static ResourceDictionary? FindPalette(ResourceDictionary root)

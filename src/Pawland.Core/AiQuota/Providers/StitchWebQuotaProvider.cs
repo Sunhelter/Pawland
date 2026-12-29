@@ -18,16 +18,9 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
     public const string DailyCreditsLabel = "今日积分";
     public const string CreditsUnit = "积分";
 
-    private const string RpcResultMarker = "wrb.fr";
-
     private const int UsedIndex = 8;
     private const int TotalIndex = 9;
     private const double DefaultDailyCreditsLimit = 400.0;
-
-    private const int MaxChunkDepth = 3;
-
-    private const int MaxLineAttempts = 64;
-    private const int MaxBodyAttempts = 256;
 
     private const string ExpiredMessage = "Stitch 网页登录已失效，请在浏览器中重新登录 stitch.google.com 后重新同步。";
 
@@ -71,12 +64,10 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
             text = text[AiQuotaText.AntiHijackPrefix.Length..];
         }
 
-        StitchCredits credits = FindCredits(text);
-
-        if (!credits.Found)
+        if (!WizBatchExecuteParser.TryFindRpcEntry(text, RpcId, ReadRpcEntry, out StitchCredits credits))
         {
             // 仅在未解析出额度时将 Google 账号域名视为登录页佐证，避免误判有效分片。
-            return snapshot.AsFailure(LooksLikeLoginPage(text) ? ExpiredMessage : StructureMessage);
+            return snapshot.AsFailure(WizBatchExecuteParser.LooksLikeLoginPage(text) ? ExpiredMessage : StructureMessage);
         }
 
         if (credits.Failure is string failure)
@@ -125,167 +116,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
             : null;
     }
 
-    private static StitchCredits FindCredits(string text)
-    {
-        foreach (string rawLine in text.Split('\n'))
-        {
-            string line = rawLine.Trim();
-
-            if (line.Length == 0 || IsLengthMarker(line))
-            {
-                continue;
-            }
-
-            StitchCredits found = FindInFragment(line, MaxLineAttempts);
-            if (found.Found)
-            {
-                return found;
-            }
-        }
-
-        return FindInFragment(text, MaxBodyAttempts);
-    }
-
-    private static StitchCredits FindInFragment(string fragment, int maxAttempts)
-    {
-        int index = 0;
-        int attempts = 0;
-
-        while (index < fragment.Length && attempts < maxAttempts)
-        {
-            int start = fragment.IndexOf('[', index);
-            if (start < 0)
-            {
-                break;
-            }
-
-            attempts++;
-
-            if (TrySliceArray(fragment, start, out string slice))
-            {
-                try
-                {
-                    using JsonDocument document = JsonDocument.Parse(slice);
-                    StitchCredits found = FindEntries(document.RootElement, 0);
-                    if (found.Found)
-                    {
-                        return found;
-                    }
-
-                    // 整个数组已解析且不含目标条目时直接跳过，避免大分片下无效耗尽尝试次数。
-                    index = start + slice.Length;
-                    continue;
-                }
-                catch (JsonException)
-                {
-                    // 这一段不是合法 JSON（例如被截断），继续往后找下一个起点。
-                }
-            }
-
-            index = start + 1;
-        }
-
-        return default;
-    }
-
-    private static bool LooksLikeLoginPage(string text)
-        => text.Contains("accounts.google.com", StringComparison.OrdinalIgnoreCase);
-
-    private static bool TrySliceArray(string text, int start, out string slice)
-    {
-        slice = string.Empty;
-
-        if (start < 0 || start >= text.Length || text[start] != '[')
-        {
-            return false;
-        }
-
-        int depth = 0;
-        bool inString = false;
-        bool escaped = false;
-
-        for (int index = start; index < text.Length; index++)
-        {
-            char current = text[index];
-
-            if (inString)
-            {
-                if (escaped)
-                {
-                    escaped = false;
-                }
-                else if (current == '\\')
-                {
-                    escaped = true;
-                }
-                else if (current == '"')
-                {
-                    inString = false;
-                }
-
-                continue;
-            }
-
-            switch (current)
-            {
-                case '"':
-                    inString = true;
-                    break;
-                case '[':
-                    depth++;
-                    break;
-                case ']':
-                    depth--;
-                    if (depth == 0)
-                    {
-                        slice = text[start..(index + 1)];
-                        return true;
-                    }
-
-                    break;
-                default:
-                    break;
-            }
-        }
-
-        return false;
-    }
-
-    private static StitchCredits FindEntries(JsonElement element, int depth)
-    {
-        if (depth > MaxChunkDepth || element.ValueKind != JsonValueKind.Array)
-        {
-            return default;
-        }
-
-        if (element.GetArrayLength() >= 3
-            && element[0].ValueKind == JsonValueKind.String
-            && element[1].ValueKind == JsonValueKind.String)
-        {
-            // 形如 ["wrb.fr", "N5xENe", "<innerJson>", null, null, null, "generic"]。
-            if (string.Equals(element[0].GetString(), RpcResultMarker, StringComparison.Ordinal)
-                && string.Equals(element[1].GetString(), RpcId, StringComparison.Ordinal))
-            {
-                return ReadRpcEntry(element);
-            }
-
-            // 其余条目（di / af.httprm 等）与额度无关，直接跳过。
-            return default;
-        }
-
-        foreach (JsonElement child in element.EnumerateArray())
-        {
-            StitchCredits found = FindEntries(child, depth + 1);
-            if (found.Found)
-            {
-                return found;
-            }
-        }
-
-        return default;
-    }
-
-    private static StitchCredits ReadRpcEntry(JsonElement entry)
+    private static (bool Found, StitchCredits Value) ReadRpcEntry(JsonElement entry)
     {
         // 第 6 个元素为 Wiz 的错误码数组（例如 [3]），与空载荷一样按「该账号未开通」处理。
         bool hasErrorCode = entry.GetArrayLength() > 5
@@ -294,10 +125,10 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
 
         if (hasErrorCode || entry[2].ValueKind != JsonValueKind.String)
         {
-            return Unusable(NotEnabledMessage);
+            return (true, Unusable(NotEnabledMessage));
         }
 
-        return ReadDailyCredits(entry[2].GetString());
+        return (true, ReadDailyCredits(entry[2].GetString()));
     }
 
     private static StitchCredits ReadDailyCredits(string? payload)
@@ -351,7 +182,7 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
 
             return usedValue < 0.0 || totalValue <= 0.0
                 ? Unusable(StructureMessage)
-                : new StitchCredits(true, usedValue, totalValue, null);
+                : new StitchCredits(usedValue, totalValue, null);
         }
         catch (JsonException)
         {
@@ -380,12 +211,9 @@ public sealed class StitchWebQuotaProvider : IAiQuotaProvider
         return null;
     }
 
-    private static bool IsLengthMarker(string line)
-        => line.Length > 0 && line.All(char.IsAsciiDigit);
+    private static StitchCredits DefaultZeroCredits() => new(0.0, DefaultDailyCreditsLimit, null);
 
-    private static StitchCredits DefaultZeroCredits() => new(true, 0.0, DefaultDailyCreditsLimit, null);
+    private static StitchCredits Unusable(string failure) => new(0.0, 0.0, failure);
 
-    private static StitchCredits Unusable(string failure) => new(true, 0.0, 0.0, failure);
-
-    private readonly record struct StitchCredits(bool Found, double Used, double Limit, string? Failure);
+    private readonly record struct StitchCredits(double Used, double Limit, string? Failure);
 }

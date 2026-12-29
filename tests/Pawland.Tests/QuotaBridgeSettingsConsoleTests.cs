@@ -44,7 +44,9 @@ public sealed class QuotaBridgeSettingsConsoleTests
         string policy = response.Headers.GetValues("Content-Security-Policy").Single();
         Assert.Contains("default-src 'none'", policy, StringComparison.Ordinal);
         Assert.Contains("style-src 'unsafe-inline'", policy, StringComparison.Ordinal);
+        Assert.Contains("img-src https://*.googleusercontent.com https://*.ggpht.com", policy, StringComparison.Ordinal);
         Assert.Contains("frame-ancestors 'none'", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("script-src", policy, StringComparison.Ordinal);
 
         // 页面是给本机浏览器看的，不需要也不能给任何跨站脚本开权限。
         Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
@@ -57,6 +59,10 @@ public sealed class QuotaBridgeSettingsConsoleTests
             $"""<main id="pawland-settings-root" data-port="{host.Server.BoundPort}">""",
             html,
             StringComparison.Ordinal);
+        Assert.Contains("Pawland 额度同步 · 浏览器账号配置", html, StringComparison.Ordinal);
+        Assert.Contains("浏览器同步扩展（推荐）", html, StringComparison.Ordinal);
+        Assert.Contains("篡改猴脚本", html, StringComparison.Ordinal);
+        Assert.Contains("由扩展优先接管", html, StringComparison.Ordinal);
         Assert.Contains("https://greasyfork.org/zh-CN/scripts/608986", html, StringComparison.Ordinal);
         Assert.Contains("用户匹配", html, StringComparison.Ordinal);
         Assert.Contains("篡改猴", html, StringComparison.Ordinal);
@@ -158,7 +164,7 @@ public sealed class QuotaBridgeSettingsConsoleTests
     }
 
     [Fact]
-    public async Task Accounts_NonGetMethodReturns405()
+    public async Task Accounts_UnsupportedMethodReturns405WithAllowGetAndPut()
     {
         await using ConsoleHost host = await ConsoleHost.StartAsync();
         string token = await host.PairAsync();
@@ -170,7 +176,7 @@ public sealed class QuotaBridgeSettingsConsoleTests
         using HttpResponseMessage response = await host.Client.SendAsync(request, TestRuntime.Token);
 
         Assert.Equal(HttpStatusCode.MethodNotAllowed, response.StatusCode);
-        Assert.Equal("GET", response.Content.Headers.Allow.Single());
+        Assert.Equal(["GET", "PUT"], response.Content.Headers.Allow.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -297,6 +303,7 @@ public sealed class QuotaBridgeSettingsConsoleTests
         Assert.True(gemini.GetProperty("succeeded").GetBoolean());
         Assert.Equal(Start, gemini.GetProperty("lastSyncAt").GetDateTimeOffset());
         Assert.Contains("36%", gemini.GetProperty("summary").GetString()!, StringComparison.Ordinal);
+        Assert.Equal("AI Pro", gemini.GetProperty("planName").GetString());
         Assert.Equal(string.Empty, gemini.GetProperty("errorMessage").GetString());
 
         // 失败来源给出可读的中文原因与「回浏览器重新登录」的引导。
@@ -602,12 +609,12 @@ public sealed class QuotaBridgeSettingsConsoleTests
         {
             IAiQuotaProvider[] providers =
             [
-                new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go"),
+                new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go") { Transport = AiQuotaProviderTransport.HttpPull },
             ];
 
             return new AiQuotaCapsuleService(

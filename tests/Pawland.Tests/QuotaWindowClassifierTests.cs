@@ -9,12 +9,17 @@ public sealed class QuotaWindowClassifierTests
 {
     [Theory]
     [InlineData("滚动 5 小时", QuotaWindowRole.Rolling)]
+    [InlineData("滚动 24 小时", QuotaWindowRole.Rolling)]
     [InlineData("当前用量", QuotaWindowRole.Unknown)]
     [InlineData("Five Hour Limit Remaining", QuotaWindowRole.Rolling)]
     [InlineData("每周", QuotaWindowRole.Weekly)]
     [InlineData("Weekly Limit Remaining", QuotaWindowRole.Weekly)]
     [InlineData("每月", QuotaWindowRole.Monthly)]
     [InlineData("Monthly", QuotaWindowRole.Monthly)]
+    [InlineData("今日积分", QuotaWindowRole.Daily)]
+    [InlineData("每日额度", QuotaWindowRole.Daily)]
+    [InlineData("24 小时", QuotaWindowRole.Daily)]
+    [InlineData("Daily Limit", QuotaWindowRole.Daily)]
     public void Classify_RecognizesLocalizedLabels(string label, QuotaWindowRole expected)
     {
         var window = new QuotaWindow { Label = label, RemainingPercent = 50.0 };
@@ -67,6 +72,17 @@ public sealed class QuotaWindowClassifierTests
         RingWindows rings = QuotaWindowClassifier.SelectRingWindows([only]);
 
         Assert.Same(only, rings.Rolling);
+        Assert.Null(rings.Weekly);
+    }
+
+    [Fact]
+    public void SelectRingWindows_SingleDailyWindow_PlacesInOuterRing()
+    {
+        var daily = new QuotaWindow { Label = "今日积分", RemainingPercent = 83.75 };
+
+        RingWindows rings = QuotaWindowClassifier.SelectRingWindows([daily]);
+
+        Assert.Same(daily, rings.Rolling);
         Assert.Null(rings.Weekly);
     }
 }

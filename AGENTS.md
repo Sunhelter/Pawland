@@ -1,10 +1,12 @@
 # AGENTS.md — Pawland 开发与协作规范
 
+优先级：用户当次裁定 / 最新 ADR > 本文件 > 全局规则 > OpenViking 通用规范。
+
 本文件面向人类开发者与 AI 编程助手，定义 **Pawland（爪爪岛）** 的架构约束、代码风格、Win32/WPF 工程红线与协作流程。
 
 ## 1. 项目定位
 
-产品介绍与特性清单见 [README.md](./README.md)。此处只保留对开发有约束意义的口径：小猫是唯一主体，桌面本体态与贴边岛态是同一个小猫状态机下的两种形态，进入岛态后停止本体渲染（ADR-0002、ADR-0003）；岛态承载日期和时间、天气、模型用量三个内容模块，顺序与开关由用户配置。
+产品介绍与特性清单见 [README.md](./README.md)。此处只保留对开发有约束意义的约定：小猫是唯一主体，桌面本体态与贴边岛态是同一个小猫状态机下的两种形态，进入岛态后停止本体渲染（ADR-0002、ADR-0003）；岛态承载日期和时间、天气、模型用量三个内容模块，顺序与开关由用户配置。
 
 ## 2. 技术栈与目标环境
 
@@ -32,13 +34,14 @@ Pawland/
 ├── tests/
 │   ├── Pawland.Tests/         # xunit.v3 单元测试（Pawland.Core：弹簧积分、配置序列化、状态切换），AnyCPU
 │   └── Pawland.Native.Tests/  # xunit.v3 单元测试（Pawland.Native：托盘回调编码、菜单命令分配），x64
-├── script/                    # 篡改猴用户脚本（AI 额度本地桥接，面向 GreasyFork 发布，见 ADR-0008）
+├── extension/                 # 浏览器同步扩展（Manifest V3，0 标签页后台常驻，见 ADR-0008）
+├── script/                    # 篡改猴用户脚本（AI 额度本地桥接备选，面向 GreasyFork 发布，见 ADR-0008）
 ├── tools/                     # 离线数据生成脚本（如内置区划对照表，仅供维护者本机运行）
 ├── website/                   # 官网（Vue 3 + Vite + TypeScript，独立前端工程）
 └── docs/                      # 设计文档与架构决策记录（ADR）
 ```
 
-`website/`、`script/` 与 `tools/` 均独立于 .NET 解决方案：不加入 `Pawland.sln`，不受 `Directory.Build.props` 影响，CI 的 `dotnet build` 也不会碰到它们。改动官网时用 `pnpm`（不混用 npm/yarn），提交前至少跑通 `pnpm build`；部署由 Cloudflare Workers 的 Git 集成完成，配置见 `website/wrangler.jsonc`。篡改猴脚本规范见 `docs/adr/0008-userscript-quota-bridge.md`。`tools/` 中的脚本只在需要更新内置数据时运行，产物（如 `src/Pawland.Core/Location/Data/mainland-regions.tsv.gz`）随源码提交，运行缓存写在 `tools/.cache/` 且不入库。
+`website/`、`extension/`、`script/` 与 `tools/` 均独立于 .NET 解决方案：不加入 `Pawland.sln`，不受 `Directory.Build.props` 影响，CI 的 `dotnet build` 也不会碰到它们。改动官网时用 `pnpm`（不混用 npm/yarn），提交前至少跑通 `pnpm build`；部署由 Cloudflare Workers 的 Git 集成完成，配置见 `website/wrangler.jsonc`。浏览器扩展与篡改猴脚本规范见 `docs/adr/0008-userscript-quota-bridge.md`。`tools/` 中的脚本只在需要更新内置数据时运行，产物（如 `src/Pawland.Core/Location/Data/mainland-regions.tsv.gz`）随源码提交，运行缓存写在 `tools/.cache/` 且不入库。
 
 ## 4. 工程红线与性能规范
 
@@ -62,18 +65,29 @@ Pawland/
 
 - 参考 `7paws`（MIT）或 `xiaotang-daozai`（MIT）的造型、参数与交互方案时，必须在 `THIRD_PARTY_NOTICES.md` 中注明出处；直接移植其代码片段时，同时保留原作者版权声明。
 
+### 4.4 编码原则与数据安全
+
+- **复用优先**：新增功能前先检索仓库内同类实现与公共模块，能复用或轻量扩展时不平行复制，避免过度抽象。
+- **先审根因**：修复缺陷时先沿调用关系与数据流排查根因与职责边界，避免在同一区域反复叠加局部特判。
+- **克制与反过度防御**：仅在真实调用边界与明确接口定义处做必要校验，不写脱离运行前提的冗余空判断、吞错捕获或未要求的双轨兼容代码。
+- **导入与迁移严禁静默丢弃**：导入、解析与迁移遇关键字段缺失、结构非法或有效条目为 0 时必须显式报错并阻断写入，不得归零覆盖现有数据或捏造占位记录返回伪成功。
+
 ## 5. 编码与 Git 规范
 
 - **C# 风格**：启用 `<Nullable>enable</Nullable>` 与 `<ImplicitUsings>enable</ImplicitUsings>`，统一使用 file-scoped namespace；公开 API 与非显而易见的 Win32 常量须附简要注释。
-- **代码、注释与文案详细标准**：见 [docs/coding-and-copy-standards.md](./docs/coding-and-copy-standards.md)（涵盖工程红线细则、禁用口语与底层术语表、统一术语表及 `「」` 引号与句末句号规则）。
+- **代码、注释与文案详细标准（编写前先读）**：编写代码、注释、文档、界面文案或执行 PR 合入前检查前，先阅读 [docs/coding-and-copy-standards.md](./docs/coding-and-copy-standards.md)（涵盖工程红线细则、并发与数据安全、禁用口语与底层术语表、统一术语表及 `「」` 引号与句末句号规则）；项目特有约束优先于 OpenViking `resources/standards/` 通用规范。
 - **核心与平台解耦**：动画物理（如 `Spring`）、状态流转和设置模型尽量放在 `Pawland.Core`，确保不启动 GUI 也能直接跑单元测试。
 - **分支与提交**：
-  - `main` 保持随时可编译、可运行；新功能使用 `feat/<topic>`，修复使用 `fix/<topic>`，文档使用 `docs/<topic>`。
-  - Git 提交信息及 Squash Merge 合并提交均遵循 Conventional Commits，使用简体中文单行标题且不写 body（如 `feat(island): 新增亚克力展开卡片`、`fix(native): 修复悬停时误抢焦点`）；PR 标题同口径，PR 正文简明说明改动要点与验证结果。
-  - 合并 PR 时统一使用 **Squash Merge**，并在合并后删除远程与本地对应的功能/修复分支。
+  - `main` 保持随时可编译、可运行并与正式发布版本对应；日常迭代先推进至 `dev`（或由 `dev` 切出 `feat/<topic>`、`fix/<topic>`、`docs/<topic>`），待正式发版时再合入 `main`。
+  - Git 提交信息及 Squash Merge 合并提交均遵循 Conventional Commits，使用简体中文单行标题且不写 body（如 `feat(island): 新增亚克力展开卡片`、`fix(native): 修复悬停时误抢焦点`）；PR 标题格式相同；PR 正文只写业务目标与关联、已裁定范围边界（本 PR 明确不做）、用户 / 调用方可感知的变更与验收场景及必要的实机验证项，不罗列逐文件改法清单、CI 例行通过日志或多轮评审修改流水账；同一 PR 连续经历 2 轮以上审查返工或补丁反复推翻时，先停下核对设计前提与职责划分。
+  - 合并 PR 分场景执行：
+    - 功能/修复分支合入 `dev`（及官网独立上线例外直接合入 `main` 的临时分支）统一使用 **Squash Merge**，合并提交遵循 Conventional Commits 简体中文单行且不写 body，合并后立即删除远程与本地对应临时分支。
+    - 正式发版将长期分支 `dev` 合入 `main` 时采用 **Merge Commit**（`gh pr merge --merge`），保留 `dev` 上已 Squash 的各 PR 提交记录并**保留 `dev` 分支不删除**；合并后同步拉取最新 `main` 与 `dev`，若后续产生直接合入 `main` 的独立改动需及时合回 `dev`。
   - 每次提交前至少通过 `dotnet build` 与 `dotnet test`；CI 同样会跑这两步（`.github/workflows/build.yml`）。
+  - **UI 改动直接打包**：过单测后直接运行 `packaging/msix/build-msix.ps1` 打签名包并给出路径，不用询问；连续本地测试递增第 4 段修订号。
+  - **版本号同步**：以 `Directory.Build.props` `<Version>` 为单一来源，修改后运行 `.\tools\sync-version.ps1` 自动同步至 `extension/manifest.json` 与 `script/pawland-quota-bridge.user.js`；官网构建期自动读取该值，CI 通过 `.\tools\sync-version.ps1 -Check` 强制校验一致。
 
-## 6. 常用命令（仓库初始化后）
+## 6. 常用命令
 
 ```
 # 构建解决方案（Release）
@@ -87,6 +101,9 @@ dotnet test --project tests/Pawland.Native.Tests -c Release
 
 # 运行主程序
 dotnet run --project src/Pawland.App
+
+# 打包本地自签名 MSIX 测试包（连续测试时递增第 4 段修订号）
+.\packaging\msix\build-msix.ps1 -Configuration Release -Version 1.0.1.0 -Sign
 
 # 发布单文件（win-x64）
 dotnet publish src/Pawland.App -c Release -r win-x64 --self-contained false

@@ -333,26 +333,48 @@ public sealed class QuotaBridgePlanTests
     }
 
     [Fact]
-    public async Task Plan_AccountIdEchoesIngestValueOrDefault()
+    public async Task Plan_AccountIdUsesConfiguredAccountAndBlankIngestFallsBackToDefault()
     {
         await using PlanHost host = await PlanHost.StartAsync();
         string token = await host.PairAsync();
         host.EnableOnly(AiQuotaProviderKind.GeminiWeb);
 
-        // 脚本显式传入 accountId 时原样回填，预留多账号扩展能力。
+        // 配置独立工作账号后，刷新计划与摄入均按账号标识隔离。
+        host.Settings.AddOrUpdateAccount(new QuotaAccountConfig
+        {
+            Id = "work-2",
+            Family = QuotaAccountFamily.Google,
+            GoogleEmail = "work2@example.com",
+            GoogleAuthUser = 1,
+            Providers = [new QuotaProviderBinding { Provider = AiQuotaProviderKind.GeminiWeb, Enabled = true }],
+        });
+
         using HttpResponseMessage explicitId = await host.PostIngestAsync(
             new QuotaBridgeIngestRequest { Provider = "GeminiWeb", Body = GeminiBody, AccountId = "  work-2  " },
             token);
         Assert.Equal(HttpStatusCode.OK, explicitId.StatusCode);
 
-        host.Server.RequestRefresh(AiQuotaProviderKind.GeminiWeb);
-        Assert.Equal("work-2", (await host.ReadSingleTaskAsync(token)).GetProperty("accountId").GetString());
+        using (JsonDocument doc = JsonDocument.Parse(await explicitId.Content.ReadAsStringAsync(TestRuntime.Token)))
+        {
+            Assert.Equal("work-2", doc.RootElement.GetProperty("accountId").GetString());
+            Assert.True(doc.RootElement.GetProperty("succeeded").GetBoolean());
+        }
 
-        // 空白账号标识按默认值处理。
+        // 空白账号标识回退为默认值并写入默认账号。
         using HttpResponseMessage blank = await host.PostIngestAsync(
             new QuotaBridgeIngestRequest { Provider = "GeminiWeb", Body = GeminiBody, AccountId = "   " },
             token);
         Assert.Equal(HttpStatusCode.OK, blank.StatusCode);
+
+        using (JsonDocument doc = JsonDocument.Parse(await blank.Content.ReadAsStringAsync(TestRuntime.Token)))
+        {
+            Assert.Equal(QuotaBridgeProtocol.DefaultAccountId, doc.RootElement.GetProperty("accountId").GetString());
+            Assert.True(doc.RootElement.GetProperty("succeeded").GetBoolean());
+        }
+
+        QuotaEntryKey workEntry = QuotaEntryKey.Create("work-2", AiQuotaProviderKind.GeminiWeb);
+        host.Server.RequestRefresh(workEntry);
+        Assert.Equal("work-2", (await host.ReadSingleTaskAsync(token)).GetProperty("accountId").GetString());
 
         host.Server.RequestRefresh(AiQuotaProviderKind.GeminiWeb);
         Assert.Equal(
@@ -643,12 +665,12 @@ public sealed class QuotaBridgePlanTests
 
             IAiQuotaProvider[] providers =
             [
-                new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek"),
-                new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go"),
+                new FakeAiQuotaProvider(AiQuotaProviderKind.GeminiWeb, "Gemini") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.AntigravityWeb, "Antigravity") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.StitchWeb, "Stitch") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.WorkBuddy, "WorkBuddy") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.DeepSeekWeb, "DeepSeek") { Transport = AiQuotaProviderTransport.BridgePush },
+                new FakeAiQuotaProvider(AiQuotaProviderKind.OpenCodeGo, "OpenCode Go") { Transport = AiQuotaProviderTransport.HttpPull },
             ];
 
             var capsules = new AiQuotaCapsuleService(

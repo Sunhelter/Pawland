@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
+using Pawland.App.Diagnostics;
 using Pawland.Core.Diagnostics;
 using Pawland.Core.Settings;
 using Pawland.Native.Hosting;
@@ -302,6 +303,7 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
             composition.Diagnostics.MinimumLevel = level;
         }
 
+        UiInteractionLogger.LogInput("GeneralPage", "LogLevelBox", $"level={level}");
         ShowError(_session.SaveAndApply());
     }
 
@@ -536,6 +538,10 @@ internal sealed partial class GeneralPage : UserControl, ISettingsPage
             diagnostics.RetentionValue = normalized;
         }
 
+        UiInteractionLogger.LogInput(
+            "GeneralPage",
+            isMaxSize ? "MaxSizeBox" : "RetentionBox",
+            string.Create(CultureInfo.InvariantCulture, $"value={normalized}"));
         ApplyPolicyAndSave();
     }
 

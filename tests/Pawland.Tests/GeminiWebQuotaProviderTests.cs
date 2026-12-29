@@ -35,7 +35,7 @@ public sealed class GeminiWebQuotaProviderTests
         Assert.True(snapshot.Succeeded, snapshot.ErrorMessage);
         Assert.Equal(GeminiSessionState.Valid, result.State);
         Assert.Equal("AI Pro", snapshot.PlanName);
-        Assert.Equal("de***@gmail.com", snapshot.AccountLabel);
+        Assert.Equal("demo.user@gmail.com", snapshot.AccountLabel);
         Assert.Equal(2, snapshot.Windows.Count);
 
         // 0–1 的已用比例换算成剩余百分比：1 - 0.07 = 93%。
@@ -45,7 +45,7 @@ public sealed class GeminiWebQuotaProviderTests
         Assert.Equal(TimeSpan.FromHours(7) + TimeSpan.FromMinutes(36), snapshot.Windows[0].ResetCountdown);
         Assert.Equal(ResetTimePrecision.Second, snapshot.Windows[0].ResetPrecision);
 
-        Assert.Equal("本周", snapshot.Windows[1].Label);
+        Assert.Equal("每周", snapshot.Windows[1].Label);
         Assert.Equal(97.0, snapshot.Windows[1].RemainingPercent!.Value, 6);
         Assert.Equal(new DateTimeOffset(2026, 12, 8, 13, 36, 0, TimeSpan.FromHours(8)), snapshot.Windows[1].ResetsAt);
     }
@@ -62,7 +62,7 @@ public sealed class GeminiWebQuotaProviderTests
 
         Assert.True(result.Snapshot.Succeeded);
         QuotaWindow window = Assert.Single(result.Snapshot.Windows);
-        Assert.Equal("本周", window.Label);
+        Assert.Equal("每周", window.Label);
         Assert.Equal(50.0, window.RemainingPercent!.Value, 6);
         Assert.Null(window.ResetsAt);
         Assert.Null(window.ResetCountdown);
@@ -87,6 +87,30 @@ public sealed class GeminiWebQuotaProviderTests
         QuotaWindow window = Assert.Single(result.Snapshot.Windows);
         Assert.Equal("5 小时", window.Label);
         Assert.Equal(80.0, window.RemainingPercent!.Value, 6);
+    }
+
+    [Theory]
+    [InlineData("TIER2", "AI Ultra")]
+    [InlineData("TIER_2", "AI Ultra")]
+    [InlineData("GOOGLE_ONE_AI_ULTRA", "AI Ultra")]
+    [InlineData("TIER1", "AI Pro")]
+    [InlineData("TIER_1", "AI Pro")]
+    [InlineData("google_ai_pro", "AI Pro")]
+    [InlineData("AI_PLUS", "AI Plus")]
+    [InlineData("FREE", "")]
+    [InlineData("", "")]
+    public void ParseGraphQlResponse_MapsSubscriptionTierToPlanName(string tier, string expected)
+    {
+        string body = """
+            [{"data":{"viewer":{"rpcs":{"getUsageInfo":{"subscriptionTier":"__TIER__","pools":[
+              {"poolId":"GXU_FIVE_HOURLY","gxu":{"percentageUsed":0.1}}
+            ]}}}}}]
+            """.Replace("__TIER__", tier, StringComparison.Ordinal);
+
+        GeminiGraphQlResult result = GeminiWebQuotaProvider.ParseGraphQlResponse(body, HttpStatusCode.OK, null, Now);
+
+        Assert.True(result.Snapshot.Succeeded);
+        Assert.Equal(expected, result.Snapshot.PlanName);
     }
 
     [Theory]

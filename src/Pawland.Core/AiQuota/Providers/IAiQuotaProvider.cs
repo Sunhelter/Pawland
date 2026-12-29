@@ -32,7 +32,8 @@ public interface IAiQuotaProvider
             Kind,
             DisplayName,
             context.Now,
-            $"{DisplayName} 由篡改猴脚本同步，应用不主动拉取额度。"));
+            $"{DisplayName} 由篡改猴脚本同步，应用不主动拉取额度。",
+            context.AccountId));
     }
 }
 
@@ -43,15 +44,21 @@ public sealed class AiQuotaFetchContext
 {
     private readonly Func<DateTimeOffset> _clock;
 
-    public AiQuotaFetchContext(AiQuotaSettings settings, Func<DateTimeOffset>? clock = null)
+    public AiQuotaFetchContext(
+        AiQuotaSettings settings,
+        Func<DateTimeOffset>? clock = null,
+        string? accountId = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
         Settings = settings;
         _clock = clock ?? (() => DateTimeOffset.Now);
+        AccountId = QuotaEntryKey.NormalizeAccountId(accountId);
     }
 
     public AiQuotaSettings Settings { get; }
+
+    public string AccountId { get; }
 
     public DateTimeOffset Now => _clock();
 }

@@ -106,6 +106,7 @@
         <!-- 内容区：单页滚动，页面自身负责 32px 外边距 -->
         <ScrollViewer x:Name="ContentScroll"
                       Grid.Column="1"
+                      Focusable="False"
                       HorizontalScrollBarVisibility="Disabled"
                       VerticalScrollBarVisibility="Auto">
             <!--
@@ -120,6 +121,7 @@
 
                 <ContentControl x:Name="ContentHost"
                                 Grid.Column="0"
+                                Focusable="False"
                                 HorizontalAlignment="Stretch"
                                 HorizontalContentAlignment="Stretch" />
             </Grid>

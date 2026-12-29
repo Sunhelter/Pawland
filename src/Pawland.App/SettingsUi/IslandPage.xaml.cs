@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using Pawland.App.Diagnostics;
 using Pawland.Core.Forms;
 using Pawland.Core.Settings;
 
@@ -16,6 +17,8 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
     private readonly DispatcherTimer _applyTimer;
 
     private bool _loading = true;
+    private bool _snapThresholdDirty;
+    private bool _hoverWakeDirty;
 
     public IslandPage(SettingsSession session)
     {
@@ -121,6 +124,7 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
             Math.Round(e.NewValue),
             IslandSettings.MinSnapThresholdDip,
             IslandSettings.MaxSnapThresholdDip);
+        _snapThresholdDirty = true;
         ScheduleApply();
     }
 
@@ -170,12 +174,32 @@ internal sealed partial class IslandPage : UserControl, ISettingsPage
 
         UpdateHoverWakeText();
         _session.Settings.Island.HoverWakeSeconds = rounded;
+        _hoverWakeDirty = true;
         ScheduleApply();
     }
 
     private void OnApplyTimerTick(object? sender, EventArgs e)
     {
         _applyTimer.Stop();
+
+        if (_snapThresholdDirty)
+        {
+            _snapThresholdDirty = false;
+            UiInteractionLogger.LogInput(
+                "IslandPage",
+                "SnapThresholdSlider",
+                string.Create(CultureInfo.InvariantCulture, $"value={_session.Settings.Island.SnapThresholdDip:0}px"));
+        }
+
+        if (_hoverWakeDirty)
+        {
+            _hoverWakeDirty = false;
+            UiInteractionLogger.LogInput(
+                "IslandPage",
+                "HoverWakeSlider",
+                string.Create(CultureInfo.InvariantCulture, $"value={_session.Settings.Island.HoverWakeSeconds:0.0}s"));
+        }
+
         ApplyNow();
     }
 

@@ -2,13 +2,12 @@
 import { ref } from 'vue'
 import { VfkTab, VfkTabList } from '@yysubs/vue-fluent-kit/tabs'
 import { VfkThemeProvider } from '@yysubs/vue-fluent-kit/theme'
-import { resolveUsageTone } from '../usage'
+import { site } from '../site'
 import SiteIcon from './SiteIcon.vue'
 import UsageRing from './UsageRing.vue'
 
 type DockMode = 'notch' | 'floating'
 type CardPage = 1 | 2
-type UsageStyle = 'ring' | 'numeric'
 type IslandTheme = 'light' | 'dark'
 
 interface UsageSource {
@@ -28,7 +27,6 @@ const usageSources: UsageSource[] = [
 
 const dockMode = ref<DockMode>('notch')
 const cardPage = ref<CardPage>(2)
-const usageStyle = ref<UsageStyle>('ring')
 const islandTheme = ref<IslandTheme>('dark')
 const updatedAt = ref('14:20')
 
@@ -46,13 +44,6 @@ function setPage(page: CardPage): void {
   cardPage.value = page
 }
 
-function toggleUsageStyle(): void {
-  usageStyle.value = usageStyle.value === 'ring' ? 'numeric' : 'ring'
-  if (cardPage.value !== 2) {
-    cardPage.value = 2
-  }
-}
-
 function toggleIslandTheme(): void {
   islandTheme.value = islandTheme.value === 'dark' ? 'light' : 'dark'
 }
@@ -66,7 +57,7 @@ function refreshUpdatedAt(): void {
 </script>
 
 <template>
-  <section id="demo" class="demo-section" aria-label="v1.0.0 实机交互演示">
+  <section id="demo" class="demo-section" :aria-label="`${site.version} 实机交互演示`">
     <div class="demo-panel">
       <div class="demo-header">
         <VfkTabList
@@ -185,23 +176,12 @@ function refreshUpdatedAt(): void {
                         class="usage-card"
                       >
                         <UsageRing
-                          v-if="usageStyle === 'ring'"
                           :outer="source.outer"
                           :inner="source.inner"
                           :letter="source.letter"
                           :tick-angle="source.tickAngle"
                           :label="`${source.name} 用量`"
                         />
-                        <div
-                          v-else
-                          class="usage-numeric"
-                          :class="`usage-numeric--${resolveUsageTone(source.outer, source.inner)}`"
-                        >
-                          <span class="usage-numeric-value mono tabular">{{ source.outer }}%</span>
-                          <div class="usage-bar" aria-hidden="true">
-                            <span class="usage-bar-fill" :style="{ width: `${source.outer}%` }" />
-                          </div>
-                        </div>
                         <span class="usage-name">{{ source.name }}</span>
                         <span class="usage-values mono tabular">
                           {{ source.outer }}% · {{ source.inner }}%
@@ -294,16 +274,12 @@ function refreshUpdatedAt(): void {
               <SiteIcon name="swap" :size="15" />
               <span>切换天气 / 模型用量页</span>
             </button>
-            <button type="button" class="chip" @click="toggleUsageStyle">
-              <SiteIcon name="ring" :size="15" />
-              <span>切换双环 / 数值风格</span>
-            </button>
             <button type="button" class="chip" @click="toggleIslandTheme">
               <SiteIcon name="contrast" :size="15" />
               <span>切换浅色 / 深色岛体</span>
             </button>
           </div>
-          <span class="stage-note mono">v1.0.0 实机交互演示</span>
+          <span class="stage-note mono">{{ site.version }} 实机交互演示</span>
         </div>
       </div>
     </div>
@@ -719,50 +695,6 @@ function refreshUpdatedAt(): void {
 
 .usage-card .ring--card {
   color: var(--card-fg);
-}
-
-.usage-numeric {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: 100%;
-  min-height: 40px;
-  padding: 4px 0;
-}
-
-.usage-numeric--normal {
-  --usage-tone-color: var(--usage-normal);
-}
-
-.usage-numeric--warning {
-  --usage-tone-color: var(--usage-warning);
-}
-
-.usage-numeric--danger {
-  --usage-tone-color: var(--usage-danger);
-}
-
-.usage-numeric-value {
-  font-size: 18px;
-  line-height: 26px;
-  color: var(--usage-tone-color);
-}
-
-.usage-bar {
-  width: 100%;
-  height: 6px;
-  border-radius: 9999px;
-  background: var(--card-subtle);
-  overflow: hidden;
-}
-
-.usage-bar-fill {
-  display: block;
-  height: 100%;
-  border-radius: 9999px;
-  background: var(--usage-tone-color);
 }
 
 .usage-name {

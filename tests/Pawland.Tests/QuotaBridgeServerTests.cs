@@ -43,7 +43,8 @@ public sealed class QuotaBridgeServerTests
         using JsonDocument document = JsonDocument.Parse(
             await response.Content.ReadAsStringAsync(TestRuntime.Token));
         Assert.Equal("pawland", document.RootElement.GetProperty("app").GetString());
-        Assert.Equal(1, document.RootElement.GetProperty("protocol").GetInt32());
+        Assert.Equal(3, QuotaBridgeProtocol.Version);
+        Assert.Equal(QuotaBridgeProtocol.Version, document.RootElement.GetProperty("protocol").GetInt32());
         Assert.False(document.RootElement.GetProperty("paired").GetBoolean());
 
         // 健康检查不能暴露任何令牌或账号字段。
@@ -63,7 +64,10 @@ public sealed class QuotaBridgeServerTests
         Assert.Equal("utf-8", response.Content.Headers.ContentType?.CharSet);
         Assert.True(response.Headers.CacheControl?.NoStore);
         Assert.True(response.Headers.TryGetValues("Content-Security-Policy", out IEnumerable<string>? policy));
-        Assert.Contains("default-src 'none'", policy!.Single(), StringComparison.Ordinal);
+        string csp = policy!.Single();
+        Assert.Contains("default-src 'none'", csp, StringComparison.Ordinal);
+        Assert.DoesNotContain("img-src", csp, StringComparison.Ordinal);
+        Assert.DoesNotContain("script-src", csp, StringComparison.Ordinal);
 
         string html = await response.Content.ReadAsStringAsync(TestRuntime.Token);
         Assert.Contains("未收到配对码", html, StringComparison.Ordinal);
@@ -369,6 +373,64 @@ public sealed class QuotaBridgeServerTests
         using HttpResponseMessage wrongMethod = await host.Client.GetAsync("/v1/bridge/ingest", TestRuntime.Token);
         Assert.Equal(HttpStatusCode.MethodNotAllowed, wrongMethod.StatusCode);
         Assert.Equal("POST", wrongMethod.Content.Headers.Allow.Single());
+    }
+
+    [Fact]
+    public async Task InvalidHostHeader_Returns403()
+    {
+        await using Host host = await Host.StartAsync();
+
+        string response = await SendRawAsync(
+            host.Server.BoundPort,
+            "GET /v1/bridge/health HTTP/1.1\r\nHost: evil.example\r\n\r\n");
+
+        Assert.StartsWith("HTTP/1.1 403", response, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task PairEndpoint_NonJsonContentType_Returns415()
+    {
+        await using Host host = await Host.StartAsync();
+        string code = host.Auth.IssuePairingCode(QuotaBridgeAuth.DefaultPairingCodeLifetime);
+        using var content = new StringContent($"{{\"code\":\"{code}\"}}", Encoding.UTF8, "text/plain");
+
+        using HttpResponseMessage response = await host.Client.PostAsync("/v1/bridge/pair", content, TestRuntime.Token);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PairPage_SetsFrameOptionsDeny()
+    {
+        await using Host host = await Host.StartAsync();
+
+        using HttpResponseMessage response = await host.Client.GetAsync("/pair", TestRuntime.Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
+    }
+
+    [Fact]
+    public async Task ConflictingContentLengthHeaders_Returns400()
+    {
+        await using Host host = await Host.StartAsync();
+
+        string response = await SendRawAsync(
+            host.Server.BoundPort,
+            "POST /v1/bridge/pair HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" +
+            "Content-Length: 2\r\nContent-Length: 5\r\n\r\n{}");
+
+        Assert.StartsWith("HTTP/1.1 400", response, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DuplicateHostHeader_Returns400()
+    {
+        await using Host host = await Host.StartAsync();
+
+        string response = await SendRawAsync(
+            host.Server.BoundPort,
+            "GET /v1/bridge/health HTTP/1.1\r\nHost: 127.0.0.1\r\nHost: evil.example\r\n\r\n");
+
+        Assert.StartsWith("HTTP/1.1 400", response, StringComparison.Ordinal);
     }
 
     [Fact]

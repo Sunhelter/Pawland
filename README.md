@@ -55,7 +55,7 @@ Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它�
 
 ### 多账号模型用量，一眼掌握
 
-聚合监控 **Gemini、Antigravity、Stitch、WorkBuddy、DeepSeek、OpenCode Go** 六个来源，统一呈现额度占比、周期进度、积分与充值余额。收起态支持单源轮播或全部铺开，展开卡片支持「双环」与「数值」两种展示风格。
+聚合监控 **Gemini、Antigravity、Stitch、Google Flow、Gemini API、WorkBuddy、DeepSeek、OpenCode Go** 等多平台来源，统一呈现额度占比、周期进度、积分与充值余额。收起态支持单源轮播或全部铺开，以双环（周期来源含时间刻度，积分 / 余额桶来源区分即将过期与剩余额度）与余额样式呈现；展开卡片复用精简模型用量列表，支持灵动岛显隐切换与拖动排序。
 
 <img src="assets/showcase/02-ai-quota.jpg" alt="多账号模型用量，一眼掌握" width="100%" />
 
@@ -67,7 +67,7 @@ Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它�
 
 ### 凭据留在本机，零遥测更安心
 
-- **本地回环同步**：网页端模型用量由配套的「[Pawland 额度同步桥接](./script/README.md)」篡改猴脚本在浏览器内完成采集，仅向本机 `127.0.0.1` 推送只读用量数据，登录 Cookie 始终不离开浏览器。
+- **本地回环同步**：网页端模型用量由配套的「[Pawland 额度同步](./extension/README.md)」浏览器同步扩展（推荐，0 标签页后台常驻）或「[Pawland 额度同步桥接](./script/README.md)」篡改猴脚本（备选）在浏览器内完成采集，仅向本机 `127.0.0.1` 推送只读用量数据，登录 Cookie 始终不离开浏览器。
 - **Windows 本地加密**：OpenCode Go 与和风天气的 API Key 均经 Windows 本地加密保存，不写入明文配置文件。
 - **开源透明**：无云端账号体系，无后台遥测上报。
 
@@ -86,9 +86,9 @@ Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它�
 
 - **系统要求**：Windows 10（1903 及以上）或 Windows 11（64 位）
 - **安装应用**：推荐通过 [Microsoft Store](https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK) 一键安装，或前往 [官方网站](https://pawland.yysubs.com) / [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) 下载免安装便携版
-- **同步网页端模型用量**（可选）：在浏览器安装「篡改猴」扩展与 [Pawland 额度同步桥接](./script/README.md)，随后在 Pawland 设置的「模型用量」页点击「一键配对」即可自动同步
+- **同步网页端模型用量**（可选）：推荐加载 [Pawland 额度同步](./extension/README.md) 浏览器扩展（支持 0 标签页后台常驻与多 Google 账号管理），或安装「篡改猴」扩展与 [Pawland 额度同步桥接](./script/README.md)，随后在 Pawland 设置的「模型用量」页点击「一键配对」即可自动同步
 
-> **关于桌面小猫**：桌面小猫功能正在重新设计，将在后续版本中回归，进展见 [开发路线图](./ROADMAP.md)。
+> **关于桌面小猫**：桌面小猫功能即将推出，进展见 [开发路线图](./ROADMAP.md)。
 
 ## 文档与参与开发
 

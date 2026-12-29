@@ -1,5 +1,5 @@
 /**
- * 官网外部链接与站点文案统一收口在此维护。
+ * 官网外部链接与站点文案统一维护在此。
  */
 const REPO = 'https://github.com/Sunhelter/Pawland'
 
@@ -7,11 +7,12 @@ export const site = {
   name: 'Pawland',
   nameCn: '爪爪岛',
   fullName: 'Pawland · 爪爪岛',
-  version: 'v1.0.0',
+  version: __APP_VERSION__,
   repo: REPO,
   releasesUrl: `${REPO}/releases`,
   issues: `${REPO}/issues`,
   storeUrl: 'https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK',
+  extensionGuideUrl: `${REPO}/blob/main/extension/README.md`,
   userscriptUrl: 'https://greasyfork.org/zh-CN/scripts/608986',
   inspiredBy: [
     { name: 'xiaotang-daozai', url: 'https://github.com/Renly1994/xiaotang-daozai' },
@@ -66,12 +67,12 @@ export const features: FeatureItem[] = [
   {
     key: 'usage',
     eyebrow: 'MODEL QUOTA MONITOR',
-    title: '6 源模型用量监控',
+    title: '多源多账号模型用量监控',
     description:
-      '聚合 Gemini、Antigravity、Stitch、WorkBuddy、DeepSeek 与 OpenCode Go；支持双环时间刻度与数值风格、单源轮播与全部铺开。5 个网页源由篡改猴脚本经本机 127.0.0.1 回环推送，Cookie 不离开浏览器，API Key 经 Windows 本地加密保存。',
+      '聚合 Gemini、Antigravity、Stitch、Google Flow、Gemini API、WorkBuddy、DeepSeek 与 OpenCode Go；统一采用双环形态（周期来源带时间刻度），支持多账号管理、灵动岛显隐切换与自定义排序。网页源通过浏览器同步扩展（推荐，0 标签页后台常驻）或篡改猴脚本经本机 127.0.0.1 回环推送，Cookie 不离开浏览器；API Key 经 Windows 本地加密保存。',
     span: 5,
     surface: 'low',
-    footnote: '127.0.0.1 本地回环 · Windows 本地加密',
+    footnote: '127.0.0.1 本地回环 · 浏览器扩展 / 篡改猴脚本',
   },
   {
     key: 'weather',

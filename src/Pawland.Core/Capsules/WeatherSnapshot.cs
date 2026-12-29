@@ -125,11 +125,26 @@ public sealed class WeatherSnapshot
 
     public string WindDirectionText { get; set; } = string.Empty;
 
+    public static readonly TimeSpan DefaultStaleAge = TimeSpan.FromHours(2);
+
     public DateTimeOffset FetchedAt { get; set; }
 
     public bool IsStale { get; set; }
 
     public string? ErrorMessage { get; set; }
+
+    /// <summary>
+    /// 判断快照在指定时刻是否已过期
+    /// </summary>
+    public bool IsExpiredAt(DateTimeOffset now, TimeSpan? maxAge = null)
+    {
+        if (IsStale)
+        {
+            return true;
+        }
+
+        return FetchedAt != default && now - FetchedAt > (maxAge ?? DefaultStaleAge);
+    }
 
     public WeatherSnapshot Clone() => (WeatherSnapshot)MemberwiseClone();
 }

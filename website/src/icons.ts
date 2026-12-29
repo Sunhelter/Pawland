@@ -6,7 +6,6 @@ export type IconName =
   | 'notch'
   | 'floating'
   | 'swap'
-  | 'ring'
   | 'contrast'
   | 'refresh'
   | 'chevron-left'

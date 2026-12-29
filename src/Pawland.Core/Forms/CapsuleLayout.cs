@@ -39,16 +39,11 @@ public static class CapsuleLayout
     // 14 px 图标 + 等宽温度（含负两位数） + 6 px 过期圆点的固定占位。
     public const double WeatherSlotWidth = 72.0;
 
-    // 单源轮播内容：14 px 图标 + 「5h 100% · 周 100%」两档最宽文本。
-    public const double AiCarouselContentWidth = 118.0;
-
     // 过期缓存圆点连同左间距固定占位，降级时不产生内容位移。
     public const double AiStaleDotWidth = 12.0;
 
-    public const double AiCarouselSlotWidth = AiCarouselContentWidth + AiStaleDotWidth;
-
-    // 双环风格下的单源轮播：与余额单卡等宽并预留圆点占位，在双环与余额来源间切换不跳宽。
-    public const double AiCarouselDualRingSlotWidth = AiSpreadBalanceWidth + AiStaleDotWidth;
+    // 单源轮播：与余额单卡等宽并预留圆点占位，在双环与余额来源间切换不跳宽。
+    public const double AiCarouselSlotWidth = AiSpreadBalanceWidth + AiStaleDotWidth;
 
     // 全部铺开：24 px 迷你双环与余额数字按启用来源数量并排。
     public const double AiSpreadRingWidth = 24.0;
@@ -101,14 +96,11 @@ public static class CapsuleLayout
     public static double AiSlotWidthFor(
         AiQuotaCapsuleDisplayMode displayMode,
         int ringCount,
-        int balanceCount,
-        AiQuotaDisplayStyle displayStyle = AiQuotaDisplayStyle.Numeric)
+        int balanceCount)
     {
         if (displayMode != AiQuotaCapsuleDisplayMode.AllSpread)
         {
-            return displayStyle == AiQuotaDisplayStyle.DualRing
-                ? AiCarouselDualRingSlotWidth
-                : AiCarouselSlotWidth;
+            return AiCarouselSlotWidth;
         }
 
         int rings = Math.Max(ringCount, 0);
@@ -132,6 +124,44 @@ public static class CapsuleLayout
     }
 
     /// <summary>
+    /// 按展示模式与自定义条目顺序计算模型用量槽位宽度
+    /// </summary>
+    public static double AiSlotWidthFor(
+        AiQuotaCapsuleDisplayMode displayMode,
+        IReadOnlyList<bool> isBalanceItems)
+    {
+        ArgumentNullException.ThrowIfNull(isBalanceItems);
+
+        if (displayMode != AiQuotaCapsuleDisplayMode.AllSpread)
+        {
+            return AiCarouselSlotWidth;
+        }
+
+        if (isBalanceItems.Count == 0)
+        {
+            return AiSpreadPlaceholderWidth + AiStaleDotWidth;
+        }
+
+        double width = 0.0;
+
+        for (int index = 0; index < isBalanceItems.Count; index++)
+        {
+            bool isBalance = isBalanceItems[index];
+            width += isBalance ? AiSpreadBalanceWidth : AiSpreadRingWidth;
+
+            if (index > 0)
+            {
+                bool previousIsBalance = isBalanceItems[index - 1];
+                width += previousIsBalance == isBalance
+                    ? (isBalance ? AiSpreadBalanceGap : AiSpreadRingGap)
+                    : AiSpreadGroupGap;
+            }
+        }
+
+        return width + AiStaleDotWidth;
+    }
+
+    /// <summary>
     /// 按外观与展示模式计算胶囊宽度
     /// </summary>
     public static double WidthFor(
@@ -140,8 +170,33 @@ public static class CapsuleLayout
         bool quotaEnabled,
         AiQuotaCapsuleDisplayMode displayMode,
         int ringCount,
-        int balanceCount,
-        AiQuotaDisplayStyle displayStyle = AiQuotaDisplayStyle.Numeric)
+        int balanceCount)
+        => ComposeWidth(
+            appearance,
+            weatherEnabled,
+            quotaEnabled,
+            AiSlotWidthFor(displayMode, ringCount, balanceCount));
+
+    /// <summary>
+    /// 按外观、展示模式与自定义条目顺序计算胶囊宽度
+    /// </summary>
+    public static double WidthFor(
+        IslandAppearance appearance,
+        bool weatherEnabled,
+        bool quotaEnabled,
+        AiQuotaCapsuleDisplayMode displayMode,
+        IReadOnlyList<bool> isBalanceItems)
+        => ComposeWidth(
+            appearance,
+            weatherEnabled,
+            quotaEnabled,
+            AiSlotWidthFor(displayMode, isBalanceItems));
+
+    private static double ComposeWidth(
+        IslandAppearance appearance,
+        bool weatherEnabled,
+        bool quotaEnabled,
+        double aiSlotWidth)
     {
         double width = (ContentPadding * 2.0) + LogoSize;
 
@@ -154,7 +209,7 @@ public static class CapsuleLayout
         {
             // 天气与用量同时出现时才画分隔线。
             width += weatherEnabled ? DividerLead + DividerWidth + DividerTrail : SlotGap;
-            width += AiSlotWidthFor(displayMode, ringCount, balanceCount, displayStyle);
+            width += aiSlotWidth;
         }
 
         // 各分量均为偶数，叠加两侧各 8 px 反向圆角余量后仍是偶数。

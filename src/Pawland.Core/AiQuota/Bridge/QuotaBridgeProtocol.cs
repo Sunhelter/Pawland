@@ -12,12 +12,11 @@ public static class QuotaBridgeProtocol
 {
     public const string AppId = "pawland";
 
-    public const int Version = 1;
+    public const int Version = 3;
 
     public const string TokenHeaderName = "X-Pawland-Token";
 
-    // 单账号阶段的账号标识，为多账号扩展预留。
-    public const string DefaultAccountId = "default";
+    public const string DefaultAccountId = QuotaEntryKey.DefaultAccountId;
 
     public const int DefaultPollIntervalSeconds = 60;
 
@@ -25,9 +24,39 @@ public static class QuotaBridgeProtocol
 
     public const string ScriptVersionHeaderName = "X-Pawland-Script-Version";
 
+    public const string ClientKindHeaderName = "X-Pawland-Client-Kind";
+
+    public const string ClientKindExtension = "extension";
+
+    public const string ClientKindUserscript = "userscript";
+
     public const int MinPollIntervalSeconds = 15;
 
     public const int MaxPollIntervalSeconds = 600;
+
+    /// <summary>
+    /// 规范化桥接客户端类型标识
+    /// </summary>
+    public static string? NormalizeClientKind(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string value = raw.Trim();
+        if (string.Equals(value, ClientKindExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            return ClientKindExtension;
+        }
+
+        if (string.Equals(value, ClientKindUserscript, StringComparison.OrdinalIgnoreCase))
+        {
+            return ClientKindUserscript;
+        }
+
+        return null;
+    }
 
     // 越界但合法的整数按边界裁剪；空值或非正整数返回 false，调用方保留上一次有效值。
     public static bool TryParsePollIntervalSeconds(string? raw, out int seconds)
@@ -85,7 +114,8 @@ public sealed record QuotaBridgeRuntimeState(
     string? LastScriptVersion,
     AiQuotaProviderKind? LastSyncedProvider,
     DateTimeOffset? LastPlanCheckAt = null,
-    int? ScriptPollIntervalSeconds = null)
+    int? ScriptPollIntervalSeconds = null,
+    string? ClientKind = null)
 {
     public static QuotaBridgeRuntimeState Empty { get; } = new(null, null, null);
 
@@ -148,7 +178,7 @@ public sealed class QuotaBridgePairResponse
 }
 
 /// <summary>
-/// 脚本按需刷新计划响应
+/// 客户端按需刷新计划响应
 /// </summary>
 public sealed class QuotaBridgePlanResponse
 {
@@ -170,6 +200,12 @@ public sealed class QuotaBridgePlanTask
 
     public string Provider { get; set; } = string.Empty;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AccountHint { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AuthUser { get; set; }
+
     public int RefreshIntervalSeconds { get; set; }
 
     public DateTimeOffset? LastSyncAt { get; set; }
@@ -178,7 +214,7 @@ public sealed class QuotaBridgePlanTask
 
     public bool Due { get; set; }
 
-    // 为 false 时省略该字段，脚本据此区分本轮手动排队的来源。
+    // 为 false 时省略该字段，客户端据此区分本轮手动排队的来源。
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Manual { get; set; }
 }
@@ -203,6 +239,8 @@ public sealed class QuotaBridgeIngestRequest
 
     public string? CostBody { get; set; }
 
+    public string? PrepayBody { get; set; }
+
     public string? FreePackagesBody { get; set; }
 
     public string? PaidPackagesBody { get; set; }
@@ -212,6 +250,9 @@ public sealed class QuotaBridgeIngestRequest
     public string? ScriptVersion { get; set; }
 
     public DateTimeOffset? FetchedAt { get; set; }
+
+    [JsonPropertyName("diag")]
+    public string? DiagnosticMeta { get; init; }
 }
 
 /// <summary>
@@ -220,6 +261,8 @@ public sealed class QuotaBridgeIngestRequest
 public sealed class QuotaBridgeIngestResponse
 {
     public bool Accepted { get; set; }
+
+    public string AccountId { get; set; } = QuotaBridgeProtocol.DefaultAccountId;
 
     public string Provider { get; set; } = string.Empty;
 
@@ -237,7 +280,7 @@ public sealed class QuotaBridgeErrorResponse
 }
 
 /// <summary>
-/// 脚本设置页账号清单响应
+/// 客户端设置页账号清单响应
 /// </summary>
 public sealed class QuotaBridgeAccountsResponse
 {
@@ -261,7 +304,23 @@ public sealed class QuotaBridgeAccountItem
 
     public string DisplayName { get; set; } = string.Empty;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Family { get; set; }
+
     public string Label { get; set; } = string.Empty;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AccountHint { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AuthUser { get; set; }
+
+    [JsonPropertyName("avatarUrl")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AvatarUrl { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlanName { get; init; }
 
     public bool Enabled { get; set; }
 
@@ -272,6 +331,57 @@ public sealed class QuotaBridgeAccountItem
     public string Summary { get; set; } = string.Empty;
 
     public string ErrorMessage { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// 浏览器账号清单同步请求
+/// </summary>
+public sealed class QuotaBridgeSyncAccountsRequest
+{
+    public List<QuotaBridgeSyncAccountItem> Accounts { get; set; } = [];
+}
+
+/// <summary>
+/// 浏览器同步账号提交项
+/// </summary>
+public sealed class QuotaBridgeSyncAccountItem
+{
+    public string AccountId { get; set; } = string.Empty;
+
+    public string Family { get; set; } = string.Empty;
+
+    public string Label { get; set; } = string.Empty;
+
+    public string? AccountHint { get; set; }
+
+    public int? AuthUser { get; set; }
+
+    [JsonPropertyName("avatarUrl")]
+    public string? AvatarUrl { get; set; }
+
+    public List<QuotaBridgeSyncProviderItem> Providers { get; set; } = [];
+}
+
+/// <summary>
+/// 浏览器同步账号来源开关项
+/// </summary>
+public sealed class QuotaBridgeSyncProviderItem
+{
+    public string Provider { get; set; } = string.Empty;
+
+    public bool Enabled { get; set; }
+}
+
+/// <summary>
+/// 浏览器账号清单同步响应
+/// </summary>
+public sealed class QuotaBridgeSyncAccountsResponse
+{
+    public bool Accepted { get; set; }
+
+    public int AccountCount { get; set; }
+
+    public int EntryCount { get; set; }
 }
 
 /// <summary>
@@ -290,6 +400,10 @@ public sealed class QuotaBridgeAccountItem
 [JsonSerializable(typeof(QuotaBridgePlanTask))]
 [JsonSerializable(typeof(QuotaBridgeAccountsResponse))]
 [JsonSerializable(typeof(QuotaBridgeAccountItem))]
+[JsonSerializable(typeof(QuotaBridgeSyncAccountsRequest))]
+[JsonSerializable(typeof(QuotaBridgeSyncAccountItem))]
+[JsonSerializable(typeof(QuotaBridgeSyncProviderItem))]
+[JsonSerializable(typeof(QuotaBridgeSyncAccountsResponse))]
 [JsonSerializable(typeof(QuotaBridgeErrorResponse))]
 public sealed partial class BridgeJsonContext : JsonSerializerContext
 {

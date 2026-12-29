@@ -5,7 +5,7 @@ import { site } from '../site'
 
 const tocItems = [
   { href: '#install', label: '1. 安装与系统要求' },
-  { href: '#userscript', label: '2. 篡改猴脚本配对指南' },
+  { href: '#browser-sync', label: '2. 浏览器同步扩展与篡改猴脚本配对指南' },
   { href: '#weather', label: '3. 天气服务与定位配置' },
   { href: '#faq', label: '4. 常见问题' },
   { href: '#feedback', label: '5. 问题反馈与开源支持' },
@@ -18,7 +18,7 @@ const summaryItems = [
   },
   {
     label: '02 · 一键配对同步',
-    text: '配合篡改猴脚本经 127.0.0.1 本机回环推送，无需配置云端账号。',
+    text: '配合浏览器同步扩展（推荐）或篡改猴脚本经 127.0.0.1 本机回环推送，无需配置云端账号。',
   },
   {
     label: '03 · 故障排查与反馈',
@@ -36,7 +36,7 @@ const summaryItems = [
       </div>
       <h1 class="doc-title">Pawland（爪爪岛）使用支持</h1>
       <p class="doc-subtitle">
-        涵盖系统要求、安装方式、篡改猴脚本配对、天气定位配置与常见问题说明。
+        涵盖系统要求、安装方式、浏览器同步扩展与篡改猴脚本配对、天气定位配置与常见问题说明。
       </p>
     </header>
 
@@ -92,15 +92,31 @@ const summaryItems = [
           </ul>
         </section>
 
-        <section id="userscript" class="doc-section">
-          <h2 class="doc-section-title">2. 篡改猴脚本配对指南</h2>
+        <section id="browser-sync" class="doc-section">
+          <h2 class="doc-section-title">2. 浏览器同步扩展与篡改猴脚本配对指南</h2>
           <p class="doc-paragraph">
-            如需在灵动岛查看 Gemini、Antigravity、Stitch、WorkBuddy 与 DeepSeek 5 个网页源的模型用量，请按以下步骤完成本地桥接配对：
+            如需在灵动岛查看 Gemini、Antigravity、Stitch、Google Flow、Gemini API、WorkBuddy 与 DeepSeek 等网页源的模型用量，请任选以下方式完成本地桥接配对（同时启用时由扩展优先接管）：
           </p>
           <ol class="doc-steps">
-            <li>在浏览器中安装「篡改猴」（Tampermonkey）等用户脚本管理器扩展。</li>
             <li>
-              前往
+              <strong>方式一：浏览器同步扩展（推荐，0 标签页后台常驻）</strong>——从
+              <a
+                :href="site.releasesUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="doc-link"
+              >GitHub Releases</a>
+              下载扩展压缩包并解压，参照
+              <a
+                :href="site.extensionGuideUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="doc-link"
+              >扩展安装说明</a>
+              在 Chrome 或 Edge 中加载。
+            </li>
+            <li>
+              <strong>方式二：篡改猴脚本（备选）</strong>——在浏览器中安装「篡改猴」（Tampermonkey）等用户脚本管理器扩展，再前往
               <a
                 :href="site.userscriptUrl"
                 target="_blank"
@@ -113,13 +129,11 @@ const summaryItems = [
               打开 Pawland 设置窗口，进入「模型用量」设置页并点击「一键配对」，浏览器将自动打开本机配对页面完成授权。
             </li>
             <li>
-              确认本地桥接端口
-              <span class="doc-code">127.0.0.1</span>
-              显示在线，并在同一浏览器中保持 Gemini、Antigravity、Stitch、WorkBuddy 或 DeepSeek 5 个网页源处于有效登录态。
+              配对完成后打开 <span class="doc-code">http://127.0.0.1:19820/settings</span>（或在扩展弹窗点击「管理账号与设置」、在篡改猴菜单点击「管理浏览器账号与设置」），添加需要同步的账号并保存即可。
             </li>
           </ol>
           <p class="doc-paragraph">
-            OpenCode Go 直接在「模型用量」设置页填写 API Key 即可直连查询，无需安装篡改猴脚本。如希望在未打开上述网页源时也维持定时同步，可在脚本管理器的「用户匹配」中添加常用常驻网页，或点击篡改猴图标选择「打开脚本设置」查看同步状态。
+            OpenCode Go 直接在「模型用量」设置页填写 API Key 即可直连查询，无需安装浏览器扩展或篡改猴脚本。使用篡改猴脚本时，如希望在未打开上述网页源时维持定时同步，可固定本机 <span class="doc-code">/settings</span> 标签页或在脚本管理器的「用户匹配」中添加常用网页。
           </p>
         </section>
 
@@ -145,10 +159,10 @@ const summaryItems = [
               <strong>全屏应用或游戏时灵动岛会遮挡画面吗？</strong>不会。检测到前台进入全屏应用时，灵动岛会自动隐藏避让，退出全屏后自动恢复显示。
             </li>
             <li>
-              <strong>如何更换配置目录、查看日志或清除本地数据？</strong>便携版可在「通用设置」自定义数据存储目录并打开按天脱敏的诊断日志目录；在设置页可随时清除已保存的 API Key 或取消脚本配对；卸载商店版或删除便携版数据目录即可清除全部本地数据。
+              <strong>如何更换配置目录、查看日志或清除本地数据？</strong>便携版可在「通用设置」自定义数据存储目录并打开按天脱敏的诊断日志目录；在设置页可随时清除已保存的 API Key 或取消浏览器配对；卸载商店版或删除便携版数据目录即可清除全部本地数据。
             </li>
             <li>
-              <strong>桌面小猫功能何时上线？</strong>桌面小猫正在重新设计，将在后续 v1.1.0 版本回归，与灵动岛共享形态切换与边缘吸附体验。
+              <strong>桌面小猫功能何时上线？</strong>桌面小猫正在重新设计，即将推出，届时将与灵动岛共享形态切换与边缘吸附体验。
             </li>
           </ul>
         </section>

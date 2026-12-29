@@ -70,27 +70,38 @@ import SiteIcon from './SiteIcon.vue'
 
     <div class="script-bar">
       <div class="script-text">
-        <span class="script-title">配套脚本「Pawland 额度同步桥接」</span>
+        <span class="script-title">网页模型用量同步：浏览器同步扩展（推荐） / 篡改猴脚本</span>
         <p class="script-desc">
-          仅在需要监控 5 个网页模型用量时安装，经篡改猴扩展本地回环同步，Cookie 永不离开浏览器。
+          监控 Gemini、Antigravity、Stitch、Google Flow、Gemini API、WorkBuddy 与 DeepSeek 等网页源时安装；浏览器扩展支持 0 标签页后台常驻与多 Google 账号管理，也可选择篡改猴脚本作为免安装扩展备选。Cookie 永不离开浏览器。
         </p>
       </div>
-      <a
-        :href="site.userscriptUrl"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="text-button"
-      >
-        <span>前往 GreasyFork 安装</span>
-        <SiteIcon name="arrow-up-right" :size="16" />
-      </a>
+      <div class="script-actions">
+        <a
+          :href="site.extensionGuideUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-button"
+        >
+          <span>浏览器扩展说明</span>
+          <SiteIcon name="arrow-up-right" :size="16" />
+        </a>
+        <a
+          :href="site.userscriptUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-button"
+        >
+          <span>GreasyFork 脚本</span>
+          <SiteIcon name="arrow-up-right" :size="16" />
+        </a>
+      </div>
     </div>
 
     <div class="teaser-strip">
       <div class="teaser-text">
-        <span class="teaser-title">「桌面小猫回归计划」</span>
+        <span class="teaser-title">桌面小猫</span>
         <p class="teaser-desc">
-          2D 矢量陪伴小猫将随 v1.1.0 更新上线，与灵动岛共享形态切换，支持顶边弹簧吸附与键鼠联动，关闭即释放渲染资源。
+          2D 矢量陪伴小猫即将推出，与灵动岛共享形态切换，支持顶边弹簧吸附与键鼠联动，关闭即释放渲染资源。
         </p>
       </div>
       <VfkTag
@@ -99,7 +110,7 @@ import SiteIcon from './SiteIcon.vue'
         shape="circular"
         class="teaser-tag"
       >
-        v1.1.0 规划中
+        即将推出
       </VfkTag>
     </div>
   </section>
@@ -248,6 +259,13 @@ import SiteIcon from './SiteIcon.vue'
   font-size: 14px;
   line-height: 22px;
   color: var(--on-surface-variant);
+}
+
+.script-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .text-button {
