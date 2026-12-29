@@ -75,7 +75,6 @@ public static class CreditBucketSummary
                 continue;
             }
 
-            hasBuckets = true;
             double nextRemaining = totalRemaining + bucket.Remaining;
             double nextUsed = totalUsed + bucket.Used;
             if (!double.IsFinite(nextRemaining) || !double.IsFinite(nextUsed))
@@ -92,6 +91,7 @@ public static class CreditBucketSummary
                 continue;
             }
 
+            hasBuckets = true;
             totalRemaining = nextRemaining;
             totalUsed = nextUsed;
             totalCapacity = nextCapacity;

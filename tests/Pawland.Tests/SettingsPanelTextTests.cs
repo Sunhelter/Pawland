@@ -843,7 +843,8 @@ public sealed class SettingsPanelTextTests
         };
         Assert.Equal("$8.00 · 3 天后过期", AiQuotaSettingsText.FormatWindowDetail(aiStudioExpiring, Now));
         string elapsedDetail = AiQuotaSettingsText.FormatWindowElapsedDetail(aiStudioExpiring, Now);
-        Assert.EndsWith(" 过期", elapsedDetail, StringComparison.Ordinal);
+        Assert.EndsWith("过期", elapsedDetail, StringComparison.Ordinal);
+        Assert.DoesNotContain(" 过期", elapsedDetail, StringComparison.Ordinal);
         Assert.DoesNotContain(":", elapsedDetail, StringComparison.Ordinal);
     }
 

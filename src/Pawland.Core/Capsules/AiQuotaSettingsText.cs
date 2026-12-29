@@ -671,9 +671,9 @@ public static class AiQuotaSettingsText
         string reset = FormatResetPoint(window, now);
         if (reset.Length > 0
             && IsExpiryWindowLabel(window.Label)
-            && reset.EndsWith(" 重置", StringComparison.Ordinal))
+            && reset.EndsWith("重置", StringComparison.Ordinal))
         {
-            reset = string.Concat(reset[..^" 重置".Length], " 过期");
+            reset = string.Concat(reset[..^"重置".Length], "过期");
         }
 
         if (!QuotaCyclePace.TryComputeCycleProgress(
@@ -1015,15 +1015,15 @@ public static class AiQuotaSettingsText
         {
             if (days == 0)
             {
-                return "今日 重置";
+                return "今日重置";
             }
 
             if (days is > 0 and < 7)
             {
-                return string.Concat(WeekdayText(local.DayOfWeek), " 重置");
+                return string.Concat(WeekdayText(local.DayOfWeek), "重置");
             }
 
-            return string.Create(CultureInfo.InvariantCulture, $"{local:M月d日} 重置");
+            return string.Create(CultureInfo.InvariantCulture, $"{local:M月d日}重置");
         }
 
         if (days == 0)
