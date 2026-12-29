@@ -223,7 +223,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path 'artifacts/release', 'artifacts/store' | Out-Null
 
           $portableZip = "artifacts/portable/Pawland-$version-win-x64-portable.zip"
-          $msixFile = "artifacts/msix/Pawland_${msixVersion}_x64.msix"
           $uploadFile = "artifacts/msix/Pawland_${msixVersion}_x64.msixupload"
           $extensionZip = "artifacts/extension/Pawland-Extension-$version.zip"
           $userscriptFile = "artifacts/userscript/pawland-quota-bridge.user.js"
@@ -231,7 +230,6 @@ jobs:
           Copy-Item -LiteralPath $portableZip -Destination 'artifacts/release/' -Force
           Copy-Item -LiteralPath $extensionZip -Destination 'artifacts/release/' -Force
           Copy-Item -LiteralPath $userscriptFile -Destination 'artifacts/release/' -Force
-          Copy-Item -LiteralPath $msixFile -Destination 'artifacts/store/' -Force
           Copy-Item -LiteralPath $uploadFile -Destination 'artifacts/store/' -Force
 
           function Write-ChecksumFile {
@@ -249,14 +247,13 @@ jobs:
           }
 
           $portableName = Split-Path -Leaf $portableZip
-          $msixName = Split-Path -Leaf $msixFile
           $uploadName = Split-Path -Leaf $uploadFile
           $extensionName = Split-Path -Leaf $extensionZip
           $userscriptName = Split-Path -Leaf $userscriptFile
 
           Write-ChecksumFile -Directory 'artifacts/release' -FileNames @($portableName, $extensionName, $userscriptName)
           Write-ChecksumFile -Directory 'artifacts/portable' -FileNames @($portableName)
-          Write-ChecksumFile -Directory 'artifacts/store' -FileNames @($uploadName, $msixName)
+          Write-ChecksumFile -Directory 'artifacts/store' -FileNames @($uploadName)
           Write-ChecksumFile -Directory 'artifacts/extension' -FileNames @($extensionName)
           Write-ChecksumFile -Directory 'artifacts/userscript' -FileNames @($userscriptName)
 
@@ -296,7 +293,6 @@ jobs:
           name: pawland-store-v${{ steps.meta.outputs.version }}-msix
           path: |
             artifacts/store/Pawland_*_x64.msixupload
-            artifacts/store/Pawland_*_x64.msix
             artifacts/store/SHA256SUMS.txt
           retention-days: 90
           if-no-files-found: error
