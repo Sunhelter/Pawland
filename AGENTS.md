@@ -1,10 +1,12 @@
 # AGENTS.md — Pawland 开发与协作规范
 
+优先级：用户当次裁定 / 最新 ADR > 本文件 > 全局规则 > OpenViking 通用规范。
+
 本文件面向人类开发者与 AI 编程助手，定义 **Pawland（爪爪岛）** 的架构约束、代码风格、Win32/WPF 工程红线与协作流程。
 
 ## 1. 项目定位
 
-产品介绍与特性清单见 [README.md](./README.md)。此处只保留对开发有约束意义的口径：小猫是唯一主体，桌面本体态与贴边岛态是同一个小猫状态机下的两种形态，进入岛态后停止本体渲染（ADR-0002、ADR-0003）；岛态承载日期和时间、天气、模型用量三个内容模块，顺序与开关由用户配置。
+产品介绍与特性清单见 [README.md](./README.md)。此处只保留对开发有约束意义的约定：小猫是唯一主体，桌面本体态与贴边岛态是同一个小猫状态机下的两种形态，进入岛态后停止本体渲染（ADR-0002、ADR-0003）；岛态承载日期和时间、天气、模型用量三个内容模块，顺序与开关由用户配置。
 
 ## 2. 技术栈与目标环境
 
@@ -63,20 +65,27 @@ Pawland/
 
 - 参考 `7paws`（MIT）或 `xiaotang-daozai`（MIT）的造型、参数与交互方案时，必须在 `THIRD_PARTY_NOTICES.md` 中注明出处；直接移植其代码片段时，同时保留原作者版权声明。
 
+### 4.4 编码原则与数据安全
+
+- **复用优先**：新增功能前先检索仓库内同类实现与公共模块，能复用或轻量扩展时不平行复制，避免过度抽象。
+- **先审根因**：修复缺陷时先沿调用关系与数据流排查根因与职责边界，避免在同一区域反复叠加局部特判。
+- **克制与反过度防御**：仅在真实调用边界与明确接口定义处做必要校验，不写脱离运行前提的冗余空判断、吞错捕获或未要求的双轨兼容代码。
+- **导入与迁移严禁静默丢弃**：导入、解析与迁移遇关键字段缺失、结构非法或有效条目为 0 时必须显式报错并阻断写入，不得归零覆盖现有数据或捏造占位记录返回伪成功。
+
 ## 5. 编码与 Git 规范
 
 - **C# 风格**：启用 `<Nullable>enable</Nullable>` 与 `<ImplicitUsings>enable</ImplicitUsings>`，统一使用 file-scoped namespace；公开 API 与非显而易见的 Win32 常量须附简要注释。
-- **代码、注释与文案详细标准**：见 [docs/coding-and-copy-standards.md](./docs/coding-and-copy-standards.md)（涵盖工程红线细则、禁用口语与底层术语表、统一术语表及 `「」` 引号与句末句号规则）。
+- **代码、注释与文案详细标准（编写前先读）**：编写代码、注释、文档、界面文案或执行 PR 合入前检查前，先阅读 [docs/coding-and-copy-standards.md](./docs/coding-and-copy-standards.md)（涵盖工程红线细则、并发与数据安全、禁用口语与底层术语表、统一术语表及 `「」` 引号与句末句号规则）；项目特有约束优先于 OpenViking `resources/standards/` 通用规范。
 - **核心与平台解耦**：动画物理（如 `Spring`）、状态流转和设置模型尽量放在 `Pawland.Core`，确保不启动 GUI 也能直接跑单元测试。
 - **分支与提交**：
   - `main` 保持随时可编译、可运行并与正式发布版本对应；日常迭代先推进至 `dev`（或由 `dev` 切出 `feat/<topic>`、`fix/<topic>`、`docs/<topic>`），待正式发版时再合入 `main`。
-  - Git 提交信息及 Squash Merge 合并提交均遵循 Conventional Commits，使用简体中文单行标题且不写 body（如 `feat(island): 新增亚克力展开卡片`、`fix(native): 修复悬停时误抢焦点`）；PR 标题同口径，PR 正文简明说明改动要点与验证结果。
+  - Git 提交信息及 Squash Merge 合并提交均遵循 Conventional Commits，使用简体中文单行标题且不写 body（如 `feat(island): 新增亚克力展开卡片`、`fix(native): 修复悬停时误抢焦点`）；PR 标题格式相同；PR 正文只写业务目标与关联、已裁定范围边界（本 PR 明确不做）、用户 / 调用方可感知的变更与验收场景及必要的实机验证项，不罗列逐文件改法清单、CI 例行通过日志或多轮评审修改流水账；同一 PR 连续经历 2 轮以上审查返工或补丁反复推翻时，先停下核对设计前提与职责划分。
   - 合并 PR 时统一使用 **Squash Merge**，并在合并后删除远程与本地对应的功能/修复分支。
   - 每次提交前至少通过 `dotnet build` 与 `dotnet test`；CI 同样会跑这两步（`.github/workflows/build.yml`）。
   - **UI 改动直接打包**：过单测后直接运行 `packaging/msix/build-msix.ps1` 打签名包并给出路径，不用询问；连续本地测试递增第 4 段修订号。
   - **版本号同步**：三段版本号在 `Directory.Build.props`、`extension/manifest.json`、`extension/README.md`、`script/pawland-quota-bridge.user.js`、`script/README.md` 保持一致。
 
-## 6. 常用命令（仓库初始化后）
+## 6. 常用命令
 
 ```
 # 构建解决方案（Release）

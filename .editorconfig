@@ -9,12 +9,16 @@ indent_style = space
 indent_size = 4
 
 # website/ 是独立前端工程（Vue 3 + Vite + TypeScript），沿用社区惯用的 2 空格缩进。
-# 放在 [*] 之后覆盖，避免 Vite 脚手架产物每次都被编辑器改写。
+# 放在 [*] 之后覆盖，避免 Vite 初始化模板产物每次都被编辑器改写。
 [website/**.{ts,tsx,js,mjs,cjs,vue,css,html}]
 indent_size = 2
 
 # script/ 下的篡改猴用户脚本沿用 2 空格缩进（ADR-0008）。
 [script/**.js]
+indent_size = 2
+
+# extension/ 下的浏览器同步扩展沿用 2 空格缩进（ADR-0008）。
+[extension/**.{js,css,html}]
 indent_size = 2
 
 [*.{json,yml,yaml,jsonc}]
