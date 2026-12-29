@@ -80,7 +80,9 @@ Pawland/
 - **分支与提交**：
   - `main` 保持随时可编译、可运行并与正式发布版本对应；日常迭代先推进至 `dev`（或由 `dev` 切出 `feat/<topic>`、`fix/<topic>`、`docs/<topic>`），待正式发版时再合入 `main`。
   - Git 提交信息及 Squash Merge 合并提交均遵循 Conventional Commits，使用简体中文单行标题且不写 body（如 `feat(island): 新增亚克力展开卡片`、`fix(native): 修复悬停时误抢焦点`）；PR 标题格式相同；PR 正文只写业务目标与关联、已裁定范围边界（本 PR 明确不做）、用户 / 调用方可感知的变更与验收场景及必要的实机验证项，不罗列逐文件改法清单、CI 例行通过日志或多轮评审修改流水账；同一 PR 连续经历 2 轮以上审查返工或补丁反复推翻时，先停下核对设计前提与职责划分。
-  - 合并 PR 时统一使用 **Squash Merge**，并在合并后删除远程与本地对应的功能/修复分支。
+  - 合并 PR 分场景执行：
+    - 功能/修复分支合入 `dev`（及官网独立上线例外直接合入 `main` 的临时分支）统一使用 **Squash Merge**，合并提交遵循 Conventional Commits 简体中文单行且不写 body，合并后立即删除远程与本地对应临时分支。
+    - 正式发版将长期分支 `dev` 合入 `main` 时采用 **Merge Commit**（`gh pr merge --merge`），保留 `dev` 上已 Squash 的各 PR 提交记录并**保留 `dev` 分支不删除**；合并后同步拉取最新 `main` 与 `dev`，若后续产生直接合入 `main` 的独立改动需及时合回 `dev`。
   - 每次提交前至少通过 `dotnet build` 与 `dotnet test`；CI 同样会跑这两步（`.github/workflows/build.yml`）。
   - **UI 改动直接打包**：过单测后直接运行 `packaging/msix/build-msix.ps1` 打签名包并给出路径，不用询问；连续本地测试递增第 4 段修订号。
   - **版本号同步**：以 `Directory.Build.props` `<Version>` 为单一来源，修改后运行 `.\tools\sync-version.ps1` 自动同步至 `extension/manifest.json` 与 `script/pawland-quota-bridge.user.js`；官网构建期自动读取该值，CI 通过 `.\tools\sync-version.ps1 -Check` 强制校验一致。

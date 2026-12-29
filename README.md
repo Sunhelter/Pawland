@@ -88,7 +88,7 @@ Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它�
 - **安装应用**：推荐通过 [Microsoft Store](https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK) 一键安装，或前往 [官方网站](https://pawland.yysubs.com) / [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) 下载免安装便携版
 - **同步网页端模型用量**（可选）：推荐加载 [Pawland 额度同步](./extension/README.md) 浏览器扩展（支持 0 标签页后台常驻与多 Google 账号管理），或安装「篡改猴」扩展与 [Pawland 额度同步桥接](./script/README.md)，随后在 Pawland 设置的「模型用量」页点击「一键配对」即可自动同步
 
-> **关于桌面小猫**：桌面小猫功能正在重新设计，将在后续版本中回归，进展见 [开发路线图](./ROADMAP.md)。
+> **关于桌面小猫**：桌面小猫功能即将推出，进展见 [开发路线图](./ROADMAP.md)。
 
 ## 文档与参与开发
 

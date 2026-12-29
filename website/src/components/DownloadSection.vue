@@ -99,9 +99,9 @@ import SiteIcon from './SiteIcon.vue'
 
     <div class="teaser-strip">
       <div class="teaser-text">
-        <span class="teaser-title">「桌面小猫回归计划」</span>
+        <span class="teaser-title">桌面小猫</span>
         <p class="teaser-desc">
-          2D 矢量陪伴小猫将随 v1.1.0 更新上线，与灵动岛共享形态切换，支持顶边弹簧吸附与键鼠联动，关闭即释放渲染资源。
+          2D 矢量陪伴小猫即将推出，与灵动岛共享形态切换，支持顶边弹簧吸附与键鼠联动，关闭即释放渲染资源。
         </p>
       </div>
       <VfkTag
@@ -110,7 +110,7 @@ import SiteIcon from './SiteIcon.vue'
         shape="circular"
         class="teaser-tag"
       >
-        v1.1.0 规划中
+        即将推出
       </VfkTag>
     </div>
   </section>

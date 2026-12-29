@@ -12,9 +12,9 @@ function readDesktopVersion(): string {
     const propsPath = path.resolve(__dirname, '../Directory.Build.props')
     const content = readFileSync(propsPath, 'utf-8')
     const match = content.match(/<Version>([^<]+)<\/Version>/)
-    return match && match[1] ? match[1].trim() : '1.0.4'
+    return match && match[1] ? match[1].trim() : '1.1.0'
   } catch {
-    return '1.0.4'
+    return '1.1.0'
   }
 }
 

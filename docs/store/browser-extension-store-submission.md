@@ -122,7 +122,7 @@
   2. 不将用户数据用于与单一用途无关的目的；
   3. 不将用户数据用于信用评估或贷款。
 
-> 注：在 Edge Add-ons 提审问卷中口径相同，并在「Privacy policy URL」填入 `https://pawland.yysubs.com/privacy`。
+> 注：在 Edge Add-ons 提审问卷中填法一致，并在「Privacy policy URL」填入 `https://pawland.yysubs.com/privacy`。
 
 ---
 

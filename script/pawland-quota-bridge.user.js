@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pawland 额度同步桥接
 // @namespace    https://github.com/Sunhelter/Pawland
-// @version      1.0.4
+// @version      1.1.0
 // @description  在浏览器内按需采集已登录站点的 AI 额度并推送至 Pawland 灵动岛，支持后台标签页轮询、Google 多账号识别与本机浏览器账号配置页。Cookie 与会话令牌仅保留在浏览器中。
 // @author       Sunhelter
 // @license      MIT

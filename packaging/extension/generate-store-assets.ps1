@@ -105,7 +105,7 @@ try {
     $promoPath = Join-Path $OutputDir "promo-small-440x280.png"
     $width = 440
     $height = 280
-    $bmp = New-Object System.Drawing.Bitmap($width, $height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $bmp = New-Object System.Drawing.Bitmap($width, $height, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     try {
         Configure-Graphics -Graphics $g

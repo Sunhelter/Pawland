@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '发布版本号（如 1.0.4 或 1.0.4-rc.1；留空时读取 Directory.Build.props）'
+        description: '发布版本号（如 1.1.0 或 1.1.0-rc.1；留空时读取 Directory.Build.props）'
         required: false
         default: ''
         type: string
@@ -255,6 +255,7 @@ jobs:
           $userscriptName = Split-Path -Leaf $userscriptFile
 
           Write-ChecksumFile -Directory 'artifacts/release' -FileNames @($portableName, $extensionName, $userscriptName)
+          Write-ChecksumFile -Directory 'artifacts/portable' -FileNames @($portableName)
           Write-ChecksumFile -Directory 'artifacts/store' -FileNames @($uploadName, $msixName)
           Write-ChecksumFile -Directory 'artifacts/extension' -FileNames @($extensionName)
           Write-ChecksumFile -Directory 'artifacts/userscript' -FileNames @($userscriptName)
@@ -305,8 +306,8 @@ jobs:
         with:
           name: pawland-portable-v${{ steps.meta.outputs.version }}-win-x64
           path: |
-            artifacts/release/Pawland-*-win-x64-portable.zip
-            artifacts/release/SHA256SUMS.txt
+            artifacts/portable/Pawland-*-win-x64-portable.zip
+            artifacts/portable/SHA256SUMS.txt
           retention-days: 90
           if-no-files-found: error
 
