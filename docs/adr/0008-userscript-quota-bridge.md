@@ -18,11 +18,11 @@
 - **目录独立性**：`extension/` 与 `script/` 均不加入 `Pawland.sln`，不受 `Directory.Build.props` 影响；两者均采用纯原生 ES2022 + HTML + CSS（2 空格缩进、`const` / `let`、语句分号、通过 `node --check` 校验），严禁使用 `innerHTML` / `eval` / `new Function`，全部 DOM 构建使用 `document.createElement` 与 `textContent`。
 - **MV3 浏览器扩展最小权限（`extension/`）**：
   - `permissions` 仅限 `alarms`、`storage`、`cookies` 与 `declarativeNetRequestWithHostAccess`（仅通过 `tabIds: [-1]` 会话规则修正本扩展后台向 `aicode.clients6.google.com`、`alkalimakersuite-pa.clients6.google.com`、`cloudconsole-pa.clients6.google.com` 与 `accounts.google.com/ListAccounts` 发起请求时的 `Origin` / `Referer` 请求头）；`host_permissions` 仅限 7 个受支持 AI 站点（含 `flow.google.com`、`aistudio.google.com` 及对应 `clients6.google.com` API 域名）、`https://payments.google.com/*`（读取 Gemini API 预付充值余额）、`https://accounts.google.com/*` 与 `http://127.0.0.1/*`。
-  - 扩展版本号以 `extension/manifest.json` 为单一真源，与 Pawland 桌面端版本同步更新，运行期统一通过 `chrome.runtime.getManifest().version` 读取。
+  - 版本号统一以 `Directory.Build.props` `<Version>` 为单一来源，经 `.\tools\sync-version.ps1` 同步至 `extension/manifest.json`（运行期通过 `chrome.runtime.getManifest().version` 读取），扩展商店包通过 `packaging/extension/build-extension.ps1` 产出（排除 `README.md` 且条目路径统一使用 `/`）。
   - 仅注册三份极轻内容脚本：`content/pair.js`（匹配 `http://127.0.0.1/pair*`，自动完成一键配对）、`content/settings.js`（匹配 `http://127.0.0.1/settings*`，以 `document_start` 优先接管 `#pawland-settings-root` 并渲染浏览器账号配置页）与 `content/deepseek-token.js`（匹配 `https://platform.deepseek.com/*`，同步 `localStorage.userToken` 至扩展私有 `chrome.storage.local`）。
   - 所有站点请求与定时调度均在 `background/service-worker.js` 中执行；`/settings` 配置页统一承载浏览器账号增删改、启停、按需扫描已登录 Google 账号候选、立即同步、轮询间隔（30–600 秒，默认 30 秒）、端口、缓存清理与最近 30 条脱敏同步日志；Popup 保持轻量状态展示与「管理账号与设置」「全部立即同步」快捷入口。
 - **篡改猴脚本规范（`script/`）**：
-  - 修改脚本须与 Pawland 主版本号及浏览器扩展版本号保持一致（同步更新 `@version`、`SCRIPT_VERSION` 回退值与 `script/README.md`）并通过 `node --check`，合入 `main` 后经 GreasyFork Webhook 自动发布。
+  - 修改脚本须保持与 `Directory.Build.props` `<Version>` 一致（执行 `.\tools\sync-version.ps1` 同步头部 `// @version`，运行期通过 `GM_info.script.version` 读取且不硬编码回退版本）并通过 `node --check`，合入 `main` 后由 CI 同步打包产出并经 GreasyFork Webhook 自动发布。
   - `@match` 仅限受支持 AI 站点与本机配对/设置页；`@connect` 仅限 `127.0.0.1`、受支持站点额度域名、`payments.google.com` 与 `accounts.google.com`；`@grant` 严禁申请 `GM_cookie`。
   - 后台轮询不再受 `document.hidden` 阻断，并允许本机 `/settings` 页面作为超轻量常驻同步页参与轮询（跨标签页经 `lastPlanAt` 节流防重复请求）。
 - **本地私有缓存与脱敏**：所有凭据（`SAPISID`、`userToken`、按账号隔离的 Stitch `SNlM0e`）仅存于扩展私有存储（`chrome.storage.local` / `GM_setValue`），绝不写入发往 `127.0.0.1` 的业务快照正文或同步日志。

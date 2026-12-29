@@ -23,6 +23,8 @@
 - **签名与侧载策略**：
   - 商店提审包默认输出未签名 `.msix`（由 Microsoft Store 在上架流程中自动签名）。
   - 本地真机侧载验证通过打包脚本的签名参数使用本机临时自签名开发证书签名；证书文件（`*.pfx` / `*.cer`）与构建输出（`packaging/msix/out/`、`packaging/portable/out/`、`*.msix`、`*.msixupload`）一律不纳入版本控制。
-- **双渠道自动发布流程**：
+- **四产物自动发布流程**：
   - 便携版打包脚本统一收口于 `packaging/portable/build-portable.ps1`，以 `win-x64` 自包含模式发布 `Pawland.App`、移除 `.pdb` 并附带 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`，输出 `Pawland-<version>-win-x64-portable.zip`。
-  - `.github/workflows/release.yml` 响应 `v*.*.*` 标签推送与手动 `workflow_dispatch`：标签发布强制校验 `Directory.Build.props` `<Version>` 与标签主版本号一致；全量通过 `dotnet build` / `dotnet test` 后同步产出 `.msixupload`（含 `.msix` 与 `.appxsym`）与便携版 `.zip` 及各自 `SHA256SUMS.txt`；两类产物均上传至 Actions Artifacts（留存 90 天），面向用户的便携版与校验文件同时发布至 GitHub Release，微软商店上传包仅保留在 Actions Artifacts 供 Partner Center 提交。
+  - 浏览器同步扩展打包脚本收口于 `packaging/extension/build-extension.ps1`，排除非运行文件并强制使用 `/` 写入 ZIP 条目路径，输出 `Pawland-Extension-<version>.zip`。
+  - 版本号统一以 `Directory.Build.props` `<Version>` 为单一来源，经 `tools/sync-version.ps1` 同步至 `extension/manifest.json` 与 `script/pawland-quota-bridge.user.js`；CI 在 `build.yml` 与 `release.yml` 中调用 `-Check` 校验一致性。
+  - `.github/workflows/release.yml` 响应 `main` 分支推送、`v*.*.*` 标签推送与手动 `workflow_dispatch`：全量通过版本校验、`node --check`、`dotnet build` 与 `dotnet test` 后，同步产出四类产物及各自 `SHA256SUMS.txt`——免安装便携版 `.zip`、Microsoft Store 未签名 `.msixupload`（含 `.msix` 与 `.appxsym`）、浏览器同步扩展 `.zip` 与篡改猴同步脚本 `pawland-quota-bridge.user.js`；四类产物均上传至 Actions Artifacts（留存 90 天），标签发布时同步将便携版、扩展包、篡改猴脚本与校验文件发布至 GitHub Release。

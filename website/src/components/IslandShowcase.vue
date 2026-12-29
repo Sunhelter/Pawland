@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { VfkTab, VfkTabList } from '@yysubs/vue-fluent-kit/tabs'
 import { VfkThemeProvider } from '@yysubs/vue-fluent-kit/theme'
+import { site } from '../site'
 import SiteIcon from './SiteIcon.vue'
 import UsageRing from './UsageRing.vue'
 
@@ -56,7 +57,7 @@ function refreshUpdatedAt(): void {
 </script>
 
 <template>
-  <section id="demo" class="demo-section" aria-label="v1.0.0 实机交互演示">
+  <section id="demo" class="demo-section" :aria-label="`${site.version} 实机交互演示`">
     <div class="demo-panel">
       <div class="demo-header">
         <VfkTabList
@@ -278,7 +279,7 @@ function refreshUpdatedAt(): void {
               <span>切换浅色 / 深色岛体</span>
             </button>
           </div>
-          <span class="stage-note mono">v1.0.0 实机交互演示</span>
+          <span class="stage-note mono">{{ site.version }} 实机交互演示</span>
         </div>
       </div>
     </div>

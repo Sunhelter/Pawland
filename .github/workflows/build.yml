@@ -21,6 +21,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Verify synced versions and JS syntax
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          .\tools\sync-version.ps1 -Check
+
+          $jsFiles = @(
+            'extension/background/service-worker.js',
+            'extension/content/settings.js',
+            'extension/content/pair.js',
+            'extension/content/deepseek-token.js',
+            'extension/popup/popup.js',
+            'script/pawland-quota-bridge.user.js'
+          )
+          foreach ($file in $jsFiles) {
+            node --check $file
+            if ($LASTEXITCODE -ne 0) {
+              throw "node --check failed for $file."
+            }
+          }
+
       # 版本由仓库 global.json 决定，不在工作流里硬编码 SDK 版本。
       - name: Setup .NET
         uses: actions/setup-dotnet@v6

@@ -83,7 +83,7 @@ Pawland/
   - 合并 PR 时统一使用 **Squash Merge**，并在合并后删除远程与本地对应的功能/修复分支。
   - 每次提交前至少通过 `dotnet build` 与 `dotnet test`；CI 同样会跑这两步（`.github/workflows/build.yml`）。
   - **UI 改动直接打包**：过单测后直接运行 `packaging/msix/build-msix.ps1` 打签名包并给出路径，不用询问；连续本地测试递增第 4 段修订号。
-  - **版本号同步**：三段版本号在 `Directory.Build.props`、`extension/manifest.json`、`extension/README.md`、`script/pawland-quota-bridge.user.js`、`script/README.md` 保持一致。
+  - **版本号同步**：以 `Directory.Build.props` `<Version>` 为单一来源，修改后运行 `.\tools\sync-version.ps1` 自动同步至 `extension/manifest.json` 与 `script/pawland-quota-bridge.user.js`；官网构建期自动读取该值，CI 通过 `.\tools\sync-version.ps1 -Check` 强制校验一致。
 
 ## 6. 常用命令
 

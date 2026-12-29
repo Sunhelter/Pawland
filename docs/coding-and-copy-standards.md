@@ -72,7 +72,7 @@
 1. **DOM 与注入安全**：严禁使用 `innerHTML`、`outerHTML`、`insertAdjacentHTML`、`document.write`、`eval` 与 `new Function`，所有页面与弹窗元素构建一律使用 `document.createElement` 与 `textContent`。
 2. **最小权限与零泄露**：篡改猴脚本严禁申请 `GM_cookie`；扩展与脚本的匹配域名严格限定于受支持站点、`accounts.google.com` 与本机回环地址；禁止在控制台打印、本地同步日志或发往 `127.0.0.1` 的业务快照请求体中写入 Cookie、`SAPISID`、`userToken`、`SNlM0e` 或整页 HTML。
 3. **页面边界与状态同步**：设置控制台页面内部不得启动后台定时轮询；异步查询接口须具备请求序号保护，避免慢响应覆盖最新状态；互斥操作共享统一忙碌态并在 `try / finally` 中解锁；样式变量不得闲置，提示色调须与语义匹配（警告用警告色、错误用错误色）；跨标签页或定时调度须做好节流与租约释放。
-4. **语法与版本同步**：统一 2 空格缩进，使用 `const` / `let`（禁用 `var`），语句末尾保持分号，及时清理废弃参数与冗余状态字段；每次修改篡改猴脚本须递增 `@version`（同步更新脚本内 `SCRIPT_VERSION` 回退值及 `script/README.md`），扩展同步更新 `extension/manifest.json` 版本，提交前全部 JS 须通过 `node --check`。
+4. **语法与版本同步**：统一 2 空格缩进，使用 `const` / `let`（禁用 `var`），语句末尾保持分号，及时清理废弃参数与冗余状态字段；版本号统一以 `Directory.Build.props` 为单一来源，变更后执行 `.\tools\sync-version.ps1` 同步至 `extension/manifest.json` 与 `script/pawland-quota-bridge.user.js`（`SCRIPT_VERSION` 回退值留空，运行期读取 `GM_info.script.version`），提交前全部 JS 须通过 `node --check`。
 
 ### 2.6 测试与 Git 规范
 

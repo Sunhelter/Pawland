@@ -27,6 +27,12 @@ import { site } from '../site'
             class="footer-link"
           >GitHub</a>
           <a
+            :href="site.extensionGuideUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="footer-link"
+          >浏览器扩展</a>
+          <a
             :href="site.userscriptUrl"
             target="_blank"
             rel="noopener noreferrer"

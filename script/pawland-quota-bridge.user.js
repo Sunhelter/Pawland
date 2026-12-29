@@ -62,9 +62,9 @@
     try {
       const info = typeof GM_info !== 'undefined' ? GM_info : null;
       const version = info && info.script ? info.script.version : '';
-      return String(version || '1.0.4');
+      return String(version || '');
     } catch (error) {
-      return '1.0.4';
+      return '';
     }
   })();
   const DEFAULT_PORT = 19820;
@@ -2043,7 +2043,7 @@
 
   /**
    * 只有「令牌可能过期」时才刷新重试：
-   * 400 / 401 / 403，或 2xx 但响应里不含目标 RPC。429 与 5xx 属于站点侧问题，直接透传给 Pawland。
+   * 400 / 401 / 403，或 2xx 但响应里不含目标 RPC。429 与 5xx 属于站点侧问题，原样转发给 Pawland。
    */
   function needsWizBatchRetry(response, rpcId) {
     if (!response) {
@@ -2929,7 +2929,7 @@
   }
 
   /**
-   * 与 DeepSeekWebQuotaProvider.BuildRange 同口径：当地零点到次日零点，tz 为与 UTC 的秒差。
+   * 与 DeepSeekWebQuotaProvider.BuildRange 保持一致：当地零点到次日零点，tz 为与 UTC 的秒差。
    */
   function buildDeepSeekRange(now) {
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
@@ -5372,7 +5372,7 @@ body{margin:0;padding:40px 20px;min-height:100vh;background:var(--pw-bg);color:v
   /**
    * 保存轮询间隔并上报至 Pawland。
    *
-   * 通过只读的账号清单端点上报：计划端点会消费手动队列并占用一次错峰门控，不应仅用于上报轮询间隔。
+   * 通过只读的账号清单端点上报：计划端点会消费手动队列并占用一次错峰节流，不应仅用于上报轮询间隔。
    */
   async function savePollSeconds(input) {
     const value = Number(String(input.value || '').trim());

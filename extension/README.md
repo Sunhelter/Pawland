@@ -4,7 +4,7 @@
 
 Cookie 与会话令牌仅保留在浏览器中，扩展仅向本机 Pawland 发送各站点额度接口的原始响应。
 
-当前版本：`1.0.4`（以 `extension/manifest.json` 为单一真源）。
+版本号与桌面端 [Directory.Build.props](../Directory.Build.props) 保持同步，以 `extension/manifest.json` 为扩展运行期唯一来源（修改桌面端版本后执行 `.\tools\sync-version.ps1` 自动同步）。
 
 ## 支持来源
 
@@ -22,18 +22,22 @@ OpenCode Go 使用个人 API Key 由 Pawland 直连，不依赖本扩展。
 
 ## 安装步骤（加载已解压的扩展）
 
+### 方式一：下载压缩包（推荐）
+
+从 [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) 下载 `Pawland-Extension-<version>.zip` 并解压至固定目录，然后在浏览器扩展页加载该目录。
+
 ### Google Chrome
 
 1. 打开 Chrome 地址栏，访问 `chrome://extensions/`。
 2. 打开页面右上角的「开发者模式」开关。
-3. 点击左上角「加载未打包的扩展程序」，选择仓库中的 `extension` 目录。
+3. 点击左上角「加载未打包的扩展程序」，选择解压后的目录或仓库中的 `extension` 目录。
 4. 建议点击地址栏右侧的扩展拼图图标，将「Pawland 额度同步」固定到工具栏以便随时查看状态与快速跳转配置页。
 
 ### Microsoft Edge
 
 1. 打开 Edge 地址栏，访问 `edge://extensions/`。
 2. 打开左侧边栏的「开发人员模式」开关。
-3. 点击页面中的「加载解压缩的扩展」，选择仓库中的 `extension` 目录。
+3. 点击页面中的「加载解压缩的扩展」，选择解压后的目录或仓库中的 `extension` 目录。
 4. 建议在扩展列表中将「Pawland 额度同步」设为在工具栏中显示。
 
 ## 一键配对
@@ -64,7 +68,7 @@ OpenCode Go 使用个人 API Key 由 Pawland 直连，不依赖本扩展。
 ## 权限与隐私声明
 
 - **最小权限原则**：仅申请 `alarms`（后台定时调度）、`storage`（扩展私有配置与脱敏日志）、`cookies`（后台读取 Google 登录态以生成请求签名）与 `declarativeNetRequestWithHostAccess`（仅通过 `tabIds: [-1]` 会话规则修正本扩展后台向 `aicode.clients6.google.com`、`alkalimakersuite-pa.clients6.google.com`、`cloudconsole-pa.clients6.google.com` 与 `accounts.google.com/ListAccounts` 发起请求时的 `Origin` / `Referer` 请求头）。
-- **严格限定域名**：仅允许访问 7 个受支持站点、`accounts.google.com` 与本机回环地址 `127.0.0.1`，不会访问或修改其他任何网页。
+- **严格限定域名**：仅允许访问受支持站点、`accounts.google.com` 与本机回环地址 `127.0.0.1`，不会访问或修改其他任何网页。
 - **极轻页面脚本**：仅在本机配对页 `http://127.0.0.1:*/pair*` 自动完成配对、在本机配置页 `http://127.0.0.1:*/settings*` 渲染账号配置界面，并在 `https://platform.deepseek.com/*` 静默读取登录令牌至扩展私有存储；不读取聊天正文，不注入广告或篡改无关页面。
 - **凭据不离浏览器**：Cookie、登录令牌、按账号隔离的设置页令牌与结算账号标识仅保存在浏览器扩展私有存储中，绝不写入发往 `127.0.0.1` 的业务快照正文，也不写入同步日志或控制台输出；Google 头像地址仅限 Google 官方域名（`googleusercontent.com` / `ggpht.com`）用于本地界面展示，不写入日志。
 - **安全解除配对**：如需解除与 Pawland 的连接，请在 Pawland 设置页「模型用量」点击「取消配对」；扩展收到鉴权失效响应后会自动清除本地配对令牌。

@@ -4,7 +4,7 @@
 
 Cookie 与会话令牌仅保留在浏览器中，脚本仅向本机 Pawland 发送各站点**只读额度接口的原始响应**。
 
-当前版本：`1.0.4`。
+版本号与桌面端 [Directory.Build.props](../Directory.Build.props) 保持同步，以脚本头部 `// @version` 为运行期唯一来源（修改桌面端版本后执行 `.\tools\sync-version.ps1` 自动同步）。
 
 ## 支持来源
 
@@ -31,7 +31,7 @@ Gemini、Antigravity、Stitch、Google Flow 与 Gemini API 同属 Google 体系�
 5. **多标签页去重与租约**：脚本通过扩展私有存储记录最近一次计划检查时间（`lastPlanAt`）及单任务租约（45 秒），确保全浏览器在每个轮询周期内仅查询一次计划、同一任务不被重复请求；切回前台时（`visibilitychange`）若距上次检查已满周期，会立即补触发一次检查。
 6. **Google 多账号按需扫描与精准路由**：仅当用户在 `/settings` 配置页点击「扫描当前浏览器已登录账号」按钮时，脚本才会按需调用只读接口 `POST https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&mo=1&origin=https://gemini.google.com` 返回当前浏览器已登录的 Google 账号候选（供点选填入邮箱、登录顺序与经白名单校验的官方头像地址，不自动入库、不主动向桌面端上报未添加的账号）。执行 Google 体系任务时，优先按任务 `accountHint`（邮箱）大小写不敏感匹配最新 `authUserIndex`，未命中时回退至账号配置的 `authUser` 或 `0`，分别路由至 Gemini（`&authuser=<index>` 与对应 `Referer`）、Antigravity（`x-goog-authuser: <index>`）、Stitch（`/u/<index>/settings` 与 `/u/<index>/_/Nemo/data/batchexecute`）、Google Flow（`/u/<index>/` 与 `/u/<index>/_/AiSandboxAngularFrontend/data/batchexecute`）及 Gemini API（`/u/<index>/billing` 与 `X-Goog-AuthUser: <index>`）。
 7. **按计划执行采集与状态上报**：仅请求已启用的计划任务，将原始响应正文、状态码与 `accountId` 推送至 `POST /v1/bridge/ingest`，业务解析完全由 Pawland 完成。所有鉴权请求均附带 `X-Pawland-Poll-Seconds`、`X-Pawland-Script-Version` 与 `X-Pawland-Client-Kind: userscript` 请求头，供 Pawland 区分客户端类型并计算倒计时。
-8. **页面上下文令牌缓存与按账号隔离**：访问对应站点时自动更新扩展私有存储中的本地缓存：Google 页面缓存 `SAPISID`，AI Studio 页面缓存公开前端密钥，DeepSeek 平台页缓存解包后的登录令牌；Stitch 与 Google Flow 的页面令牌则按 `accountId` 隔离存储（并记录对应登录顺序，账号顺序或登录顺序配置变化时自动失效重取）。本地无对应账号页面令牌时，脚本会在后台请求对应页面提取令牌后再请求额度接口；使用缓存令牌失败（`400` / `401` / `403`，或返回 2xx 但响应不含目标数据）时自动刷新并最多重试一次，`429` 与 `5xx` 直接透传给 Pawland 判定。Gemini API 支持在配置页按需扫描并单选绑定结算账号（`billingAccountId` 仅保存于脚本私有存储），未绑定时在首次同步自动选取首个结算账号，并同时采集赠金与本月费用。
+8. **页面上下文令牌缓存与按账号隔离**：访问对应站点时自动更新扩展私有存储中的本地缓存：Google 页面缓存 `SAPISID`，AI Studio 页面缓存公开前端密钥，DeepSeek 平台页缓存解包后的登录令牌；Stitch 与 Google Flow 的页面令牌则按 `accountId` 隔离存储（并记录对应登录顺序，账号顺序或登录顺序配置变化时自动失效重取）。本地无对应账号页面令牌时，脚本会在后台请求对应页面提取令牌后再请求额度接口；使用缓存令牌失败（`400` / `401` / `403`，或返回 2xx 但响应不含目标数据）时自动刷新并最多重试一次，`429` 与 `5xx` 原样转发给 Pawland 判定。Gemini API 支持在配置页按需扫描并单选绑定结算账号（`billingAccountId` 仅保存于脚本私有存储），未绑定时在首次同步自动选取首个结算账号，并同时采集赠金与本月费用。
 
 ## 浏览器账号配置页（`/settings`）
 
@@ -59,7 +59,7 @@ Gemini、Antigravity、Stitch、Google Flow 与 Gemini API 同属 Google 体系�
 1. 安装脚本管理器扩展：[Tampermonkey](https://www.tampermonkey.net/)、Violentmonkey 或 ScriptCat。
 2. 安装本脚本：在 GreasyFork 页面点击「安装」，或将 `pawland-quota-bridge.user.js` 拖入脚本管理器的管理面板。
 3. 打开 Pawland 设置页，进入「模型用量」，点击「一键配对」。
-4. 浏览器将打开本地配对页 `http://127.0.0.1:19820/pair?code=...`。确认配对码有效后，脚本将自动完成配对并显示「配对成功」。
+4. 浏览器将打开本地配对页 `http://127.0.0.1:19820/pair?code=…`。确认配对码有效后，脚本将自动完成配对并显示「配对成功」。
 5. 打开 `http://127.0.0.1:19820/settings`（或在篡改猴菜单点击「管理浏览器账号与设置」，亦可在 Pawland 设置页「模型用量」点击「管理浏览器账号」），在「浏览器账号管理」区添加需要同步的账号并保存，脚本将同步清单至 Pawland 并立即采集一次。
 6. 如需持续后台同步，固定 `http://127.0.0.1:19820/settings` 或保持任意已匹配页面打开即可；若与浏览器同步扩展同时启用，将由扩展优先接管 `/settings` 与后台同步。
 
