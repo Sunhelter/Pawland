@@ -11,6 +11,7 @@ export type IconName =
   | 'chevron-left'
   | 'chevron-right'
   | 'store'
+  | 'extension'
   | 'archive'
   | 'menu'
   | 'close'

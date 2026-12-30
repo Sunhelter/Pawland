@@ -20,20 +20,28 @@ Cookie 与会话令牌仅保留在浏览器中，扩展仅向本机 Pawland 发�
 
 OpenCode Go 使用个人 API Key 由 Pawland 直连，不依赖本扩展。
 
-## 安装步骤（加载已解压的扩展）
+## 安装步骤
 
-### 方式一：下载压缩包（推荐）
+### 方式一：Microsoft Edge 加载项商店一键安装（推荐）
+
+<p>
+  <a href="https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/badges/edge-addons-light.svg" /><img src="../assets/badges/edge-addons-dark.svg" alt="从 Microsoft Edge 加载项安装 Pawland 额度同步" height="44" /></picture></a>
+</p>
+
+前往 [Microsoft Edge 加载项](https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj) 点击「获取」一键安装，支持自动更新。安装后建议在扩展列表中将「Pawland 额度同步」设为在工具栏中显示，以便随时查看状态与打开配置页。
+
+### 方式二：下载压缩包手动加载（Chrome 或开发者模式）
 
 从 [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) 下载 `Pawland-Extension-<version>.zip` 并解压至固定目录，然后在浏览器扩展页加载该目录。
 
-### Google Chrome
+#### Google Chrome
 
 1. 打开 Chrome 地址栏，访问 `chrome://extensions/`。
 2. 打开页面右上角的「开发者模式」开关。
 3. 点击左上角「加载未打包的扩展程序」，选择解压后的目录或仓库中的 `extension` 目录。
 4. 建议点击地址栏右侧的扩展拼图图标，将「Pawland 额度同步」固定到工具栏以便随时查看状态与快速跳转配置页。
 
-### Microsoft Edge
+#### Microsoft Edge
 
 1. 打开 Edge 地址栏，访问 `edge://extensions/`。
 2. 打开左侧边栏的「开发人员模式」开关。

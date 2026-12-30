@@ -70,19 +70,34 @@ import SiteIcon from './SiteIcon.vue'
 
     <div class="script-bar">
       <div class="script-text">
-        <span class="script-title">网页模型用量同步：浏览器同步扩展（推荐） / 篡改猴脚本</span>
+        <div class="script-title-row">
+          <span class="script-title">网页模型用量同步：Edge 加载项扩展</span>
+          <VfkBadge appearance="ghost" shape="circular" class="recommend-badge">推荐</VfkBadge>
+        </div>
         <p class="script-desc">
-          监控 Gemini、Antigravity、Stitch、Google Flow、Gemini API、WorkBuddy 与 DeepSeek 等网页源时安装；浏览器扩展支持 0 标签页后台常驻与多 Google 账号管理，也可选择篡改猴脚本作为免安装扩展备选。Cookie 永不离开浏览器。
+          监控 Gemini、Antigravity、Stitch、Google Flow、Gemini API、WorkBuddy 与 DeepSeek 等网页源时安装；推荐前往 Microsoft Edge 加载项一键安装「Pawland 额度同步」扩展（支持自动更新、0 标签页后台常驻与多 Google 账号管理）。Chrome 用户可参照扩展说明手动加载，也可选用篡改猴脚本作为备选。Cookie 永不离开浏览器。
         </p>
       </div>
       <div class="script-actions">
+        <VfkAnchorButton
+          :href="site.edgeAddonsUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          appearance="primary"
+          class="paw-button store-button"
+        >
+          <template #start>
+            <SiteIcon name="extension" :size="18" />
+          </template>
+          前往 Edge 加载项
+        </VfkAnchorButton>
         <a
           :href="site.extensionGuideUrl"
           target="_blank"
           rel="noopener noreferrer"
           class="text-button"
         >
-          <span>浏览器扩展说明</span>
+          <span>Chrome / 手动加载</span>
           <SiteIcon name="arrow-up-right" :size="16" />
         </a>
         <a
@@ -248,6 +263,13 @@ import SiteIcon from './SiteIcon.vue'
   gap: 4px;
 }
 
+.script-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .script-title {
   font-size: 18px;
   font-weight: 600;
@@ -264,6 +286,7 @@ import SiteIcon from './SiteIcon.vue'
 .script-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   flex-shrink: 0;
 }

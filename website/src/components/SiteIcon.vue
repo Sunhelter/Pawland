@@ -73,6 +73,9 @@ withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 })
       <rect x="8.5" y="14.4" width="3.1" height="3.1" fill="currentColor" stroke="none" />
       <rect x="12.4" y="14.4" width="3.1" height="3.1" fill="currentColor" stroke="none" />
     </template>
+    <template v-else-if="name === 'extension'">
+      <path d="M5.5 6.5H8.5A2.25 2.25 0 1 1 12.5 6.5H15.5A2 2 0 0 1 17.5 8.5V11.5A2.25 2.25 0 1 1 17.5 15.5V18.5A2 2 0 0 1 15.5 20.5H12.5A2.25 2.25 0 1 0 8.5 20.5H5.5A2 2 0 0 1 3.5 18.5V8.5A2 2 0 0 1 5.5 6.5Z" />
+    </template>
     <template v-else-if="name === 'archive'">
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
       <path d="M9 13h6" />

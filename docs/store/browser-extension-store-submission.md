@@ -151,10 +151,14 @@ This extension is a companion tool for the open-source Windows desktop applicati
 
 ## 5. 过审后商店链接回填清单
 
+**已过审商店链接**：
+
+- **Microsoft Edge Add-ons**：`https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj`（Store ID：`0RDCKF9SF5C2`，CRX ID：`gopmjdmmiplgcohbdigcjapaigeghbhj`，已回填至官网与文档，客户端内直链待后续版本更新）
+
 扩展在 Chrome Web Store 与 Edge Add-ons 过审后，需将正式商店直链回填至以下位置：
 
 1. `src/Pawland.App/SettingsUi/QuotaDetailRows.cs`（更新 `ExtensionGuideUrl` 或新增商店直链入口）
 2. `src/Pawland.Core/AiQuota/Bridge/QuotaBridgePages.cs`（配对与 `/settings` 引导页补上商店安装链接）
-3. `website/src/site.ts` 与 `website/src/components/DownloadSection.vue`（补充 Chrome / Edge 商店安装按钮）
-4. `README.md`（同步更新扩展安装直链）
-5. `extension/README.md`（补充商店一键安装渠道）
+3. `website/src/site.ts`、`website/src/components/DownloadSection.vue`、`website/src/components/SiteFooter.vue` 与 `website/src/pages/SupportPage.vue`（Edge 加载项已回填）
+4. `README.md`（Edge 加载项已回填）
+5. `extension/README.md`（Edge 加载项已回填）

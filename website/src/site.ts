@@ -12,6 +12,7 @@ export const site = {
   releasesUrl: `${REPO}/releases`,
   issues: `${REPO}/issues`,
   storeUrl: 'https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK',
+  edgeAddonsUrl: 'https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj',
   extensionGuideUrl: `${REPO}/blob/main/extension/README.md`,
   userscriptUrl: 'https://greasyfork.org/zh-CN/scripts/608986',
   inspiredBy: [

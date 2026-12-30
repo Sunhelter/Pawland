@@ -99,7 +99,14 @@ const summaryItems = [
           </p>
           <ol class="doc-steps">
             <li>
-              <strong>方式一：浏览器同步扩展（推荐，0 标签页后台常驻）</strong>——从
+              <strong>方式一：浏览器同步扩展（推荐，0 标签页后台常驻）</strong>——前往
+              <a
+                :href="site.edgeAddonsUrl"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="doc-link"
+              >Microsoft Edge 加载项</a>
+              一键安装「Pawland 额度同步」扩展（支持自动更新）；Chrome 用户或开发者模式可从
               <a
                 :href="site.releasesUrl"
                 target="_blank"
@@ -113,7 +120,7 @@ const summaryItems = [
                 rel="noopener noreferrer"
                 class="doc-link"
               >扩展安装说明</a>
-              在 Chrome 或 Edge 中加载。
+              手动加载。
             </li>
             <li>
               <strong>方式二：篡改猴脚本（备选）</strong>——在浏览器中安装「篡改猴」（Tampermonkey）等用户脚本管理器扩展，再前往

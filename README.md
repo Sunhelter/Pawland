@@ -7,30 +7,11 @@
 **屏幕边缘的 Windows 原生灵动岛，抬眼查看实时天气与多平台模型用量。**
 
 <p>
-  <a href="https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/zh-cn%20light.svg" />
-    <img src="https://get.microsoft.com/images/zh-cn%20dark.svg" alt="从 Microsoft 获取 Pawland" height="44" />
-  </picture>
-  </a>&nbsp;
-  <a href="https://github.com/Sunhelter/Pawland/releases">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/badges/releases-light.svg" />
-    <img src="assets/badges/releases-dark.svg" alt="GitHub Releases 便携版下载" height="44" />
-  </picture>
-  </a>&nbsp;
-  <a href="https://pawland.yysubs.com">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/badges/website-light.svg" />
-    <img src="assets/badges/website-dark.svg" alt="访问 Pawland 官方网站" height="44" />
-  </picture>
-  </a>&nbsp;
-  <a href="https://github.com/Sunhelter/Pawland/issues">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/badges/issues-light.svg" />
-    <img src="assets/badges/issues-dark.svg" alt="前往 GitHub Issues 反馈问题" height="44" />
-  </picture>
-  </a>
+  <a href="https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK"><picture><source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/zh-cn%20light.svg" /><img src="https://get.microsoft.com/images/zh-cn%20dark.svg" alt="从 Microsoft 获取 Pawland" height="44" /></picture></a>&nbsp;
+  <a href="https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/edge-addons-light.svg" /><img src="assets/badges/edge-addons-dark.svg" alt="从 Microsoft Edge 加载项安装 Pawland 额度同步" height="44" /></picture></a>&nbsp;
+  <a href="https://github.com/Sunhelter/Pawland/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/releases-light.svg" /><img src="assets/badges/releases-dark.svg" alt="GitHub Releases 便携版下载" height="44" /></picture></a>&nbsp;
+  <a href="https://pawland.yysubs.com"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/website-light.svg" /><img src="assets/badges/website-dark.svg" alt="访问 Pawland 官方网站" height="44" /></picture></a>&nbsp;
+  <a href="https://github.com/Sunhelter/Pawland/issues"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/issues-light.svg" /><img src="assets/badges/issues-dark.svg" alt="前往 GitHub Issues 反馈问题" height="44" /></picture></a>
 </p>
 
 <img src="assets/showcase/01-hero.jpg" alt="Pawland · 爪爪岛 — 屏幕边缘的原生灵动岛" width="100%" />
@@ -67,7 +48,7 @@ Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它�
 
 ### 凭据留在本机，零遥测更安心
 
-- **本地回环同步**：网页端模型用量由配套的「[Pawland 额度同步](./extension/README.md)」浏览器同步扩展（推荐，0 标签页后台常驻）或「[Pawland 额度同步桥接](./script/README.md)」篡改猴脚本（备选）在浏览器内完成采集，仅向本机 `127.0.0.1` 推送只读用量数据，登录 Cookie 始终不离开浏览器。
+- **本地回环同步**：网页端模型用量由配套的「[Pawland 额度同步](./extension/README.md)」浏览器同步扩展（推荐从 [Microsoft Edge 加载项](https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj) 一键安装，0 标签页后台常驻）或「[Pawland 额度同步桥接](./script/README.md)」篡改猴脚本（备选）在浏览器内完成采集，仅向本机 `127.0.0.1` 推送只读用量数据，登录 Cookie 始终不离开浏览器。
 - **Windows 本地加密**：OpenCode Go 与和风天气的 API Key 均经 Windows 本地加密保存，不写入明文配置文件。
 - **开源透明**：无云端账号体系，无后台遥测上报。
 
@@ -76,17 +57,13 @@ Pawland 是一款为 Windows 10 / 11 打造的轻量桌面灵动岛工具。它�
 ## 获取与使用
 
 <p>
-  <a href="https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/zh-cn%20light.svg" />
-    <img src="https://get.microsoft.com/images/zh-cn%20dark.svg" alt="从 Microsoft 获取 Pawland" height="44" />
-  </picture>
-  </a>
+  <a href="https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK"><picture><source media="(prefers-color-scheme: dark)" srcset="https://get.microsoft.com/images/zh-cn%20light.svg" /><img src="https://get.microsoft.com/images/zh-cn%20dark.svg" alt="从 Microsoft 获取 Pawland" height="44" /></picture></a>&nbsp;
+  <a href="https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/edge-addons-light.svg" /><img src="assets/badges/edge-addons-dark.svg" alt="从 Microsoft Edge 加载项安装 Pawland 额度同步" height="44" /></picture></a>
 </p>
 
 - **系统要求**：Windows 10（1903 及以上）或 Windows 11（64 位）
 - **安装应用**：推荐通过 [Microsoft Store](https://apps.microsoft.com/detail/9p969mgmr6p0?hl=zh-CN&gl=HK) 一键安装，或前往 [官方网站](https://pawland.yysubs.com) / [GitHub Releases](https://github.com/Sunhelter/Pawland/releases) 下载免安装便携版
-- **同步网页端模型用量**（可选）：推荐加载 [Pawland 额度同步](./extension/README.md) 浏览器扩展（支持 0 标签页后台常驻与多 Google 账号管理），或安装「篡改猴」扩展与 [Pawland 额度同步桥接](./script/README.md)，随后在 Pawland 设置的「模型用量」页点击「一键配对」即可自动同步
+- **同步网页端模型用量**（可选）：推荐从 [Microsoft Edge 加载项](https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj) 一键安装「Pawland 额度同步」扩展（支持自动更新、0 标签页后台常驻与多 Google 账号管理），Chrome 或手动加载方式见 [扩展安装说明](./extension/README.md)，亦可选用「篡改猴」扩展与 [Pawland 额度同步桥接](./script/README.md)，随后在 Pawland 设置的「模型用量」页点击「一键配对」即可自动同步
 
 > **关于桌面小猫**：桌面小猫功能即将推出，进展见 [开发路线图](./ROADMAP.md)。
 

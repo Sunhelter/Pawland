@@ -1,6 +1,6 @@
 # Pawland 额度同步桥接
 
-配合 [Pawland](https://github.com/Sunhelter/Pawland) 使用的篡改猴用户脚本（作为原生浏览器同步扩展之外的免安装备选方案）：在浏览器内读取已登录站点的 AI 额度并推送至 Pawland 灵动岛，支持后台标签页持续轮询、Google 多账号精准识别与本机可视化脚本设置页，并与 Pawland 设置页「模型用量」联动。
+配合 [Pawland](https://github.com/Sunhelter/Pawland) 使用的篡改猴用户脚本（作为原生浏览器同步扩展之外的免安装备选方案；推荐优先从 [Microsoft Edge 加载项](https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj) 安装「Pawland 额度同步」扩展，说明见 [扩展文档](../extension/README.md)）：在浏览器内读取已登录站点的 AI 额度并推送至 Pawland 灵动岛，支持后台标签页持续轮询、Google 多账号精准识别与本机可视化脚本设置页，并与 Pawland 设置页「模型用量」联动。
 
 Cookie 与会话令牌仅保留在浏览器中，脚本仅向本机 Pawland 发送各站点**只读额度接口的原始响应**。
 
@@ -70,7 +70,7 @@ Gemini、Antigravity、Stitch、Google Flow 与 Gemini API 同属 Google 体系�
 当前版本已支持后台标签页持续轮询，可通过以下任一方式保持后台同步：
 
 - **方式一（推荐免配置）**：保持本机脚本设置页 `http://127.0.0.1:19820/settings` 固定在浏览器标签栏（默认已开启「允许本设置页参与后台定时轮询」），内存占用极低。
-- **方式二（0 标签页常驻）**：改用 Pawland 原生浏览器同步扩展，无需打开任何标签页即可在后台持续同步。
+- **方式二（0 标签页常驻，推荐）**：前往 [Microsoft Edge 加载项](https://microsoftedge.microsoft.com/addons/detail/gopmjdmmiplgcohbdigcjapaigeghbhj) 安装 Pawland 原生浏览器同步扩展（Chrome 手动加载见 [扩展文档](../extension/README.md)），无需打开任何标签页即可在后台持续同步。
 - **方式三（添加自定义常驻网页）**：将日常长期打开的网站添加至脚本管理器的**用户匹配**——脚本逻辑不绑定特定域名，在任意匹配页面（含后台标签页）上均可执行同步。
 
 脚本管理器将脚本自带的 `@match` 与用户添加的匹配规则分开存储，因此**脚本更新或重新安装不会覆盖自定义列表**。
